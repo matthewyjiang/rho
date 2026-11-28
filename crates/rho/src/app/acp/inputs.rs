@@ -109,10 +109,20 @@ impl TurnCancels {
         self.0.fetch_add(1, Ordering::AcqRel);
     }
 
-    fn count(&self) -> u64 {
-        self.0.load(Ordering::Acquire)
+    /// The point a request was opened at, to tell later cancels by.
+    fn mark(&self) -> CancelMark {
+        CancelMark(self.0.load(Ordering::Acquire))
+    }
+
+    /// Whether the host cancelled since `mark`.
+    fn cancelled_since(&self, mark: CancelMark) -> bool {
+        self.0.load(Ordering::Acquire) != mark.0
     }
 }
+
+/// A point in a session's [`TurnCancels`].
+#[derive(Clone, Copy)]
+struct CancelMark(u64);
 
 /// The input requests one session has open on the host.
 #[derive(Default)]
@@ -132,7 +142,10 @@ impl Inputs {
             return;
         }
         let id = request.id;
-        let task = context.asks.spawn(ask(request, context.clone()));
+        // Marked here, not in the task, which first runs later: a cancel
+        // that comes in between still withdraws the request.
+        let asked = context.cancels.mark();
+        let task = context.asks.spawn(ask(request, context.clone(), asked));
         self.open.insert(id, task);
     }
 
@@ -169,8 +182,8 @@ impl Drop for Inputs {
     }
 }
 
-async fn ask(request: InputRequest, context: InputContext) {
-    let cancels = context.cancels.count();
+/// Puts `request`, opened at `asked`, to the host and sends its answer.
+async fn ask(request: InputRequest, context: InputContext, asked: CancelMark) {
     let mut shown = match &request.ask {
         Ask::PlanApproval(ask) => Some(ShownPlan::new(
             context.port.as_ref(),
@@ -189,7 +202,7 @@ async fn ask(request: InputRequest, context: InputContext) {
             return;
         }
     };
-    if request.asker == InputAsker::Turn && context.cancels.count() != cancels {
+    if request.asker == InputAsker::Turn && context.cancels.cancelled_since(asked) {
         return;
     }
     let retry = matches!(answer, InputAnswer::Answers { .. });
