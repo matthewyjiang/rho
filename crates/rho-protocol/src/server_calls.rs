@@ -24,14 +24,14 @@ use crate::{
         SessionMarkMethod, SessionMarkParams, SessionMcp, SessionMcpCatalogParams,
         SessionMcpCatalogRead, SessionMcpComplete, SessionMcpCompleteParams, SessionMcpParams,
         SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionNewParams,
-        SessionProcesses, SessionProcessesParams, SessionPrompt, SessionPromptParams,
-        SessionPullRequestLink, SessionPullRequestLinkParams, SessionPullRequestList,
-        SessionPullRequestListParams, SessionPullRequestShow, SessionPullRequestShowParams,
-        SessionPullRequestUnlink, SessionPullRequestUnlinkParams, SessionRename,
-        SessionRenameParams, SessionReportParams, SessionReportRead, SessionSearch,
-        SessionSearchParams, SessionSteer, SessionSteerParams, SessionSurfaceAction,
-        SessionSurfaceActionParams, SessionUnsteer, SessionUnsteerParams, Status, Stop,
-        WorktreePrune, WorktreePruneParams, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
+        SessionProcesses, SessionProcessesParams, SessionPrompt, SessionPromptAnswered,
+        SessionPromptParams, SessionPromptSent, SessionPromptSentParams, SessionPullRequestLink,
+        SessionPullRequestLinkParams, SessionPullRequestList, SessionPullRequestListParams,
+        SessionPullRequestShow, SessionPullRequestShowParams, SessionPullRequestUnlink,
+        SessionPullRequestUnlinkParams, SessionRename, SessionRenameParams, SessionReportParams,
+        SessionReportRead, SessionSearch, SessionSearchParams, SessionSteer, SessionSteerParams,
+        SessionSurfaceAction, SessionSurfaceActionParams, SessionUnsteer, SessionUnsteerParams,
+        Status, Stop, WorktreePrune, WorktreePruneParams, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
         AUTH_LOGIN_CANCEL, AUTH_LOGOUT, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP,
         HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, JOB_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET,
@@ -40,9 +40,9 @@ use crate::{
         SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
         SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
         SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT,
-        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
-        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST,
+        SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT,
+        SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     methods::{
         PluginsInstall, PluginsInstallParams, PluginsList, PluginsListParams, PluginsRemove,
@@ -64,6 +64,7 @@ pub(crate) enum ServiceCall {
     NewSession(SessionNewParams),
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptParams),
+    PromptSent(SessionPromptSentParams),
     CancelSession(SessionCancelParams),
     SteerSession(SessionSteerParams),
     UnsteerSession(SessionUnsteerParams),
@@ -136,6 +137,7 @@ impl ServiceCall {
             SESSION_NEW => decode_params::<SessionNew>(params).map(Self::NewSession),
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
             SESSION_PROMPT => decode_params::<SessionPrompt>(params).map(Self::PromptSession),
+            SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
             SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
             SESSION_STEER => decode_params::<SessionSteer>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
@@ -234,6 +236,7 @@ impl ServiceCall {
     pub(crate) fn session(&self) -> Option<&SessionId> {
         match self {
             Self::PromptSession(SessionPromptParams { session, .. })
+            | Self::PromptSent(SessionPromptSentParams { session, .. })
             | Self::CancelSession(SessionCancelParams { session, .. })
             | Self::SteerSession(SessionSteerParams { session, .. })
             | Self::UnsteerSession(SessionUnsteerParams { session, .. })
@@ -317,7 +320,10 @@ impl ServiceCall {
                 encode_result::<SessionFork>(&service.fork_session(params).await?)
             }
             Self::PromptSession(params) => {
-                encode_result::<SessionPrompt>(&service.prompt_session(params).await?)
+                encode_result::<SessionPromptAnswered>(&service.answer_prompt(params).await?)
+            }
+            Self::PromptSent(params) => {
+                encode_result::<SessionPromptSent>(&service.prompt_sent(params).await?)
             }
             Self::CancelSession(params) => {
                 encode_result::<SessionCancel>(&service.cancel_session(params).await?)

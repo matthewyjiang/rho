@@ -57,19 +57,16 @@ impl Session {
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], returning the saved node, whose display rows
-    /// are `display_tail` in order.
+    /// [`Self::save_snapshot_keyed`], returning the saved node, whose display
+    /// rows are `display_tail` in order.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
+        keys: &[(usize, MessageKey)],
     ) -> anyhow::Result<NodeId> {
-        let (node, _) = self.save_snapshot_with_compaction_facts(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            None,
-        )?;
+        let (node, _) =
+            self.save_snapshot_with_compaction_facts(snapshot, display_tail, keys, None)?;
         Ok(node)
     }
 
@@ -260,6 +257,18 @@ impl Session {
         let result = visit(&tree);
         cursor.store_tree(tree, &self.path);
         result
+    }
+
+    /// The [`MessageKey`] of every keyed display row the session saved, on
+    /// every branch of its tree, not only the active one.
+    pub(crate) fn saved_message_keys(&self) -> anyhow::Result<Vec<MessageKey>> {
+        self.with_session_tree(|tree| {
+            Ok(tree
+                .nodes_in_storage_order()
+                .flat_map(|node| node.display_messages())
+                .filter_map(|row| row.key.clone())
+                .collect())
+        })
     }
 
     #[cfg(test)]

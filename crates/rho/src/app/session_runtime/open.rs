@@ -28,8 +28,9 @@ use crate::{
     credential_store::AppCredentialStore,
     permission::PermissionMode,
     session::{
-        tree::ProjectedMessage, Session as StoredSession, SessionOrigin, SessionPersistence,
-        SessionProvenance, SessionTarget,
+        tree::{MessageKey, ProjectedMessage},
+        Session as StoredSession, SessionOrigin, SessionPersistence, SessionProvenance,
+        SessionTarget,
     },
     tools::mcp::config::McpConfig,
 };
@@ -118,6 +119,11 @@ impl<'a> SavedHistory<'a> {
     /// The rows a transcript shows, along the session's active branch.
     pub(crate) fn display_rows(&self) -> anyhow::Result<Vec<ProjectedMessage>> {
         self.stored.active_display_history()
+    }
+
+    /// The key of every keyed row the session saved, on every branch.
+    pub(crate) fn message_keys(&self) -> anyhow::Result<Vec<MessageKey>> {
+        self.stored.saved_message_keys()
     }
 
     /// The workspace the session was opened in, which the rows' paths are

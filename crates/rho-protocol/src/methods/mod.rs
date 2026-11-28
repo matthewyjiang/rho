@@ -13,6 +13,7 @@
 //! | [`SESSION_NEW`] | [`SessionNewParams`] | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
+//! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerParams`] | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
@@ -164,9 +165,9 @@ pub use config_table::{
     ConfigTableSetResponse, TableChange, TableEntry, CONFIG_TABLE_GET, CONFIG_TABLE_SET,
 };
 pub use daemon::{
-    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonInfo, DaemonStatus, HelloParams,
-    HelloResponse, PendingUpgrade, RestartParams, RestartResponse, StatusParams, StopParams,
-    StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
+    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonFeature, DaemonInfo, DaemonStatus,
+    HelloAnswer, HelloParams, HelloResponse, PendingUpgrade, RestartParams, RestartResponse,
+    StatusParams, StopParams, StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -268,10 +269,11 @@ pub use session::{
     SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
     SessionDetachParams, SessionDetachResponse, SessionDetachedParams, SessionEventEnvelope,
     SessionEventParams, SessionForkParams, SessionForkResponse, SessionId, SessionNewParams,
-    SessionNewResponse, SessionObserveParams, SessionPromptParams, SessionPromptResponse,
-    SessionSteerParams, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
-    SessionWorktree, UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH,
-    SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT,
+    SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
+    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSteerParams,
+    SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, SessionWorktree,
+    UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH, SESSION_DETACHED,
+    SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT, SESSION_PROMPT_SENT,
     SESSION_STEER, SESSION_UNSTEER,
 };
 pub use session_hooks::{
@@ -314,6 +316,29 @@ pub trait Method {
     type Result: Serialize + DeserializeOwned + JsonSchema;
 }
 
+/// [`HELLO`] as the daemon answers it, which [`crate::Client`] decodes
+/// whole: [`HelloAnswer`], where [`Hello`] reads its [`HelloResponse`]
+/// alone. The schema publishes the method once, under [`Hello`].
+pub struct HelloAnswered;
+
+impl Method for HelloAnswered {
+    const NAME: &'static str = HELLO;
+    type Params = HelloParams;
+    type Result = HelloAnswer;
+}
+
+/// [`SESSION_PROMPT`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`SessionPromptAnswer`], where
+/// [`SessionPrompt`] reads its [`SessionPromptResponse`] alone. The schema
+/// publishes the method once, under [`SessionPrompt`].
+pub struct SessionPromptAnswered;
+
+impl Method for SessionPromptAnswered {
+    const NAME: &'static str = SESSION_PROMPT;
+    type Params = SessionPromptParams;
+    type Result = SessionPromptAnswer;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -329,7 +354,9 @@ pub trait Notification {
 /// What [`visit`] calls for every method and notification; implemented by
 /// [`crate::schema`] to publish them.
 pub(crate) trait Visitor {
-    fn method<M: Method>(&mut self);
+    /// `Wire` is what the daemon answers `M` with: `M::Result`, or a type
+    /// that reads as it and carries more.
+    fn method<M: Method, Wire: JsonSchema>(&mut self);
     /// `Wire` is what the daemon sends as `N`'s params: `N::Params`, or a
     /// type that reads as it and carries more.
     fn notification<N: Notification, Wire: JsonSchema>(&mut self);
@@ -338,13 +365,13 @@ pub(crate) trait Visitor {
 /// Declares the method and notification markers and [`visit`] from one list,
 /// so a method cannot exist without being published (#1657).
 macro_rules! protocol {
-    // The type a notification's schema publishes: its own params, or the
-    // wider type the daemon sends (`as`).
+    // The type a method's result or a notification's params publishes: its
+    // own, or the wider type the daemon sends (`as`).
     (@wire $params:ty) => { $params };
     (@wire $params:ty, $wire:ty) => { $wire };
     (
         methods {
-            $($method:ident = $method_name:ident: $params:ty => $result:ty,)+
+            $($method:ident = $method_name:ident: $params:ty => $result:ty $(as $result_wire:ty)?,)+
         }
         notifications {
             $($notification:ident = $notification_name:ident: $notification_params:ty $(as $notification_wire:ty)?,)+
@@ -372,7 +399,7 @@ macro_rules! protocol {
 
         /// Calls `visitor` for every method, then every notification.
         pub(crate) fn visit(visitor: &mut impl Visitor) {
-            $(visitor.method::<$method>();)+
+            $(visitor.method::<$method, protocol!(@wire $result $(, $result_wire)?)>();)+
             $(visitor.notification::<$notification, protocol!(@wire $notification_params $(, $notification_wire)?)>();)+
         }
     };
@@ -380,13 +407,16 @@ macro_rules! protocol {
 
 protocol! {
     methods {
-        Hello = HELLO: HelloParams => HelloResponse,
+        // NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+        Hello = HELLO: HelloParams => HelloResponse as HelloAnswer,
         Status = DAEMON_STATUS: StatusParams => DaemonStatus,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         SessionNew = SESSION_NEW: SessionNewParams => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
-        SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse,
+        // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
+        SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse as SessionPromptAnswer,
+        SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
         SessionSteer = SESSION_STEER: SessionSteerParams => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,

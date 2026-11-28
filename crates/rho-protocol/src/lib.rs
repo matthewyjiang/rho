@@ -104,6 +104,7 @@ mod server;
 mod server_calls;
 mod server_codec;
 mod server_outbox;
+mod server_route;
 mod server_settings;
 mod server_streams;
 mod server_sync;
@@ -129,20 +130,21 @@ pub use methods::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, AuthKeyParams, AuthKeyResponse, AuthLogoutParams,
     AuthLogoutResponse, Budget, CacheWarmProgress, CardTone, Choice, ClientCapability,
     ClientEnvironment, ClientHello, ClientInfo, ClientRole, CompactionCounts, CompactionId,
-    CompactionStatus, CompactionTrigger, ContentBlock, Cursor, DaemonInfo, DaemonStatus,
-    DefaultAnswer, DefaultStyle, DetachReason, EnvironmentOverride, GrantAccess, GrantWorkspaces,
-    HelloParams, HelloResponse, IdempotencyKey, InputAnswer, InputAsker, InputRequest,
-    InputRequestId, InputTimeout, JobId, JobKind, JobListParams, JobListResponse, JobLive,
-    JobState, JobSummary, JobUsage, Location, MessageId, Operation, PathScope, PendingUpgrade,
-    PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus, ProjectTrustMismatch, PromptAuthor,
-    Question, QuestionAnswer, QuestionAsk, QueuePlace, Replay, Resolution, RestartParams,
-    RestartResponse, RetryReason, Selection, Seq, SessionActivity, SessionAnswerParams,
-    SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionControlAction, SessionDetachParams, SessionDetachResponse, SessionDetachedParams,
-    SessionEvent, SessionEventEnvelope, SessionEventParams, SessionForkParams, SessionForkResponse,
-    SessionGrant, SessionHoldParams, SessionHoldResponse, SessionId, SessionNewParams,
-    SessionNewResponse, SessionObserveParams, SessionPromptParams, SessionPromptResponse,
+    CompactionStatus, CompactionTrigger, ContentBlock, Cursor, DaemonFeature, DaemonInfo,
+    DaemonStatus, DefaultAnswer, DefaultStyle, DetachReason, EnvironmentOverride, GrantAccess,
+    GrantWorkspaces, HelloAnswer, HelloParams, HelloResponse, IdempotencyKey, InputAnswer,
+    InputAsker, InputRequest, InputRequestId, InputTimeout, JobId, JobKind, JobListParams,
+    JobListResponse, JobLive, JobState, JobSummary, JobUsage, Location, MessageId, Operation,
+    PathScope, PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus,
+    ProjectTrustMismatch, PromptAuthor, Question, QuestionAnswer, QuestionAsk, QueuePlace, Replay,
+    Resolution, RestartParams, RestartResponse, RetryReason, Selection, Seq, SessionActivity,
+    SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
+    SessionAnswerResponse, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionCancelResponse, SessionControlAction, SessionDetachParams, SessionDetachResponse,
+    SessionDetachedParams, SessionEvent, SessionEventEnvelope, SessionEventParams,
+    SessionForkParams, SessionForkResponse, SessionGrant, SessionHoldParams, SessionHoldResponse,
+    SessionId, SessionNewParams, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
+    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
     SessionSteerParams, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
     SessionWorktree, StatusParams, SteerId, StopParams, StopResponse, StreamId, ToolCallId,
     ToolCallUpdate, ToolContent, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId,

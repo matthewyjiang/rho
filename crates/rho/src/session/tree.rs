@@ -397,7 +397,6 @@ impl SessionTree {
         self.children.get(id).map_or(&[], Vec::as_slice)
     }
 
-    #[cfg(test)]
     pub(crate) fn nodes_in_storage_order(&self) -> impl Iterator<Item = &RestoredNode> {
         self.order.iter().filter_map(|id| self.nodes.get(id))
     }

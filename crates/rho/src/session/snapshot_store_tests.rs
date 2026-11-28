@@ -91,7 +91,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let saved = |revision: u64, history: Vec<Message>, shown: usize| {
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[snapshot.history().len() - shown..];
-        session.save_snapshot_node(&snapshot, rows)
+        session.save_snapshot_node(&snapshot, rows, /*keys*/ &[])
     };
     let user = Message::user_text;
     let reply = Message::assistant_text;
@@ -249,6 +249,32 @@ fn keyed_display_rows_load_with_their_keys() {
         loaded.into_iter().map(|row| row.key).collect::<Vec<_>>(),
         vec![None, Some(MessageKey::new("turn-1"))]
     );
+}
+
+// Covers: the keys of the rows a session saved are read from every branch
+// of its tree, so a prompt key still names a message on a branch the session
+// moved away from.
+// Owner: session persistence
+#[test]
+fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let system = || Message::System("prompt".into());
+    let start = session.save_snapshot_node(&snapshot(&session, 1, vec![system()]), &[], &[])?;
+    let keyed = |revision: u64, text: &str, key: &str| {
+        let history = vec![system(), Message::user_text(text)];
+        let snapshot = snapshot(&session, revision, history);
+        let rows = &snapshot.history()[1..];
+        session.save_snapshot_node(&snapshot, rows, &[(0, MessageKey::new(key))])
+    };
+    keyed(2, "first", "prompt-a")?;
+    session.set_leaf(&start)?;
+    keyed(3, "other", "prompt-b")?;
+
+    assert_eq!(
+        session.saved_message_keys()?,
+        vec![MessageKey::new("prompt-a"), MessageKey::new("prompt-b")]
+    );
+    Ok(())
 }
 
 // Covers: an external append that grows the transcript must not be ignored by

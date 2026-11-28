@@ -2443,6 +2443,21 @@
       ],
       "type": "object"
     },
+    "DaemonFeature": {
+      "anyOf": [
+        {
+          "const": "prompt_retries",
+          "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptAnswer::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a daemon does that a daemon of an earlier protocol minor may\nnot, which it names in [`HelloAnswer::features`]. Protocol minors may\nadd features."
+    },
     "DaemonInfo": {
       "description": "The running daemon process.",
       "properties": {
@@ -2912,6 +2927,42 @@
         }
       ]
     },
+    "HelloAnswer": {
+      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
+      "properties": {
+        "daemon": {
+          "$ref": "#/$defs/DaemonInfo"
+        },
+        "features": {
+          "description": "What the daemon does that a daemon of an earlier minor may not; a\nclient relies on one only once the daemon names it.",
+          "items": {
+            "$ref": "#/$defs/DaemonFeature"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion",
+          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
+        },
+        "skew": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildSkew"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
+        }
+      },
+      "required": [
+        "protocol",
+        "daemon"
+      ],
+      "type": "object"
+    },
     "HelloParams": {
       "description": "Params of [`HELLO`].",
       "properties": {
@@ -2950,34 +3001,6 @@
         "protocol",
         "client",
         "role"
-      ],
-      "type": "object"
-    },
-    "HelloResponse": {
-      "description": "Result of [`HELLO`].",
-      "properties": {
-        "daemon": {
-          "$ref": "#/$defs/DaemonInfo"
-        },
-        "protocol": {
-          "$ref": "#/$defs/ProtocolVersion",
-          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
-        },
-        "skew": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BuildSkew"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
-        }
-      },
-      "required": [
-        "protocol",
-        "daemon"
       ],
       "type": "object"
     },
@@ -11104,6 +11127,34 @@
       ],
       "type": "object"
     },
+    "SessionPromptAnswer": {
+      "description": "What a [`SESSION_PROMPT`] answer carries: [`SessionPromptResponse`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionPromptResponse`] ignores the rest; one that\nreads this type asks with [`super::SessionPromptAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.\n\n`SessionPromptResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_PROMPT`]'s result as this type.",
+      "properties": {
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
+        },
+        "sent_again": {
+          "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
+          "type": "boolean"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The turn the prompt started, or, for a prompt sent again with its\n[`SessionPromptParams::idempotency_key`], the turn it started the\nfirst time. The turn's [`SessionEvent::State`]s and its\n[`SessionEvent::TurnEnded`] carry it."
+        }
+      },
+      "required": [
+        "turn"
+      ],
+      "type": "object"
+    },
     "SessionPromptParams": {
       "description": "Params of [`SESSION_PROMPT`].",
       "properties": {
@@ -11142,7 +11193,7 @@
               "type": "null"
             }
           ],
-          "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key is that of the session's latest turn starts none:\nit answers as the first one does, with that turn's id once the turn\nbegan, even after the turn ended or the daemon restarted. The daemon\ncompares only the key, never the content. It keeps the latest turn's\nkey alone, so a prompt is safe to send again until another turn\nstarts on the session. A turn that ended before it began ran\nnothing and frees its key: sending the prompt again starts a turn.\nAn empty key is [`crate::ErrorCode::InvalidParams`]."
+          "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -11164,17 +11215,37 @@
       ],
       "type": "object"
     },
-    "SessionPromptResponse": {
-      "description": "Result of [`SESSION_PROMPT`]: the turn began: it saved its prompt, or,\nfor `/compact`, its compaction started; or, for a session another job\nstarted ([`SessionNewParams::parent`]), it queued for capacity in the\ndaemon-wide agent budget. The turn runs on in the daemon;\n[`super::JOB_LIST`] reports how it ends.\n\nA turn that ends before it began answers with an error\ninstead: [`crate::ErrorCode::TurnEnded`], whose `data` is the turn's\n[`crate::TurnOutcome`], or [`crate::ErrorCode::DaemonStopping`] when the\ndaemon stopped it.",
+    "SessionPromptSentParams": {
+      "description": "Params of [`SESSION_PROMPT_SENT`]: whether an earlier prompt on\n`session` named `idempotency_key`, which a client asks before it holds a\nprompt back, so a prompt sent again is answered at once instead of after\nthe turn under way. Daemons that name\n[`super::DaemonFeature::PromptRetries`] serve it.",
       "properties": {
-        "turn": {
-          "$ref": "#/$defs/TurnId",
-          "description": "The turn the prompt started, or, for a prompt sent again with its\n[`SessionPromptParams::idempotency_key`], the turn it started the\nfirst time. The turn's [`SessionEvent::State`]s and its\n[`SessionEvent::TurnEnded`] carry it."
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
         }
       },
       "required": [
-        "turn"
+        "session",
+        "idempotency_key"
       ],
+      "type": "object"
+    },
+    "SessionPromptSentResponse": {
+      "description": "Result of [`SESSION_PROMPT_SENT`].",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionPromptAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How [`SESSION_PROMPT`] answers the prompt sent again with the key, as\n[`SessionPromptAnswer::retry`] does, once the earlier prompt's turn\nbegan and inserted its message; absent when the session knows no\nearlier prompt naming the key, or is not loaded, which a prompt\nwith the key then learns from [`SESSION_PROMPT`]."
+        }
+      },
       "type": "object"
     },
     "SessionProviderContextReport": {
@@ -14172,7 +14243,7 @@
         "$ref": "#/$defs/HelloParams"
       },
       "result": {
-        "$ref": "#/$defs/HelloResponse"
+        "$ref": "#/$defs/HelloAnswer"
       }
     },
     "rho/hooks/file/get": {
@@ -14484,7 +14555,15 @@
         "$ref": "#/$defs/SessionPromptParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionPromptResponse"
+        "$ref": "#/$defs/SessionPromptAnswer"
+      }
+    },
+    "rho/session/prompt_sent": {
+      "params": {
+        "$ref": "#/$defs/SessionPromptSentParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionPromptSentResponse"
       }
     },
     "rho/session/pull_request/link": {

@@ -1,0 +1,150 @@
+//! How a daemon connection routes each request: the handshake and the
+//! protocol's own answers in place, the rest to the [`Service`].
+
+use serde_json::Value;
+
+use crate::{
+    declared::{hello_protocol, Declared},
+    methods::{
+        AuthLogin, AuthLoginParams, ConfigGet, Hello, HelloAnswered, ModelListMethod,
+        SessionAttach, SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams,
+        SessionObserve, AUTH_LOGIN, CONFIG_GET, HELLO, MODEL_LIST, SESSION_ATTACH, SESSION_DETACH,
+        SESSION_OBSERVE,
+    },
+    server::Service,
+    server_calls::ServiceCall,
+    server_codec::{decode_params, encode, encode_result},
+    server_settings::WatchRequest,
+    server_streams::AttachRequest,
+    BuildSkew, ClientInfo, DaemonInfo, ErrorCode, HelloAnswer, HelloResponse, RpcError, VersionFix,
+    VersionMismatch, PROTOCOL_VERSION,
+};
+
+/// Handshake state of one connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Connection {
+    AwaitingHello,
+    /// Its hello was accepted, declaring this.
+    Ready(Declared),
+}
+
+/// Where one request's answer comes from.
+pub(crate) enum Route {
+    /// The protocol accepted the handshake from `client` and answers it in
+    /// place, once the service heard of it.
+    Hello { response: Value, client: ClientInfo },
+    /// The service answers it, in its own task.
+    Call(ServiceCall),
+    /// `rho/session/attach` or `rho/session/observe`: the service answers
+    /// it in its own task, then the connection forwards the session's
+    /// events.
+    Attach(AttachRequest),
+    /// `rho/session/detach`: the connection stops that session's forwarder
+    /// and answers in place.
+    Detach(SessionDetachParams),
+    /// `rho/auth/login`: the service answers it in its own task, then the
+    /// connection forwards the login's prompt and end.
+    Login(AuthLoginParams),
+    /// `rho/config/get` or `rho/model/list`: the service answers it in its
+    /// own task, then the connection forwards the state's changes.
+    Watch(WatchRequest),
+}
+
+impl Connection {
+    /// Answers the handshake, protocol errors, and detaches in place, and
+    /// hands attaches and the other service methods on.
+    ///
+    /// A hello from an incompatible client is refused, which leaves the
+    /// connection awaiting one. A refused newer client is told what
+    /// restarting this daemon would cost, from [`Service::refused_newer`],
+    /// and so is an accepted client of another build than `info`'s, from
+    /// [`Service::skewed`]. A hello declaring a capability its role may not
+    /// is refused too, and a method that needs a capability the hello did
+    /// not declare is refused before its params are read, so the service
+    /// never hears it ([`Declared`]).
+    pub(crate) fn route(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        info: &DaemonInfo,
+        service: &impl Service,
+    ) -> Result<Route, RpcError> {
+        match (&*self, method) {
+            (Self::AwaitingHello, HELLO) => {
+                // The version is read first and alone, so a client of
+                // another version hears that, not that the rest of its
+                // hello is one this daemon cannot read.
+                let client = hello_protocol(params.as_ref())?;
+                if let Some(mismatch) = VersionMismatch::between(PROTOCOL_VERSION, client) {
+                    let mismatch = match mismatch.fix {
+                        VersionFix::RestartDaemon => VersionMismatch {
+                            restart: Some(service.refused_newer(client)),
+                            ..mismatch
+                        },
+                        VersionFix::UpdateClient => mismatch,
+                    };
+                    return Err(
+                        RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
+                            .with_data(encode(&mismatch)?),
+                    );
+                }
+                let hello = decode_params::<Hello>(params)?;
+                let build = hello.build.clone();
+                let (declared, client) = Declared::accept(hello)?;
+                let skew = build
+                    .filter(|build| *build != info.build)
+                    .map(|build| BuildSkew {
+                        restart: service.skewed(&client, &build),
+                    });
+                let response = HelloResponse {
+                    protocol: PROTOCOL_VERSION,
+                    daemon: info.clone(),
+                    skew,
+                };
+                let response = encode_result::<HelloAnswered>(&HelloAnswer::new(
+                    response,
+                    service.features(),
+                ))?;
+                *self = Self::Ready(declared);
+                Ok(Route::Hello { response, client })
+            }
+            (Self::AwaitingHello, method) => Err(RpcError::new(
+                ErrorCode::HandshakeRequired,
+                format!("send {HELLO} before {method}"),
+            )),
+            (Self::Ready(_), HELLO) => Err(RpcError::new(
+                ErrorCode::InvalidRequest,
+                format!("{HELLO} was already accepted on this connection"),
+            )),
+            (Self::Ready(declared), method) => {
+                declared.permit(method)?;
+                match method {
+                    SESSION_ATTACH => {
+                        let params = decode_params::<SessionAttach>(params)?;
+                        declared.permit_setup(&params.setup)?;
+                        Ok(Route::Attach(AttachRequest::Attach(params)))
+                    }
+                    SESSION_OBSERVE => decode_params::<SessionObserve>(params)
+                        .map(|params| Route::Attach(AttachRequest::Observe(params))),
+                    SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
+                    AUTH_LOGIN => decode_params::<AuthLogin>(params).map(Route::Login),
+                    CONFIG_GET => decode_params::<ConfigGet>(params)
+                        .map(|params| Route::Watch(WatchRequest::Config(params))),
+                    MODEL_LIST => decode_params::<ModelListMethod>(params)
+                        .map(|params| Route::Watch(WatchRequest::Models(params))),
+                    method => {
+                        let call = ServiceCall::decode(method, params)?;
+                        match &call {
+                            ServiceCall::NewSession(SessionNewParams { setup, .. })
+                            | ServiceCall::ForkSession(SessionForkParams { setup, .. }) => {
+                                declared.permit_setup(setup)?;
+                            }
+                            _ => {}
+                        }
+                        Ok(Route::Call(call))
+                    }
+                }
+            }
+        }
+    }
+}

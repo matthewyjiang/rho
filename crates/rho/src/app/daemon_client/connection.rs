@@ -22,8 +22,8 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonInfo,
-    DaemonNotification, DetachReason, LoginId, LoginOutcome, LoginPrompt, ModelList,
+    methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
+    DaemonInfo, DaemonNotification, DetachReason, LoginId, LoginOutcome, LoginPrompt, ModelList,
     ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
@@ -110,6 +110,9 @@ pub(crate) struct Link {
     daemon: DaemonInfo,
     /// Set when that daemon is another build than this process.
     skew: Option<BuildSkew>,
+    /// Whether that daemon answers a prompt sent again with its key as
+    /// sent again ([`DaemonFeature::PromptRetries`]).
+    answers_retries: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -155,10 +158,14 @@ impl Daemon {
             Arc::clone(&self.routes),
             closed.clone(),
         )));
+        let answers_retries = client
+            .daemon_features()
+            .contains(&DaemonFeature::PromptRetries);
         let link = Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
+            answers_retries,
             closed,
             fences,
         });
@@ -246,6 +253,13 @@ impl Link {
     /// this process: requests may fail, and it says what a restart costs.
     pub(crate) fn skew(&self) -> Option<BuildSkew> {
         self.skew
+    }
+
+    /// Whether the daemon knows a prompt's idempotency key for as long as
+    /// its message is saved, says when a prompt was sent again, and answers
+    /// `rho/session/prompt_sent`. An earlier daemon does none of these.
+    pub(crate) fn answers_retries(&self) -> bool {
+        self.answers_retries
     }
 
     pub(crate) async fn request<M: Method>(
