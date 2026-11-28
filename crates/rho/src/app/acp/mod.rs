@@ -45,7 +45,7 @@ use agent_client_protocol::{
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error as AcpError, JsonRpcResponse, Role,
 };
-use rho_protocol::{methods::SessionList, SessionListParams, SessionPart};
+use rho_protocol::{methods::SessionList, SessionListParams, SessionPart, SubagentRef};
 
 use super::{
     daemon_client::Daemon,
@@ -132,6 +132,18 @@ pub(super) trait AcpClientPort: Send + Sync {
     /// again. Only ACP v2 reports it (the `unknown` state), so a v1 host
     /// has nothing to hear.
     fn unobservable(&self, _session_id: &SessionId) {}
+
+    /// The session a question of `child`, a subagent of session
+    /// `session_id`, is put to the host under: the child's own, when the
+    /// host was told of it as a session (ACP v2's child sessions). `None`
+    /// puts it under `session_id`, as a v1 host has it.
+    fn child_session(&self, _session_id: &SessionId, _child: &SubagentRef) -> Option<SessionId> {
+        None
+    }
+
+    /// Session `session_id` is no longer relayed to the host, which hears
+    /// nothing more of it, nor of the child sessions it was told of.
+    fn released(&self, _session_id: &SessionId) {}
 
     /// Session `session_id` is about to ask the host to approve `plan`,
     /// markdown. Only ACP v2 shows a plan as such (a markdown

@@ -8,9 +8,11 @@
 //! ([`prompt`]). v1 clients keep the unchanged v1 builder. Every
 //! `state_update` lists the session's background work, which the host may
 //! cancel piece by piece ([`background`]), its processes as terminals whose
-//! output follows ([`terminals`]). Closing or deleting a session
-//! stops its work (`sessions::Close::Stop`); the connection's end leaves it
-//! running.
+//! output follows ([`terminals`]), its subagents as child sessions whose
+//! own updates follow ([`subagents`]); a host may only cancel a child, and
+//! any other request naming one is invalid params. Closing or deleting a
+//! session stops its work (`sessions::Close::Stop`); the connection's end
+//! leaves it running.
 
 mod background;
 mod elicitation;
@@ -19,6 +21,7 @@ mod git_patch;
 mod port;
 mod prompt;
 mod requests;
+mod subagents;
 mod terminals;
 mod updates;
 
@@ -38,15 +41,18 @@ use super::{
 };
 use port::V2Port;
 use requests::Reattach;
+use subagents::{Resumed, Subagents};
 
 /// The ACP v2 agent for one connection.
 pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
+    let subagents = Arc::new(Subagents::new(Arc::clone(&agent.daemon)));
     Agent
         .v2()
         .name("rho")
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::InitializeRequest,
                             responder: Responder<v2::InitializeResponse>,
                             cx: V2ConnectionTo<Client>| {
@@ -54,14 +60,16 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
                         Ok(request) => request,
                         Err(error) => return responder.respond_with_error(error),
                     };
-                    let port = Arc::new(V2Port::new(cx.clone()));
+                    let port = Arc::new(V2Port::new(cx.clone(), Arc::clone(&subagents)));
                     let agent = Arc::clone(&agent);
+                    let subagents = Arc::clone(&subagents);
                     spawn_response(&cx, responder, async move {
                         let response =
                             requests::initialize_response(agent.initialize(&request).await)?;
                         // The host may repeat `initialize` before its first
                         // other request; the latest that succeeded counts.
                         agent.negotiated.replace(&request, port, Turns::Any);
+                        subagents.negotiated(agent.negotiated.get());
                         Ok(response)
                     })
                 }
@@ -103,14 +111,21 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::ResumeSessionRequest,
                             responder: Responder<v2::ResumeSessionResponse>,
                             cx: V2ConnectionTo<Client>| {
+                    if subagents.is_child(&request.session_id.0) {
+                        return responder.respond_with_error(child_refused());
+                    }
                     let agent = Arc::clone(&agent);
-                    let port = Arc::new(V2Port::replaying(cx.clone()));
-                    let live = V2Port::new(cx.clone());
+                    let subagents = Arc::clone(&subagents);
+                    let port = Arc::new(V2Port::replaying(cx.clone(), Arc::clone(&subagents)));
+                    let live = V2Port::new(cx.clone(), Arc::clone(&subagents));
                     let responder = errors::session_scoped(responder, &request.session_id);
-                    cx.spawn(async move { resume(&agent, request, responder, port, &live).await })
+                    cx.spawn(async move {
+                        resume(&agent, &subagents, request, responder, port, &live).await
+                    })
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -118,11 +133,21 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::PromptRequest,
                             responder: Responder<v2::PromptResponse>,
                             cx: V2ConnectionTo<Client>| {
+                    if subagents.is_child(&request.session_id.0) {
+                        return responder.respond_with_error(child_refused());
+                    }
                     let responder = errors::session_scoped(responder, &request.session_id);
-                    prompt::spawn(Arc::clone(&agent), request, responder, cx)
+                    prompt::spawn(
+                        Arc::clone(&agent),
+                        request,
+                        responder,
+                        cx,
+                        Arc::clone(&subagents),
+                    )
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -145,9 +170,13 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::DeleteSessionRequest,
                             responder: Responder<v2::DeleteSessionResponse>,
                             cx: V2ConnectionTo<Client>| {
+                    if subagents.is_child(&request.session_id.0) {
+                        return responder.respond_with_error(child_refused());
+                    }
                     let agent = Arc::clone(&agent);
                     spawn_response(&cx, responder, async move {
                         let response = agent
@@ -162,9 +191,13 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::SetSessionConfigOptionRequest,
                             responder: Responder<v2::SetSessionConfigOptionResponse>,
                             cx: V2ConnectionTo<Client>| {
+                    if subagents.is_child(&request.session_id.0) {
+                        return responder.respond_with_error(child_refused());
+                    }
                     let agent = Arc::clone(&agent);
                     let responder = errors::session_scoped(responder, &request.session_id);
                     spawn_response(&cx, responder, async move {
@@ -181,9 +214,13 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::CloseSessionRequest,
                             responder: Responder<v2::CloseSessionResponse>,
                             cx: V2ConnectionTo<Client>| {
+                    if subagents.is_child(&request.session_id.0) {
+                        return responder.respond_with_error(child_refused());
+                    }
                     let agent = Arc::clone(&agent);
                     spawn_response(&cx, responder, async move {
                         let response = agent.close_session(&bridge(&request)?, Close::Stop).await?;
@@ -196,11 +233,12 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
         .on_receive_request(
             {
                 let agent = Arc::clone(&agent);
+                let subagents = Arc::clone(&subagents);
                 async move |request: v2::LoginAuthRequest,
                             responder: Responder<v2::LoginAuthResponse>,
                             cx: V2ConnectionTo<Client>| {
                     let agent = Arc::clone(&agent);
-                    let port = V2Port::new(cx.clone());
+                    let port = V2Port::new(cx.clone(), Arc::clone(&subagents));
                     // The v1 adapter scopes its elicitations by the v1 form of
                     // the same wire id.
                     let request_id = v1::RequestId::from(responder.raw_id().clone());
@@ -317,6 +355,7 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
 /// session's current info and usage, which the replay leaves out.
 async fn resume(
     agent: &Adapter,
+    subagents: &Arc<Subagents>,
     request: v2::ResumeSessionRequest,
     responder: Responder<v2::ResumeSessionResponse>,
     replay: Arc<V2Port>,
@@ -327,7 +366,13 @@ async fn resume(
         Ok(requested) => requested,
         Err(error) => return responder.respond_with_error(error),
     };
-    let replayed = matches!(reattach, Reattach::Replay(_));
+    let resumed = match reattach {
+        Reattach::Replay(_) => Resumed::Replayed,
+        Reattach::Resume(_) => Resumed::Current,
+    };
+    // The host starts the session's children over, as this resume
+    // announces them again.
+    subagents.release(&session_id.0);
     let started = async {
         let started = match reattach {
             Reattach::Replay(request) => {
@@ -348,13 +393,20 @@ async fn resume(
         Ok(started) => started,
         Err(error) => return responder.respond_with_error(error),
     };
-    if replayed {
+    if resumed == Resumed::Replayed {
         port.send_update(
             &session_id,
             v2::SessionUpdate::ReplayComplete(v2::ReplayComplete::new()),
         )?;
     }
-    for update in current_state(&started) {
+    let (announcements, current) = current_state(&started);
+    for update in announcements {
+        port.send_update(&session_id, update)?;
+    }
+    subagents
+        .resume(port.cx(), &session_id, &started.background, resumed)
+        .await;
+    for update in current {
         port.send_update(&session_id, update)?;
     }
     responder.respond(
@@ -366,19 +418,20 @@ async fn resume(
     Ok(())
 }
 
-/// What a resume reports of the session's current state, in order: each
-/// piece of background work, a terminal with its output so far, the
-/// `state_update` that lists it, the session's info, and its last usage. A
-/// session without a title yet leaves the host's as it is.
-fn current_state(started: &Started) -> Vec<v2::SessionUpdate> {
+/// What a resume reports of the session's current state, in order: the
+/// announcement of each piece of background work, a terminal with its
+/// output so far, then, once its children caught up, the `state_update`
+/// that lists it, the session's info, and its last usage. A session without
+/// a title yet leaves the host's as it is.
+fn current_state(started: &Started) -> (Vec<v2::SessionUpdate>, Vec<v2::SessionUpdate>) {
     let super::sessions::Current {
         title,
         usage,
         workspace,
         output,
     } = &started.current;
-    let mut updates = background::announcements(&started.background, workspace, output);
-    updates.push(state(started));
+    let announcements = background::announcements(&started.background, workspace, output);
+    let mut updates = vec![state(started)];
     let mut info = v2::SessionInfoUpdate::new();
     if let Some(title) = title {
         info = info.title(title.clone());
@@ -389,7 +442,13 @@ fn current_state(started: &Started) -> Vec<v2::SessionUpdate> {
         Ok(usage) => updates.extend(usage.map(v2::SessionUpdate::UsageUpdate)),
         Err(error) => tracing::warn!(%error, "could not report a session's usage over ACP v2"),
     }
-    updates
+    (announcements, updates)
+}
+
+/// The error for a request a host may not send for a child session.
+fn child_refused() -> AcpError {
+    AcpError::invalid_params()
+        .data("a child session may only be cancelled; its parent owns the rest of its lifecycle")
 }
 
 /// The session's state when the attachment began: a turn another client

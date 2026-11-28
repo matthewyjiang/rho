@@ -728,9 +728,12 @@ fn start_waiting_subagent(
     });
     let (reply, updates) = server.prompt_v2(session_id, &delegate.to_string());
     reply.unwrap();
+    // The `agent` call's link to the child may announce it first, bare.
     let announced = updates
         .iter()
-        .find(|update| update["sessionUpdate"] == "subagent_update")
+        .find(|update| {
+            update["sessionUpdate"] == "subagent_update" && update.get("capabilities").is_some()
+        })
         .unwrap_or_else(|| panic!("no subagent announced: {updates:#?}"));
     let child = announced["sessionId"].clone();
     assert_eq!(
@@ -751,10 +754,70 @@ fn start_waiting_subagent(
     (child, release)
 }
 
+/// Where the child's `cancel` was withdrawn and where the parent's list
+/// first dropped it, each as the number of parent states before it.
+#[derive(Debug, PartialEq)]
+struct Withdrawal {
+    withdrawn: Option<usize>,
+    dropped: Option<usize>,
+}
+
+/// What a parent `session_id` reports of `child` once it ends, read until
+/// the parent's delivery turn ended and the child's end is mirrored: the
+/// parent's states (`state` and the background it lists), whether it
+/// withdrew the child's `cancel` before its first state that no longer
+/// lists the child (`Err` with where it saw each, when not), and the
+/// child's last mirrored state. The child's own stream and the parent's
+/// reach the host in no set order between them.
+fn child_end(
+    server: &AcpServer,
+    session_id: &str,
+    child: &Value,
+) -> (Vec<Value>, Result<(), Withdrawal>, Value) {
+    let mut states = Vec::new();
+    let mut withdrawal = Withdrawal {
+        withdrawn: None,
+        dropped: None,
+    };
+    let mut mirrored = Value::Null;
+    while !(states.len() >= 3 && mirrored["state"] == "idle") {
+        let message = server.recv("the subagent's end");
+        if message["params"]["sessionId"] != session_id {
+            continue;
+        }
+        let update = message["params"]["update"].clone();
+        match update["sessionUpdate"].as_str() {
+            Some("subagent_update") if update["sessionId"] == *child => {
+                if update.get("capabilities") == Some(&Value::Null) {
+                    withdrawal.withdrawn.get_or_insert(states.len());
+                }
+                if let Some(state) = update.get("state") {
+                    mirrored = state.clone();
+                }
+            }
+            Some("state_update") => {
+                if update["background"] == json!([]) {
+                    withdrawal.dropped.get_or_insert(states.len());
+                }
+                states.push(json!({"state": update["state"], "background": update["background"]}));
+            }
+            _ => {}
+        }
+    }
+    let in_order = match withdrawal {
+        Withdrawal {
+            withdrawn: Some(withdrawn),
+            dropped: Some(dropped),
+        } if withdrawn <= dropped => Ok(()),
+        _ => Err(withdrawal),
+    };
+    (states, in_order, mirrored)
+}
+
 // Covers: `session/cancel` on a running subagent's session id stops that
-// subagent, not the parent: it ends `idle` with `cancelled` before the
-// state that drops it, and its cancelled result still reaches the parent
-// in a delivery turn.
+// subagent, not the parent: it ends `idle` with `cancelled`, its `cancel`
+// withdrawn before the state that drops it, and its cancelled result still
+// reaches the parent in a delivery turn.
 // Owner: ACP v2 boundary and daemon background stop, over the real stdio
 // server
 #[test]
@@ -766,24 +829,17 @@ fn v2_cancels_a_background_subagent() {
     server.send(
         &json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": child}}),
     );
-    let stopped = until_state(
-        &server,
-        &["subagent_update"],
-        "the cancelled subagent's end",
-    );
-    let delivery = until_state(&server, &[], "the delivery turn's start");
 
     assert_eq!(
-        (stopped, delivery),
+        child_end(&server, &session_id, &child),
         (
             vec![
-                json!({
-                    "sessionUpdate": "subagent_update", "sessionId": child,
-                    "state": {"state": "idle", "stopReason": "cancelled"}, "capabilities": null,
-                }),
-                json!({"sessionUpdate": "state_update", "state": "idle", "background": []}),
+                json!({"state": "idle", "background": []}),
+                json!({"state": "running", "background": []}),
+                json!({"state": "idle", "background": []}),
             ],
-            vec![json!({"sessionUpdate": "state_update", "state": "running", "background": []})],
+            Ok(()),
+            json!({"state": "idle", "stopReason": "cancelled"}),
         )
     );
 }
@@ -791,8 +847,9 @@ fn v2_cancels_a_background_subagent() {
 // Covers: a v2 host must see a subagent its turn leaves running (a v2
 // prompt does not wait for one, as the daemon delivers its result in a turn
 // of its own): announced as a cancellable child session before the idle
-// state lists it, then, once it finished, its idle state before the state
-// that drops it, and the daemon's delivery turn as `running`, then `idle`.
+// state lists it, then, once it finished, its `cancel` withdrawn before the
+// state that drops it, its end mirrored on the parent, and the daemon's
+// delivery turn as `running`, then `idle`.
 // Owner: ACP v2 boundary and daemon background reporting, over the real
 // stdio server
 #[test]
@@ -802,23 +859,17 @@ fn v2_lists_a_running_subagent_until_it_ends() {
     let (child, release) = start_waiting_subagent(&workspace, &mut server, &session_id);
 
     std::fs::write(&release, "").unwrap();
-    let ended = until_state(&server, &["subagent_update"], "the subagent's end");
-    let delivery = until_state(&server, &[], "the delivery turn's start");
-    let mut delivered = until_state(&server, &[], "the delivery turn's end");
-    // The turn's stop reason is the fixture's, not this test's.
-    delivered[0].as_object_mut().unwrap().remove("stopReason");
+
     assert_eq!(
-        (ended, delivery, delivered),
+        child_end(&server, &session_id, &child),
         (
             vec![
-                json!({
-                    "sessionUpdate": "subagent_update", "sessionId": child,
-                    "state": {"state": "idle", "stopReason": "end_turn"}, "capabilities": null,
-                }),
-                json!({"sessionUpdate": "state_update", "state": "idle", "background": []}),
+                json!({"state": "idle", "background": []}),
+                json!({"state": "running", "background": []}),
+                json!({"state": "idle", "background": []}),
             ],
-            vec![json!({"sessionUpdate": "state_update", "state": "running", "background": []})],
-            vec![json!({"sessionUpdate": "state_update", "state": "idle", "background": []})],
+            Ok(()),
+            json!({"state": "idle", "stopReason": "end_turn"}),
         )
     );
 }

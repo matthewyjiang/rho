@@ -14,6 +14,7 @@ use std::sync::atomic::Ordering;
 use agent_client_protocol::{
     v1::schema::{
         CloseSessionRequest, CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse,
+        SessionId as AcpSessionId,
     },
     Error as AcpError,
 };
@@ -144,8 +145,11 @@ impl Adapter {
 
     /// Ends relaying `live` once its turn is done with: its routing and pump
     /// stop, the input requests the pump has open are withdrawn from the
-    /// host, and it is detached from the daemon. The host hears nothing more
-    /// of it once this returns.
+    /// host, the child sessions the host was told of stop being relayed
+    /// ([`AcpClientPort::released`]), and it is detached from the daemon.
+    /// The host hears nothing more of it once this returns.
+    ///
+    /// [`AcpClientPort::released`]: crate::app::acp::AcpClientPort::released
     async fn release(&self, live: &Live) {
         let attachment = *live.shared.attachment.borrow();
         self.forget(live);
@@ -154,6 +158,11 @@ impl Adapter {
         // requests as they go.
         live.inbound.closed().await;
         live.asks.withdrawn().await;
+        // Its children with it: their relays stop, and the host may no
+        // longer name them.
+        if let Some(port) = self.negotiated.client() {
+            port.released(&AcpSessionId::new(live.id.as_str()));
+        }
         // A stale or deleted attachment has nothing left to detach.
         if !matches!(attachment, Attachment::Attached(_)) {
             return;

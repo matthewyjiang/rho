@@ -109,11 +109,21 @@ fn work_is_announced_on_start_and_finalized_on_stop() {
                     "sessionUpdate": "subagent_update", "sessionId": "t", "title": "review",
                     "state": {"state": "running"}, "capabilities": cancel,
                 }),
+                // Its relay reports how the child with a session ended.
                 json!({
                     "sessionUpdate": "subagent_update", "sessionId": "child",
-                    "state": {"state": "idle", "stopReason": "error"}, "capabilities": null,
+                    "capabilities": null,
                 }),
             ],
+        ),
+        (
+            "a subagent with no session of its own ends as its run did",
+            vec![subagent_work("t", None, Running)],
+            vec![subagent_work("t", None, Failed)],
+            vec![json!({
+                "sessionUpdate": "subagent_update", "sessionId": "t",
+                "state": {"state": "idle", "stopReason": "error"}, "capabilities": null,
+            })],
         ),
         (
             "work that started and ended between reports is never listed",
@@ -130,10 +140,50 @@ fn work_is_announced_on_start_and_finalized_on_stop() {
     ];
     for (case, previous, current, expected) in cases {
         let updates: Vec<Value> = changes(&previous, &current, &workspace())
+            .updates
             .iter()
             .map(|update| serde_json::to_value(update).unwrap())
             .collect();
         assert_eq!(updates, expected, "{case}");
+    }
+}
+
+// Covers: the relay of each child with a session hears how its run ended
+// once the list no longer runs it, unknown when it left the list unseen,
+// and never of a subagent without one, whose finalization says it.
+// Owner: ACP v2 background mapping
+#[test]
+fn children_with_a_session_hear_how_their_run_ended() {
+    use BackgroundStatus::{Cancelled, Running, Unknown};
+    let cases = [
+        (
+            "a child that stopped ended as its run did",
+            vec![subagent_work("s", Some("child"), Running)],
+            vec![subagent_work("s", Some("child"), Cancelled)],
+            vec![("child".to_owned(), Cancelled)],
+        ),
+        (
+            "a child that left the list unseen ended unknown",
+            vec![subagent_work("s", Some("child"), Running)],
+            vec![],
+            vec![("child".to_owned(), Unknown)],
+        ),
+        (
+            "a subagent without a session and a running child are no news",
+            vec![
+                subagent_work("t", None, Running),
+                subagent_work("s", Some("child"), Running),
+            ],
+            vec![subagent_work("s", Some("child"), Running)],
+            vec![],
+        ),
+    ];
+    for (case, previous, current, expected) in cases {
+        assert_eq!(
+            changes(&previous, &current, &workspace()).children_ended,
+            expected,
+            "{case}"
+        );
     }
 }
 

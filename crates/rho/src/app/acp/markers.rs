@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::Meta;
+use rho_protocol::SubagentRef;
 use serde_json::Value;
 
 /// On a deleted file's diff: v1 diffs cannot tell it from an emptied one.
@@ -19,6 +20,11 @@ pub(super) const MOVED_FROM: &str = "rho/movedFrom";
 /// `cancelled` tool status.
 pub(super) const TOOL_CANCELLED: &str = "rho/toolCancelled";
 
+/// On the content Rho puts in an `agent` call for the subagent it started,
+/// holding the subagent (`rho_protocol::SubagentRef`): ACP v2 shows it as a
+/// `session` content item, and v1 has nothing to show it as.
+pub(super) const SUBAGENT: &str = "rho/subagent";
+
 /// `_meta` holding marker `key`.
 pub(super) fn flag(key: &str) -> Meta {
     Meta::from_iter([(key.to_owned(), Value::Bool(true))])
@@ -29,6 +35,17 @@ pub(super) fn flag(key: &str) -> Meta {
 pub(super) fn path(key: &str, path: &Path) -> Option<Meta> {
     let path = path.to_str()?;
     Some(Meta::from_iter([(key.to_owned(), Value::from(path))]))
+}
+
+/// `_meta` holding the [`SUBAGENT`] marker naming `child`.
+pub(super) fn subagent(child: &SubagentRef) -> Option<Meta> {
+    let child = serde_json::to_value(child).ok()?;
+    Some(Meta::from_iter([(SUBAGENT.to_owned(), child)]))
+}
+
+/// The subagent the [`SUBAGENT`] marker in `meta` names, which it loses.
+pub(super) fn take_subagent(meta: &mut Option<Meta>) -> Option<SubagentRef> {
+    serde_json::from_value(take(meta, SUBAGENT)?).ok()
 }
 
 /// Whether `meta` holds flag `key`, which it loses.

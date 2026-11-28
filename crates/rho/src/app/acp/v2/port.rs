@@ -1,25 +1,41 @@
 //! The [`AcpClientPort`] of an ACP v2 connection: Rho's adapter speaks v1,
 //! and this port rewrites what it sends into v2.
 
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Mutex};
+use std::{
+    collections::HashSet,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as AcpError};
 
-use rho_protocol::BackgroundWork;
+use rho_protocol::{BackgroundWork, SubagentRef};
 
-use super::{background, bridge, elicitation, requests, terminals, updates};
+use super::{
+    background, bridge, elicitation, requests,
+    subagents::{child_id, ChildReplay, Subagents},
+    terminals, updates,
+};
 use crate::app::acp::{AcpClientPort, BackgroundChanged, Foreground, TurnEnd};
 
 pub(super) struct V2Port {
     cx: V2ConnectionTo<Client>,
+    /// The connection's children, which a session port's `subagent_update`s
+    /// announce; none on a child's relay, which announces nothing.
+    subagents: Option<Arc<Subagents>>,
     /// On a port replaying history, the messages it has reset so far.
     replayed: Option<Mutex<HashSet<v2::MessageId>>>,
 }
 
 impl V2Port {
-    pub(super) fn new(cx: V2ConnectionTo<Client>) -> Self {
-        Self { cx, replayed: None }
+    pub(super) fn new(cx: V2ConnectionTo<Client>, subagents: Arc<Subagents>) -> Self {
+        Self {
+            cx,
+            subagents: Some(subagents),
+            replayed: None,
+        }
     }
 
     /// A port for a replay. v2 hosts append chunks to a message they already
@@ -27,24 +43,105 @@ impl V2Port {
     /// message with no content, which resets it; see [`updates::reset`].
     /// It sends history only ([`is_history`]): a v2 resume reports the
     /// session's current info once the replay is through.
-    pub(super) fn replaying(cx: V2ConnectionTo<Client>) -> Self {
+    pub(super) fn replaying(cx: V2ConnectionTo<Client>, subagents: Arc<Subagents>) -> Self {
         Self {
             cx,
+            subagents: Some(subagents),
             replayed: Some(Mutex::default()),
         }
     }
 
-    /// Sends a v2-only update, such as a `state_update`.
+    /// The port of a child's relay, [`replaying`](Self::replaying) for a
+    /// resume's replay of its history: it announces no children, so a
+    /// relay neither keeps the registry alive nor writes it.
+    pub(super) fn child(cx: V2ConnectionTo<Client>, replay: ChildReplay) -> Self {
+        Self {
+            cx,
+            subagents: None,
+            replayed: match replay {
+                ChildReplay::History => Some(Mutex::default()),
+                ChildReplay::Live => None,
+            },
+        }
+    }
+
+    pub(super) fn cx(&self) -> &V2ConnectionTo<Client> {
+        &self.cx
+    }
+
+    /// Sends a v2-only update, such as a `state_update`. A `subagent_update`
+    /// announces its child as `session_id`'s.
     pub(super) fn send_update(
         &self,
         session_id: &v2::SessionId,
         update: v2::SessionUpdate,
     ) -> Result<(), AcpError> {
+        if let (v2::SessionUpdate::SubagentUpdate(child), Some(subagents)) =
+            (&update, &self.subagents)
+        {
+            subagents.announced(session_id, &child.session_id);
+        }
         self.cx
             .send_notification(v2::UpdateSessionNotification::new(
                 session_id.clone(),
                 update,
             ))
+    }
+
+    /// Sends Rho's v1 `notification` in v2 form, as
+    /// [`AcpClientPort::send_session_notification`] does. A tool call that
+    /// links a child session announces the child first, as the host must
+    /// know a session content names.
+    pub(super) fn forward(&self, notification: v1::SessionNotification) {
+        if let Err(error) = self.deliver(notification) {
+            tracing::warn!(%error, "could not send session update over ACP v2");
+        }
+    }
+
+    fn deliver(&self, notification: v1::SessionNotification) -> Result<(), AcpError> {
+        match updates::notification(notification) {
+            Ok(Some(notification))
+                if self.replayed.is_some() && !is_history(&notification.update) =>
+            {
+                Ok(())
+            }
+            Ok(Some(notification)) => self.send_converted(notification),
+            Ok(None) => Ok(()),
+            // A card the host cannot draw must not fail the turn that
+            // produced it, so it is dropped and logged instead.
+            Err(error) => {
+                tracing::warn!(%error, "could not convert a session update to ACP v2");
+                Ok(())
+            }
+        }
+    }
+
+    fn send_converted(&self, notification: v2::UpdateSessionNotification) -> Result<(), AcpError> {
+        let parent = &notification.session_id;
+        for child in updates::session_references(&notification.update) {
+            let known = self
+                .subagents
+                .as_ref()
+                .is_some_and(|subagents| subagents.is_child_of(&parent.0, &child.0));
+            if !known {
+                let announced = v2::SubagentUpdate::new(child.clone());
+                self.send_update(parent, v2::SessionUpdate::SubagentUpdate(announced))?;
+            }
+        }
+        if let (Some(replayed), Some(message)) =
+            (&self.replayed, updates::chunk_message_id(&notification))
+        {
+            let first = replayed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(message.clone());
+            if first {
+                if let Some(reset) = updates::reset(&notification) {
+                    self.cx.send_notification(reset)?;
+                }
+            }
+        }
+        self.cx.send_notification(notification)
     }
 }
 
@@ -88,38 +185,7 @@ impl AcpClientPort for V2Port {
         &self,
         notification: v1::SessionNotification,
     ) -> Pin<Box<dyn Future<Output = Result<(), AcpError>> + Send + '_>> {
-        Box::pin(async move {
-            match updates::notification(notification) {
-                Ok(Some(notification))
-                    if self.replayed.is_some() && !is_history(&notification.update) =>
-                {
-                    Ok(())
-                }
-                Ok(Some(notification)) => {
-                    if let (Some(replayed), Some(message)) =
-                        (&self.replayed, updates::chunk_message_id(&notification))
-                    {
-                        let first = replayed
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(message.clone());
-                        if first {
-                            if let Some(reset) = updates::reset(&notification) {
-                                self.cx.send_notification(reset)?;
-                            }
-                        }
-                    }
-                    self.cx.send_notification(notification)
-                }
-                Ok(None) => Ok(()),
-                // A card the host cannot draw must not fail the turn that
-                // produced it, so it is dropped and logged instead.
-                Err(error) => {
-                    tracing::warn!(%error, "could not send session update over ACP v2");
-                    Ok(())
-                }
-            }
-        })
+        Box::pin(async move { self.deliver(notification) })
     }
 
     fn request_permission(
@@ -205,14 +271,26 @@ impl AcpClientPort for V2Port {
     /// list, unless a prompt's acknowledgement is due to. The list changes
     /// exactly when work starts or stops, so with neither the host hears
     /// nothing.
+    /// Children that started are relayed from then on
+    /// ([`Subagents::follow`]), and those that stopped are told how
+    /// ([`Subagents::ended`]).
     fn background_changed(&self, session_id: &v1::SessionId, change: BackgroundChanged<'_>) {
-        let updates = background::changes(change.previous, change.current, change.workspace);
+        let background::Changes {
+            updates,
+            children_ended,
+        } = background::changes(change.previous, change.current, change.workspace);
         if updates.is_empty() {
             return;
         }
         let sent = bridge::<_, v2::SessionId>(session_id).and_then(|session_id| {
             for update in updates {
                 self.send_update(&session_id, update)?;
+            }
+            if let Some(subagents) = &self.subagents {
+                subagents.follow(&self.cx, &session_id, change.current);
+                for (child, status) in children_ended {
+                    subagents.ended(&self.cx, &session_id, &child, status);
+                }
             }
             match change.foreground {
                 Some(foreground) => {
@@ -231,6 +309,24 @@ impl AcpClientPort for V2Port {
             .and_then(|session_id| self.send_update(&session_id, terminals::output(process, text)));
         if let Err(error) = sent {
             tracing::warn!(%error, "could not send a terminal's output over ACP v2");
+        }
+    }
+
+    fn child_session(
+        &self,
+        session_id: &v1::SessionId,
+        child: &SubagentRef,
+    ) -> Option<v1::SessionId> {
+        let child = child_id(&child.run, child.session.as_ref());
+        self.subagents
+            .as_ref()?
+            .is_child_of(&session_id.0, &child)
+            .then(|| v1::SessionId::new(child))
+    }
+
+    fn released(&self, session_id: &v1::SessionId) {
+        if let Some(subagents) = &self.subagents {
+            subagents.release(&session_id.0);
         }
     }
 
