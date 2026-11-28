@@ -193,8 +193,14 @@ async fn ask(request: InputRequest, context: InputContext) {
         return;
     }
     let retry = matches!(answer, InputAnswer::Answers { .. });
-    let approves = matches!(answer, InputAnswer::ApprovePlan { .. });
-    match send(&context, request.id, answer).await {
+    if let Some(shown) = &mut shown {
+        shown.approved = matches!(answer, InputAnswer::ApprovePlan { .. });
+    }
+    let sent = send(&context, request.id, answer).await;
+    if let (Some(shown), false) = (&mut shown, matches!(sent, Ok(Sent::Taken))) {
+        shown.approved = false;
+    }
+    match sent {
         // An answer the daemon finds invalid, such as a choice the question
         // does not offer, declines instead so the tool is not left waiting.
         Err(Unsent::Failed(error))
@@ -204,12 +210,7 @@ async fn ask(request: InputRequest, context: InputContext) {
                 tracing::warn!(?unsent, "could not decline an input request");
             }
         }
-        Ok(Sent::Taken) => {
-            if let (Some(shown), true) = (&mut shown, approves) {
-                shown.approved = true;
-            }
-        }
-        Ok(Sent::Resolved) => {}
+        Ok(_) => {}
         Err(unsent) => tracing::warn!(?unsent, "could not answer an input request"),
     }
 }
@@ -262,10 +263,13 @@ async fn host_answer(
     }
 }
 
-/// A plan shown to the host while its approval is asked. Dropped before
-/// this host's approval reached the daemon, it is withdrawn: the host kept
-/// planning, the request failed or a cancel withdrew it, or another client
-/// resolved it first, when this host cannot tell whether it approved.
+/// A plan shown to the host while its approval is asked. Dropped without
+/// this host's approval on its way to the daemon, it is withdrawn: the host
+/// kept planning, the request failed or a cancel withdrew it, or another
+/// client resolved it first, when this host cannot tell whether it
+/// approved. An approval counts once sent, since the resolution it causes
+/// aborts the task before the send returns, unless the daemon answers that
+/// the request was already resolved.
 struct ShownPlan<'a> {
     port: &'a dyn AcpClientPort,
     session: &'a AcpSessionId,
