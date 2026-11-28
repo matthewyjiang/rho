@@ -6,10 +6,8 @@ use crate::{
     tool::{ToolError, ToolErrorKind, ToolOutput},
 };
 
-pub(super) const INTERRUPTED_TOOL_RESULT_CONTENT: &str = "tool call interrupted before completion";
-
 pub(super) fn interrupted_result(call: &ToolCall) -> ToolResult {
-    ToolResult::failed(call.id.clone(), INTERRUPTED_TOOL_RESULT_CONTENT)
+    ToolResult::interrupted(call.id.clone())
 }
 
 /// Terminal settlement preserves completed output, but cancellation means interrupted.

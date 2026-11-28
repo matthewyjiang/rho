@@ -476,9 +476,7 @@ fn export_by_id_normalizes_incomplete_display_tool_calls() {
     assert!(matches!(
         &export.messages[3].message,
         Message::ToolResult(result)
-            if result.id == "call-1"
-                && result.is_failure()
-                && result.content == "tool call interrupted before completion"
+            if result.id == "call-1" && result.is_interrupted()
     ));
 }
 

@@ -29,7 +29,7 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::ProjectedMessage,
+    session::tree::{ProjectedMessage, TurnEnd},
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::{TodoItem, TodoList, TodoStatus},
@@ -46,6 +46,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
             message: message.clone(),
             saved_at: None,
             key: None,
+            turn_end: None,
         })
         .collect()
 }
@@ -526,6 +527,53 @@ fn replay_closes_incomplete_calls_and_opens_orphan_results() {
     }
 }
 
+// Covers: a saved result shows how its call ended live: one a cancelled
+// turn interrupted `cancelled`, as live closed it; an interruption in a turn
+// that failed, or one a load or an earlier rho saved, and a real failure in
+// a cancelled turn, `failed`.
+// Owner: session event replay
+#[test]
+fn a_saved_result_replays_how_its_call_ended() {
+    let interrupted = ToolResult::interrupted("a");
+    let denied = ToolResult::failed("a", "denied");
+    let done = ToolResult::succeeded("a", "done");
+    let cases = [
+        (
+            Some(TurnEnd::Cancelled),
+            &interrupted,
+            ToolStatus::Cancelled,
+        ),
+        (Some(TurnEnd::Failed), &interrupted, ToolStatus::Failed),
+        (Some(TurnEnd::Unknown), &interrupted, ToolStatus::Failed),
+        (None, &interrupted, ToolStatus::Failed),
+        (Some(TurnEnd::Cancelled), &denied, ToolStatus::Failed),
+        (Some(TurnEnd::Cancelled), &done, ToolStatus::Completed),
+    ];
+    for (turn_end, result, status) in cases {
+        // A step's save holds the call; the turn's settling save, the result.
+        let mut rows = saved_rows(&[
+            Message::Assistant(vec![call_block("a")].into()),
+            Message::ToolResult(result.clone().into()),
+        ]);
+        rows[1].turn_end = turn_end;
+        let mut transcript = SavedTranscript::default();
+        transcript.push(SavedTurn::capture(
+            &rows,
+            Path::new("/work"),
+            SessionTools::of_tool_set_for_tests(&AppToolSet::disabled()),
+            &mut CallIds::default(),
+        ));
+        assert_eq!(
+            without_display(transcript.events().map(|event| event.event).collect()),
+            vec![
+                opened("a", "ls"),
+                updated("a", status, vec![text(&result.content)])
+            ],
+            "{turn_end:?} {result:?}"
+        );
+    }
+}
+
 // Covers: a replayed event carries when the row it shows was saved, and a
 // call the replay closes itself, superseded or left open at the end,
 // carries no time. A miss dates a closing the session never saved at the
@@ -544,6 +592,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
         message,
         saved_at: Some(saved_at),
         key: None,
+        turn_end: None,
     })
     .collect();
     let mut transcript = SavedTranscript::default();

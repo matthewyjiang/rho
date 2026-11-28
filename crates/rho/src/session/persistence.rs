@@ -19,7 +19,7 @@ use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
-use super::tree::{MessageKey, NodeId, ProjectedMessage, SessionNode};
+use super::tree::{MessageKey, NodeId, ProjectedMessage, RestoredNode, SessionNode};
 use super::{
     index, Session, SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary,
     SessionTarget,
@@ -560,6 +560,7 @@ pub(super) fn active_display_from_tree(
         .projected_display_rows(leaf)?
         .into_iter()
         .map(|(origin, row)| ProjectedMessage {
+            turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
             origin: Some(origin),
             saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
             message: row.message,
@@ -574,6 +575,7 @@ pub(super) fn active_display_from_tree(
             message: Message::ToolResult(result.into()),
             saved_at: None,
             key: None,
+            turn_end: None,
         },
     );
     Ok(messages)
@@ -712,6 +714,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 compaction_facts: None,
                 display_messages: (0..prompts.len()).map(StoredDisplayRow::Model).collect(),
                 display_keys: Default::default(),
+                turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
                 },
@@ -758,8 +761,6 @@ fn summarize_session_file_with_tree(
     let record = tree.summary_record(path, fallback_cwd)?;
     Ok((record, tree))
 }
-
-const INTERRUPTED_TOOL_RESULT_CONTENT: &str = "tool call interrupted before completion";
 
 fn completed_tool_call_ids(message: &Message) -> Vec<&str> {
     let Some(blocks) = message.completed_assistant_content() else {
@@ -835,12 +836,7 @@ fn normalize_loaded_history_by<T>(
         }
         let placeholders = remaining
             .into_iter()
-            .map(|id| {
-                make_placeholder(
-                    &messages[index],
-                    ToolResult::failed(id, INTERRUPTED_TOOL_RESULT_CONTENT),
-                )
-            })
+            .map(|id| make_placeholder(&messages[index], ToolResult::interrupted(id)))
             .collect::<Vec<_>>();
         let insert_at = index + 1;
         let added = placeholders.len();

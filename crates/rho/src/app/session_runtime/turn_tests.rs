@@ -30,13 +30,14 @@ use crate::{
         policy::AppPolicy,
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
         session_runtime::{
-            test_support::unattended_runtime_on, QuestionSupport, SessionRuntime, Turn, TurnIo,
-            TurnOutcome,
+            test_support::unattended_runtime_on, QuestionSupport, SessionEvent, SessionRuntime,
+            Turn, TurnIo, TurnOutcome,
         },
     },
     compaction::CompactionConfig,
     config::Config,
     permission::PermissionMode,
+    session::tree::{RestoredNode, TurnEnd},
     tools::sdk_registry::{AppToolSet, StaticToolBundle},
 };
 
@@ -434,4 +435,129 @@ async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
         )
     );
     runtime.shutdown().await;
+}
+
+// Covers: each turn's final save records how the turn ended, on the rows
+// it holds, so a replay can tell a call a cancel interrupted from a failed
+// one: the interrupted call's result, which the cancel's save holds,
+// carries the cancel; rows saved before a turn ends, as prompts and a
+// step's reply are, carry none, and an answered turn's end is on the save
+// that settled it.
+// Owner: session runtime turn (turn ends)
+#[tokio::test]
+async fn a_turns_final_save_records_how_the_turn_ended() {
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("test", "test", "turn-ends"),
+        [
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
+                ToolCall::new("call-1".into(), "wait".into(), json!({})),
+            )])),
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                "done".into(),
+            )])),
+        ],
+    );
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(ScriptedTool::new(
+        ToolSpec {
+            name: "wait".into(),
+            description: "wait until cancelled".into(),
+            input_schema: json!({"type": "object"}),
+        },
+        ScriptedToolOutcome::WaitForCancellation,
+    ))];
+    let mut inventory = AppToolSet::disabled();
+    inventory.add_bundle(StaticToolBundle::new(tools));
+    let root = tempfile::tempdir().unwrap();
+    let config = Config::default();
+    let shared: Arc<dyn ModelProvider> = Arc::new(provider);
+    let sdk = agent_runtime(
+        Arc::clone(&shared),
+        &inventory,
+        root.path(),
+        no_compaction(),
+    );
+    let mut runtime = unattended_runtime_on(
+        root.path(),
+        &config,
+        QuestionSupport::Unavailable,
+        sdk,
+        shared,
+    )
+    .await;
+    let handle = runtime.handle();
+
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let input = UserInput::text("go");
+    let turn = Turn {
+        display: input.clone(),
+        model: input,
+        calls: Vec::new(),
+    };
+    let (events, mut shown) = mpsc::unbounded_channel();
+    let (_controls, control) = mpsc::unbounded_channel();
+    let interrupt = async {
+        while let Some(event) = shown.recv().await {
+            if matches!(
+                event,
+                SessionEvent::Run(rho_sdk::RunEvent::ToolStarted { .. })
+            ) {
+                handle.cancel();
+                break;
+            }
+        }
+    };
+    let (ended, ()) = timeout(TEST_BUDGET, async {
+        tokio::join!(
+            runtime.run_turn(&prompt, turn, TurnIo { events, control }, &config),
+            interrupt
+        )
+    })
+    .await
+    .expect("the turn ends");
+    assert!(
+        matches!(ended, Ok(TurnOutcome::Cancelled)),
+        "{:?}",
+        ended.map(|_| ())
+    );
+    drop(prompt);
+    run_prompt(&mut runtime, &config, "next").await;
+
+    let stored = runtime.storage.file().expect("the session is saved");
+    let rows: Vec<_> = stored
+        .active_display_history()
+        .unwrap()
+        .iter()
+        .map(|row| (row_kind(&row.message), row.turn_end))
+        .collect();
+    let settled = stored
+        .with_session_tree(|tree| {
+            Ok(tree
+                .active_leaf_id()
+                .and_then(|leaf| tree.node(leaf))
+                .and_then(RestoredNode::turn_end))
+        })
+        .unwrap();
+    assert_eq!(
+        (rows, settled),
+        (
+            vec![
+                ("user", None),
+                ("assistant", None),
+                ("interrupted", Some(TurnEnd::Cancelled)),
+                ("user", None),
+                ("assistant", None),
+            ],
+            Some(TurnEnd::Completed)
+        )
+    );
+    runtime.shutdown().await;
+}
+
+fn row_kind(message: &Message) -> &'static str {
+    match message {
+        Message::User(_) => "user",
+        Message::Assistant(_) | Message::EnrichedAssistant(_) => "assistant",
+        Message::ToolResult(result) if result.is_interrupted() => "interrupted",
+        _ => "other",
+    }
 }

@@ -133,9 +133,7 @@ async fn continuation_reruns_read_only_calls_and_interrupts_the_rest() {
     assert_eq!(rerun, ["read"]);
     let mut expected = saved.history().to_vec();
     expected.extend([
-        Message::ToolResult(
-            ToolResult::failed("write-1", "tool call interrupted before completion").into(),
-        ),
+        Message::ToolResult(ToolResult::interrupted("write-1").into()),
         Message::ToolResult(ToolResult::succeeded("read-1", "read again").into()),
     ]);
     assert_eq!(provider.recorded_requests()[0].messages, expected);

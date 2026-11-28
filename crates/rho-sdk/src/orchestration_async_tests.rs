@@ -27,8 +27,6 @@ use crate::{
     Run, RunEvent, SessionOptions, StopReason, ToolExecution, UserInput, WorkspacePolicy,
 };
 
-use super::tool_settlement::INTERRUPTED_TOOL_RESULT_CONTENT;
-
 const TEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn tool_call(id: &str, name: &str) -> ToolCall {
@@ -688,10 +686,7 @@ async fn cancel_while_awaiting_interrupts_jobs() {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        vec![ToolResult::failed(
-            "call-a",
-            INTERRUPTED_TOOL_RESULT_CONTENT
-        )]
+        vec![ToolResult::interrupted("call-a")]
     );
 }
 
@@ -790,7 +785,7 @@ async fn cancel_while_async_tool_awaits_approval_pairs_the_batch() {
         results,
         calls
             .iter()
-            .map(|call| ToolResult::failed(call.id.clone(), INTERRUPTED_TOOL_RESULT_CONTENT))
+            .map(|call| ToolResult::interrupted(call.id.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -885,10 +880,7 @@ async fn an_async_start_denied_after_the_cancel_is_interrupted() {
     assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");
     assert_eq!(
         tool_results_in(&session.history()),
-        vec![ToolResult::failed(
-            "call-a",
-            INTERRUPTED_TOOL_RESULT_CONTENT
-        )]
+        vec![ToolResult::interrupted("call-a")]
     );
 }
 
@@ -951,8 +943,7 @@ async fn cancel_before_sync_batch_pairs_calls_for_next_prompt() {
             .expect("cancelled run timed out");
         assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");
 
-        let expected = [async_call, sync_call]
-            .map(|call| ToolResult::failed(call.id, INTERRUPTED_TOOL_RESULT_CONTENT));
+        let expected = [async_call, sync_call].map(|call| ToolResult::interrupted(call.id));
         let mut results = tool_results_in(&session.history());
         results.sort_by(|left, right| left.id.cmp(&right.id));
         assert_eq!(results, expected, "same_response={same_response}");
@@ -1020,10 +1011,7 @@ async fn max_steps_with_pending_job_interrupts_before_commit() {
                 _ => None,
             })
             .collect::<Vec<_>>(),
-        vec![ToolResult::failed(
-            "call-a",
-            INTERRUPTED_TOOL_RESULT_CONTENT
-        )]
+        vec![ToolResult::interrupted("call-a")]
     );
 }
 

@@ -264,6 +264,7 @@ impl Session {
                     },
                     display_messages: Vec::new(),
                     display_keys: Default::default(),
+                    turn_end: None,
                 },
             };
             serde_json::to_writer(&mut temporary, &state)?;

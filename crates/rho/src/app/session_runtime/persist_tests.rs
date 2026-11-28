@@ -12,7 +12,7 @@ use crate::{
     app::{session_assembly::BuiltSession, session_runtime::SessionRuntime},
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    session::Session as StoredSession,
+    session::{tree::TurnEnd, Session as StoredSession},
     tools::sdk_registry::AppToolSet,
 };
 
@@ -96,7 +96,11 @@ async fn saves_retain_the_loaded_tool_schemas() {
                 .await
                 .unwrap(),
             SaveScope::Settle => host
-                .persist_turn(&checkpoint, /*assistant_text*/ None)
+                .persist_turn(
+                    &checkpoint,
+                    TurnEnd::Completed,
+                    /*assistant_text*/ None,
+                )
                 .unwrap(),
         }
         host.shutdown().await;

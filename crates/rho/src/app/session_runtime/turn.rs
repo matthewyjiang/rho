@@ -21,7 +21,7 @@ use super::{
     pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
     PromptScope, QuestionSupport, SessionRuntime,
 };
-use crate::session::workspace_checkpoint::CheckpointOutcome;
+use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
 use crate::{app::subagent_manager::SubagentManager, config::Config};
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
@@ -346,7 +346,9 @@ impl SessionRuntime {
                 Ok(TurnOutcome::Completed(outcome))
             }
             Err(rho_sdk::Error::Cancelled) => {
-                if let Err(error) = self.persist_turn(checkpoint, /*assistant_text*/ None) {
+                if let Err(error) =
+                    self.persist_turn(checkpoint, TurnEnd::Cancelled, /*assistant_text*/ None)
+                {
                     self.dispatch_failed(&error.to_string());
                     return Err(error);
                 }
