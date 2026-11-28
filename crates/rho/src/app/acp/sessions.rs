@@ -15,7 +15,11 @@
 //! the host learns of it, then live events. When the attachment ends with
 //! the connection or the daemon, the session goes stale, and the next
 //! request about it has the pump attach again after its cursor.
+//!
+//! Closing a session (`close.rs`) detaches it on ACP v1, and stops its work
+//! on ACP v2.
 
+mod close;
 mod pump;
 
 use std::{
@@ -30,7 +34,6 @@ use std::{
 
 use agent_client_protocol::{
     v1::schema::{
-        CloseSessionRequest, CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse,
         LoadSessionRequest, McpServer, MessageId, NewSessionRequest, ResumeSessionRequest,
         SessionId as AcpSessionId, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
         SetSessionModeRequest, SetSessionModeResponse, UsageUpdate,
@@ -39,13 +42,13 @@ use agent_client_protocol::{
 };
 use rho_protocol::{
     methods::{
-        SessionAttach, SessionBackgroundStop, SessionCancel, SessionConfigure, SessionDelete,
-        SessionDetach, SessionNew,
+        SessionAttach, SessionBackgroundStop, SessionCancel, SessionConfigure, SessionDetach,
+        SessionNew,
     },
-    BackgroundItem, BackgroundWork, ClientEnvironment, Cursor, ErrorCode, JobState, Replay,
+    BackgroundItem, BackgroundWork, ClientEnvironment, Cursor, JobState, Replay,
     SessionAttachParams, SessionAttachResponse, SessionBackgroundStopParams, SessionCancelParams,
-    SessionChange, SessionConfigureParams, SessionDeleteParams, SessionDetachParams, SessionId,
-    SessionNewParams, SessionOptions, SessionSetup, TurnId, TurnOutcome,
+    SessionChange, SessionConfigureParams, SessionDetachParams, SessionId, SessionNewParams,
+    SessionOptions, SessionSetup, TurnId, TurnOutcome,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -54,12 +57,15 @@ use tokio::{
 
 use super::{
     daemon,
-    inputs::InputContext,
+    inputs::{Asks, InputContext},
     options,
     prompt::{Holds, Place},
     requests, AcpClientPort, Adapter, Foreground,
 };
 use crate::app::daemon_client::{Daemon, Link, Routed, SessionRoute};
+
+pub(super) use close::Close;
+use close::Wait;
 
 /// What a session's pump reads, in order: what the router read for the
 /// session, and what its requests hand it.
@@ -298,6 +304,8 @@ pub(super) struct Live {
     pub(super) closing: AtomicBool,
     attaching: tokio::sync::Mutex<()>,
     pump: JoinHandle<()>,
+    /// The pump's input tasks, whose host requests a close withdraws.
+    asks: Asks,
 }
 
 impl Live {
@@ -361,16 +369,6 @@ pub(super) enum IfOpen {
     /// Attach again in place, so this host's prompt runs on, as ACP v2
     /// resumes require.
     Resync,
-}
-
-/// What closing a session waits for once it cancelled this host's prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wait {
-    /// The prompt's end.
-    Prompt,
-    /// The prompt's end, then the cancelled turn's job's, so the session
-    /// can be deleted.
-    Job,
 }
 
 /// The sessions this process has open, by ACP session id.
@@ -682,6 +680,7 @@ impl Adapter {
             background: Mutex::new(background.clone()),
             attachment: watch::channel(Attachment::Stale).0,
         });
+        let asks = Asks::default();
         let context = InputContext {
             daemon: Arc::clone(&self.daemon),
             session: id.clone(),
@@ -689,6 +688,7 @@ impl Adapter {
             port,
             features: self.negotiated.get(),
             placeholders: Arc::clone(&self.sessions.placeholders),
+            asks: asks.clone(),
         };
         let (replayed, through) = oneshot::channel();
         let (gate, gate_receiver) = oneshot::channel();
@@ -717,6 +717,7 @@ impl Adapter {
             closing: AtomicBool::new(false),
             attaching: tokio::sync::Mutex::new(()),
             pump,
+            asks,
         });
         lock(&self.sessions.live).insert(acp_id.0.to_string(), Arc::clone(&live));
         let current = match through.await.unwrap_or_else(|_| Err(daemon::lost())) {
@@ -748,87 +749,6 @@ impl Adapter {
             .map_err(|_| daemon::lost())?;
         through.await.unwrap_or_else(|_| Err(daemon::lost()))?;
         Ok(())
-    }
-
-    /// Stops relaying `live`: cancels this host's prompt and waits as
-    /// `wait` says, then detaches. The session stays in the daemon.
-    async fn detach(&self, live: &Live, wait: Wait) {
-        // Before the cancel, so a prompt queued behind the cancelled one
-        // sees it once it gets the lock.
-        live.closing.store(true, Ordering::Release);
-        if live.prompt.try_lock().is_err() {
-            self.cancel_live(live).await;
-            drop(live.prompt.lock().await);
-            if wait == Wait::Job {
-                let mut attachment = live.shared.attachment.subscribe();
-                let _ = attachment.wait_for(|attachment| !attachment.busy()).await;
-            }
-        }
-        let attachment = *live.shared.attachment.borrow();
-        self.forget(live);
-        // A stale or deleted attachment has nothing left to detach.
-        if !matches!(attachment, Attachment::Attached(_)) {
-            return;
-        }
-        if let Some(link) = self.daemon.current().await {
-            let params = SessionDetachParams {
-                session: live.id.clone(),
-            };
-            if let Err(error) = link.request::<SessionDetach>(&params).await {
-                tracing::debug!(%error, "could not detach an ACP session");
-            }
-        }
-    }
-
-    /// Stops `live`'s routing and pump; what the daemon still sends for it
-    /// is dropped.
-    fn forget(&self, live: &Live) {
-        self.daemon.unroute(&live.id);
-        live.pump.abort();
-    }
-
-    /// `session/close`: stops relaying the session; it stays saved.
-    pub(super) async fn close_session(
-        &self,
-        request: &CloseSessionRequest,
-    ) -> Result<CloseSessionResponse, AcpError> {
-        if let Some(live) = self.sessions.remove(&request.session_id.0) {
-            self.detach(&live, Wait::Prompt).await;
-        }
-        Ok(CloseSessionResponse::new())
-    }
-
-    /// Detaches every session, as when the host disconnects or this
-    /// process is told to stop.
-    pub(super) async fn close_all(&self) {
-        for live in self.sessions.take_all() {
-            self.detach(&live, Wait::Prompt).await;
-        }
-        let _ = self.herdr.release().await;
-    }
-
-    /// `session/delete`. Hosts such as Zed delete from history without
-    /// closing the thread, so a session open here is closed first, after
-    /// its turn ends. Deleting converges: a session that is already gone,
-    /// or never was, is deleted.
-    pub(super) async fn delete_session(
-        &self,
-        request: &DeleteSessionRequest,
-    ) -> Result<DeleteSessionResponse, AcpError> {
-        if let Some(live) = self.sessions.remove(&request.session_id.0) {
-            self.detach(&live, Wait::Job).await;
-        }
-        let params = SessionDeleteParams {
-            session: SessionId::new(request.session_id.0.as_ref()),
-            unless_attached: false,
-        };
-        let link = self.daemon.link().await?;
-        match link.request::<SessionDelete>(&params).await {
-            Ok(_) => {}
-            Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}
-            Err(error) => return Err(daemon::daemon_error(&error)),
-        }
-        Ok(DeleteSessionResponse::new())
     }
 
     /// `session/set_config_option`.
