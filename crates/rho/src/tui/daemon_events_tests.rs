@@ -995,7 +995,8 @@ fn input_requests_show_once_and_close_as_resolved() {
                 opened(timed_question(3)),
                 DaemonView::InputClosed {
                     id: InputRequestId(3),
-                    notice: "timeout fallback: red keeps the build going".into(),
+                    notice: "no answer in time; the agent carries on: red keeps the build going"
+                        .into(),
                 },
             ],
         ),

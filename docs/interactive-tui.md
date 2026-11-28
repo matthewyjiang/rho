@@ -255,23 +255,24 @@ Confirmation prompts, such as deleting a session, work the same way: click an op
 
 ## Questionnaire fallbacks
 
-A questionnaire normally blocks until you submit or cancel it. You can opt in
-to timed fallback answers through `/config` → **Agent** →
-**Questionnaire timeout**. Enter positive seconds or clear the field for
-**Disabled**. The setting is off by default and is captured when each form opens.
+The model decides for each questionnaire whether it could carry on without
+you. If it could, it gives every question an `if_unanswered` answer and states
+its assumption; the form then shows a countdown such as `Continuing with nextest
+in 4:32`, with the assumption under it, and expires after the
+[questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by
+default). A form it truly needs you for has no fallback and waits until you
+submit or cancel it. A preselected default is never a fallback.
 
-The model must supply a separate `on_timeout` plan; a preselected default is not
-enough. Timed forms show the remaining seconds, fallback answers, and the reason
-for proceeding. Any keyboard, paste, or mouse interaction pauses the countdown
-permanently for that form. Nothing automatically submits while you edit.
-Mouse movement counts as interaction, even without a click.
-Explicit submit still returns your answers with `source: "user"`. Expiry returns
-the proposed fallback with `source: "timeout_fallback"` and a transcript notice,
-not a user message. A daemon session's question that the session which started it
+Any keyboard, paste, or mouse interaction pauses the countdown permanently for
+that form. Nothing automatically submits while you edit. Mouse movement counts
+as interaction, even without a click. Explicit submit still returns your answers
+with `source: "user"`. Expiry returns the fallback with
+`source: "timeout_fallback"` and a note telling the model you did not answer,
+plus a transcript notice, not a user message. A daemon session's question that the session which started it
 answers through the `sessions` tool returns its answers with `source: "session"`. Neither fallback answers nor silence grant authorization. Fallbacks are for safe, reversible decisions, never permissions, purchases, destructive actions, or other authorization.
 
-Timeouts are serviced by the UI event loop, with input taking priority. Heavy
-event traffic can delay a fallback; it never makes it run early.
+The daemon answers an expired form, not the TUI, so a form expires on time even
+with no client attached.
 
 ## Activity rail
 

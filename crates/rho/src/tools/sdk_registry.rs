@@ -368,7 +368,9 @@ impl AppToolSet {
             tool_set.add_bundle(super::todo::sdk_bundle(tool_set.todo.clone()));
         }
         if capabilities.contains(&ToolCapability::Questionnaire) {
-            tool_set.add_bundle(super::sdk_features::questionnaire_bundle());
+            tool_set.add_bundle(super::sdk_features::questionnaire_bundle(
+                config.questionnaire.expiry.duration(),
+            ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
             tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone()));

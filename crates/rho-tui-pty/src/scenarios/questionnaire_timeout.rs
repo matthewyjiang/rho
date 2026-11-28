@@ -47,7 +47,7 @@ pub(super) const TIMEOUT: Scenario = Scenario::new(
 
 pub(super) const PAUSE: Scenario = Scenario::new(
     "questionnaire_timeout_pause",
-    "Pause fallback on keyboard, paste, and mouse interaction, then submit as user",
+    "Show the fallback and its countdown, pause it on keyboard, paste, and mouse interaction, then submit as user",
     DEFAULT_SIZE,
     &[
         Step::WaitText {
@@ -59,9 +59,18 @@ pub(super) const PAUSE: Scenario = Scenario::new(
             text: "▸ Choose a fallback color",
             timeout: STREAM,
         },
+        // The hour-long deadline keeps the countdown up until the key below.
+        Step::WaitText {
+            text: "Continuing with blue in 59:",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Continue with blue instead of the red preselection",
+            timeout: STREAM,
+        },
         Step::Key(Key::Down),
         Step::WaitText {
-            text: "Fallback paused",
+            text: "Countdown paused",
             timeout: STREAM,
         },
         Step::Key(Key::Enter),
@@ -76,7 +85,7 @@ pub(super) const PAUSE: Scenario = Scenario::new(
         },
         Step::Paste("green"),
         Step::WaitText {
-            text: "Fallback paused",
+            text: "Countdown paused",
             timeout: STREAM,
         },
         Step::Key(Key::Enter),
@@ -91,7 +100,7 @@ pub(super) const PAUSE: Scenario = Scenario::new(
         },
         Step::Custom(|harness| harness.mouse_move(1, 1)),
         Step::WaitText {
-            text: "Fallback paused",
+            text: "Countdown paused",
             timeout: STREAM,
         },
         Step::Key(Key::Enter),

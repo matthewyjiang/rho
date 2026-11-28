@@ -1,7 +1,8 @@
-use std::{
-    num::NonZeroU64,
-    time::{Duration, Instant},
-};
+//! The countdown a questionnaire shows while the daemon would answer it
+//! with the agent's fallback at a deadline. The form never submits the
+//! fallback itself: an answer it sent would count as the user's own.
+
+use std::time::{Duration, Instant};
 
 use super::QuestionnaireComposer;
 
@@ -9,44 +10,17 @@ use super::QuestionnaireComposer;
 /// no idle-resume timer that could submit a user's partially edited answers.
 #[derive(Debug)]
 pub(super) enum QuestionnaireTimer {
-    Running {
-        opened: Instant,
-        duration: Duration,
-        at_deadline: AtDeadline,
-    },
+    Running { opened: Instant, duration: Duration },
     Paused,
 }
 
-/// Who answers once a running timer reaches its deadline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AtDeadline {
-    /// The form submits the request's fallback itself.
-    SubmitFallback,
-    /// Someone else does, as the daemon answers a daemon session's question
-    /// itself: the form only counts down, since an answer it sent would
-    /// count as the user's own.
-    OtherAnswers,
-}
-
 impl QuestionnaireComposer {
-    pub(in crate::tui) fn start_timeout(&mut self, seconds: Option<NonZeroU64>, now: Instant) {
-        self.timeout = seconds
-            .filter(|_| self.request.timeout_fallback().is_some())
-            .map(|seconds| QuestionnaireTimer::Running {
-                opened: now,
-                duration: Duration::from_secs(seconds.get()),
-                at_deadline: AtDeadline::SubmitFallback,
-            });
-    }
-
-    /// Counts down `remaining` until someone else answers with the
-    /// request's fallback, replacing any timer of the form's own. Any
-    /// interaction pauses it, as it pauses a timer of the form's own.
-    pub(in crate::tui) fn count_down_to_other_answer(&mut self, remaining: Duration, now: Instant) {
+    /// Counts down `remaining` until the daemon answers with the request's
+    /// fallback. Any interaction pauses it.
+    pub(in crate::tui) fn count_down_to_fallback(&mut self, remaining: Duration, now: Instant) {
         self.timeout = Some(QuestionnaireTimer::Running {
             opened: now,
             duration: remaining,
-            at_deadline: AtDeadline::OtherAnswers,
         });
     }
 
@@ -69,43 +43,40 @@ impl QuestionnaireComposer {
         matches!(self.timeout, Some(QuestionnaireTimer::Running { .. }))
     }
 
-    pub(super) fn timeout_notice(&self, now: Instant) -> Option<String> {
+    /// The countdown line at `now`, with the fallback it continues with,
+    /// and the agent's assumption to show under it while it runs; `None`
+    /// for a form that does not count down.
+    pub(super) fn timeout_notice(&self, now: Instant) -> Option<(String, Option<&str>)> {
         match self.timeout.as_ref()? {
-            QuestionnaireTimer::Running {
-                opened, duration, ..
-            } => {
+            QuestionnaireTimer::Running { opened, duration } => {
                 let remaining = duration.saturating_sub(now.saturating_duration_since(*opened));
                 let seconds = remaining
                     .as_secs()
                     .saturating_add(u64::from(remaining.subsec_nanos() > 0));
-                Some(format!("Fallback in {seconds}s; any interaction pauses"))
+                let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
+                let summary = self.request.timeout_fallback().map(|fallback| {
+                    crate::questionnaire::fallback_summary(
+                        self.request.questions(),
+                        fallback.answers(),
+                    )
+                });
+                // A model that gave no assumption gets the summary as one,
+                // which the countdown line already says.
+                let assumption = self
+                    .request
+                    .timeout_reason()
+                    .filter(|reason| summary.as_deref() != Some(*reason));
+                let summary = summary.as_deref().unwrap_or("the agent's answers");
+                Some((
+                    format!("Continuing with {summary} in {clock}; any key pauses"),
+                    assumption,
+                ))
             }
-            QuestionnaireTimer::Paused => {
-                Some("Fallback paused; submit or cancel to continue".into())
-            }
+            QuestionnaireTimer::Paused => Some((
+                "Countdown paused; submit or cancel to continue".into(),
+                None,
+            )),
         }
-    }
-
-    pub(in crate::tui) fn submit_timeout_if_due(&mut self, now: Instant) -> Option<String> {
-        let Some(QuestionnaireTimer::Running {
-            opened,
-            duration,
-            at_deadline: AtDeadline::SubmitFallback,
-        }) = &self.timeout
-        else {
-            return None;
-        };
-        if now.saturating_duration_since(*opened) < *duration {
-            return None;
-        }
-        let fallback = self.request.timeout_fallback()?.clone();
-        let display = format!(
-            "timeout fallback: {}",
-            self.request.timeout_reason().unwrap_or_default()
-        );
-        self.response.send_response(fallback);
-        self.timeout = None;
-        Some(display)
     }
 }
 

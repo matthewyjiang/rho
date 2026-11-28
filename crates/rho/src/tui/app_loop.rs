@@ -216,7 +216,6 @@ impl App {
                 }
                 _ = tokio::time::sleep(timeout) => {
                     needs_redraw |= self.questionnaire_timeout_running();
-                    needs_redraw |= self.tick_questionnaire_timeout();
                     needs_redraw |= self.flush_due_paste_burst();
                     needs_redraw |= redraw_on_timeout;
                 }

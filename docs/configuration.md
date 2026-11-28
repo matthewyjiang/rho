@@ -440,14 +440,14 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 
 ## Questionnaire timeout
 
-Questionnaires wait for an answer by default. To let an untouched form use explicit fallback answers, set a positive whole number of seconds:
+When the model could carry on without you, it gives each question its own answer (`if_unanswered`) and says what it is going with. Such a form expires after 5 minutes by default, and the turn continues with those answers. A form the model truly needs you for has no fallback and waits. Set another duration in whole seconds, or `0` to make every form wait:
 
 ```toml
 [questionnaire]
-timeout_seconds = 60
+timeout_seconds = 0
 ```
 
-That value is an example, not a default. Omit `timeout_seconds` to disable automatic answers. Zero, negative values, fractions, and strings are invalid. In `/config` → **Agent** → **Questionnaire timeout**, enter positive seconds, or clear the field to remove it. A change applies to new sessions.
+Negative values, fractions, and strings are invalid. In `/config` → **Agent** → **Questionnaire timeout**, enter the seconds, or `0` for off. A change applies to new sessions. The 5-minute default covers 90% of the answers you give while you are at the terminal; any key holds the form, so it only needs to cover noticing it.
 
 The session enforces the timeout even with no client attached, using the value it opened with. Once you start filling in the form, it waits for your answer.
 

@@ -348,12 +348,65 @@ impl CodemodeMode {
     }
 }
 
-/// User-owned timeout policy. Absence disables automatic questionnaire answers.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The user's questionnaire policy: `[questionnaire]` in config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QuestionnaireConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_seconds: Option<std::num::NonZeroU64>,
+    pub expiry: QuestionnaireExpiry,
+}
+
+/// How long a form waits before it expires and the turn carries on with
+/// the model's own `if_unanswered` answers. Only a form whose required
+/// questions all carry one ever expires; any interaction holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestionnaireExpiry {
+    /// Every form waits for the user: `timeout_seconds = 0`.
+    Off,
+    /// Forms with fallback answers expire this many seconds after they open.
+    After(std::num::NonZeroU64),
+}
+
+/// Seconds a form with fallback answers waits by default.
+///
+/// Receipt (2026-11-28, 45 questionnaires the user answered across this
+/// machine's saved sessions, time from ask to answer): n=45, p50 124s, p90
+/// 8397s, p99 26214s. The distribution is bimodal: 33 answers came while the
+/// user was there (all within 10 minutes, then a gap from 593s to 1140s:
+/// p50 68s, p90 274s, p99 576s), 12 came back from away (19 minutes to 10
+/// hours). The overall p90 sits in the away mode, where waiting is exactly
+/// what expiry avoids, so this is the p90 of the present mode, rounded to 5
+/// minutes. Any interaction holds the form, so it only has to cover the time
+/// a present user takes to notice it.
+pub const DEFAULT_QUESTIONNAIRE_EXPIRY_SECONDS: std::num::NonZeroU64 =
+    std::num::NonZeroU64::new(300).unwrap();
+
+impl QuestionnaireExpiry {
+    /// The expiry `timeout_seconds` sets: `0` turns it off.
+    pub fn from_seconds(seconds: u64) -> Self {
+        std::num::NonZeroU64::new(seconds).map_or(Self::Off, Self::After)
+    }
+
+    /// `timeout_seconds` for this expiry: `0` when off.
+    pub fn seconds(self) -> u64 {
+        match self {
+            Self::Off => 0,
+            Self::After(seconds) => seconds.get(),
+        }
+    }
+
+    /// How long a form with fallback answers waits, or `None` when forms
+    /// never expire.
+    pub fn duration(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Off => None,
+            Self::After(seconds) => Some(std::time::Duration::from_secs(seconds.get())),
+        }
+    }
+}
+
+impl Default for QuestionnaireExpiry {
+    fn default() -> Self {
+        Self::After(DEFAULT_QUESTIONNAIRE_EXPIRY_SECONDS)
+    }
 }
 
 /// Configured file-edit preference.

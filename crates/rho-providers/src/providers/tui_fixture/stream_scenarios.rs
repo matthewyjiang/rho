@@ -63,8 +63,8 @@ pub(super) async fn intercept(
                 "questionnaire",
                 serde_json::json!({
                     "title": "Fallback questionnaire",
-                    "questions": [{"id":"color", "question":"Choose a fallback color", "type":"choice", "choices":["red","blue"], "default":"red", "allow_other":true}],
-                    "on_timeout": {"answers":{"color":"blue"}, "reason":"Continue with blue instead of the red preselection"}
+                    "questions": [{"id":"color", "question":"Choose a fallback color", "type":"choice", "choices":["red","blue"], "default":"red", "allow_other":true, "if_unanswered":"blue"}],
+                    "assumption": "Continue with blue instead of the red preselection"
                 }),
             ))
         }

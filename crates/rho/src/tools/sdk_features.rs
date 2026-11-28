@@ -28,8 +28,12 @@ pub(super) fn skill_bundle(
     })])
 }
 
-pub(super) fn questionnaire_bundle() -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(QuestionnaireTool)])
+/// The `questionnaire` tool, for a session whose forms with fallback
+/// answers expire after `expiry`, or never with `None`.
+pub(super) fn questionnaire_bundle(
+    expiry: Option<std::time::Duration>,
+) -> super::sdk_registry::StaticToolBundle {
+    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(QuestionnaireTool { expiry })])
 }
 
 pub(crate) fn message_parent_bundle(
@@ -241,11 +245,15 @@ fn valid_skill_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-pub(super) struct QuestionnaireTool;
+/// Asks the user a form. Its spec tells the model how long a form with
+/// fallback answers waits; the daemon runs that clock.
+pub(super) struct QuestionnaireTool {
+    expiry: Option<std::time::Duration>,
+}
 
 impl SdkTool for QuestionnaireTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        crate::questionnaire::tool_spec()
+        crate::questionnaire::tool_spec(self.expiry)
     }
 
     fn security(&self) -> ToolSecurity {
@@ -267,12 +275,18 @@ impl SdkTool for QuestionnaireTool {
                 .unwrap_or_else(|| "questionnaire".into());
             let mut host_request =
                 HostInputRequest::questionnaire(title, questions).map_err(map_sdk_error)?;
-            if let Some(reason) = request.reason {
+            if let Some(reason) = &request.reason {
                 host_request = host_request.with_reason(reason);
             }
-            if let Some(fallback) = request.on_timeout {
+            if let Some(fallback) = request.fallback() {
+                let assumption = request.assumption.clone().unwrap_or_else(|| {
+                    crate::questionnaire::fallback_summary(
+                        host_request.questions(),
+                        fallback.answers(),
+                    )
+                });
                 host_request = host_request
-                    .with_timeout_fallback(fallback.host_response(), fallback.reason)
+                    .with_timeout_fallback(fallback, assumption)
                     .map_err(map_sdk_error)?;
             }
             let response = context
@@ -298,10 +312,7 @@ impl SdkTool for QuestionnaireTool {
                 })
                 .collect();
             let content = crate::questionnaire::response_content(
-                &crate::questionnaire::QuestionnaireResponse {
-                    answers,
-                    source: response.source(),
-                },
+                &crate::questionnaire::QuestionnaireResponse::new(answers, response.source()),
             );
             Ok(ToolOutput::text(content).metadata(
                 ToolMetadata::new().operation(OperationKind::Other("questionnaire".into())),
