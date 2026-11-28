@@ -249,6 +249,7 @@ impl Pump {
             features: HostFeatures::default(),
             placeholders: Arc::new(AtomicU64::new(0)),
             asks: Default::default(),
+            cancels: Default::default(),
         };
         let (inbound, receiver) = mpsc::unbounded_channel();
         let (replayed, _) = oneshot::channel();

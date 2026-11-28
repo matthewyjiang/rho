@@ -11,19 +11,30 @@
 //!   undefined, never its `null` (clear).
 //! - A location's `line` counts from 1 in v2, where Rho's v1 lines count
 //!   from 0.
-//! - `plan` becomes `plan_update` for Rho's single todo plan.
+//! - `plan` becomes `plan_update` for Rho's single todo plan, and
+//!   `plan_removed` once the todo list is cleared.
 //! - `current_mode_update` is dropped: the mode is a config option in v2, and
 //!   every mode change also refreshes `config_option_update`.
 //! - A v1 diff of complete file texts becomes structured `changes` plus a
-//!   `git_patch`.
+//!   `git_patch`. A move, which v1 shows as the source's deletion and a new
+//!   file, becomes one `move` change.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::{schema::MaybeUndefined, v1::schema as v1, v2::schema as v2};
 
 use super::{bridge, git_patch::FileContents};
+use crate::app::acp::markers;
 
-/// The ID of Rho's one plan: its todo list.
+/// The ID of Rho's todo list plan.
 const TODO_PLAN_ID: &str = "rho-todos";
+
+/// The ID of the plan a plan-mode session proposes (`exit_plan_mode`).
+const PROPOSED_PLAN_ID: &str = "rho-plan";
 
 /// The v2 notification for `notification`, or `None` when v2 has no
 /// counterpart.
@@ -54,6 +65,11 @@ fn session_update(update: v1::SessionUpdate) -> Result<Option<v2::SessionUpdate>
         V1::AgentThoughtChunk(chunk) => V2::AgentThoughtChunk(content_chunk(chunk)?),
         V1::ToolCall(call) => V2::ToolCallUpdate(created_tool_call(call)?),
         V1::ToolCallUpdate(update) => V2::ToolCallUpdate(tool_call_update(update)?),
+        // The todo list was cleared; v2 removes the plan rather than
+        // emptying it.
+        V1::Plan(plan) if plan.entries.is_empty() => {
+            V2::PlanRemoved(v2::PlanRemoved::new(TODO_PLAN_ID).meta(plan.meta))
+        }
         V1::Plan(plan) => V2::PlanUpdate(
             v2::PlanUpdate::new(v2::PlanUpdateContent::Items(v2::PlanItems::new(
                 TODO_PLAN_ID,
@@ -76,6 +92,19 @@ fn session_update(update: v1::SessionUpdate) -> Result<Option<v2::SessionUpdate>
         V1::CompactionSummaryChunk(chunk) => V2::CompactionSummaryChunk(bridge(&chunk)?),
         _ => return Err(AcpError::internal_error().data("no ACP v2 form for this session update")),
     }))
+}
+
+/// The plan a plan-mode session proposes for approval, as markdown. A later
+/// proposal replaces it.
+pub(super) fn proposed_plan(markdown: &str) -> v2::SessionUpdate {
+    v2::SessionUpdate::PlanUpdate(v2::PlanUpdate::new(v2::PlanUpdateContent::Markdown(
+        v2::PlanMarkdown::new(PROPOSED_PLAN_ID, markdown),
+    )))
+}
+
+/// Removes the proposed plan, which is no longer proposed.
+pub(super) fn withdrawn_plan() -> v2::SessionUpdate {
+    v2::SessionUpdate::PlanRemoved(v2::PlanRemoved::new(PROPOSED_PLAN_ID))
 }
 
 /// The message a chunk belongs to.
@@ -160,9 +189,10 @@ pub(super) fn tool_call_update(update: v1::ToolCallUpdate) -> Result<v2::ToolCal
     let v1::ToolCallUpdate {
         tool_call_id,
         fields,
-        meta,
+        mut meta,
         ..
     } = update;
+    let cancelled = markers::take_flag(&mut meta, markers::TOOL_CANCELLED);
     let v1::ToolCallUpdateFields {
         kind,
         status,
@@ -174,9 +204,7 @@ pub(super) fn tool_call_update(update: v1::ToolCallUpdate) -> Result<v2::ToolCal
         raw_output,
         ..
     } = fields;
-    let content = content
-        .map(|content| content.into_iter().map(tool_call_content).collect())
-        .transpose()?;
+    let content = content.map(tool_call_contents).transpose()?;
     Ok(
         v2::ToolCallUpdate::new(bridge::<_, v2::ToolCallId>(&tool_call_id)?)
             .title(unchanged_if_absent(title))
@@ -184,9 +212,10 @@ pub(super) fn tool_call_update(update: v1::ToolCallUpdate) -> Result<v2::ToolCal
             .kind(unchanged_if_absent(
                 kind.map(|kind| bridge(&kind)).transpose()?,
             ))
-            .status(unchanged_if_absent(
-                status.map(|status| bridge(&status)).transpose()?,
-            ))
+            .status(unchanged_if_absent(match status {
+                Some(_) if cancelled => Some(v2::ToolCallStatus::Cancelled),
+                status => status.map(|status| bridge(&status)).transpose()?,
+            }))
             .content(unchanged_if_absent(content))
             .locations(unchanged_if_absent(
                 locations.map(|locations| locations.into_iter().map(location).collect()),
@@ -212,53 +241,126 @@ fn unchanged_if_absent<T>(value: Option<T>) -> MaybeUndefined<T> {
     }
 }
 
-fn tool_call_content(content: v1::ToolCallContent) -> Result<v2::ToolCallContent, AcpError> {
+/// A tool call's content in v2 form. A move's source deletion is left out:
+/// the move's own change covers it.
+fn tool_call_contents(
+    content: Vec<v1::ToolCallContent>,
+) -> Result<Vec<v2::ToolCallContent>, AcpError> {
+    let pieces: Vec<Piece> = content.into_iter().map(Piece::of).collect();
+    // NEXT_MAJOR(rho-protocol): drop the pairing once the wire's diff names
+    // its source and the source's deletion is no longer reported beside it.
+    let mut deletions: HashMap<&Path, (usize, &MarkedDiff)> = pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, piece)| match piece {
+            Piece::Diff(diff) if diff.deleted => Some((diff.diff.path.as_path(), (index, diff))),
+            _ => None,
+        })
+        .collect();
+    let sources: Vec<_> = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Diff(MarkedDiff {
+                moved_from: Some(from),
+                ..
+            }) => deletions.remove(from.as_path()),
+            _ => None,
+        })
+        .collect();
+    let covered: HashSet<usize> = sources.iter().flatten().map(|&(index, _)| index).collect();
+    pieces
+        .iter()
+        .zip(sources)
+        .enumerate()
+        .filter(|(index, _)| !covered.contains(index))
+        .map(|(_, (piece, source))| match piece {
+            Piece::Diff(diff) => Ok(v2::ToolCallContent::from(file_diff(
+                diff,
+                source.map(|(_, source)| source),
+            ))),
+            Piece::Other(content) => other_content(content),
+        })
+        .collect()
+}
+
+/// A piece of a v1 call's content, its diffs read for Rho's markers.
+enum Piece {
+    Diff(MarkedDiff),
+    Other(Box<v1::ToolCallContent>),
+}
+
+impl Piece {
+    fn of(content: v1::ToolCallContent) -> Self {
+        match content {
+            v1::ToolCallContent::Diff(mut diff) => {
+                let deleted = markers::take_flag(&mut diff.meta, markers::DELETED_FILE);
+                let moved_from = markers::take_path(&mut diff.meta, markers::MOVED_FROM);
+                Self::Diff(MarkedDiff {
+                    diff,
+                    deleted,
+                    moved_from,
+                })
+            }
+            other => Self::Other(Box::new(other)),
+        }
+    }
+}
+
+/// A v1 diff, less the markers Rho put in its `_meta`: v1 shows a deletion
+/// as an emptied file, and a move as the source's deletion and a new file.
+struct MarkedDiff {
+    diff: v1::Diff,
+    deleted: bool,
+    moved_from: Option<PathBuf>,
+}
+
+fn other_content(content: &v1::ToolCallContent) -> Result<v2::ToolCallContent, AcpError> {
     Ok(match content {
         v1::ToolCallContent::Content(content) => v2::ToolCallContent::Content(Box::new(
-            v2::Content::new(bridge::<_, v2::ContentBlock>(&content.content)?).meta(content.meta),
+            v2::Content::new(bridge::<_, v2::ContentBlock>(&content.content)?)
+                .meta(content.meta.clone()),
         )),
-        v1::ToolCallContent::Diff(diff) => v2::ToolCallContent::from(file_diff(&diff)),
         // Rho sends no terminal content; mapped for completeness.
-        v1::ToolCallContent::Terminal(terminal) => {
-            v2::ToolCallContent::Terminal(bridge(&terminal)?)
-        }
+        v1::ToolCallContent::Terminal(terminal) => v2::ToolCallContent::Terminal(bridge(terminal)?),
         _ => return Err(AcpError::internal_error().data("no ACP v2 form for this tool content")),
     })
 }
 
 /// A v1 diff holds the complete old and new texts of one file, so the change
-/// and its patch can be rebuilt. A deletion is marked in the diff's `_meta`,
-/// since v1 shows it as an emptied file; the marker is Rho's, so it is
-/// dropped here.
-fn file_diff(diff: &v1::Diff) -> v2::Diff {
-    let path = diff.path.as_path();
-    let mut meta = diff.meta.clone();
-    let deleted = meta
-        .as_mut()
-        .and_then(|meta| meta.remove(crate::app::acp::updates::DELETED_FILE_META_KEY))
-        .is_some_and(|marker| marker == true);
-    let meta = meta.filter(|meta| !meta.is_empty());
-    let (change, contents) = match (&diff.old_text, deleted) {
-        (None, _) => (
+/// and its patch can be rebuilt. `source` is the deletion of the file a move
+/// came from, whose text is the move's old text.
+fn file_diff(diff: &MarkedDiff, source: Option<&MarkedDiff>) -> v2::Diff {
+    let path = diff.diff.path.as_path();
+    let new = diff.diff.new_text.as_str();
+    let (change, contents) = match (source, &diff.diff.old_text, diff.deleted) {
+        (Some(source), _, _) => {
+            let from: &Path = &source.diff.path;
+            (
+                v2::DiffChange::move_file(from.to_path_buf(), path.to_path_buf()),
+                FileContents::Moved {
+                    from,
+                    old: source.diff.old_text.as_deref().unwrap_or_default(),
+                    new,
+                },
+            )
+        }
+        (None, None, _) => (
             v2::DiffChange::add(path.to_path_buf()),
-            FileContents::Created(&diff.new_text),
+            FileContents::Created(new),
         ),
-        (Some(old), true) => (
+        (None, Some(old), true) => (
             v2::DiffChange::delete(path.to_path_buf()),
             FileContents::Deleted(old),
         ),
-        (Some(old), false) => (
+        (None, Some(old), false) => (
             v2::DiffChange::modify(path.to_path_buf()),
-            FileContents::Modified {
-                old,
-                new: &diff.new_text,
-            },
+            FileContents::Modified { old, new },
         ),
     };
     let patch = super::git_patch::file_patch(path, contents);
     v2::Diff::new(vec![change.file_type(v2::DiffFileType::Text)])
         .with_patch(patch.map(v2::DiffPatch::new))
-        .meta(meta)
+        .meta(diff.diff.meta.clone())
 }
 
 /// v2 tags free-text command input as `type: "text"`.

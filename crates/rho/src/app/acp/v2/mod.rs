@@ -12,6 +12,7 @@
 //! running.
 
 mod background;
+mod elicitation;
 mod errors;
 mod git_patch;
 mod port;

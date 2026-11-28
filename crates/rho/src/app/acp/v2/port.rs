@@ -8,7 +8,7 @@ use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as
 
 use rho_protocol::BackgroundWork;
 
-use super::{background, bridge, requests, updates};
+use super::{background, bridge, elicitation, requests, updates};
 use crate::app::acp::{AcpClientPort, BackgroundChanged, Foreground, TurnEnd};
 
 pub(super) struct V2Port {
@@ -129,8 +129,9 @@ impl AcpClientPort for V2Port {
     {
         Box::pin(async move {
             let request = requests::permission_request(request)?;
+            let offered = request.options.clone();
             let response = self.cx.send_request(request).block_task().await?;
-            Ok(requests::permission_response(response))
+            Ok(requests::permission_response(response, &offered))
         })
     }
 
@@ -140,10 +141,27 @@ impl AcpClientPort for V2Port {
     ) -> Pin<Box<dyn Future<Output = Result<v1::CreateElicitationResponse, AcpError>> + Send + '_>>
     {
         Box::pin(async move {
-            let request: v2::CreateElicitationRequest = bridge(&request)?;
+            let request = elicitation::request(&request)?;
             let response = self.cx.send_request(request).block_task().await?;
-            bridge(&response)
+            elicitation::response(response)
         })
+    }
+
+    /// Shows the plan as a markdown plan.
+    fn plan_proposed(&self, session_id: &v1::SessionId, plan: &str) {
+        let sent = bridge::<_, v2::SessionId>(session_id)
+            .and_then(|session_id| self.send_update(&session_id, updates::proposed_plan(plan)));
+        if let Err(error) = sent {
+            tracing::warn!(%error, "could not show a proposed plan over ACP v2");
+        }
+    }
+
+    fn plan_withdrawn(&self, session_id: &v1::SessionId) {
+        let sent = bridge::<_, v2::SessionId>(session_id)
+            .and_then(|session_id| self.send_update(&session_id, updates::withdrawn_plan()));
+        if let Err(error) = sent {
+            tracing::warn!(%error, "could not withdraw a proposed plan over ACP v2");
+        }
     }
 
     fn complete_elicitation(

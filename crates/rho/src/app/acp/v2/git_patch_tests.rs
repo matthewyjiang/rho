@@ -60,6 +60,50 @@ fn patches_follow_git_layout_with_absolute_paths() {
             ),
         ),
         (
+            "moved and edited file",
+            "/work/new.txt",
+            FileContents::Moved {
+                from: Path::new("/work/old.txt"),
+                old: "a\nb\n",
+                new: "a\nB\n",
+            },
+            Some(
+                "diff --git /work/old.txt /work/new.txt\n\
+                 rename from /work/old.txt\n\
+                 rename to /work/new.txt\n\
+                 --- /work/old.txt\n\
+                 +++ /work/new.txt\n\
+                 @@ -1,2 +1,2 @@\n \
+                 a\n\
+                 -b\n\
+                 +B\n",
+            ),
+        ),
+        (
+            "moved file",
+            "/work/new.txt",
+            FileContents::Moved {
+                from: Path::new("/work/old.txt"),
+                old: "a\n",
+                new: "a\n",
+            },
+            Some(
+                "diff --git /work/old.txt /work/new.txt\n\
+                 rename from /work/old.txt\n\
+                 rename to /work/new.txt\n",
+            ),
+        ),
+        (
+            "move from a path Git would quote",
+            "/work/new.txt",
+            FileContents::Moved {
+                from: Path::new("/work/\"q\".txt"),
+                old: "a\n",
+                new: "a\n",
+            },
+            None,
+        ),
+        (
             "unchanged file",
             "/work/same",
             FileContents::Modified {

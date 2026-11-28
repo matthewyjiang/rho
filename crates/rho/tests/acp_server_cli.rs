@@ -88,6 +88,9 @@ mod v2_idempotency;
 #[path = "support/acp_v2_prompt_tests.rs"]
 mod v2_prompt;
 
+#[path = "support/acp_v2_updates_tests.rs"]
+mod v2_updates;
+
 /// Failure bound for one reply; the fixture answers without network.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 

@@ -679,8 +679,9 @@ impl DaemonEvents {
     ) -> Option<DaemonView> {
         let closed = match status {
             Some(ToolStatus::Completed) => Some(ToolCardStatus::Ok),
-            // A call that closes `failed` without a display was cut off.
-            Some(ToolStatus::Failed) => Some(ToolCardStatus::Interrupted),
+            // A call that closes `failed` or `cancelled` without a display
+            // was cut off.
+            Some(ToolStatus::Failed | ToolStatus::Cancelled) => Some(ToolCardStatus::Interrupted),
             Some(ToolStatus::Pending | ToolStatus::InProgress) | None => None,
             // `Unknown`, or a status a newer daemon sends: still open.
             Some(_) => None,

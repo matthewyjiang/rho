@@ -341,7 +341,8 @@ pub(super) fn set_config_option_request(
 
 /// v1 Rho puts the prompt's copy in the tool call's title; v2 gives it its own
 /// `title` field, so the card keeps its real title. Everything else on the
-/// v1 tool call is genuine card state and becomes the subject.
+/// v1 tool call is genuine card state and becomes the subject: for a plan
+/// approval, the `exit_plan_mode` call's card, holding the plan.
 pub(super) fn permission_request(
     request: v1::RequestPermissionRequest,
 ) -> Result<v2::RequestPermissionRequest, AcpError> {
@@ -369,17 +370,43 @@ pub(super) fn permission_request(
     .meta(meta))
 }
 
-/// An outcome v1 cannot express is no approval.
+/// The answer to a prompt that offered `offered`, in v1 form. v2 hosts
+/// answer `cancelled` when the user dismisses the prompt or the host
+/// declines it by policy, and may answer with an outcome this version
+/// doesn't know. Neither approves, so either is taken as the prompt's
+/// rejection: its last reject option, which is where Rho puts it ("Reject
+/// once", or "Keep planning" after the modes a plan approval offers).
+/// Rho always offers one; without one, the answer stays v1's `cancelled`.
+/// v1's `cancelled` answers nothing, since a v1 host sends it only for a
+/// turn already cancelled, which would leave the tool waiting here.
 pub(super) fn permission_response(
     response: v2::RequestPermissionResponse,
+    offered: &[v2::PermissionOption],
 ) -> v1::RequestPermissionResponse {
-    let outcome = match response.outcome {
-        v2::RequestPermissionOutcome::Selected(selected) => v1::RequestPermissionOutcome::Selected(
-            v1::SelectedPermissionOutcome::new(selected.option_id.0.clone()),
-        ),
-        _ => v1::RequestPermissionOutcome::Cancelled,
+    let selected = match response.outcome {
+        v2::RequestPermissionOutcome::Selected(selected) => Some(selected.option_id),
+        _ => offered
+            .iter()
+            .rev()
+            .find(|option| rejects(&option.kind))
+            .map(|option| option.option_id.clone()),
+    };
+    let outcome = match selected {
+        Some(option) => {
+            v1::RequestPermissionOutcome::Selected(v1::SelectedPermissionOutcome::new(option.0))
+        }
+        None => v1::RequestPermissionOutcome::Cancelled,
     };
     v1::RequestPermissionResponse::new(outcome).meta(response.meta)
+}
+
+fn rejects(kind: &v2::PermissionOptionKind) -> bool {
+    match kind {
+        v2::PermissionOptionKind::RejectOnce | v2::PermissionOptionKind::RejectAlways => true,
+        v2::PermissionOptionKind::AllowOnce | v2::PermissionOptionKind::AllowAlways => false,
+        // Rho offers only the kinds it knows.
+        _ => false,
+    }
 }
 
 /// The `idle` that closes a turn that ended as `end`: with why it stopped,

@@ -57,7 +57,7 @@ use tokio::{
 
 use super::{
     daemon,
-    inputs::{Asks, InputContext},
+    inputs::{Asks, InputContext, TurnCancels},
     options,
     prompt::{Holds, Place},
     requests, AcpClientPort, Adapter, Foreground,
@@ -295,6 +295,8 @@ pub(super) struct Live {
     /// sent right after a cancel waits for the cancelled one; ACP v2
     /// prompts are held instead ([`Self::held`]).
     pub(super) cancelling: AtomicBool,
+    /// Counts this host's cancels, which its input tasks read.
+    cancels: TurnCancels,
     /// ACP v2 prompts waiting for the session, and its cancels, which drop
     /// the prompts held when they arrive.
     pub(super) held: Holds,
@@ -681,6 +683,7 @@ impl Adapter {
             attachment: watch::channel(Attachment::Stale).0,
         });
         let asks = Asks::default();
+        let cancels = TurnCancels::default();
         let context = InputContext {
             daemon: Arc::clone(&self.daemon),
             session: id.clone(),
@@ -689,6 +692,7 @@ impl Adapter {
             features: self.negotiated.get(),
             placeholders: Arc::clone(&self.sessions.placeholders),
             asks: asks.clone(),
+            cancels: cancels.clone(),
         };
         let (replayed, through) = oneshot::channel();
         let (gate, gate_receiver) = oneshot::channel();
@@ -713,6 +717,7 @@ impl Adapter {
             shared,
             prompt: tokio::sync::Mutex::new(()),
             cancelling: AtomicBool::new(false),
+            cancels,
             held: Holds::default(),
             closing: AtomicBool::new(false),
             attaching: tokio::sync::Mutex::new(()),
@@ -822,6 +827,7 @@ impl Adapter {
 
     async fn cancel_live(&self, live: &Live) {
         live.held.cancel();
+        live.cancels.cancel();
         live.cancelling.store(true, Ordering::Release);
         self.stop_turn(live).await;
     }

@@ -11,19 +11,17 @@ use rho_protocol::{
     ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model,
-    tool::{ToolMetadata, ToolOutput},
-    CompactionOutcome, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason, RunEvent,
-    SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, CompactionOutcome, ContextEstimate, ProviderErrorKind,
+    ProviderStreamResetReason, RunEvent, SteeringId, ToolCompletion, UserInput,
 };
 
 use super::{
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
-    named_call, opened_call, plan_entries,
+    named_call, opened_call, output_content, plan_entries,
     replay::{saved_message_id, SavedTurn},
-    result_content, status_update, steer_to_wire, text_content, tools, user_content, CallIds,
-    FeedEvent, UNNAMED_TOOL_TITLE,
+    status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
+    UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{
@@ -44,8 +42,9 @@ const UNFINISHED_COMPACTION: &str = "compaction ended without a result";
 /// call starts with its title, kind, arguments and locations together. Every
 /// call gets a full card, even one the run finishes without starting,
 /// such as a call to a tool that does not exist. When the run's events end
-/// ([`SessionEvent::RunClosed`]), calls still open close `failed`: the SDK
-/// does not finish calls a cancel interrupts. A compaction reports as
+/// ([`SessionEvent::RunClosed`]), calls still open close `cancelled` after
+/// the run's cancel, else `failed`: the SDK does not finish calls a cancel
+/// interrupts. A compaction reports as
 /// events of its own and always ends: `cancelled` with a cancelled run,
 /// else `failed` when the run ends first (#1670).
 ///
@@ -110,6 +109,9 @@ pub(crate) struct LiveEvents {
     /// its result, which replaces the call's content, has to repeat it,
     /// also when the wait was cancelled and the result carries nothing.
     surfaces: HashMap<String, ToolContent>,
+    /// Whether the run under way was cancelled, so the calls it leaves
+    /// open close `cancelled` rather than `failed`.
+    run_cancelled: bool,
     /// The context fill last reported, which usage the provider counts
     /// within a response repeats.
     used_tokens: Option<u64>,
@@ -195,6 +197,7 @@ impl LiveEvents {
             proposed: HashMap::new(),
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
+            run_cancelled: false,
             previews: HashMap::new(),
             used_tokens: None,
             call_ids: CallIds::default(),
@@ -583,8 +586,12 @@ impl LiveEvents {
                 self.compaction_ended(CompactionEnd::Completed(outcome))
             }
             // A cancel ends the compaction under way as cancelled; the
-            // calls it interrupted close when the run's events end.
-            RunEvent::Cancelled { .. } => self.compaction_ended(CompactionEnd::Cancelled),
+            // calls it interrupted close `cancelled` when the run's events
+            // end.
+            RunEvent::Cancelled { .. } => {
+                self.run_cancelled = true;
+                self.compaction_ended(CompactionEnd::Cancelled)
+            }
             // [`SessionEvent::RunClosed`] closes what the run left open.
             RunEvent::Started { .. } | RunEvent::Completed { .. } | RunEvent::Failed { .. } => {
                 Vec::new()
@@ -656,8 +663,10 @@ impl LiveEvents {
     }
 
     /// Closing events for the compaction and the calls clients saw open but
-    /// never saw finish: each closes `failed`. Ends the run's state, so the
-    /// next run starts clean: steers it has not applied were dropped.
+    /// never saw finish: the compaction closes `failed`, and each call
+    /// `cancelled` after the run's cancel, else `failed`. Ends the run's
+    /// state, so the next run starts clean: steers it has not applied were
+    /// dropped.
     fn close_unfinished(&mut self) -> Vec<WireEvent> {
         self.messages.run_ended();
         self.proposed.clear();
@@ -671,11 +680,16 @@ impl LiveEvents {
         // credential; the turn's end carries the redacted outcome (#1670).
         let compaction =
             self.compaction_ended(CompactionEnd::Failed(UNFINISHED_COMPACTION.to_owned()));
+        let closed = if std::mem::take(&mut self.run_cancelled) {
+            ToolStatus::Cancelled
+        } else {
+            ToolStatus::Failed
+        };
         let announced = std::mem::take(&mut self.announced);
         let calls = announced
             .into_values()
             .filter(|call| call.state != CallState::Finished)
-            .map(|call| WireEvent::tool_call(status_update(call.id, Some(ToolStatus::Failed))));
+            .map(|call| WireEvent::tool_call(status_update(call.id, Some(closed))));
         compaction.into_iter().chain(calls).collect()
     }
 
@@ -874,30 +888,6 @@ fn finished_update(result: &ToolCompletion, cwd: &Path, display: Presentation) -
         // as success.
         _ => finished(ToolStatus::Failed, Vec::new()),
     }
-}
-
-/// A tool's output as a call's content: what the model got, as replay shows
-/// it, then the files it changed. A change is a diff of whole texts; output
-/// that only carries a patch shows the patch as text.
-fn output_content(output: &ToolOutput, cwd: &Path) -> Vec<ToolContent> {
-    let mut content = result_content(output.content(), output.images());
-    let metadata = output.presentation();
-    if metadata.file_changes().is_empty() {
-        content.extend(metadata.unified_diff().map(text_content));
-    } else {
-        content.extend(
-            metadata
-                .file_changes()
-                .iter()
-                .map(|change| ToolContent::Diff {
-                    path: cwd.join(change.path()),
-                    old_text: change.old_text().map(str::to_owned),
-                    new_text: change.new_text().to_owned(),
-                    deleted: change.is_deleted(),
-                }),
-        );
-    }
-    content
 }
 
 /// The retry that follows a stream reset for `reason`.

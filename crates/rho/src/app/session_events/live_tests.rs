@@ -642,6 +642,56 @@ fn compactions_always_end() {
     }
 }
 
+// Covers: calls a run leaves open close when its events end: `cancelled`
+// after the run's cancel, `failed` otherwise, and a later run starts over
+// rather than inheriting the cancel.
+// Owner: session event live mapping
+#[test]
+fn open_calls_close_cancelled_only_after_a_cancel() {
+    let cancelled = || {
+        SessionEvent::Run(RunEvent::Cancelled {
+            revision: Revision::INITIAL,
+        })
+    };
+    let open_call = |id: &str| [proposed(id, "sleep 9"), started(id, ToolMetadata::new())];
+    let cases = [
+        (
+            "the run ended",
+            vec![SessionEvent::RunClosed],
+            ToolStatus::Failed,
+        ),
+        (
+            "the run was cancelled",
+            vec![cancelled(), SessionEvent::RunClosed],
+            ToolStatus::Cancelled,
+        ),
+    ];
+    for (name, ending, status) in cases {
+        let tool_set = AppToolSet::disabled();
+        let mut live = live(&tool_set);
+        let mut events = Vec::from(open_call("call-1"));
+        events.extend(ending);
+        // The next run's call, which no cancel interrupted.
+        events.extend(open_call("call-2"));
+        events.push(SessionEvent::RunClosed);
+        let closed: Vec<_> = map_all(&mut live, &events)
+            .into_iter()
+            .filter_map(|event| match event {
+                WireEvent::ToolCall(update)
+                    if matches!(
+                        update.status,
+                        Some(ToolStatus::Failed | ToolStatus::Cancelled)
+                    ) =>
+                {
+                    update.status
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![status, ToolStatus::Failed], "{name}");
+    }
+}
+
 // Covers: a response the provider discarded mid-stream is reported as such,
 // and the calls it proposed are dropped, so a call of the retried response
 // is not titled from the discarded one.

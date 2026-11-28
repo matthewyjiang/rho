@@ -8,7 +8,8 @@
 //!
 //! - An approval is `session/request_permission` on the call's card, or on
 //!   a placeholder card for a call the host never saw.
-//! - A plan approval is `session/request_permission` offering the modes.
+//! - A plan approval is `session/request_permission` offering the modes,
+//!   with the plan shown while it is asked ([`AcpClientPort::plan_proposed`]).
 //! - A question is a form-mode `elicitation/create` on hosts that draw
 //!   forms. A host without forms leaves it to the other clients: sessions
 //!   it opens ask none (the daemon declines an MCP server's question
@@ -20,14 +21,17 @@
 use std::{
     collections::HashMap,
     future::Future,
-    sync::{atomic::AtomicU64, Arc},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
 };
 
 use agent_client_protocol::{v1::schema::SessionId as AcpSessionId, Error as AcpError};
 use rho_protocol::{
     methods::{SessionAnswer, SessionHold},
-    Ask, ClientError, ErrorCode, InputAnswer, InputRequest, InputRequestId, SessionAnswerParams,
-    SessionHoldParams, SessionId,
+    Ask, ClientError, ErrorCode, InputAnswer, InputAsker, InputRequest, InputRequestId,
+    SessionAnswerParams, SessionHoldParams, SessionId,
 };
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -53,6 +57,7 @@ pub(super) struct InputContext {
     /// The session's input tasks, each of which may have a request open on
     /// the host.
     pub(super) asks: Asks,
+    pub(super) cancels: TurnCancels,
 }
 
 /// Counts a session's input tasks until each is gone. A task that is
@@ -91,6 +96,34 @@ impl Drop for Counted {
     }
 }
 
+/// Counts the host's `session/cancel`s of one session. A cancel withdraws
+/// the turn's open requests, so an answer the host gives after one is not
+/// sent: it would race the cancel, and could land first. ACP v2 hosts
+/// answer `cancelled` to the prompts a cancel leaves open, which would
+/// otherwise reject the call before the cancel stops it.
+#[derive(Clone, Default)]
+pub(super) struct TurnCancels(Arc<AtomicU64>);
+
+impl TurnCancels {
+    pub(super) fn cancel(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The point a request was opened at, to tell later cancels by.
+    fn mark(&self) -> CancelMark {
+        CancelMark(self.0.load(Ordering::Acquire))
+    }
+
+    /// Whether the host cancelled since `mark`.
+    fn cancelled_since(&self, mark: CancelMark) -> bool {
+        self.0.load(Ordering::Acquire) != mark.0
+    }
+}
+
+/// A point in a session's [`TurnCancels`].
+#[derive(Clone, Copy)]
+struct CancelMark(u64);
+
 /// The input requests one session has open on the host.
 #[derive(Default)]
 pub(super) struct Inputs {
@@ -109,7 +142,10 @@ impl Inputs {
             return;
         }
         let id = request.id;
-        let task = context.asks.spawn(ask(request, context.clone()));
+        // Marked here, not in the task, which first runs later: a cancel
+        // that comes in between still withdraws the request.
+        let asked = context.cancels.mark();
+        let task = context.asks.spawn(ask(request, context.clone(), asked));
         self.open.insert(id, task);
     }
 
@@ -146,7 +182,16 @@ impl Drop for Inputs {
     }
 }
 
-async fn ask(request: InputRequest, context: InputContext) {
+/// Puts `request`, opened at `asked`, to the host and sends its answer.
+async fn ask(request: InputRequest, context: InputContext, asked: CancelMark) {
+    let mut shown = match &request.ask {
+        Ask::PlanApproval(ask) => Some(ShownPlan::new(
+            context.port.as_ref(),
+            &context.acp_id,
+            &ask.plan,
+        )),
+        _ => None,
+    };
     let answer = match host_answer(&request, &context).await {
         Ok(Some(answer)) => answer,
         // The host cannot answer, or cancelled: another client may answer,
@@ -157,8 +202,18 @@ async fn ask(request: InputRequest, context: InputContext) {
             return;
         }
     };
+    if request.asker == InputAsker::Turn && context.cancels.cancelled_since(asked) {
+        return;
+    }
     let retry = matches!(answer, InputAnswer::Answers { .. });
-    match send(&context, request.id, answer).await {
+    if let Some(shown) = &mut shown {
+        shown.approved = matches!(answer, InputAnswer::ApprovePlan { .. });
+    }
+    let sent = send(&context, request.id, answer).await;
+    if let (Some(shown), false) = (&mut shown, matches!(sent, Ok(Sent::Taken))) {
+        shown.approved = false;
+    }
+    match sent {
         // An answer the daemon finds invalid, such as a choice the question
         // does not offer, declines instead so the tool is not left waiting.
         Err(Unsent::Failed(error))
@@ -168,7 +223,7 @@ async fn ask(request: InputRequest, context: InputContext) {
                 tracing::warn!(?unsent, "could not decline an input request");
             }
         }
-        Ok(()) => {}
+        Ok(_) => {}
         Err(unsent) => tracing::warn!(?unsent, "could not answer an input request"),
     }
 }
@@ -221,6 +276,38 @@ async fn host_answer(
     }
 }
 
+/// A plan shown to the host while its approval is asked. Dropped without
+/// this host's approval on its way to the daemon, it is withdrawn: the host
+/// kept planning, the request failed or a cancel withdrew it, or another
+/// client resolved it first, when this host cannot tell whether it
+/// approved. An approval counts once sent, since the resolution it causes
+/// aborts the task before the send returns, unless the daemon answers that
+/// the request was already resolved.
+struct ShownPlan<'a> {
+    port: &'a dyn AcpClientPort,
+    session: &'a AcpSessionId,
+    approved: bool,
+}
+
+impl<'a> ShownPlan<'a> {
+    fn new(port: &'a dyn AcpClientPort, session: &'a AcpSessionId, plan: &str) -> Self {
+        port.plan_proposed(session, plan);
+        Self {
+            port,
+            session,
+            approved: false,
+        }
+    }
+}
+
+impl Drop for ShownPlan<'_> {
+    fn drop(&mut self) {
+        if !self.approved {
+            self.port.plan_withdrawn(self.session);
+        }
+    }
+}
+
 /// Why an answer or hold did not reach the daemon.
 #[derive(Debug)]
 enum Unsent {
@@ -231,13 +318,21 @@ enum Unsent {
     Failed(ClientError),
 }
 
+/// What became of an answer the daemon received.
+enum Sent {
+    /// It resolved the request.
+    Taken,
+    /// The request was already resolved elsewhere: the first answer wins.
+    Resolved,
+}
+
 /// Answers request `id`. A request already resolved elsewhere is not an
-/// error: the first answer wins.
+/// error.
 async fn send(
     context: &InputContext,
     id: InputRequestId,
     answer: InputAnswer,
-) -> Result<(), Unsent> {
+) -> Result<Sent, Unsent> {
     let params = SessionAnswerParams {
         session: context.session.clone(),
         request: id,
@@ -245,8 +340,8 @@ async fn send(
     };
     let link = context.daemon.current().await.ok_or(Unsent::Disconnected)?;
     match link.request::<SessionAnswer>(&params).await {
-        Ok(_) => Ok(()),
-        Err(error) if error.error_code() == Some(ErrorCode::InputNotOpen) => Ok(()),
+        Ok(_) => Ok(Sent::Taken),
+        Err(error) if error.error_code() == Some(ErrorCode::InputNotOpen) => Ok(Sent::Resolved),
         Err(error) => Err(Unsent::Failed(error)),
     }
 }
