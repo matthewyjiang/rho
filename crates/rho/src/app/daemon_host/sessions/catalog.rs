@@ -388,8 +388,6 @@ impl Sessions {
     }
 }
 
-/// A loaded session held for its delete, with its runtime taken: put back
-/// when dropped, unless the delete unloaded the session.
 /// A session [`Sessions::hold_to_delete`] held, whose runtime its delete
 /// has yet to take.
 struct HoldToDelete {
@@ -400,6 +398,8 @@ struct HoldToDelete {
     busy_turn: bool,
 }
 
+/// A loaded session held for its delete, with its runtime taken: put back
+/// when dropped, unless the delete unloaded the session.
 struct HeldToDelete {
     id: SessionId,
     session: Arc<LoadedSession>,
