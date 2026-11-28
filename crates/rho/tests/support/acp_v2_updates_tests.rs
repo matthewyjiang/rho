@@ -1,7 +1,8 @@
 //! ACP v2 Preview shapes of what a turn reports: a call a cancel interrupts
 //! ends `cancelled`, a cleared todo list is `plan_removed`, a plan approval
 //! shows its plan as a markdown plan, an answer that approves nothing
-//! rejects without leaving the turn waiting, and a move is one `move` diff.
+//! rejects without leaving the turn waiting, an approval a cancel leaves
+//! open ends its call `cancelled`, and a move is one `move` diff.
 
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
@@ -224,6 +225,55 @@ fn an_unanswered_approval_rejects_the_call() {
             "{label}"
         );
     }
+    server.quit();
+    stop_daemon(&workspace.home);
+}
+
+// Covers: a host cancels the turn while an approval is open, then answers
+// the approval `cancelled`, as ACP hosts do. The cancel withdraws the
+// approval, which the daemon denies as it does; the call was interrupted, not
+// denied, so it ends `cancelled`, and nothing is written.
+// Owner: daemon approval cancel, through ACP v2
+#[test]
+fn an_approval_a_cancel_leaves_open_ends_cancelled() {
+    let workspace = Workspace::new();
+    let mut server = server(&workspace, "permission_mode = \"supervised\"");
+    let session_id = session(&mut server, &workspace);
+    let target = workspace.project.join("cancelled.txt");
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": "p", "method": "session/prompt",
+        "params": {"sessionId": session_id, "prompt": [{"type": "text",
+            "text": call("write", "write", json!({"path": target, "content": "written"}))}]},
+    }));
+    let mut statuses = Vec::new();
+    let stop_reason = loop {
+        let message = server.recv("the cancelled turn");
+        if message["method"] == "session/request_permission" {
+            server.send(&json!({
+                "jsonrpc": "2.0", "method": "session/cancel",
+                "params": {"sessionId": session_id},
+            }));
+            server.send(&json!({
+                "jsonrpc": "2.0", "id": message["id"], "result": {"outcome": {"outcome": "cancelled"}},
+            }));
+            continue;
+        }
+        let update = &message["params"]["update"];
+        if update["toolCallId"] == "write" {
+            statuses.extend(update["status"].as_str().map(str::to_owned));
+        }
+        if update["state"] == "idle" {
+            break update["stopReason"].clone();
+        }
+    };
+    assert_eq!(
+        (
+            statuses.last().map(String::as_str),
+            stop_reason,
+            target.exists()
+        ),
+        (Some("cancelled"), json!("cancelled"), false)
+    );
     server.quit();
     stop_daemon(&workspace.home);
 }

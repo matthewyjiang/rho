@@ -315,13 +315,15 @@ impl ToolContext {
     ) -> Result<AuthorizationOutcome, AuthorizationError> {
         self.first_capability.record(&request);
         let capability = request.kind();
+        // Cancellation first: a host that withdraws a cancelled run's
+        // approvals answers them after the cancel, often with a denial, and
+        // the call is interrupted, not denied. That holds because the host
+        // cancels the token before it answers, and `cancelled()` reads the
+        // flag on every poll (see `CancellationToken::cancelled`), so a poll
+        // that can see the answer sees the cancel too.
         tokio::select! {
-            result = crate::workspace::authorize_for_call(
-                &self.authorization,
-                request,
-                self.call_id.as_ref(),
-                self.cancellation.clone(),
-            ) => result,
+            biased;
+
             () = self.cancellation.cancelled() => {
                 self.authorization.audit().record(
                     capability,
@@ -329,6 +331,12 @@ impl ToolContext {
                 );
                 Err(AuthorizationError::cancelled(capability))
             },
+            result = crate::workspace::authorize_for_call(
+                &self.authorization,
+                request,
+                self.call_id.as_ref(),
+                self.cancellation.clone(),
+            ) => result,
         }
     }
 

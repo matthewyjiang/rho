@@ -116,7 +116,7 @@ Tool-reported failures are returned to the model as tool results, so they can le
 
 ## Cancellation contract
 
-`Run::cancel` and `Run::cancellation_handle` request cooperative cancellation. Token clones shared with providers, tools, host input, approvals, and automatic compaction observe the same idempotent state. Cancelling one token clone cancels the run; merely dropping a token clone does not.
+`Run::cancel` and `Run::cancellation_handle` request cooperative cancellation. Token clones shared with providers, tools, host input, approvals, and automatic compaction observe the same idempotent state. Cancelling one token clone cancels the run; merely dropping a token clone does not. An approval whose answer the call has not yet seen when the run is cancelled ends as a cancellation (`AuthorizationDenialKind::Cancelled`), also when the host answers it afterward, as a host withdrawing the cancelled run's approvals may with a denial: the call is interrupted, not denied. The same holds for an async tool's start.
 
 The runtime races cancellation against provider work, tool work, authorization, compaction, host-input waits, and event sends. Extension implementations must still stop and clean up any child resources they create when their future is dropped or token is cancelled.
 

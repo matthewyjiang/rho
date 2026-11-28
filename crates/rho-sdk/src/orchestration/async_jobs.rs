@@ -280,6 +280,14 @@ impl RunControl<'_> {
                     )
                     .await?;
                 }
+                // The job's token follows the run's only once this loop sees
+                // the cancel, so its start can fail first on what the cancel
+                // caused, such as the denial a host sends when it withdraws
+                // the cancelled run's approvals: that start was cancelled.
+                Ok(Err(_)) if cancellation.is_cancelled() => {
+                    job_cancellation.cancel();
+                    return Err(Error::Cancelled);
+                }
                 Ok(Err(error)) => {
                     let job = jobs
                         .jobs

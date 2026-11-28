@@ -420,45 +420,63 @@ async fn host_denial_stops_before_execution() {
     );
 }
 
-// Covers: cancelling while approval waits must stop before execution and record cancellation.
+// Covers: cancelling while approval waits must stop before execution and
+// record cancellation, also when the host then answers the approval with a
+// denial, as a host withdrawing a cancelled run's approvals does: the call
+// was interrupted, not denied.
 // Owner: SDK ToolHost cancellation and approval orchestration.
 #[tokio::test]
 async fn cancellation_interrupts_a_pending_approval() {
-    let order = Arc::new(Mutex::new(Vec::new()));
-    let (approval_handler, mut approvals) =
-        approval_channel(NonZeroUsize::new(1).expect("one is nonzero"));
-    let host = ToolHost::builder()
-        .tool(AuthorizingTool {
-            order: Arc::clone(&order),
-        })
-        .workspace_policy(OrderedPolicy {
-            order: Arc::clone(&order),
-        })
-        .approval_handler(approval_handler)
-        .build()
-        .unwrap();
-    let mut run = host.start(call()).unwrap();
-
-    let pending = approvals.recv().await.expect("approval request");
-    assert_eq!(pending.request().tool_call_id(), Some(run.call_id()));
-    run.cancel();
-    let error = run.outcome().await.unwrap_err();
-
-    assert!(
-        matches!(
-            error,
-            Error::Tool(ref error) if error.kind() == ToolErrorKind::Cancelled
+    let cases = [
+        ("cancel only", None),
+        (
+            "cancel, then the host denies",
+            Some(ApprovalDecision::Deny {
+                reason: "permission request cancelled".into(),
+            }),
         ),
-        "unexpected cancellation error: {error:?}"
-    );
-    assert_eq!(*order.lock().unwrap(), vec!["policy"]);
-    assert_eq!(
-        host.approval_audit()
-            .iter()
-            .map(|record| record.decision())
-            .collect::<Vec<_>>(),
-        vec![ApprovalAuditDecision::Cancelled]
-    );
+    ];
+    for (label, answer) in cases {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (approval_handler, mut approvals) =
+            approval_channel(NonZeroUsize::new(1).expect("one is nonzero"));
+        let host = ToolHost::builder()
+            .tool(AuthorizingTool {
+                order: Arc::clone(&order),
+            })
+            .workspace_policy(OrderedPolicy {
+                order: Arc::clone(&order),
+            })
+            .approval_handler(approval_handler)
+            .build()
+            .unwrap();
+        let mut run = host.start(call()).unwrap();
+
+        let mut pending = approvals.recv().await.expect("approval request");
+        assert_eq!(pending.request().tool_call_id(), Some(run.call_id()));
+        run.cancel();
+        if let Some(answer) = answer {
+            pending.respond(answer).unwrap();
+        }
+        let error = run.outcome().await.unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                Error::Tool(ref error) if error.kind() == ToolErrorKind::Cancelled
+            ),
+            "{label}: unexpected error: {error:?}"
+        );
+        assert_eq!(*order.lock().unwrap(), vec!["policy"]);
+        assert_eq!(
+            host.approval_audit()
+                .iter()
+                .map(|record| record.decision())
+                .collect::<Vec<_>>(),
+            vec![ApprovalAuditDecision::Cancelled],
+            "{label}"
+        );
+    }
 }
 
 struct InteractiveTool;
