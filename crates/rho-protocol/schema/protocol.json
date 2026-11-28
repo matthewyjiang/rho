@@ -3918,7 +3918,7 @@
               "type": "null"
             }
           ],
-          "description": "The subagent that asks, when [`InputAsker::Subagent`] does; absent\notherwise, and from a daemon that predates it. The request is still\nthis session's, and [`SESSION_ANSWER`] answers it here."
+          "description": "The subagent that asks, when [`InputAsker::Subagent`] does; absent\notherwise, and from a daemon that predates it. The request is still\nthis session's, and [`SESSION_ANSWER`] answers it here.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold InputRequest.subagent into InputAsker::Subagent\n\nThe end state is `InputAsker::Subagent(SubagentRef)`. [`InputAsker`]\nis a unit enum whose `Subagent` value older clients\nread as a bare string, so the run rides beside it until a major can\ngive the variant data. Until then, read this field only when\n`asker` is [`InputAsker::Subagent`]."
         },
         "timeout": {
           "anyOf": [
