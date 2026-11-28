@@ -113,6 +113,9 @@ pub(crate) struct Link {
     /// Whether that daemon answers a prompt sent again with its key as
     /// sent again ([`DaemonFeature::PromptRetries`]).
     answers_retries: bool,
+    /// Whether that daemon applies a setup's system prompt
+    /// ([`DaemonFeature::SystemPrompts`]).
+    applies_system_prompts: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -158,14 +161,15 @@ impl Daemon {
             Arc::clone(&self.routes),
             closed.clone(),
         )));
-        let answers_retries = client
-            .daemon_features()
-            .contains(&DaemonFeature::PromptRetries);
+        let features = client.daemon_features();
+        let answers_retries = features.contains(&DaemonFeature::PromptRetries);
+        let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
         let link = Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
             answers_retries,
+            applies_system_prompts,
             closed,
             fences,
         });
@@ -260,6 +264,10 @@ impl Link {
     /// `rho/session/prompt_sent`. An earlier daemon does none of these.
     pub(crate) fn answers_retries(&self) -> bool {
         self.answers_retries
+    }
+
+    pub(crate) fn applies_system_prompts(&self) -> bool {
+        self.applies_system_prompts
     }
 
     pub(crate) async fn request<M: Method>(

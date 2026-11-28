@@ -389,6 +389,9 @@ impl Pump {
                 .map(|response| (response, Show::History(port))),
             ReplayFrom::Cursor => self.reattach().await,
         };
+        // The host's system prompt is for its resume alone: a recovery
+        // attach keeps whatever the session has by then.
+        self.setup.system_prompt = None;
         match attached {
             Ok((response, show)) => {
                 self.begin(response, show, replayed, Reporter::Resync(gate))

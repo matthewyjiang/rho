@@ -88,8 +88,12 @@ mod v2_idempotency;
 #[path = "support/acp_v2_prompt_tests.rs"]
 mod v2_prompt;
 
+#[path = "support/acp_v2_system_prompt_tests.rs"]
+mod v2_system_prompt;
+
 #[path = "support/acp_v2_terminals_tests.rs"]
 mod v2_terminals;
+
 #[path = "support/acp_v2_updates_tests.rs"]
 mod v2_updates;
 

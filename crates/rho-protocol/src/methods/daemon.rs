@@ -196,6 +196,10 @@ pub enum DaemonFeature {
     /// latest turn's key, and answers a prompt sent again as one that
     /// started that turn.
     PromptRetries,
+    /// It applies a [`super::SessionSetup::system_prompt`]. An earlier
+    /// daemon ignores the field, so a client sends one only to a daemon
+    /// that names this.
+    SystemPrompts,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
