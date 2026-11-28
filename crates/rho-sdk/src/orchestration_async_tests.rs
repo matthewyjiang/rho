@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use crate::{
+    approval_channel,
     model::{
         ContentBlock, Message, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ToolCall,
         ToolResult, ToolSpec,
@@ -22,7 +23,8 @@ use crate::{
         PreparedToolInvocation, Tool, ToolContext, ToolError, ToolExecutionMode, ToolFuture,
         ToolInvocation, ToolOutput, ToolPreparationContext, ToolPrepareFuture,
     },
-    Error, Rho, Run, RunEvent, SessionOptions, StopReason, ToolExecution, UserInput,
+    ApprovalDecision, CapabilityRequest, CapabilitySource, Error, PathScope, PolicyDecision, Rho,
+    Run, RunEvent, SessionOptions, StopReason, ToolExecution, UserInput, WorkspacePolicy,
 };
 
 use super::tool_settlement::INTERRUPTED_TOOL_RESULT_CONTENT;
@@ -790,6 +792,103 @@ async fn cancel_while_async_tool_awaits_approval_pairs_the_batch() {
             .iter()
             .map(|call| ToolResult::failed(call.id.clone(), INTERRUPTED_TOOL_RESULT_CONTENT))
             .collect::<Vec<_>>()
+    );
+}
+
+/// An async tool whose start needs the host to approve reading a path.
+struct ApprovalAsyncTool;
+
+impl Tool for ApprovalAsyncTool {
+    fn spec(&self) -> ToolSpec {
+        tool_spec("approved")
+    }
+
+    fn execution_mode(&self) -> ToolExecutionMode {
+        ToolExecutionMode::Async
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        _invocation: ToolInvocation,
+        _context: ToolPreparationContext,
+    ) -> ToolPrepareFuture<'a> {
+        Box::pin(async {
+            Ok(PreparedToolInvocation::resource_aware(
+                [],
+                [CapabilityRequest::read_path(
+                    "/work/input",
+                    PathScope::PrimaryWorkspace,
+                    CapabilitySource::host_tool("approved"),
+                )],
+                Default::default(),
+                |_context| Box::pin(async { Ok(ToolOutput::text("read")) }),
+            ))
+        })
+    }
+
+    fn call<'a>(&'a self, _invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async {
+            Err(ToolError::new(
+                crate::tool::ToolErrorKind::Execution,
+                "use prepare",
+            ))
+        })
+    }
+}
+
+struct ApprovalPolicy;
+
+impl WorkspacePolicy for ApprovalPolicy {
+    fn evaluate(&self, _request: &CapabilityRequest) -> PolicyDecision {
+        PolicyDecision::RequireApproval {
+            reason: "test approval".into(),
+        }
+    }
+}
+
+// Covers: a host that withdraws a cancelled run's approvals may deny them
+// after the cancel. An async call whose start waited on such an approval was
+// interrupted, not denied: the run ends cancelled and the call's result is
+// the interrupted one, not a capability denial.
+// Owner: sdk orchestration
+#[tokio::test]
+async fn an_async_start_denied_after_the_cancel_is_interrupted() {
+    let (approval_handler, mut approvals) =
+        approval_channel(NonZeroUsize::new(1).expect("one is nonzero"));
+    let session = Rho::builder()
+        .provider(ScriptedProvider::new(
+            identity(),
+            [async_call_turn("call-a", "approved")],
+        ))
+        .tool(ApprovalAsyncTool)
+        .workspace_policy(ApprovalPolicy)
+        .approval_handler(approval_handler)
+        .build()
+        .unwrap()
+        .session(SessionOptions::default())
+        .await
+        .unwrap();
+    let mut run = session.start(UserInput::text("start")).await.unwrap();
+    let mut pending = tokio::time::timeout(TEST_TIMEOUT, approvals.recv())
+        .await
+        .expect("approval request timed out")
+        .expect("approval request");
+    run.cancel();
+    pending
+        .respond(ApprovalDecision::Deny {
+            reason: "permission request cancelled".into(),
+        })
+        .unwrap();
+    let outcome = tokio::time::timeout(TEST_TIMEOUT, run.outcome())
+        .await
+        .expect("cancelled run timed out");
+    assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");
+    assert_eq!(
+        tool_results_in(&session.history()),
+        vec![ToolResult::failed(
+            "call-a",
+            INTERRUPTED_TOOL_RESULT_CONTENT
+        )]
     );
 }
 
