@@ -1,8 +1,15 @@
+use std::{collections::BTreeMap, path::PathBuf};
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{BackgroundItem, BackgroundStatus, BackgroundWork, SessionId};
 use serde_json::{json, Value};
 
-use super::{changes, subagent, terminal, tool_call};
+use super::{announcements, changes, subagent, terminal, tool_call};
+
+/// An absolute session directory on every platform, as v2's `cwd` must be.
+fn workspace() -> PathBuf {
+    std::env::temp_dir().join("work")
+}
 
 fn process(id: &str, status: BackgroundStatus, exit_code: Option<i32>) -> BackgroundWork {
     BackgroundWork {
@@ -48,12 +55,12 @@ fn work_is_announced_on_start_and_finalized_on_stop() {
     let cancel = json!({"cancel": {}});
     let cases = [
         (
-            "a process that starts is a cancellable terminal",
+            "a process that starts is a cancellable terminal in the workspace",
             vec![process("a", Running, None)],
             vec![process("a", Running, None), process("b", Running, None)],
             vec![json!({
                 "sessionUpdate": "terminal_update", "terminalId": "b", "command": "run b",
-                "capabilities": cancel,
+                "cwd": workspace(), "capabilities": cancel,
             })],
         ),
         (
@@ -122,12 +129,37 @@ fn work_is_announced_on_start_and_finalized_on_stop() {
         ),
     ];
     for (case, previous, current, expected) in cases {
-        let updates: Vec<Value> = changes(&previous, &current)
+        let updates: Vec<Value> = changes(&previous, &current, &workspace())
             .iter()
             .map(|update| serde_json::to_value(update).unwrap())
             .collect();
         assert_eq!(updates, expected, "{case}");
     }
+}
+
+// Covers: a resume replaces each running terminal's output with what the
+// daemon retains, base64 of the very bytes, so the host's buffer matches
+// the process's; ended processes are not announced.
+// Owner: ACP v2 background mapping
+#[test]
+fn resume_announces_terminals_with_their_retained_output() {
+    use BackgroundStatus::{Completed, Running};
+    let work = [
+        process("p", Running, None),
+        process("done", Completed, Some(0)),
+    ];
+    let output = BTreeMap::from([("p".to_owned(), "a€\n".to_owned())]);
+    let updates: Vec<Value> = announcements(&work, &workspace(), &output)
+        .iter()
+        .map(|update| serde_json::to_value(update).unwrap())
+        .collect();
+    assert_eq!(
+        updates,
+        vec![json!({
+            "sessionUpdate": "terminal_update", "terminalId": "p", "command": "run p",
+            "cwd": workspace(), "output": {"data": "YeKCrAo="}, "capabilities": {"cancel": {}},
+        })]
+    );
 }
 
 // Covers: a cancel names running work only by the entity the host was told

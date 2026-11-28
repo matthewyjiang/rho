@@ -20,11 +20,13 @@
 //! on ACP v2.
 
 mod close;
+mod output;
 mod pump;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     future::Future,
+    path::PathBuf,
     pin::Pin,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -43,12 +45,13 @@ use agent_client_protocol::{
 use rho_protocol::{
     methods::{
         SessionAttach, SessionBackgroundStop, SessionCancel, SessionConfigure, SessionDetach,
-        SessionNew,
+        SessionNew, SessionProcesses,
     },
-    BackgroundItem, BackgroundWork, ClientEnvironment, Cursor, JobState, Replay,
-    SessionAttachParams, SessionAttachResponse, SessionBackgroundStopParams, SessionCancelParams,
-    SessionChange, SessionConfigureParams, SessionDetachParams, SessionId, SessionNewParams,
-    SessionOptions, SessionSetup, TurnId, TurnOutcome,
+    BackgroundItem, BackgroundWork, ClientEnvironment, Cursor, JobState, ProcessOutput,
+    ProcessOutputParams, Replay, SessionAttachParams, SessionAttachResponse,
+    SessionBackgroundStopParams, SessionCancelParams, SessionChange, SessionConfigureParams,
+    SessionDetachParams, SessionId, SessionNewParams, SessionOptions, SessionProcessesParams,
+    SessionSetup, TurnId, TurnOutcome,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -114,6 +117,14 @@ pub(super) struct Current {
     pub(super) title: Option<String>,
     /// The session's last usage report, if it has one.
     pub(super) usage: Option<UsageUpdate>,
+    /// The directory the session works in, which its background processes
+    /// start in.
+    pub(super) workspace: PathBuf,
+    /// The output the daemon retains of each background process the
+    /// session runs, by id, for a host that shows it
+    /// (`HostFeatures::display_terminals`); a v2 resume sends it whole as
+    /// the process's terminal output.
+    pub(super) output: BTreeMap<String, String>,
 }
 
 /// The attach that opened a session, which its pump starts on.
@@ -223,8 +234,9 @@ struct Shared {
     attachment: watch::Sender<Attachment>,
 }
 
-/// Attaches sessions on the daemon for their pumps: the daemon itself, or a
-/// fake in the pump's tests. Implementors answer with the daemon's response
+/// Attaches sessions on the daemon for their pumps, and reads their
+/// background processes' output: the daemon itself, or a fake in the
+/// pump's tests. Implementors answer with the daemon's response
 /// or the ACP error a refused or failed attach answers.
 pub(super) trait Attacher: Send + Sync {
     /// Attaches `session` with `setup`, resuming after `after` when the
@@ -242,6 +254,17 @@ pub(super) trait Attacher: Send + Sync {
         &'a self,
         session: &'a SessionId,
     ) -> Pin<Box<dyn Future<Output = Result<(), AcpError>> + Send + 'a>>;
+
+    /// The output `session`'s process `process` wrote that the daemon
+    /// still retains, from chunk `from` on. `None` when the daemon no
+    /// longer knows the process, did not answer, or is not connected: a
+    /// read never connects, as the attachment is what reads again then.
+    fn process_output<'a>(
+        &'a self,
+        session: &'a SessionId,
+        process: &'a str,
+        from: u64,
+    ) -> Pin<Box<dyn Future<Output = Option<ProcessOutput>> + Send + 'a>>;
 }
 
 impl Attacher for Daemon {
@@ -280,6 +303,31 @@ impl Attacher for Daemon {
                 .map_err(|error| daemon::daemon_error(&error))?;
             link.fence().await;
             Ok(())
+        })
+    }
+
+    fn process_output<'a>(
+        &'a self,
+        session: &'a SessionId,
+        process: &'a str,
+        from: u64,
+    ) -> Pin<Box<dyn Future<Output = Option<ProcessOutput>> + Send + 'a>> {
+        Box::pin(async move {
+            let link = self.current().await?;
+            let params = SessionProcessesParams {
+                session: session.clone(),
+                output: Some(ProcessOutputParams {
+                    process: process.to_owned(),
+                    from,
+                }),
+            };
+            match link.request::<SessionProcesses>(&params).await {
+                Ok(response) => response.output,
+                Err(error) => {
+                    tracing::debug!(%error, "could not read a background process's output");
+                    None
+                }
+            }
         })
     }
 }

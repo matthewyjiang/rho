@@ -22,7 +22,7 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, Cost, CurrentModeUpdate, Diff, EmbeddedResource,
     EmbeddedResourceResource, ImageContent, MessageId, Notice, NoticeSeverity, Plan, PlanEntry,
     PlanEntryPriority, PlanEntryStatus, ResourceLink, SessionId, SessionInfoUpdate,
-    SessionNotification, SessionUpdate, TextResourceContents, ToolCall, ToolCallContent,
+    SessionNotification, SessionUpdate, Terminal, TextResourceContents, ToolCall, ToolCallContent,
     ToolCallId, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
     UsageUpdate,
 };
@@ -199,7 +199,7 @@ impl Updates {
         let content = update
             .content
             .as_ref()
-            .map(|content| tool_contents(content));
+            .map(|content| tool_contents(content, self.features));
         let locations = update
             .locations
             .as_ref()
@@ -443,7 +443,7 @@ fn tool_status(status: wire::ToolStatus) -> ToolCallStatus {
 
 /// A call's content, which v1 shows piece by piece. A move is the
 /// source's deletion and a new file, which names its source.
-fn tool_contents(content: &[wire::ToolContent]) -> Vec<ToolCallContent> {
+fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<ToolCallContent> {
     let moves: HashMap<&Path, &Path> = content
         .iter()
         .filter_map(|content| match content {
@@ -478,8 +478,12 @@ fn tool_contents(content: &[wire::ToolContent]) -> Vec<ToolCallContent> {
                             .meta(meta),
                     )
                 }
-                // `Moved` marks the diffs above; `Unknown`, or content a
-                // newer daemon sends.
+                // ACP v2 maps it to its display-only terminal (`v2::updates`).
+                wire::ToolContent::Terminal { process } if features.display_terminals() => {
+                    ToolCallContent::Terminal(Terminal::new(process.clone()))
+                }
+                // `Moved` marks the diffs above; `Unknown`, content a newer
+                // daemon sends, or a terminal a v1 host could not show.
                 _ => return None,
             })
         })

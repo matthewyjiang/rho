@@ -11,18 +11,45 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::mpsc,
 };
-async fn reader<R: AsyncRead + Unpin>(
+/// Forwards `r`'s output in reads, each cut where its UTF-8 is whole: a
+/// sequence a read splits waits for the rest, so the chunk text holds the
+/// bytes the process wrote. What is left at the end goes as it is.
+pub(super) async fn reader<R: AsyncRead + Unpin>(
     stream: Stream,
     mut r: R,
     tx: mpsc::Sender<(Stream, Vec<u8>)>,
 ) {
     let mut b = [0; 8192];
+    let mut pending = Vec::new();
     while let Ok(n) = r.read(&mut b).await {
         if n == 0 {
             break;
         }
-        if tx.send((stream, b[..n].to_vec())).await.is_err() {
-            break;
+        pending.extend_from_slice(&b[..n]);
+        let tail = pending.split_off(whole_utf8_len(&pending));
+        let bytes = std::mem::replace(&mut pending, tail);
+        if !bytes.is_empty() && tx.send((stream, bytes)).await.is_err() {
+            return;
+        }
+    }
+    if !pending.is_empty() {
+        let _ = tx.send((stream, pending)).await;
+    }
+}
+
+/// The length of `bytes` without a UTF-8 sequence that its end cuts short.
+/// Bytes that can never be UTF-8 count as whole: they decode lossily now,
+/// as they would later.
+fn whole_utf8_len(bytes: &[u8]) -> usize {
+    let mut whole = 0;
+    loop {
+        match std::str::from_utf8(&bytes[whole..]) {
+            Ok(_) => return bytes.len(),
+            Err(error) => match error.error_len() {
+                Some(invalid) => whole += error.valid_up_to() + invalid,
+                // A valid prefix the end cuts off.
+                None => return whole + error.valid_up_to(),
+            },
         }
     }
 }

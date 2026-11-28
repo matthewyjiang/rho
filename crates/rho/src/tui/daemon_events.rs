@@ -659,8 +659,9 @@ impl DaemonEvents {
                     messages,
                     replayed: self.replay_end.is_some(),
                 }),
-                // Text, images and diffs, which the card shows, or content
-                // a newer daemon sends.
+                // Text, images and diffs, which the card shows, a process's
+                // terminal, which the process rail shows, or content a newer
+                // daemon sends.
                 _ => None,
             });
         self.tool_card(id, call, status, display)

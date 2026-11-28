@@ -173,6 +173,48 @@ async fn captures_streams_and_incremental_cursors() {
     assert!(empty.chunks.is_empty());
 }
 
+/// Byte runs, in order.
+type Runs = &'static [&'static [u8]];
+
+/// Reads that yield the given byte runs, one per read, then end.
+struct Reads(std::collections::VecDeque<&'static [u8]>);
+
+impl tokio::io::AsyncRead for Reads {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if let Some(bytes) = self.0.pop_front() {
+            buf.put_slice(bytes);
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// A UTF-8 sequence a read cuts short waits for the next read, so each
+/// forwarded run decodes whole; bytes that are never UTF-8 go at once, and
+/// what is left at the end goes as it is.
+#[tokio::test]
+async fn reader_forwards_runs_whose_utf8_is_whole() {
+    // Each case: the runs the reads yield, then the runs forwarded.
+    let cases: [(Runs, Runs); 4] = [
+        (&[b"a\xE2\x82", b"\xACb"], &[b"a", b"\xE2\x82\xACb"]),
+        (&[b"\xFF\xE2", b"\x82\xAC"], &[b"\xFF", b"\xE2\x82\xAC"]),
+        (&[b"\xF0\x9F", b"\x98", b"\x80!"], &[b"\xF0\x9F\x98\x80!"]),
+        (&[b"a\xE2"], &[b"a", b"\xE2"]),
+    ];
+    for (reads, expected) in cases {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        supervisor::reader(Stream::Stdout, Reads(reads.iter().copied().collect()), tx).await;
+        let mut forwarded = Vec::new();
+        while let Some((_, bytes)) = rx.recv().await {
+            forwarded.push(bytes);
+        }
+        assert_eq!(forwarded, expected, "{reads:?}");
+    }
+}
+
 #[tokio::test]
 async fn long_poll_observes_output_without_missed_wakeup() {
     let manager = ProcessManager::new(ProcessLimits::default());

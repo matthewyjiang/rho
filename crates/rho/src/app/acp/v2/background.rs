@@ -12,16 +12,20 @@
 //! Each is announced (`terminal_update`, `tool_call_update`,
 //! `subagent_update`) before the first `state_update` that lists it, with
 //! the capability to cancel it, and finalized (exit status, final status,
-//! idle) before the first one that no longer does. Rho reports background
+//! idle) before the first one that no longer does. A terminal's output is
+//! sent as the session's pump reads it ([`super::terminals`]). Rho reports background
 //! work on every `state_update`, so each one carries the list, empty when
 //! nothing runs.
 //!
 //! The daemon keeps listing work that ended until its model is given the
 //! result; such work no longer runs, so it is finalized and left out here.
 
+use std::{collections::BTreeMap, path::Path};
+
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as v2};
 use rho_protocol::{BackgroundItem, BackgroundStatus, BackgroundWork};
 
+use super::terminals;
 use crate::app::acp::Foreground;
 
 /// The prefix of the tool calls Rho starts for its workflow runs.
@@ -99,12 +103,14 @@ fn listed(work: &[BackgroundWork]) -> Vec<v2::BackgroundWork> {
 }
 
 /// The updates that bring a host that saw `previous` to `current`: an
-/// announcement for each piece that started running, and the final state
-/// of each that stopped. One that left the list without being seen to end
-/// is finalized as far as the host can tell.
+/// announcement for each piece that started running, a process with the
+/// session's `workspace` as its directory, and the final state of each
+/// that stopped. One that left the list without being seen to end is
+/// finalized as far as the host can tell.
 pub(super) fn changes(
     previous: &[BackgroundWork],
     current: &[BackgroundWork],
+    workspace: &Path,
 ) -> Vec<v2::SessionUpdate> {
     let was_running = |item: &BackgroundItem| {
         previous
@@ -114,7 +120,7 @@ pub(super) fn changes(
     let started = current
         .iter()
         .filter(|work| work.status.is_running() && !was_running(&work.item))
-        .filter_map(announcement);
+        .filter_map(|work| announcement(work, workspace, /*output*/ None));
     let stopped = previous
         .iter()
         .filter(|work| work.status.is_running())
@@ -133,23 +139,36 @@ pub(super) fn changes(
 }
 
 /// The announcement of each piece of running `work`, which a resume sends
-/// before its snapshot lists them.
-pub(super) fn announcements(work: &[BackgroundWork]) -> Vec<v2::SessionUpdate> {
+/// before its snapshot lists them: a process's with the `output` the
+/// daemon retains of it, which replaces what the host kept.
+pub(super) fn announcements(
+    work: &[BackgroundWork],
+    workspace: &Path,
+    output: &BTreeMap<String, String>,
+) -> Vec<v2::SessionUpdate> {
     work.iter()
         .filter(|work| work.status.is_running())
-        .filter_map(announcement)
+        .filter_map(|work| {
+            let retained = match &work.item {
+                BackgroundItem::Process { id } => output.get(id).map(String::as_str),
+                _ => None,
+            };
+            announcement(work, workspace, retained)
+        })
         .collect()
 }
 
-fn announcement(work: &BackgroundWork) -> Option<v2::SessionUpdate> {
+/// The update that announces `work`; a process runs in `workspace` and,
+/// when given, has written `output`.
+fn announcement(
+    work: &BackgroundWork,
+    workspace: &Path,
+    output: Option<&str>,
+) -> Option<v2::SessionUpdate> {
     Some(match Entity::of(&work.item)? {
-        Entity::Terminal(id) => v2::SessionUpdate::TerminalUpdate(
-            v2::TerminalUpdate::new(id)
-                .command(work.title.clone())
-                .capabilities(
-                    v2::TerminalCapabilities::new().cancel(v2::TerminalCancelCapabilities::new()),
-                ),
-        ),
+        Entity::Terminal(id) => {
+            v2::SessionUpdate::TerminalUpdate(terminals::announcement(id, work, workspace, output))
+        }
         Entity::ToolCall(id) => v2::SessionUpdate::ToolCallUpdate(
             v2::ToolCallUpdate::new(id)
                 .title(work.title.clone())

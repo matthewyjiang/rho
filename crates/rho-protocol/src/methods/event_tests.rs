@@ -543,7 +543,7 @@ fn unknown_event_values_read_as_unknown() {
                 "id": "t1",
                 "kind": "teleport",
                 "status": "paused",
-                "content": [{"type": "terminal", "id": "x"}],
+                "content": [{"type": "hologram", "id": "x"}],
             }),
             SessionEvent::tool_call(ToolCallUpdate {
                 id: ToolCallId::new("t1"),

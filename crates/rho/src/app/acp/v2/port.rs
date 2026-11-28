@@ -8,7 +8,7 @@ use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as
 
 use rho_protocol::BackgroundWork;
 
-use super::{background, bridge, elicitation, requests, updates};
+use super::{background, bridge, elicitation, requests, terminals, updates};
 use crate::app::acp::{AcpClientPort, BackgroundChanged, Foreground, TurnEnd};
 
 pub(super) struct V2Port {
@@ -206,7 +206,7 @@ impl AcpClientPort for V2Port {
     /// exactly when work starts or stops, so with neither the host hears
     /// nothing.
     fn background_changed(&self, session_id: &v1::SessionId, change: BackgroundChanged<'_>) {
-        let updates = background::changes(change.previous, change.current);
+        let updates = background::changes(change.previous, change.current, change.workspace);
         if updates.is_empty() {
             return;
         }
@@ -223,6 +223,14 @@ impl AcpClientPort for V2Port {
         });
         if let Err(error) = sent {
             tracing::warn!(%error, "could not report background work over ACP v2");
+        }
+    }
+
+    fn terminal_output(&self, session_id: &v1::SessionId, process: &str, text: &str) {
+        let sent = bridge::<_, v2::SessionId>(session_id)
+            .and_then(|session_id| self.send_update(&session_id, terminals::output(process, text)));
+        if let Err(error) = sent {
+            tracing::warn!(%error, "could not send a terminal's output over ACP v2");
         }
     }
 

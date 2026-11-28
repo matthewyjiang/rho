@@ -112,6 +112,9 @@ pub(crate) struct LiveEvents {
     /// Whether the run under way was cancelled, so the calls it leaves
     /// open close `cancelled` rather than `failed`.
     run_cancelled: bool,
+    /// The `process` starts under way, whose call shows its process's
+    /// terminal once it finishes.
+    process_starts: tools::ProcessStarts,
     /// The context fill last reported, which usage the provider counts
     /// within a response repeats.
     used_tokens: Option<u64>,
@@ -198,6 +201,7 @@ impl LiveEvents {
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
             run_cancelled: false,
+            process_starts: tools::ProcessStarts::new(tools.processes().cloned()),
             previews: HashMap::new(),
             used_tokens: None,
             call_ids: CallIds::default(),
@@ -483,6 +487,8 @@ impl LiveEvents {
                     .proposed
                     .remove(call_id.as_str())
                     .map(|call| call.arguments);
+                self.process_starts
+                    .started(call_id.as_str(), name, arguments.as_ref());
                 // A call its streamed arguments already opened keeps its id.
                 let (id, superseded) = match self.announced.get_mut(call_id.as_str()) {
                     Some(call) if call.state == CallState::Pending => {
@@ -537,6 +543,9 @@ impl LiveEvents {
                     .and_then(|output| crate::tools::ui::shown_surface(output.presentation()))
                     .or(reported);
                 finished.content.extend(surface);
+                finished
+                    .content
+                    .extend(self.process_starts.finished(call_id.as_str()));
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.
@@ -676,6 +685,7 @@ impl LiveEvents {
         self.steers.clear();
         self.applied_unseen.clear();
         self.surfaces.clear();
+        self.process_starts.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
         let compaction =

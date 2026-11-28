@@ -21,8 +21,17 @@
 //! When the daemon link is lost, the host hears that the session can no
 //! longer be observed ([`AcpClientPort::unobservable`]), and once the pump
 //! attaches again, the session's state.
+//!
+//! For a host that shows background processes' output, the pump also reads
+//! that output while the host is told they run ([`Outputs`]), between the
+//! events it relays, so the host hears a process's output before its exit
+//! and a resume's snapshot of it before anything that follows.
 
-use std::sync::{Arc, PoisonError};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, PoisonError},
+};
 
 use agent_client_protocol::{
     v1::schema::{MessageId, SessionInfoUpdate, SessionUpdate, UsageUpdate},
@@ -38,8 +47,8 @@ use tokio::{
 };
 
 use super::{
-    busy, lock, Attacher, Attachment, Control, Current, Inbound, Opening, ReplayFrom, Replayed,
-    Resync, Shared, Show, Waiter,
+    busy, lock, output::Outputs, Attacher, Attachment, Control, Current, Inbound, Opening,
+    ReplayFrom, Replayed, Resync, Shared, Show, Waiter,
 };
 use crate::{
     app::{
@@ -73,6 +82,8 @@ pub(super) fn spawn(
         updates: Updates::new(context.features),
         herdr: HerdrStatus::new(herdr, &context.session),
         position: StreamPosition::attached(&opening.response),
+        workspace: opening.response.workspace.clone(),
+        outputs: Outputs::new(&context, &attacher),
         context,
         attacher,
         sender,
@@ -201,6 +212,11 @@ struct Pump {
     usage: Option<UsageUpdate>,
     /// A resync waiting for its detached attachment's events.
     resync: Option<Resync>,
+    /// The directory the session works in, as its last attach said.
+    workspace: PathBuf,
+    /// The output of the background processes the host is told run, for a
+    /// host that shows it.
+    outputs: Outputs,
 }
 
 /// Whether the host can tell what the session does.
@@ -228,7 +244,20 @@ impl Pump {
         } = opening;
         self.begin(response, show, replayed, Reporter::Opening(gate))
             .await;
-        while let Some(next) = self.inbound.recv().await {
+        loop {
+            // Output is read between events, never during a replay, whose
+            // host has yet to hear what the processes are, nor while the
+            // daemon link is lost: the reattach reads on.
+            let next = tokio::select! {
+                next = self.inbound.recv() => match next {
+                    Some(next) => next,
+                    None => break,
+                },
+                () = self.outputs.due(), if self.replaying.is_none() && self.attached() => {
+                    self.outputs.read().await;
+                    continue;
+                }
+            };
             // A resume reports the state itself.
             if self.observed == Observed::IdleOwed
                 && !matches!(
@@ -383,6 +412,7 @@ impl Pump {
         reporter: Reporter,
     ) {
         self.position.reattached(&response);
+        self.workspace.clone_from(&response.workspace);
         match reporter {
             Reporter::Opening(_) | Reporter::Resync(_) => {
                 *lock(&self.shared.options) = response.options;
@@ -522,11 +552,15 @@ impl Pump {
         // A reattach tells the host what changed meanwhile; a request's
         // response reports this work itself. A host that could not observe
         // the session hears no state with it, only the snapshot after.
-        if answers_request {
+        // The host that answers it gets the output of its processes whole.
+        let output = if answers_request {
+            let output = self.outputs.snapshot(&background).await;
             *lock(&self.shared.background) = background;
+            output
         } else {
-            self.background_changed(background);
-        }
+            self.background_changed(background).await;
+            BTreeMap::new()
+        };
         if self.observed == Observed::Lost {
             if !busy(state) {
                 self.observed = Observed::IdleOwed;
@@ -538,7 +572,12 @@ impl Pump {
             }
         }
         let usage = self.usage.clone();
-        let _ = done.send(Ok(Current { title, usage }));
+        let _ = done.send(Ok(Current {
+            title,
+            usage,
+            workspace: self.workspace.clone(),
+            output,
+        }));
         if let Some(gate) = gate {
             // A request that failed to respond drops the gate; the events
             // still belong to the session.
@@ -592,7 +631,7 @@ impl Pump {
             SessionEvent::InputRequested { request } => self.inputs.open(*request, &self.context),
             SessionEvent::InputResolved { id, .. } => self.inputs.resolve(id),
             SessionEvent::OptionsChanged { options } => self.options_changed(*options).await,
-            SessionEvent::Background { work } => self.background_changed(work),
+            SessionEvent::Background { work } => self.background_changed(work).await,
             // Another client's prompt, or a steer.
             event => self.send_mapped(&event).await,
         }
@@ -706,13 +745,15 @@ impl Pump {
     }
 
     /// Takes `work` as the session's background work and tells the host
-    /// how it changed, if it did.
-    fn background_changed(&mut self, work: Vec<BackgroundWork>) {
-        let foreground = self.told_foreground();
-        let mut background = lock(&self.shared.background);
-        if *background == work {
+    /// how it changed, if it did: first the rest of the output of the
+    /// processes that stopped, for a host that shows it.
+    async fn background_changed(&mut self, work: Vec<BackgroundWork>) {
+        if *lock(&self.shared.background) == work {
             return;
         }
+        self.outputs.changed(&work).await;
+        let foreground = self.told_foreground();
+        let mut background = lock(&self.shared.background);
         if let Some(Following::Prompt(armed)) = &mut self.following {
             armed.withheld |= foreground.is_none();
         }
@@ -722,6 +763,7 @@ impl Pump {
             BackgroundChanged {
                 previous: &previous,
                 current: &background,
+                workspace: &self.workspace,
                 foreground,
             },
         );
@@ -826,7 +868,11 @@ impl Pump {
     fn end(&mut self, attachment: Attachment, error: AcpError) {
         match attachment {
             Attachment::Stale => self.lose(error),
-            Attachment::Deleted | Attachment::Attached(_) => self.fail(error),
+            Attachment::Deleted => {
+                self.outputs.stop();
+                self.fail(error);
+            }
+            Attachment::Attached(_) => self.fail(error),
         }
         self.inputs.abort_all();
         self.replaying = None;

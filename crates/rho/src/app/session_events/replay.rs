@@ -19,8 +19,8 @@ use rho_sdk::{
 use super::{
     card,
     message_ids::{keyed_message_id, KeyedPart},
-    opened_call, plan_entries, result_content, status_update, user_content, CallIds, FeedEvent,
-    UNNAMED_TOOL_TITLE,
+    opened_call, plan_entries, result_content, status_update, tools, user_content, CallIds,
+    FeedEvent, UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
@@ -28,6 +28,7 @@ use crate::{
     session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage},
     tools::{
         mcp::exported_name::McpToolNames,
+        process::{starts_process, ProcessManager},
         ui::{SurfaceContent, SurfaceRequest},
     },
 };
@@ -69,6 +70,9 @@ pub(crate) struct SavedTurn {
     mcp_tools: McpToolNames,
     /// Each call the rows open, in the order replay opens them.
     calls: Vec<OpenedCall>,
+    /// The session's background processes, which each replay asks whether
+    /// a call's process still runs.
+    processes: Option<ProcessManager>,
     plan: Vec<PlanEntry>,
     /// Where in the turn's events the ones JSON cannot hold are, such as one
     /// with a non-UTF-8 path, which no client is sent: its connection would
@@ -93,6 +97,10 @@ struct OpenedCall {
     /// tool or never ran showed the user nothing, though its arguments may
     /// be a block the session's surfaces would take now.
     surface: Option<Arc<SurfaceContent>>,
+    /// The background process a `process` call started. While the session
+    /// still runs it, as each replay checks, the call shows its output in
+    /// the process's terminal, as it does live.
+    process: Option<String>,
 }
 
 impl SavedTurn {
@@ -124,7 +132,8 @@ impl SavedTurn {
         };
         // Rendering once, a row at a time, records the calls and finds the
         // events no client can be sent, without holding the events.
-        let mut replay = Replay::new(workspace, &mcp_tools);
+        let processes = calls.tools.processes().cloned();
+        let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
         let mut unencodable = Vec::new();
         let mut rendered = 0;
         let mut check = |events: Vec<FeedEvent>| {
@@ -146,6 +155,7 @@ impl SavedTurn {
             workspace: workspace.to_owned(),
             mcp_tools,
             calls: calls.opened,
+            processes,
             plan,
             sent: rendered - unencodable.len(),
             unencodable,
@@ -172,7 +182,7 @@ struct TurnEvents {
 impl TurnEvents {
     fn new(turn: Arc<SavedTurn>) -> Self {
         Self {
-            replay: Replay::new(&turn.workspace, &turn.mcp_tools),
+            replay: Replay::new(&turn.workspace, &turn.mcp_tools, turn.processes.clone()),
             turn,
             row: 0,
             call: 0,
@@ -292,10 +302,14 @@ impl CallSource for Capture<'_> {
                 let request = SurfaceRequest::of_arguments(&call.arguments)?;
                 self.tools.surfaces()?.show(saved, &request).ok()
             });
+        let process = call
+            .filter(|call| starts_process(&call.name, &call.arguments))
+            .and_then(|_| self.tools.processes()?.process_started_by(saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
             start,
             surface,
+            process,
         };
         self.opened.push(opened.clone());
         opened
@@ -330,6 +344,7 @@ impl CallSource for Numbered {
             id: self.0.open(saved),
             start: ToolMetadata::default(),
             surface: None,
+            process: None,
         }
     }
 }
@@ -341,7 +356,11 @@ impl CallSource for Numbered {
 /// calls numbered from the session's first, so session search can point a
 /// client at the event its replay sent.
 pub(crate) fn row_locations(rows: &[ProjectedMessage]) -> Vec<Option<SearchLocation>> {
-    let mut replay = Replay::new(Path::new(""), &McpToolNames::default());
+    let mut replay = Replay::new(
+        Path::new(""),
+        &McpToolNames::default(),
+        /*processes*/ None,
+    );
     let mut calls = Numbered(CallIds::default());
     rows.iter()
         .map(|row| {
@@ -373,6 +392,9 @@ struct Replay {
     mcp_tools: McpToolNames,
     /// Draws calls as the TUI draws them, for `ToolCallUpdate::display`.
     presenter: InteractiveToolPresenter,
+    /// The session's background processes, as they run now: a call shows
+    /// the terminal of the process it started only while it runs.
+    processes: Option<ProcessManager>,
     /// The latest call opened under each saved id, for its results.
     calls: HashMap<String, ReplayedCall>,
     /// How many calls replay opened.
@@ -402,6 +424,9 @@ struct ReplayedCall {
     opened_at: usize,
     /// The A2UI surface it showed, which every update of the call repeats.
     surface: Option<Arc<SurfaceContent>>,
+    /// The terminal its process shows output in, which its results show
+    /// after their own content.
+    terminal: Option<rho_protocol::ToolContent>,
 }
 
 impl ReplayedCall {
@@ -410,19 +435,21 @@ impl ReplayedCall {
     }
 
     /// The call's content: every result's, in order, then the surface it
-    /// showed.
+    /// showed and the terminal of the process it started.
     fn content(&self) -> Vec<rho_protocol::ToolContent> {
         self.results
             .iter()
             .flat_map(|result| result_content(&result.content, &result.images))
             .chain(self.surface.as_deref().map(SurfaceContent::wire))
+            .chain(self.terminal.clone())
             .collect()
     }
 }
 
 impl Replay {
-    fn new(workspace: &Path, mcp_tools: &McpToolNames) -> Self {
+    fn new(workspace: &Path, mcp_tools: &McpToolNames, processes: Option<ProcessManager>) -> Self {
         Self {
+            processes,
             workspace: workspace.to_owned(),
             mcp_tools: mcp_tools.clone(),
             presenter: InteractiveToolPresenter::for_saved_calls(
@@ -575,17 +602,19 @@ impl Replay {
     }
 
     fn call(&mut self, call: &model::ToolCall, calls: &mut dyn CallSource) {
+        let opened_as = calls.open(&call.id, Some(call));
         let OpenedCall {
             id,
             start: metadata,
             surface,
-        } = calls.open(&call.id, Some(call));
+            ..
+        } = &opened_as;
         // Drawn as live draws the call's start; an empty saved id cannot
         // start, so its proposal's card stands.
         let proposed = self.presenter.proposed(call.clone()).card;
         let card = rho_sdk::ToolCallId::from_string(call.id.as_str()).map_or(proposed, |call_id| {
             self.presenter
-                .started(call_id, call.name.clone(), metadata.clone())
+                .started(call_id, call.name.clone(), (*metadata).clone())
                 .card
         });
         // Its result's card is drawn from the saved call.
@@ -600,12 +629,12 @@ impl Replay {
                 id.clone(),
                 &call.name,
                 Some(call.arguments.clone()),
-                &metadata,
+                metadata,
                 &self.workspace,
                 &self.mcp_tools,
             )
         };
-        self.open(&call.id, id, call.clone(), Vec::new(), surface, opened);
+        self.open(&call.id, opened_as, call.clone(), Vec::new(), opened);
     }
 
     /// A result updates the latest call opened under its id; results replace
@@ -630,7 +659,8 @@ impl Replay {
             self.push(update);
             return;
         }
-        let OpenedCall { id, .. } = calls.open(&result.id, None);
+        let opened_as = calls.open(&result.id, None);
+        let id = opened_as.id.clone();
         // Drawn as the TUI draws a result whose call history lost.
         let call = model::ToolCall::new(
             result.id.clone(),
@@ -647,33 +677,34 @@ impl Replay {
         };
         self.open(
             &result.id,
-            id,
+            opened_as,
             call,
             vec![Arc::clone(result)],
-            /*surface*/ None,
             orphan,
         );
     }
 
-    /// Sends `opened`, the card of `call` opened as `id` under `saved` with
-    /// `results` so far, first closing a call still open under the same saved id, which it
-    /// supersedes.
+    /// Sends `opened`, the card of `call` opened as `opened_as` under
+    /// `saved` with `results` so far, first closing a call still open under
+    /// the same saved id, which it supersedes.
     fn open(
         &mut self,
         saved: &str,
-        id: ToolCallId,
+        opened_as: OpenedCall,
         call: model::ToolCall,
         results: Vec<Arc<ToolResult>>,
-        surface: Option<Arc<SurfaceContent>>,
         opened: ToolCallUpdate,
     ) {
         let call = ReplayedCall {
-            id,
+            id: opened_as.id,
             call,
             status: opened.status.unwrap_or(ToolStatus::InProgress),
             results,
             opened_at: self.opened,
-            surface,
+            surface: opened_as.surface,
+            terminal: opened_as
+                .process
+                .and_then(|process| tools::terminal(self.processes.as_ref(), &process)),
         };
         self.opened += 1;
         if let Some(superseded) = self.calls.insert(saved.to_owned(), call) {

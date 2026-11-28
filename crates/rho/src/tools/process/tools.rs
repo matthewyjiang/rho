@@ -60,6 +60,11 @@ impl Process {
     ) -> Result<Snapshot, String> {
         self.manager.start_execution(execution, role).await
     }
+
+    /// Records that tool call `call` started process `process`.
+    pub(super) fn record_starter(&self, process: &str, call: &str) {
+        self.manager.record_starter(process, call);
+    }
 }
 
 const DESCRIPTION: &str = "Manage a background process: start requires command; poll and stop require process_id. Start kind defaults to task, for work you wait on (builds, tests, training runs): its result is delivered when it exits, waking you if idle. Use kind service for dev servers, watchers, and anything you will not wait on: it never keeps you waiting or wakes you, and its exit result arrives with your next turn. Do not poll in a loop.";
@@ -87,6 +92,19 @@ pub(crate) enum ProcessArgs {
         process_id: String,
     },
 }
+
+/// Whether a call to tool `name` with `arguments` starts a background
+/// process, as a call to this tool with a start action does.
+pub(crate) fn starts_process(name: &str, arguments: &serde_json::Value) -> bool {
+    name == TOOL_NAME
+        && matches!(
+            ProcessArgs::deserialize(arguments),
+            Ok(ProcessArgs::Start { .. })
+        )
+}
+
+/// The name the process tool is called by.
+const TOOL_NAME: &str = "process";
 
 impl ProcessArgs {
     pub(super) fn parse(args: serde_json::Value) -> Result<Self, ToolError> {
@@ -133,7 +151,7 @@ impl Tool for Process {
             KeepWarmOffer::Hidden => {}
         }
         ToolSpec {
-            name: "process".into(),
+            name: TOOL_NAME.into(),
             description,
             input_schema,
         }

@@ -84,6 +84,17 @@ pub(super) enum FormDialect {
 }
 
 impl HostFeatures {
+    /// Whether the host shows terminals the agent owns (ACP v2 `terminal`
+    /// tool content and display-only terminals). An ACP v1 host's
+    /// terminals are its own, created with `terminal/create`, so it is
+    /// never sent one of Rho's.
+    pub(super) const fn display_terminals(self) -> bool {
+        match self.turns {
+            Turns::Any => true,
+            Turns::Prompted => false,
+        }
+    }
+
     pub(super) fn from_initialize(request: &InitializeRequest, turns: Turns) -> Self {
         let capabilities = &request.client_capabilities;
         let session = capabilities.session.as_ref();

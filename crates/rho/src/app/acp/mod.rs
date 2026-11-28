@@ -141,12 +141,21 @@ pub(super) trait AcpClientPort: Send + Sync {
     /// The plan [`Self::plan_proposed`] showed is no longer proposed: the
     /// host kept planning, or the request ended without its approval.
     fn plan_withdrawn(&self, _session_id: &SessionId) {}
+
+    /// Session `session_id`'s background process `process` wrote `text`
+    /// since the last call, or since it started, which its terminal shows.
+    /// Called only for a host that shows terminals
+    /// (`HostFeatures::display_terminals`): ACP v2's display-only ones.
+    fn terminal_output(&self, _session_id: &SessionId, _process: &str, _text: &str) {}
 }
 
 /// A session's background work went from `previous` to `current`.
 pub(super) struct BackgroundChanged<'a> {
     pub(super) previous: &'a [rho_protocol::BackgroundWork],
     pub(super) current: &'a [rho_protocol::BackgroundWork],
+    /// The directory the session works in, which its background processes
+    /// start in.
+    pub(super) workspace: &'a std::path::Path,
     /// What the host was told the session's foreground work is doing,
     /// which the repeated state reports; `None` while a prompt of the
     /// host's waits to be acknowledged, whose `running` will carry the

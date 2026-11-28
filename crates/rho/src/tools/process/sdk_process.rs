@@ -7,6 +7,7 @@ use rho_sdk::{
         ToolProgress, ToolResource, ToolResourceAccess, ToolSecurity,
     },
     CapabilityKind, CapabilityRequest, CapabilitySource, ProcessExecution, ProcessOutputLimits,
+    ToolCallId,
 };
 use rho_tools::tool::{Tool as LegacyTool, ToolContext as LegacyToolContext};
 
@@ -45,6 +46,7 @@ impl SdkProcess {
 
     async fn execute(
         &self,
+        call: &ToolCallId,
         args: ProcessArgs,
         context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
@@ -57,6 +59,7 @@ impl SdkProcess {
             } => {
                 let role = self.process.role_for(kind, keep_warm);
                 self.execute_start(
+                    call,
                     command,
                     timeout_seconds.map(Duration::from_secs),
                     role,
@@ -84,6 +87,7 @@ impl SdkProcess {
 
     async fn execute_start(
         &self,
+        call: &ToolCallId,
         command: String,
         timeout: Option<Duration>,
         role: super::ProcessRole,
@@ -134,6 +138,8 @@ impl SdkProcess {
             .start_execution(execution, role)
             .await
             .map_err(|error| ToolError::new(ToolErrorKind::Execution, error))?;
+        self.process
+            .record_starter(&snapshot.process_id, call.as_str());
         let mut updates = Vec::new();
         let mut collect_update = |lines| updates.push(lines);
         collect_update(super::display::snapshot_progress_lines(&snapshot));
@@ -180,6 +186,7 @@ impl Tool for SdkProcess {
         invocation: ToolInvocation,
         _context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
+        let call = invocation.id().clone();
         let args = parse_args(invocation.into_arguments());
         Box::pin(async move {
             let args = args?;
@@ -187,7 +194,9 @@ impl Tool for SdkProcess {
             match &args {
                 ProcessArgs::Start { .. } => Ok(PreparedToolInvocation::exclusive(
                     metadata,
-                    move |context| Box::pin(async move { self.execute(args, &context).await }),
+                    move |context| {
+                        Box::pin(async move { self.execute(&call, args, &context).await })
+                    },
                 )),
                 ProcessArgs::Poll { process_id, .. } => {
                     let access =

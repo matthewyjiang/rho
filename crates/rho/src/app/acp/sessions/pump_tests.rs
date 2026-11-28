@@ -172,6 +172,16 @@ impl Attacher for Script {
     ) -> Pin<Box<dyn Future<Output = Result<(), AcpError>> + Send + 'a>> {
         Box::pin(std::future::ready(Ok(())))
     }
+
+    /// The test hosts show no process output, so the pump reads none.
+    fn process_output<'a>(
+        &'a self,
+        _session: &'a SessionId,
+        _process: &'a str,
+        _from: u64,
+    ) -> Pin<Box<dyn Future<Output = Option<wire::ProcessOutput>> + Send + 'a>> {
+        Box::pin(std::future::ready(None))
+    }
 }
 
 fn user(id: &str) -> SessionEvent {

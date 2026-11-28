@@ -543,7 +543,7 @@ fn v2_lists_a_background_process_until_it_exits() {
     assert!(announced < first_listed, "{updates:#?}");
     let announcement = json!({
         "sessionUpdate": "terminal_update", "terminalId": terminal, "command": command,
-        "capabilities": {"cancel": {}},
+        "cwd": workspace.project, "capabilities": {"cancel": {}},
     });
     let listed = json!([{"type": "terminal", "terminalId": terminal}]);
     assert_eq!(
@@ -558,7 +558,8 @@ fn v2_lists_a_background_process_until_it_exits() {
     );
 
     // A host that resumes the session, as T3 Code does on start, hears of
-    // the terminal again before the snapshot that lists it.
+    // the terminal again before the snapshot that lists it, with the output
+    // it wrote so far, none.
     let (resumed, snapshot) = server.request(
         "session/resume",
         json!({"sessionId": session_id, "cwd": workspace.project}),
@@ -567,7 +568,10 @@ fn v2_lists_a_background_process_until_it_exits() {
     assert_eq!(
         background_traffic(&snapshot),
         [
-            announcement,
+            json!({
+                "sessionUpdate": "terminal_update", "terminalId": terminal, "command": command,
+                "cwd": workspace.project, "output": {"data": ""}, "capabilities": {"cancel": {}},
+            }),
             json!({"sessionUpdate": "state_update", "state": "idle", "background": listed}),
         ]
     );

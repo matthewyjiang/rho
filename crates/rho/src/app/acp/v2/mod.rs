@@ -7,7 +7,8 @@
 //! the prompt lifecycle, which v2 redesigned, wraps the v1 prompt
 //! ([`prompt`]). v1 clients keep the unchanged v1 builder. Every
 //! `state_update` lists the session's background work, which the host may
-//! cancel piece by piece ([`background`]). Closing or deleting a session
+//! cancel piece by piece ([`background`]), its processes as terminals whose
+//! output follows ([`terminals`]). Closing or deleting a session
 //! stops its work (`sessions::Close::Stop`); the connection's end leaves it
 //! running.
 
@@ -18,6 +19,7 @@ mod git_patch;
 mod port;
 mod prompt;
 mod requests;
+mod terminals;
 mod updates;
 
 use std::{future::Future, sync::Arc};
@@ -359,12 +361,17 @@ async fn resume(
 }
 
 /// What a resume reports of the session's current state, in order: each
-/// piece of background work, the `state_update` that lists it, the
-/// session's info, and its last usage. A session without a title yet
-/// leaves the host's as it is.
+/// piece of background work, a terminal with its output so far, the
+/// `state_update` that lists it, the session's info, and its last usage. A
+/// session without a title yet leaves the host's as it is.
 fn current_state(started: &Started) -> Vec<v2::SessionUpdate> {
-    let super::sessions::Current { title, usage } = &started.current;
-    let mut updates = background::announcements(&started.background);
+    let super::sessions::Current {
+        title,
+        usage,
+        workspace,
+        output,
+    } = &started.current;
+    let mut updates = background::announcements(&started.background, workspace, output);
     updates.push(state(started));
     let mut info = v2::SessionInfoUpdate::new();
     if let Some(title) = title {

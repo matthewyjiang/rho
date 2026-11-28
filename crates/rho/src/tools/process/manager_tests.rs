@@ -147,6 +147,7 @@ fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
         role: ProcessRole::Task {
             keep_warm: KeepWarm::Off,
         },
+        started_by: None,
     }));
     manager
         .inner
