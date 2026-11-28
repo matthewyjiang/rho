@@ -77,8 +77,8 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
                     let agent = Arc::clone(&agent);
                     cx.spawn(async move {
                         let started = async {
-                            let request = requests::new_session_request(&request)?;
-                            let started = agent.new_session(&request).await?;
+                            let (request, system_prompt) = requests::new_session_request(&request)?;
+                            let started = agent.new_session(&request, system_prompt).await?;
                             let setup = requests::setup(&started.options, agent.toggles())?;
                             let response = v2::NewSessionResponse::new(bridge::<_, v2::SessionId>(
                                 &started.session_id,
@@ -323,17 +323,23 @@ async fn resume(
     port: &V2Port,
 ) -> Result<(), AcpError> {
     let session_id = request.session_id.clone();
-    let reattach = match requests::resume_session_request(&request) {
-        Ok(reattach) => reattach,
+    let (reattach, system_prompt) = match requests::resume_session_request(&request) {
+        Ok(requested) => requested,
         Err(error) => return responder.respond_with_error(error),
     };
     let replayed = matches!(reattach, Reattach::Replay(_));
     let started = async {
         let started = match reattach {
             Reattach::Replay(request) => {
-                agent.load_session(&request, replay, IfOpen::Resync).await?
+                agent
+                    .load_session(&request, system_prompt, replay, IfOpen::Resync)
+                    .await?
             }
-            Reattach::Resume(request) => agent.resume_session(&request, IfOpen::Resync).await?,
+            Reattach::Resume(request) => {
+                agent
+                    .resume_session(&request, system_prompt, IfOpen::Resync)
+                    .await?
+            }
         };
         let setup = requests::setup(&started.options, agent.toggles())?;
         Ok::<_, AcpError>((setup, started))

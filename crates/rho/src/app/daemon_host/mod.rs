@@ -438,7 +438,7 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([DaemonFeature::PromptRetries])
+        BTreeSet::from([DaemonFeature::PromptRetries, DaemonFeature::SystemPrompts])
     }
 
     async fn prompt_sent(

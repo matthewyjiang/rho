@@ -275,15 +275,17 @@ impl Attacher for Daemon {
         setup: &'a SessionSetup,
     ) -> Pin<Box<dyn Future<Output = Result<SessionAttachResponse, AcpError>> + Send + 'a>> {
         Box::pin(async move {
+            let link = self.link().await?;
+            refuse_unapplied_system_prompt(&link, setup)?;
             let params = SessionAttachParams {
                 session: session.clone(),
                 after: after.cloned(),
                 environment: ClientEnvironment::of_this_process(),
                 setup: setup.clone(),
             };
-            self.request::<SessionAttach>(&params)
+            link.request::<SessionAttach>(&params)
                 .await
-                .map_err(AcpError::from)
+                .map_err(|error| daemon::daemon_error(&error))
         })
     }
 
@@ -330,6 +332,20 @@ impl Attacher for Daemon {
             }
         })
     }
+}
+
+/// Refuses `setup`'s system prompt when the daemon behind `link` does not
+/// apply one ([`rho_protocol::DaemonFeature::SystemPrompts`]): it would open
+/// the session without it, and v2 requires a refusal of a prompt the agent
+/// can't apply.
+fn refuse_unapplied_system_prompt(link: &Link, setup: &SessionSetup) -> Result<(), AcpError> {
+    if setup.system_prompt.is_none() || link.applies_system_prompts() {
+        return Ok(());
+    }
+    Err(AcpError::invalid_params().data(
+        "the running rho daemon is too old to apply systemPrompt; \
+         run `rho daemon restart` to replace it with this build",
+    ))
 }
 
 /// One session open on this host.
@@ -565,19 +581,23 @@ impl Adapter {
         Ok(live)
     }
 
-    /// `session/new`: a new daemon session, attached.
+    /// `session/new`: a new daemon session, attached, with the host's
+    /// `system_prompt`, which only v2 takes.
     pub(super) async fn new_session(
         &self,
         request: &NewSessionRequest,
+        system_prompt: Option<rho_protocol::SystemPrompt>,
     ) -> Result<Started, AcpError> {
         let cwd = requests::session_cwd(&request.cwd)?;
         let setup = self.launch.setup(
             &request.additional_directories,
             &request.mcp_servers,
+            system_prompt,
             self.negotiated.get(),
         );
-        let created = self
-            .daemon
+        let link = self.daemon.link().await?;
+        refuse_unapplied_system_prompt(&link, &setup)?;
+        let created = link
             .request::<SessionNew>(&SessionNewParams {
                 cwd,
                 environment: ClientEnvironment::of_this_process(),
@@ -587,15 +607,18 @@ impl Adapter {
                 grant: None,
                 worktree: false,
             })
-            .await?;
+            .await
+            .map_err(|error| daemon::daemon_error(&error))?;
         self.open(created.session, setup, Show::Skip).await
     }
 
     /// `session/load`: the saved session, its history replayed through
-    /// `port`.
+    /// `port`, with the host's `system_prompt` when it brings one, which
+    /// only v2 takes; without one it keeps the prompt it saved.
     pub(super) async fn load_session(
         &self,
         request: &LoadSessionRequest,
+        system_prompt: Option<rho_protocol::SystemPrompt>,
         port: Arc<dyn AcpClientPort>,
         if_open: IfOpen,
     ) -> Result<Started, AcpError> {
@@ -603,22 +626,26 @@ impl Adapter {
             &request.session_id,
             &request.additional_directories,
             &request.mcp_servers,
+            system_prompt,
             Show::History(port),
             if_open,
         )
         .await
     }
 
-    /// `session/resume`: the saved session, whose history the host has.
+    /// `session/resume`: the saved session, whose history the host has,
+    /// with `system_prompt` as for [`Self::load_session`].
     pub(super) async fn resume_session(
         &self,
         request: &ResumeSessionRequest,
+        system_prompt: Option<rho_protocol::SystemPrompt>,
         if_open: IfOpen,
     ) -> Result<Started, AcpError> {
         self.reopen(
             &request.session_id,
             &request.additional_directories,
             &request.mcp_servers,
+            system_prompt,
             Show::Skip,
             if_open,
         )
@@ -633,12 +660,19 @@ impl Adapter {
         session_id: &AcpSessionId,
         additional_directories: &[std::path::PathBuf],
         servers: &[McpServer],
+        system_prompt: Option<rho_protocol::SystemPrompt>,
         show: Show,
         if_open: IfOpen,
     ) -> Result<Started, AcpError> {
-        let setup = self
-            .launch
-            .setup(additional_directories, servers, self.negotiated.get());
+        let setup = self.launch.setup(
+            additional_directories,
+            servers,
+            system_prompt,
+            self.negotiated.get(),
+        );
+        // Before the session's attachment is touched; the attach checks
+        // again on the connection it goes over.
+        refuse_unapplied_system_prompt(&*self.daemon.link().await?, &setup)?;
         if let Some(live) = self.sessions.get(&session_id.0) {
             let attachment = *live.shared.attachment.borrow();
             match (if_open, attachment) {
@@ -745,12 +779,18 @@ impl Adapter {
         let (replayed, through) = oneshot::channel();
         let (gate, gate_receiver) = oneshot::channel();
         let attacher: Arc<dyn Attacher> = self.daemon.clone();
+        // The pump's recovery attaches bring no system prompt: the session
+        // keeps the one it has, which another client may have changed since.
+        let recovery = SessionSetup {
+            system_prompt: None,
+            ..setup
+        };
         let pump = pump::spawn(
             context,
             attacher,
             (inbound.downgrade(), receiver),
             Arc::clone(&shared),
-            setup,
+            recovery,
             &self.herdr,
             Opening {
                 response,
