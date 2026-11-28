@@ -495,6 +495,13 @@ pub enum ToolContent {
         surface: String,
         messages: Vec<serde_json::Value>,
     },
+    /// The background process the call started, by its
+    /// [`super::SessionProcess::id`], which shows its output: a client
+    /// reads that with [`super::SESSION_PROCESSES`] while the session lists
+    /// the process as [`super::BackgroundItem::Process`].
+    Terminal {
+        process: String,
+    },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

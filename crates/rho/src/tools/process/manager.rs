@@ -42,6 +42,8 @@ pub(super) struct Record {
     pub(super) explicitly_observed: bool,
     /// Task or service; a task may also hold the prompt cache warm while live.
     pub(super) role: ProcessRole,
+    /// The tool call that started it, when one did.
+    pub(super) started_by: Option<String>,
 }
 
 impl Record {
@@ -78,6 +80,12 @@ pub struct ProcessManager {
     exited: Arc<Notify>,
     /// Fires as a process is registered, before it starts.
     started: Arc<Notify>,
+}
+
+impl std::fmt::Debug for ProcessManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessManager").finish_non_exhaustive()
+    }
 }
 
 impl ProcessManager {
@@ -224,6 +232,7 @@ impl ProcessManager {
             observed: false,
             explicitly_observed: false,
             role,
+            started_by: None,
         }));
         {
             let mut inner = self.inner.lock().unwrap();
@@ -545,6 +554,40 @@ impl ProcessManager {
             .collect::<Vec<_>>();
         live.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         live.into_iter().map(|(_, _, summary)| summary).collect()
+    }
+
+    /// Records that tool call `call` started process `process`, which
+    /// [`Self::live_process_started_by`] answers.
+    pub(crate) fn record_starter(&self, process: &str, call: &str) {
+        if let Ok(record) = self.get(process) {
+            record.lock().unwrap().started_by = Some(call.to_owned());
+        }
+    }
+
+    /// The process tool call `call` started, running or not. `None` when
+    /// more than one did: a provider may reuse a call id across turns, and
+    /// no process is better than another call's.
+    pub(crate) fn process_started_by(&self, call: &str) -> Option<String> {
+        let records = self
+            .inner
+            .lock()
+            .unwrap()
+            .records
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut started = records.into_iter().filter_map(|record| {
+            let record = record.lock().unwrap();
+            (record.started_by.as_deref() == Some(call)).then(|| record.id.clone())
+        });
+        let process = started.next()?;
+        started.next().is_none().then_some(process)
+    }
+
+    /// Whether process `process` still runs.
+    pub(crate) fn is_live(&self, process: &str) -> bool {
+        self.get(process)
+            .is_ok_and(|record| record.lock().unwrap().state.is_live())
     }
 
     /// Retained output from chunk `cursor` on for the host peek view; a host

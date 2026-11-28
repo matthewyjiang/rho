@@ -2,9 +2,12 @@
 //! files it touches, at a line when the call knows one, for clients that
 //! follow the agent through the workspace.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
-use rho_protocol::{Location, ToolKind};
+use rho_protocol::{Location, ToolContent, ToolKind};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use rho_tools::{
     apply_patch::{parse_patch, Hunk},
@@ -13,7 +16,7 @@ use rho_tools::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::tools::{plan_exit, todo};
+use crate::tools::{plan_exit, process::ProcessManager, todo};
 
 /// The read tool, whose `offset` argument is the first line it shows.
 const READ_FILE_TOOL: &str = "read_file";
@@ -170,6 +173,55 @@ struct GrepFile {
 struct GrepLine {
     /// 1-based, as grep prints it.
     line: u64,
+}
+
+/// The `process` starts of a run under way, by provider id, so each call
+/// shows the terminal of the process it started once it finishes.
+pub(super) struct ProcessStarts {
+    processes: Option<ProcessManager>,
+    started: HashSet<String>,
+}
+
+impl ProcessStarts {
+    /// For a session whose background processes are `processes`.
+    pub(super) fn new(processes: Option<ProcessManager>) -> Self {
+        Self {
+            processes,
+            started: HashSet::new(),
+        }
+    }
+
+    /// Call `id` to tool `name` with `arguments` started; only a `process`
+    /// start counts.
+    pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
+        if arguments.is_some_and(|arguments| crate::tools::process::starts_process(name, arguments))
+        {
+            self.started.insert(id.to_owned());
+        }
+    }
+
+    /// The terminal call `id`, now finished, shows: its process's, while it
+    /// runs, if the call was a `process` start.
+    pub(super) fn finished(&mut self, id: &str) -> Option<ToolContent> {
+        if !self.started.remove(id) {
+            return None;
+        }
+        let processes = self.processes.as_ref()?;
+        terminal(Some(processes), &processes.process_started_by(id)?)
+    }
+
+    /// The run ended: its calls that did not finish never will.
+    pub(super) fn clear(&mut self) {
+        self.started.clear();
+    }
+}
+
+/// The terminal a client shows `process`'s output in, while `processes`
+/// still runs it. One that ended has no output a client would be sent.
+pub(super) fn terminal(processes: Option<&ProcessManager>, process: &str) -> Option<ToolContent> {
+    processes?.is_live(process).then(|| ToolContent::Terminal {
+        process: process.to_owned(),
+    })
 }
 
 #[cfg(test)]

@@ -13099,6 +13099,23 @@
           "type": "object"
         },
         {
+          "description": "The background process the call started, by its\n[`super::SessionProcess::id`], which shows its output: a client\nreads that with [`super::SESSION_PROCESSES`] while the session lists\nthe process as [`super::BackgroundItem::Process`].",
+          "properties": {
+            "process": {
+              "type": "string"
+            },
+            "type": {
+              "const": "terminal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "process"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "type": {

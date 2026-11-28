@@ -320,7 +320,7 @@ fn other_content(content: &v1::ToolCallContent) -> Result<v2::ToolCallContent, A
             v2::Content::new(bridge::<_, v2::ContentBlock>(&content.content)?)
                 .meta(content.meta.clone()),
         )),
-        // Rho sends no terminal content; mapped for completeness.
+        // A background process the call started: its display-only terminal.
         v1::ToolCallContent::Terminal(terminal) => v2::ToolCallContent::Terminal(bridge(terminal)?),
         _ => return Err(AcpError::internal_error().data("no ACP v2 form for this tool content")),
     })
