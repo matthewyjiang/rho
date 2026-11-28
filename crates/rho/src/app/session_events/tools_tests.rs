@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Location, ToolKind};
+use rho_protocol::{Location, SubagentRef, ToolContent, ToolKind, ToolStatus};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use serde_json::json;
 
-use super::{finished_locations, kind, started_locations};
+use super::{finished_locations, kind, started_locations, BackgroundStarts};
+use crate::app::subagent_manager::SubagentManager;
+use crate::tools::process::{ProcessLimits, ProcessManager};
 
 fn location(path: &str, line: Option<u32>) -> Location {
     Location {
@@ -160,4 +162,57 @@ fn finished_edits_point_at_the_first_changed_line() {
             .affected_path("src"),
     );
     assert_eq!(finished_locations(&plain, Path::new("/work")), None);
+}
+
+// Covers: a finished call links the work it started as a replay of it does:
+// a process start's terminal while the process runs, even when the call
+// itself failed after starting it, but a subagent only for an `agent` call
+// that succeeded, since a failed one started no run of its own.
+// Owner: session event background-start links
+#[tokio::test]
+async fn a_finished_call_links_what_it_started() {
+    let root = tempfile::tempdir().unwrap();
+    let processes = ProcessManager::new(ProcessLimits::default());
+    let process = processes
+        .start("sleep 30".into(), root.path(), /*timeout*/ None)
+        .await
+        .unwrap()
+        .process_id;
+    let subagents = SubagentManager::new(
+        crate::config::Config::default(),
+        root.path().join("config.toml"),
+        root.path().to_path_buf(),
+        crate::app::subagent_pool::SubagentPool::Own,
+    );
+    subagents.bind_parent_session(
+        "session",
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+    );
+    subagents.insert_completed_for_test("run", "session", None);
+    let terminal = ToolContent::Terminal {
+        process: process.clone(),
+    };
+    let subagent = ToolContent::Subagent(SubagentRef::new("run", None));
+    let start = json!({"action": "start", "command": "sleep 30"});
+    let cases = [
+        (
+            "process",
+            Some(&start),
+            ToolStatus::Completed,
+            Some(terminal.clone()),
+        ),
+        ("process", Some(&start), ToolStatus::Failed, Some(terminal)),
+        ("agent", None, ToolStatus::Completed, Some(subagent)),
+        ("agent", None, ToolStatus::Failed, None),
+    ];
+
+    for (name, arguments, status, expected) in cases {
+        let call = format!("{name}-{status:?}");
+        processes.record_starter(&process, &call);
+        subagents.record_starter("run", &call);
+        let mut starts = BackgroundStarts::new(Some(processes.clone()), Some(subagents.clone()));
+        starts.started(&call, name, arguments);
+        assert_eq!(starts.finished(&call, status), expected, "{call}");
+    }
 }

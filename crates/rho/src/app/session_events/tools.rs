@@ -227,20 +227,20 @@ impl BackgroundStarts {
     }
 
     /// What call `id`, now finished as `status`, shows of the work it
-    /// started: its process's terminal, while it runs, or its subagent. A
-    /// call that failed started nothing, so a run another call with the
-    /// same id started is not its own.
+    /// started: its process's terminal, while it runs, whatever the call
+    /// reported, as a replay shows it; or its subagent, only when it
+    /// succeeded, since a failed `agent` call started no run, and one
+    /// another call with the same id started is not its own.
     pub(super) fn finished(&mut self, id: &str, status: ToolStatus) -> Option<ToolContent> {
-        let launch = self.started.remove(id)?;
-        if status != ToolStatus::Completed {
-            return None;
-        }
-        match launch {
+        match self.started.remove(id)? {
             Launch::Process => {
                 let processes = self.processes.as_ref()?;
                 terminal(Some(processes), &processes.process_started_by(id)?)
             }
-            Launch::Subagent => subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent),
+            Launch::Subagent if status == ToolStatus::Completed => {
+                subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent)
+            }
+            Launch::Subagent => None,
         }
     }
 
