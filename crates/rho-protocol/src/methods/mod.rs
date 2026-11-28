@@ -185,8 +185,8 @@ pub use hooks_list::{
 };
 pub use input::{
     ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
-    InputRequest, InputRequestId, InputTimeout, Operation, PathScope, PermissionMode,
-    PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, Selection,
+    InputRequest, InputRequestId, InputSubagent, InputTimeout, Operation, PathScope,
+    PermissionMode, PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, Selection,
     SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
     SessionAnswerResponse, SessionControlAction, SessionHoldParams, SessionHoldResponse,
     SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,

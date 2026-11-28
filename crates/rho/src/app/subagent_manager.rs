@@ -73,6 +73,8 @@ struct AgentEntry {
     persistence: SessionPersistence,
     observed: bool,
     explicitly_observed: bool,
+    /// The tool call that started the run, when one did.
+    started_by: Option<String>,
 }
 
 impl AgentEntry {
@@ -329,6 +331,7 @@ impl SubagentManager {
                 persistence,
                 observed: false,
                 explicitly_observed: false,
+                started_by: None,
             },
         );
         self.started.notify_waiters();
@@ -393,8 +396,36 @@ impl SubagentManager {
                 persistence: SessionPersistence::Saved,
                 observed: false,
                 explicitly_observed: false,
+                started_by: None,
             },
         );
+    }
+
+    /// Records that tool call `call` started run `id`, which
+    /// [`Self::started_by`] answers.
+    pub(crate) fn record_starter(&self, id: &str, call: &str) {
+        if let Some(entry) = self
+            .inner
+            .lock()
+            .expect("delegated registry lock")
+            .get_mut(id)
+        {
+            entry.started_by = Some(call.to_owned());
+        }
+    }
+
+    /// The run tool call `call` started, running or not, with its own
+    /// session when its runtime keeps one. `None` when more than one did: a
+    /// provider may reuse a call id across turns, and no run is better than
+    /// another call's.
+    pub(crate) fn started_by(&self, call: &str) -> Option<(String, Option<rho_sdk::SessionId>)> {
+        let entries = self.inner.lock().expect("delegated registry lock");
+        let mut started = entries
+            .iter()
+            .filter(|(_, entry)| entry.started_by.as_deref() == Some(call))
+            .map(|(id, entry)| (id.clone(), entry.handle.session().cloned()));
+        let run = started.next()?;
+        started.next().is_none().then_some(run)
     }
 
     /// Read launch metadata without acknowledging a completion notification.

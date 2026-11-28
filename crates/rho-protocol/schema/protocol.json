@@ -3909,6 +3909,17 @@
         "id": {
           "$ref": "#/$defs/InputRequestId"
         },
+        "subagent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InputSubagent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The subagent that asks, when [`InputAsker::Subagent`] does; absent\notherwise, and from a daemon that predates it."
+        },
         "timeout": {
           "anyOf": [
             {
@@ -3943,6 +3954,28 @@
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
+    },
+    "InputSubagent": {
+      "description": "The subagent behind an input request: its run, as\n[`super::BackgroundItem::Subagent`] names it, and its own session when\nits runtime keeps one. The request is still the parent session's, and\n[`SESSION_ANSWER`] answers it there.",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
     },
     "InputTimeout": {
       "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers, in a session whose user set\n`[questionnaire] timeout_seconds`, has one (#1660).",
@@ -13166,6 +13199,33 @@
           "required": [
             "type",
             "process"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The subagent an `agent` call started, by its run id, as\n[`super::BackgroundItem::Subagent`] names it, and its own session,\nwhich a client follows with [`super::SESSION_OBSERVE`]; runtimes that\nkeep no Rho session have none. The finished call shows it whether the\nsubagent still runs or not, as long as the daemon knows the run: a\nreplay after a daemon restart leaves it out.",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "subagent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "run"
           ],
           "type": "object"
         },

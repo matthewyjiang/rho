@@ -77,14 +77,14 @@ struct Open {
 }
 
 /// Whose request it is, which says what ends it unanswered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Asker {
     /// The turn under way: its end withdraws the request, and the job
     /// waits for input while it is open.
     Turn,
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and no turn waits on it.
-    Subagent,
+    Subagent(wire::InputSubagent),
 }
 
 /// A request as the runtime knows it, with what checking an answer needs.
@@ -195,10 +195,7 @@ impl Inputs {
                 );
             }
             SessionEvent::QuestionWithdrawn { id } => {
-                return self.withdraw(
-                    control,
-                    |waiting| matches!(waiting, Waiting::Question { id: open, .. } if open == id),
-                );
+                return self.withdraw_question(control, id);
             }
             SessionEvent::MessageInserted(_)
             | SessionEvent::TitleRequested(_)
@@ -230,6 +227,10 @@ impl Inputs {
             }
         }
         .unzip();
+        let (wire_asker, subagent) = match &asker {
+            Asker::Turn => (wire::InputAsker::Turn, None),
+            Asker::Subagent(subagent) => (wire::InputAsker::Subagent, Some(subagent.clone())),
+        };
         self.open.insert(
             id,
             Open {
@@ -245,12 +246,23 @@ impl Inputs {
                 ask,
                 tool_call: tool_call.map(wire_tool_call),
                 timeout: wire_timeout,
-                asker: match asker {
-                    Asker::Turn => wire::InputAsker::Turn,
-                    Asker::Subagent => wire::InputAsker::Subagent,
-                },
+                asker: wire_asker,
+                subagent,
             }),
         });
+    }
+
+    /// Takes out question `id`, whose answers go to `control`, which its
+    /// asker no longer waits for: a turn withdrew it, or a subagent stopped.
+    pub(super) fn withdraw_question(
+        &mut self,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        id: &HostInputId,
+    ) {
+        self.withdraw(
+            control,
+            |waiting| matches!(waiting, Waiting::Question { id: open, .. } if open == id),
+        );
     }
 
     /// Takes out the request of the model turn whose answers go to

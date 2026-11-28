@@ -9,7 +9,7 @@ use std::{fmt, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{InputRequest, InputRequestId, JobState, Resolution};
+use super::{InputRequest, InputRequestId, JobState, Resolution, SessionId};
 
 /// Declares a transparent string id with `new`, `as_str`, and `Display`,
 /// like [`super::SessionId`].
@@ -501,6 +501,17 @@ pub enum ToolContent {
     /// the process as [`super::BackgroundItem::Process`].
     Terminal {
         process: String,
+    },
+    /// The subagent an `agent` call started, by its run id, as
+    /// [`super::BackgroundItem::Subagent`] names it, and its own session,
+    /// which a client follows with [`super::SESSION_OBSERVE`]; runtimes that
+    /// keep no Rho session have none. The finished call shows it whether the
+    /// subagent still runs or not, as long as the daemon knows the run: a
+    /// replay after a daemon restart leaves it out.
+    Subagent {
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
     },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.

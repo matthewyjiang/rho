@@ -27,6 +27,7 @@ use crate::{
     display_transcript::{DisplayRow, DisplayTranscript},
     session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage},
     tools::{
+        agent::starts_subagent,
         mcp::exported_name::McpToolNames,
         process::{starts_process, ProcessManager},
         ui::{SurfaceContent, SurfaceRequest},
@@ -101,6 +102,9 @@ struct OpenedCall {
     /// still runs it, as each replay checks, the call shows its output in
     /// the process's terminal, as it does live.
     process: Option<String>,
+    /// The subagent an `agent` call started, as the session's subagents
+    /// knew it when the turn saved; none after a daemon restart.
+    subagent: Option<rho_protocol::ToolContent>,
 }
 
 impl SavedTurn {
@@ -305,11 +309,15 @@ impl CallSource for Capture<'_> {
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
             .and_then(|_| self.tools.processes()?.process_started_by(saved));
+        let subagent = call
+            .filter(|call| starts_subagent(&call.name))
+            .and_then(|_| tools::subagent(self.tools.subagents(), saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
             start,
             surface,
             process,
+            subagent,
         };
         self.opened.push(opened.clone());
         opened
@@ -345,6 +353,7 @@ impl CallSource for Numbered {
             start: ToolMetadata::default(),
             surface: None,
             process: None,
+            subagent: None,
         }
     }
 }
@@ -427,6 +436,8 @@ struct ReplayedCall {
     /// The terminal its process shows output in, which its results show
     /// after their own content.
     terminal: Option<rho_protocol::ToolContent>,
+    /// The subagent it started, which its results show last.
+    subagent: Option<rho_protocol::ToolContent>,
 }
 
 impl ReplayedCall {
@@ -435,13 +446,15 @@ impl ReplayedCall {
     }
 
     /// The call's content: every result's, in order, then the surface it
-    /// showed and the terminal of the process it started.
+    /// showed, the terminal of the process it started, and the subagent it
+    /// started.
     fn content(&self) -> Vec<rho_protocol::ToolContent> {
         self.results
             .iter()
             .flat_map(|result| result_content(&result.content, &result.images))
             .chain(self.surface.as_deref().map(SurfaceContent::wire))
             .chain(self.terminal.clone())
+            .chain(self.subagent.clone())
             .collect()
     }
 }
@@ -705,6 +718,7 @@ impl Replay {
             terminal: opened_as
                 .process
                 .and_then(|process| tools::terminal(self.processes.as_ref(), &process)),
+            subagent: opened_as.subagent,
         };
         self.opened += 1;
         if let Some(superseded) = self.calls.insert(saved.to_owned(), call) {

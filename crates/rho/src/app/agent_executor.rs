@@ -16,7 +16,7 @@ use super::{
     agent_concurrency::{AgentConcurrency, QueueWatch},
     headless_host::{self, ChildRun, ChildSession, ParentQuestions},
     session_runtime::{SessionRole, UnattendedApprovals},
-    subagent_host_input::SubagentHostInputBridge,
+    subagent_host_input::{ChildAsker, SubagentHostInputBridge},
     subagent_messaging::{
         NoticePostError, NoticePoster, SteeringSlot, SubagentNotice, SubagentNoticeBridge,
         ValidatedMessage,
@@ -581,8 +581,11 @@ impl AgentExecutor {
                     let agent_id = bound.id().to_string();
                     let questions = parent_answers_questions.then(|| ParentQuestions {
                         bridge: host_input,
-                        run_id: run_id.clone(),
-                        agent_id: agent_id.clone(),
+                        asker: ChildAsker {
+                            run_id: run_id.clone(),
+                            agent_id: agent_id.clone(),
+                            session: Some(session.id().clone()),
+                        },
                     });
                     let notices = notice_target.map(|parent_session_id| {
                         Arc::new(DelegatedNoticePoster {

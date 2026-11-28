@@ -3,7 +3,7 @@
 //! follow the agent through the workspace.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +16,15 @@ use rho_tools::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::tools::{plan_exit, process::ProcessManager, todo};
+use crate::{
+    app::subagent_manager::SubagentManager,
+    tools::{
+        agent::starts_subagent,
+        plan_exit,
+        process::{starts_process, ProcessManager},
+        todo,
+    },
+};
 
 /// The read tool, whose `offset` argument is the first line it shows.
 const READ_FILE_TOOL: &str = "read_file";
@@ -175,39 +183,59 @@ struct GrepLine {
     line: u64,
 }
 
-/// The `process` starts of a run under way, by provider id, so each call
-/// shows the terminal of the process it started once it finishes.
-pub(super) struct ProcessStarts {
+/// The calls of a run under way that start background work, by provider
+/// id, so each shows the work it started once it finishes: a `process`
+/// start its process's terminal, an `agent` call its subagent.
+pub(super) struct BackgroundStarts {
     processes: Option<ProcessManager>,
-    started: HashSet<String>,
+    subagents: Option<SubagentManager>,
+    started: HashMap<String, Launch>,
 }
 
-impl ProcessStarts {
-    /// For a session whose background processes are `processes`.
-    pub(super) fn new(processes: Option<ProcessManager>) -> Self {
+/// What a call starts.
+#[derive(Clone, Copy)]
+enum Launch {
+    Process,
+    Subagent,
+}
+
+impl BackgroundStarts {
+    /// For a session whose background processes are `processes` and whose
+    /// subagents are `subagents`.
+    pub(super) fn new(
+        processes: Option<ProcessManager>,
+        subagents: Option<SubagentManager>,
+    ) -> Self {
         Self {
             processes,
-            started: HashSet::new(),
+            subagents,
+            started: HashMap::new(),
         }
     }
 
     /// Call `id` to tool `name` with `arguments` started; only a `process`
-    /// start counts.
+    /// start or an `agent` call counts.
     pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
-        if arguments.is_some_and(|arguments| crate::tools::process::starts_process(name, arguments))
-        {
-            self.started.insert(id.to_owned());
-        }
+        let launch = if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
+            Launch::Process
+        } else if starts_subagent(name) {
+            Launch::Subagent
+        } else {
+            return;
+        };
+        self.started.insert(id.to_owned(), launch);
     }
 
-    /// The terminal call `id`, now finished, shows: its process's, while it
-    /// runs, if the call was a `process` start.
+    /// What call `id`, now finished, shows of the work it started: its
+    /// process's terminal, while it runs, or its subagent.
     pub(super) fn finished(&mut self, id: &str) -> Option<ToolContent> {
-        if !self.started.remove(id) {
-            return None;
+        match self.started.remove(id)? {
+            Launch::Process => {
+                let processes = self.processes.as_ref()?;
+                terminal(Some(processes), &processes.process_started_by(id)?)
+            }
+            Launch::Subagent => subagent(self.subagents.as_ref(), id),
         }
-        let processes = self.processes.as_ref()?;
-        terminal(Some(processes), &processes.process_started_by(id)?)
     }
 
     /// The run ended: its calls that did not finish never will.
@@ -221,6 +249,16 @@ impl ProcessStarts {
 pub(super) fn terminal(processes: Option<&ProcessManager>, process: &str) -> Option<ToolContent> {
     processes?.is_live(process).then(|| ToolContent::Terminal {
         process: process.to_owned(),
+    })
+}
+
+/// The subagent `agent` call `call` started, as long as `subagents` knows
+/// the run.
+pub(super) fn subagent(subagents: Option<&SubagentManager>, call: &str) -> Option<ToolContent> {
+    let (run, session) = subagents?.started_by(call)?;
+    Some(ToolContent::Subagent {
+        run,
+        session: session.map(|session| rho_protocol::SessionId::new(session.to_string())),
     })
 }
 

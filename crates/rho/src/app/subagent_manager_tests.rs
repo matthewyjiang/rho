@@ -105,3 +105,29 @@ fn task_identity_prefers_nonblank_generated_titles() {
     }
     assert_eq!(manager.task_identity("def456"), None);
 }
+
+// Covers: an `agent` call names the run it started, and none when a
+// provider reused the call's id for another run, rather than another call's
+// run.
+// Owner: delegated manager's call-to-run record.
+#[test]
+fn a_call_names_its_run_only_when_it_started_one() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = SubagentManager::new(
+        crate::config::Config::default(),
+        root.path().join("config.toml"),
+        root.path().to_path_buf(),
+        crate::app::subagent_pool::SubagentPool::Own,
+    );
+    for run in ["run-a", "run-b", "run-c"] {
+        manager.insert_completed_for_test(run, "session", None);
+    }
+    manager.record_starter("run-a", "call-1");
+    manager.record_starter("run-b", "call-2");
+    manager.record_starter("run-c", "call-2");
+
+    assert_eq!(
+        ["call-1", "call-2", "call-3"].map(|call| manager.started_by(call)),
+        [Some(("run-a".to_owned(), None)), None, None]
+    );
+}

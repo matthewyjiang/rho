@@ -375,6 +375,7 @@ fn an_attach_reports_open_requests_as_they_stand() {
             reason: "safe".into(),
         }),
         asker: Default::default(),
+        subagent: None,
     };
     let feed = idle_feed();
     feed.publish([

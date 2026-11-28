@@ -196,6 +196,14 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
     }
 }
 
+/// A subagent's asker: run `run-1`, writing session `child-1`.
+fn subagent() -> Asker {
+    Asker::Subagent(wire::InputSubagent::new(
+        "run-1",
+        Some(wire::SessionId::new("child-1")),
+    ))
+}
+
 /// One answer a session gives through `answer_question`, and what it gets.
 struct SessionAnswerRow {
     case: &'static str,
@@ -244,7 +252,7 @@ fn only_a_question_takes_a_sessions_answer() {
         },
         SessionAnswerRow {
             case: "a subagent's elicitation",
-            asker: Asker::Subagent,
+            asker: subagent(),
             event: elicitation("q"),
             answer: QuestionAnswer::Decline,
             expected: Err(ErrorCode::InvalidParams),
@@ -297,15 +305,15 @@ fn only_a_question_takes_a_sessions_answer() {
 }
 
 // Covers: a subagent's question is not the turn's: clients are told whose
-// it is, the turn's end leaves it open, and no turn waits on it, so the job
-// does not wait for input.
+// it is, down to the subagent's run and session, the turn's end leaves it
+// open, and no turn waits on it, so the job does not wait for input.
 // Owner: daemon input requests.
 #[test]
 fn a_subagents_question_outlives_the_turn() {
     let mut inputs = Inputs::new(/*question_timeout*/ None);
     let (turns, _turn) = open(&mut inputs, &approval(0));
     let (control, _answers) = mpsc::unbounded_channel();
-    inputs.note(Asker::Subagent, &control, &question("q"), UNIX_EPOCH);
+    inputs.note(subagent(), &control, &question("q"), UNIX_EPOCH);
     let asked = opened(&mut inputs);
     let subagents = asked.id;
 
@@ -314,12 +322,17 @@ fn a_subagents_question_outlives_the_turn() {
     assert_eq!(
         (
             asked.asker,
+            asked.subagent,
             inputs.take_events(),
             inputs.waiting(),
             inputs.answer(subagents, InputAnswer::Decline).is_ok(),
         ),
         (
             wire::InputAsker::Subagent,
+            Some(wire::InputSubagent::new(
+                "run-1",
+                Some(wire::SessionId::new("child-1"))
+            )),
             vec![wire::SessionEvent::InputResolved {
                 id: turns,
                 resolution: Resolution::Withdrawn,

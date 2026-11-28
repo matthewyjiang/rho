@@ -130,6 +130,7 @@ fn question(id: u64, asker: InputAsker) -> InputRequest {
         tool_call: None,
         timeout: None,
         asker,
+        subagent: None,
     }
 }
 

@@ -29,7 +29,7 @@ use crate::{
         session_runtime::{
             unattended_runtime_on, QuestionSupport, SessionRuntime, Turn, TurnOutcome,
         },
-        subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
+        subagent_host_input::{ChildAsker, SubagentHostInputBridge, SubagentHostInputRequest},
     },
     config::Config,
 };
@@ -227,8 +227,11 @@ async fn run_prompt(
 fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
     ParentQuestions {
         bridge: bridge.clone(),
-        run_id: "run-1".into(),
-        agent_id: "worker".into(),
+        asker: ChildAsker {
+            run_id: "run-1".into(),
+            agent_id: "worker".into(),
+            session: None,
+        },
     }
 }
 

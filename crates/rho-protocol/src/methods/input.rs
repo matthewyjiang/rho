@@ -67,6 +67,31 @@ pub struct InputRequest {
     /// Who waits on the answer; absent for the turn under way.
     #[serde(default, skip_serializing_if = "InputAsker::is_turn")]
     pub asker: InputAsker,
+    /// The subagent that asks, when [`InputAsker::Subagent`] does; absent
+    /// otherwise, and from a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<InputSubagent>,
+}
+
+/// The subagent behind an input request: its run, as
+/// [`super::BackgroundItem::Subagent`] names it, and its own session when
+/// its runtime keeps one. The request is still the parent session's, and
+/// [`SESSION_ANSWER`] answers it there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct InputSubagent {
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl InputSubagent {
+    pub fn new(run: impl Into<String>, session: Option<SessionId>) -> Self {
+        Self {
+            run: run.into(),
+            session,
+        }
+    }
 }
 
 /// Who waits on an input request, which says what ends it unanswered.
