@@ -4,16 +4,13 @@
 //! A keyed prompt's user message is saved under a [`MessageKey`] that names
 //! a one-way digest of the session and the key, then the prompt's turn
 //! ([`row_key`]). A load finds every keyed prompt in the session's saved
-//! rows, so the daemon knows a key as long as its message is saved, across
-//! restarts too, and only the digest is ever saved or shown. A prompt that
+//! rows, on every branch, so the daemon knows a key as long as its message
+//! is saved, across restarts too, and only the digest is ever saved or shown. A prompt that
 //! saves no message, such as `/compact`, is known while the daemon keeps the
 //! session loaded, and, as the job records the latest turn's digest and
 //! message, until another turn starts.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use rho_protocol::{IdempotencyKey, MessageId, TurnId};
 use rho_sdk::SessionId;
@@ -25,10 +22,7 @@ use super::{
     super::jobs::{JobRecord, TurnRecord},
     PromptStart,
 };
-use crate::{
-    app::session_events::user_message_id,
-    session::tree::{MessageKey, ProjectedMessage},
-};
+use crate::{app::session_events::user_message_id, session::tree::MessageKey};
 
 /// A prompt's idempotency key as the session keeps it: a one-way digest of
 /// the session's id and the key, so a key names nothing in another session
@@ -76,23 +70,75 @@ fn parse_row_key(key: &MessageKey) -> Option<(KeyDigest, TurnId)> {
 
 /// The user message a prompt's turn inserted, set before the turn tells its
 /// prompt it began ([`PromptStart::Began`]), so the request, and one that
-/// sends the prompt again, answer with it. Unset for a turn that inserted
-/// none, or that began before it did, queued for capacity.
-#[derive(Clone, Debug, Default)]
-pub(super) struct PromptMessage(Arc<OnceLock<MessageId>>);
+/// sends the prompt again, answer with it. A turn that began, or ended,
+/// without inserting one settles it unset; one that only queued for
+/// capacity has yet to insert it, so a prompt sent again waits for it
+/// ([`Self::settled`]).
+#[derive(Clone, Debug)]
+pub(super) struct PromptMessage(Arc<watch::Sender<Inserting>>);
+
+/// How far the turn of a [`PromptMessage`] got with its user message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Inserting {
+    /// It may yet insert one.
+    Pending,
+    Inserted(MessageId),
+    /// It began, or ended, inserting none the daemon knew.
+    None,
+}
+
+impl Default for PromptMessage {
+    fn default() -> Self {
+        Self(Arc::new(watch::channel(Inserting::Pending).0))
+    }
+}
 
 impl PromptMessage {
-    fn known(message: MessageId) -> Self {
-        Self(Arc::new(OnceLock::from(message)))
+    /// A turn that began, having inserted `message` if it is known.
+    fn settled_as(message: Option<MessageId>) -> Self {
+        let inserting = message.map_or(Inserting::None, Inserting::Inserted);
+        Self(Arc::new(watch::channel(inserting).0))
     }
 
-    /// Records the turn's user message; only its first counts.
+    /// Records the turn's user message, unless it settled already.
     pub(super) fn set(&self, message: MessageId) {
-        let _ = self.0.set(message);
+        self.0.send_if_modified(|inserting| {
+            let pending = *inserting == Inserting::Pending;
+            if pending {
+                *inserting = Inserting::Inserted(message);
+            }
+            pending
+        });
     }
 
+    /// The turn began or ended: a message it has not inserted by now it
+    /// never inserts.
+    pub(super) fn settle(&self) {
+        self.0.send_if_modified(|inserting| {
+            let pending = *inserting == Inserting::Pending;
+            if pending {
+                *inserting = Inserting::None;
+            }
+            pending
+        });
+    }
+
+    /// The message, if the turn inserted one by now.
     pub(super) fn get(&self) -> Option<MessageId> {
-        self.0.get().cloned()
+        match &*self.0.borrow() {
+            Inserting::Inserted(message) => Some(message.clone()),
+            Inserting::Pending | Inserting::None => None,
+        }
+    }
+
+    /// The message, once the turn inserted it or settled without one.
+    pub(super) async fn settled(&self) -> Option<MessageId> {
+        let mut inserting = self.0.subscribe();
+        // The sender lives as long as `self`.
+        let _ = inserting
+            .wait_for(|inserting| *inserting != Inserting::Pending)
+            .await;
+        self.get()
     }
 }
 
@@ -111,7 +157,7 @@ impl SentBefore {
     fn began(id: TurnId, message: Option<MessageId>) -> Self {
         // The sender is dropped: the turn began, and nothing changes that.
         let (_, start) = watch::channel(PromptStart::Began);
-        let message = message.map_or_else(PromptMessage::default, PromptMessage::known);
+        let message = PromptMessage::settled_as(message);
         Self { id, start, message }
     }
 }
@@ -121,16 +167,22 @@ impl SentBefore {
 pub(super) struct PromptKeys(HashMap<KeyDigest, SentBefore>);
 
 impl PromptKeys {
-    /// The keyed prompts a session's load finds: those its saved `rows`
-    /// name, and the turn its job `job` last ran, as an earlier daemon or
-    /// an earlier load recorded it, if a prompt naming a key started it and
-    /// it began. One that did not begin ran nothing, so its key starts a
-    /// turn again.
-    pub(super) fn loaded(job: &JobRecord, rows: &[ProjectedMessage]) -> Self {
-        let mut keys: HashMap<_, _> = rows
+    /// The keyed prompts a session's load finds: those whose user message
+    /// it saved under one of `saved` keys, and the turn its job `job` last
+    /// ran, as an earlier daemon or an earlier load recorded it, if a
+    /// prompt naming a key started it and it began. One that did not begin
+    /// ran nothing, so its key starts a turn again.
+    ///
+    /// `saved` are the keys of the rows on every branch of the session's
+    /// tree, not only the one it continues: a message on a branch the
+    /// session moved away from is still kept, and selecting that branch
+    /// again shows it, so its key still names it, as the spec has a key
+    /// known while its message is kept. A move between branches then never
+    /// changes what the session knows.
+    pub(super) fn loaded(job: &JobRecord, saved: &[MessageKey]) -> Self {
+        let mut keys: HashMap<_, _> = saved
             .iter()
-            .filter_map(|row| {
-                let key = row.key.as_ref()?;
+            .filter_map(|key| {
                 let (digest, turn) = parse_row_key(key)?;
                 Some((digest, SentBefore::began(turn, Some(user_message_id(key)))))
             })

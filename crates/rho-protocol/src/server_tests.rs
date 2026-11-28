@@ -26,11 +26,13 @@ use crate::{
         SESSION_EVENT, SESSION_FORK, SESSION_HOLD, SESSION_LIST, SESSION_NEW, SESSION_PROMPT,
         SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
     },
-    subscription, Client, ClientRole, ConfigChangedParams, ConfigGetParams, ConfigGetResponse,
-    ConfigNamespace, ConfigRevision, ConfigWatch, CredentialStoreKind, CredentialStoreStatus,
-    DaemonNotification, HelloParams, LoginRelay, ModelWatch, Notifications, ProtocolVersion,
-    Published, Publisher, RequestId, SettingEntry, SettingKey, SettingValue, StoreSelectedBy,
-    StreamEvent, ValueSource,
+    methods::{CONFIG_GET, HELLO, SESSION_DETACH},
+    subscription, BuildSkew, Client, ClientRole, ConfigChangedParams, ConfigGetParams,
+    ConfigGetResponse, ConfigNamespace, ConfigRevision, ConfigWatch, CredentialStoreKind,
+    CredentialStoreStatus, DaemonNotification, HelloParams, HelloResponse, LoginRelay, ModelWatch,
+    Notifications, ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey,
+    SettingValue, StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch,
+    PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize

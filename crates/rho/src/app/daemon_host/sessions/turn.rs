@@ -803,8 +803,9 @@ impl DaemonView {
                 outcome.clone().map(PromptStart::Ended)
             }
         };
-        // A turn that ended waits for nothing.
+        // A turn that ended waits for nothing, and inserts nothing more.
         self.session.change_inputs(Inputs::withdraw_turn);
+        self.message.settle();
         {
             // See `prompt`: the next turn's `running` cannot come before this.
             let _turn = self.session.turn();
@@ -842,6 +843,7 @@ impl DaemonView {
         // Recorded before the request is answered, so a daemon killed right
         // after its answer still left the turn recorded as begun. The
         // registry records it once, and only on this turn.
+        self.message.settle();
         let message = self.message.get();
         self.session
             .jobs

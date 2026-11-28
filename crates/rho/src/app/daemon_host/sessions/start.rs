@@ -9,8 +9,9 @@
 //! may yet, the prompt starts nothing and answers as the first one does.
 
 use rho_protocol::{
-    ErrorCode, IdempotencyKey, MessageId, ProjectTrustMismatch, PromptAuthor, RpcError,
-    SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionSetup, TurnId,
+    ErrorCode, IdempotencyKey, ProjectTrustMismatch, PromptAuthor, RpcError, SessionPromptAnswer,
+    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -140,17 +141,7 @@ impl Sessions {
             &params.environment,
             SessionSetup::default(),
         )?;
-        // How the prompt is answered once the turn began: as the one that
-        // started it, or as one sent again.
-        type Answer = fn(SessionPromptResponse, Option<MessageId>) -> SessionPromptAnswer;
-        let (
-            SentBefore {
-                id,
-                mut start,
-                message,
-            },
-            answer,
-        ): (_, Answer) = loop {
+        let (sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(&params.session, &with, |session, turn| {
                     let limit = params.timeout_ms.map(TurnLimit::starting_now);
@@ -178,27 +169,77 @@ impl Sessions {
                         stopping: self.stopping.clone(),
                     }
                     .spawn(prompt, params.author);
-                    break (sent, SessionPromptAnswer::new);
+                    break (sent, /*sent_again*/ false);
                 }
-                Entered::SentAgain(sent) => break (sent, SessionPromptAnswer::retry),
+                Entered::SentAgain(sent) => break (sent, /*sent_again*/ true),
                 // Free once the cancelled wait recorded its end.
                 Entered::BehindWakeWait => drop(session.runtime.lock().await),
             }
         };
+        self.answer_prompt(sent, sent_again).await
+    }
+
+    /// How [`Self::prompt`] answers a prompt sent again with `params`' key,
+    /// which an earlier prompt on the session named, starting nothing:
+    /// `None` when the session knows no such prompt, as when that prompt's
+    /// turn ended before it began, or when the daemon has not loaded the
+    /// session, which a prompt then reopens to look the key up.
+    pub(in crate::app::daemon_host) async fn prompt_sent(
+        &self,
+        params: SessionPromptSentParams,
+    ) -> Result<SessionPromptSentResponse, RpcError> {
+        self.refuse_when_stopping()?;
+        let Some(session) = self.loaded_session(&params.session).await? else {
+            return Ok(SessionPromptSentResponse::new(None));
+        };
+        let digest = KeyDigest::of(&session.id, &params.idempotency_key);
+        let Some(sent) = session.turn().keys.sent_before(&digest) else {
+            return Ok(SessionPromptSentResponse::new(None));
+        };
+        match self.answer_prompt(sent, /*sent_again*/ true).await {
+            Ok(answer) => Ok(SessionPromptSentResponse::new(Some(answer))),
+            Err(error) if error.error_code() == Some(ErrorCode::TurnEnded) => {
+                Ok(SessionPromptSentResponse::new(None))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Answers the prompt that started `sent`'s turn, or, when it was
+    /// `sent_again`, one that named its key again, once the turn began.
+    async fn answer_prompt(
+        &self,
+        sent: SentBefore,
+        sent_again: bool,
+    ) -> Result<SessionPromptAnswer, RpcError> {
+        let SentBefore {
+            id,
+            mut start,
+            message,
+        } = sent;
         // An answer that is already in wins over the stop, so a prompt the
         // turn saved is not reported refused. Once the daemon stops, the
         // turn goes on until the stop drains it.
         tokio::select! {
             biased;
             start = start.wait_for(|start| *start != PromptStart::Pending) => match start.as_deref() {
-                Ok(PromptStart::Began) => {
-                    Ok(answer(SessionPromptResponse { turn: id }, message.get()))
-                }
-                Ok(PromptStart::Ended(outcome)) => Err(ended_early(outcome)),
+                Ok(PromptStart::Began) => {}
+                Ok(PromptStart::Ended(outcome)) => return Err(ended_early(outcome)),
                 // Only a turn the daemon's stop interrupted, or one whose
                 // task the exiting runtime dropped, never says.
-                Ok(PromptStart::Pending) | Err(_) => Err(stopping()),
+                Ok(PromptStart::Pending) | Err(_) => return Err(stopping()),
             },
+            () = self.stopping.cancelled() => return Err(stopping()),
+        }
+        let response = SessionPromptResponse { turn: id };
+        if !sent_again {
+            return Ok(SessionPromptAnswer::new(response, message.get()));
+        }
+        // A turn queued for capacity began before it inserted its message:
+        // one sent again answers with that message, once it is in.
+        tokio::select! {
+            biased;
+            message = message.settled() => Ok(SessionPromptAnswer::retry(response, message)),
             () = self.stopping.cancelled() => Err(stopping()),
         }
     }

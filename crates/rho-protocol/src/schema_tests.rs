@@ -33,8 +33,8 @@ use crate::methods::{
     SummaryRequestPath, ToolSchemaOrigin,
 };
 use crate::methods::{
-    CompareState, ImportOutcome, McpSecretKind, RevertOutcome, SealSuite, SecretItem, SyncItem,
-    SyncItemState,
+    CompareState, DaemonFeature, ImportOutcome, McpSecretKind, RevertOutcome, SealSuite,
+    SecretItem, SyncItem, SyncItemState,
 };
 use crate::methods::{
     HooksFileScope, HooksFileStatus, McpServerSource, McpTransport, PluginScope, PluginSource,
@@ -78,7 +78,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 117] = [
+    let cases: [(&str, bool); 118] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -378,6 +378,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("SyncItemState", reads_as(unseen(), SyncItemState::Unknown)),
         ("McpSecretKind", reads_as(unseen(), McpSecretKind::Unknown)),
+        ("DaemonFeature", reads_as(unseen(), DaemonFeature::Unknown)),
         (
             "RevertOutcome",
             reads_as(unseen_tag(), RevertOutcome::Unknown),

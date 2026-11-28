@@ -25,12 +25,13 @@ use std::sync::{
 
 use agent_client_protocol::{
     v1::schema::{ContentBlock, SessionId as AcpSessionId, StopReason},
+    v2::schema as v2,
     Error as AcpError, ErrorCode,
 };
 use rho_protocol::{
-    methods::SessionPromptAnswered, AnswerStop, ClientEnvironment, ClientError,
-    ErrorCode as DaemonErrorCode, SessionPromptParams, TurnError, TurnErrorKind, TurnId,
-    TurnOutcome,
+    methods::{SessionPromptAnswered, SessionPromptSent},
+    AnswerStop, ClientEnvironment, ClientError, ErrorCode as DaemonErrorCode, SessionPromptParams,
+    SessionPromptSentParams, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use tokio::sync::oneshot;
 
@@ -108,6 +109,11 @@ impl Adapter {
                     .map_err(Refused::into_error)
             }
             BusyPrompt::Hold(place) => {
+                // A prompt the daemon knows, sent again, is answered at
+                // once, not after the turn its place in line waits for.
+                if let Some(sent) = self.sent_before(&place).await? {
+                    return Ok(sent);
+                }
                 let _turn = place.take_turn().await?;
                 let live = place.live();
                 // The host closed the session while this prompt was held.
@@ -134,6 +140,30 @@ impl Adapter {
         }
     }
 
+    /// How the daemon answers `place`'s prompt, when an earlier prompt on
+    /// the session named its key, as on another connection or before
+    /// `rho acp` restarted; `None` when none did, the prompt names no key,
+    /// or the daemon is an earlier one that cannot say. A cancel that
+    /// drops the prompt meanwhile fails it.
+    async fn sent_before(&self, place: &Place) -> Result<Option<Prompted>, AcpError> {
+        let Some(key) = place.key() else {
+            return Ok(None);
+        };
+        let link = self.daemon.link().await.map_err(AcpError::from)?;
+        if !link.answers_retries() {
+            return Ok(None);
+        }
+        let params = SessionPromptSentParams::new(place.live().id.clone(), daemon_key(key));
+        let sent = place
+            .unless_dropped(link.request::<SessionPromptSent>(&params))
+            .await?
+            .map_err(|error| daemon::daemon_error(&error))?;
+        Ok(sent.answer.map(|answer| Prompted::SentAgain {
+            turn: answer.response.turn,
+            message: answer.message,
+        }))
+    }
+
     /// Hands the daemon the prompt once and waits for its turn to end.
     async fn send_prompt(
         &self,
@@ -154,14 +184,13 @@ impl Adapter {
             None => DaemonBuild::Same,
             Some(_) => DaemonBuild::Other,
         };
-        let idempotency_key = match (insert, build) {
-            (Insert::Held(place), DaemonBuild::Same) => place
-                .key()
-                .map(|key| rho_protocol::IdempotencyKey::new(key.as_str())),
-            // A daemon of another build may be an older one, which answers
-            // a retry with a turn that may have ended without saying it
-            // started none, so the pump would wait for that turn forever.
-            (Insert::Held(_), DaemonBuild::Other) | (Insert::Now, _) => None,
+        let idempotency_key = match insert {
+            Insert::Held(place) if link.answers_retries() => place.key().map(daemon_key),
+            // An earlier daemon answers a retry as the prompt that started
+            // the session's latest turn, which may have ended without its
+            // saying it started none, so the pump would wait for that turn
+            // forever.
+            Insert::Held(_) | Insert::Now => None,
         };
         let params = SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
@@ -302,6 +331,11 @@ impl Drop for ClearOnDrop<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
+}
+
+/// The idempotency key `key` as the daemon reads it.
+fn daemon_key(key: &v2::IdempotencyKey) -> rho_protocol::IdempotencyKey {
+    rho_protocol::IdempotencyKey::new(key.as_str())
 }
 
 #[cfg(test)]

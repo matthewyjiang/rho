@@ -2443,6 +2443,21 @@
       ],
       "type": "object"
     },
+    "DaemonFeature": {
+      "anyOf": [
+        {
+          "const": "prompt_retries",
+          "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptAnswer::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a daemon does that a daemon of an earlier protocol minor may\nnot, which it names in [`HelloAnswer::features`]. Protocol minors may\nadd features."
+    },
     "DaemonInfo": {
       "description": "The running daemon process.",
       "properties": {
@@ -2912,6 +2927,42 @@
         }
       ]
     },
+    "HelloAnswer": {
+      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
+      "properties": {
+        "daemon": {
+          "$ref": "#/$defs/DaemonInfo"
+        },
+        "features": {
+          "description": "What the daemon does that a daemon of an earlier minor may not; a\nclient relies on one only once the daemon names it.",
+          "items": {
+            "$ref": "#/$defs/DaemonFeature"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion",
+          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
+        },
+        "skew": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildSkew"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
+        }
+      },
+      "required": [
+        "protocol",
+        "daemon"
+      ],
+      "type": "object"
+    },
     "HelloParams": {
       "description": "Params of [`HELLO`].",
       "properties": {
@@ -2950,34 +3001,6 @@
         "protocol",
         "client",
         "role"
-      ],
-      "type": "object"
-    },
-    "HelloResponse": {
-      "description": "Result of [`HELLO`].",
-      "properties": {
-        "daemon": {
-          "$ref": "#/$defs/DaemonInfo"
-        },
-        "protocol": {
-          "$ref": "#/$defs/ProtocolVersion",
-          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
-        },
-        "skew": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BuildSkew"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
-        }
-      },
-      "required": [
-        "protocol",
-        "daemon"
       ],
       "type": "object"
     },
@@ -11192,6 +11215,39 @@
       ],
       "type": "object"
     },
+    "SessionPromptSentParams": {
+      "description": "Params of [`SESSION_PROMPT_SENT`]: whether an earlier prompt on\n`session` named `idempotency_key`, which a client asks before it holds a\nprompt back, so a prompt sent again is answered at once instead of after\nthe turn under way. Daemons that name\n[`super::DaemonFeature::PromptRetries`] serve it.",
+      "properties": {
+        "idempotency_key": {
+          "$ref": "#/$defs/IdempotencyKey"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "SessionPromptSentResponse": {
+      "description": "Result of [`SESSION_PROMPT_SENT`].",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionPromptAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How [`SESSION_PROMPT`] answers the prompt sent again with the key, as\n[`SessionPromptAnswer::retry`] does, once the earlier prompt's turn\nbegan and inserted its message; absent when the session knows no\nearlier prompt naming the key, or is not loaded, which a prompt\nwith the key then learns from [`SESSION_PROMPT`]."
+        }
+      },
+      "type": "object"
+    },
     "SessionProviderContextReport": {
       "description": "The provider-native context blocks in the session's conversation that\nits model cannot be sent, because another model produced them. A\nfrontend asks before a resume or a prompt sends the conversation\nwithout them.",
       "properties": {
@@ -14187,7 +14243,7 @@
         "$ref": "#/$defs/HelloParams"
       },
       "result": {
-        "$ref": "#/$defs/HelloResponse"
+        "$ref": "#/$defs/HelloAnswer"
       }
     },
     "rho/hooks/file/get": {
@@ -14500,6 +14556,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionPromptAnswer"
+      }
+    },
+    "rho/session/prompt_sent": {
+      "params": {
+        "$ref": "#/$defs/SessionPromptSentParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionPromptSentResponse"
       }
     },
     "rho/session/pull_request/link": {

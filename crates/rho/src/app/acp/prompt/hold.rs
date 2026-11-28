@@ -208,7 +208,10 @@ impl Place {
 
     /// Runs `work` while the prompt is held, failing as soon as a cancel
     /// covers it.
-    async fn unless_dropped<T>(&self, work: impl Future<Output = T>) -> Result<T, AcpError> {
+    pub(in crate::app::acp) async fn unless_dropped<T>(
+        &self,
+        work: impl Future<Output = T>,
+    ) -> Result<T, AcpError> {
         let mut line = self.live.held.line.subscribe();
         let session_cancelled = async {
             let _ = line.wait_for(|line| self.dropped(line)).await;

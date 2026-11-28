@@ -2,66 +2,62 @@
 //! session forwarding, and the single writer every outgoing message goes
 //! through.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
-use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, watch},
     task::JoinSet,
 };
 
-use crate::server_calls::ServiceCall;
-use crate::server_codec::{decode_params, encode, encode_result, unsupported};
+use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
-use crate::server_settings::{self, SettingsService, WatchRequest};
-use crate::server_streams::{attach, login, AttachRequest};
+use crate::server_route::{Connection, Route};
+use crate::server_settings::{self, SettingsService};
+use crate::server_streams::{attach, login};
 use crate::{
-    declared::{hello_protocol, Declared},
     forward::Forwarders,
     login_relay::LoginStream,
     methods::{
         AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
-        AuthListParams, AuthListResponse, AuthLogin, AuthLoginCancelParams,
-        AuthLoginCancelResponse, AuthLoginParams, AuthLoginResponse, AuthLogoutParams,
-        AuthLogoutResponse, ClientInfo, ConfigGet, Hello, JobListResponse, ModelListMethod,
-        SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
-        SessionAnswerResponse, SessionAttach, SessionAttachParams, SessionAttachResponse,
-        SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListResponse,
-        SessionBackgroundStopParams, SessionBackgroundStopResponse, SessionCancelParams,
-        SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse,
-        SessionDeleteParams, SessionDeleteResponse, SessionDetach, SessionDetachParams,
-        SessionDetachResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
-        SessionHoldResponse, SessionHooksReloadParams, SessionHooksReloadResponse,
-        SessionInspectParams, SessionInspectResponse, SessionListDetailedResponse,
-        SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
-        SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
+        AuthListParams, AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse,
+        AuthLoginParams, AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, ClientInfo,
+        JobListResponse, SessionAnswerParams, SessionAnswerQuestionParams,
+        SessionAnswerQuestionResponse, SessionAnswerResponse, SessionAttachParams,
+        SessionAttachResponse, SessionBackgroundHoldParams, SessionBackgroundHoldResponse,
+        SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
+        SessionCancelParams, SessionCancelResponse, SessionConfigureParams,
+        SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse, SessionDetach,
+        SessionDetachParams, SessionDetachResponse, SessionForkParams, SessionForkResponse,
+        SessionHoldParams, SessionHoldResponse, SessionHooksReloadParams,
+        SessionHooksReloadResponse, SessionInspectParams, SessionInspectResponse,
+        SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
+        SessionMarkResponse, SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
         SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams,
         SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
-        SessionObserve, SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
-        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
-        SessionPullRequestLinkParams, SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
+        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
+        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
+        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionSearchParams, SessionSearchResponse,
         SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
         SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse,
         WorktreePruneParams, WorktreePruneResponse, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
-        AUTH_LOGIN, AUTH_LOGIN_CANCEL, AUTH_LOGOUT, CONFIG_GET, HELLO, MODEL_LIST, SESSION_ANSWER,
-        SESSION_ANSWER_QUESTION, SESSION_ATTACH, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST,
-        SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_DETACH,
-        SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST,
-        SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
-        SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_OBSERVE,
-        SESSION_PROCESSES, SESSION_PROMPT, SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST,
-        SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT,
-        SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        AUTH_LOGIN, AUTH_LOGIN_CANCEL, AUTH_LOGOUT, SESSION_ANSWER, SESSION_ANSWER_QUESTION,
+        SESSION_ATTACH, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
+        SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK, SESSION_HOLD,
+        SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK,
+        SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW,
+        SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
+        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
+        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
+        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
-    BuildId, BuildSkew, DaemonInfo, DaemonStatus, ErrorCode, FrameError, HelloResponse, Message,
+    BuildId, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
     MessageReader, MessageWriter, ProtocolVersion, Request, Response, RestartCost, RpcError,
-    VersionFix, VersionMismatch, PROTOCOL_VERSION,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -125,6 +121,14 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
+    /// What the service does that a daemon of an earlier protocol minor
+    /// may not, which every hello's answer names
+    /// ([`HelloAnswer::features`]). None by default. It runs in the
+    /// connection's read loop, so it must return without waiting.
+    fn features(&self) -> BTreeSet<DaemonFeature> {
+        BTreeSet::new()
+    }
+
     /// Answers `rho/daemon/status`.
     fn status(&self) -> impl Future<Output = DaemonStatus> + Send;
 
@@ -187,6 +191,18 @@ pub trait Service: SettingsService + Send + Sync {
             let response = self.prompt_session(params).await?;
             Ok(SessionPromptAnswer::new(response, /*message*/ None))
         }
+    }
+
+    /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
+    /// answer a prompt sent again with the key, starting nothing. A service
+    /// that serves it names [`DaemonFeature::PromptRetries`] in
+    /// [`Self::features`].
+    fn prompt_sent(
+        &self,
+        params: SessionPromptSentParams,
+    ) -> impl Future<Output = Result<SessionPromptSentResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_PROMPT_SENT)
     }
 
     /// Handles `rho/session/cancel`: ask the session's turn in progress to
@@ -850,131 +866,6 @@ struct Accepted<Svc: Service>(Arc<Svc>);
 impl<Svc: Service> Drop for Accepted<Svc> {
     fn drop(&mut self) {
         self.0.left();
-    }
-}
-
-/// Handshake state of one connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Connection {
-    AwaitingHello,
-    /// Its hello was accepted, declaring this.
-    Ready(Declared),
-}
-
-/// Where one request's answer comes from.
-enum Route {
-    /// The protocol accepted the handshake from `client` and answers it in
-    /// place, once the service heard of it.
-    Hello { response: Value, client: ClientInfo },
-    /// The service answers it, in its own task.
-    Call(ServiceCall),
-    /// `rho/session/attach` or `rho/session/observe`: the service answers
-    /// it in its own task, then the connection forwards the session's
-    /// events.
-    Attach(AttachRequest),
-    /// `rho/session/detach`: the connection stops that session's forwarder
-    /// and answers in place.
-    Detach(SessionDetachParams),
-    /// `rho/auth/login`: the service answers it in its own task, then the
-    /// connection forwards the login's prompt and end.
-    Login(AuthLoginParams),
-    /// `rho/config/get` or `rho/model/list`: the service answers it in its
-    /// own task, then the connection forwards the state's changes.
-    Watch(WatchRequest),
-}
-
-impl Connection {
-    /// Answers the handshake, protocol errors, and detaches in place, and
-    /// hands attaches and the other service methods on.
-    ///
-    /// A hello from an incompatible client is refused, which leaves the
-    /// connection awaiting one. A refused newer client is told what
-    /// restarting this daemon would cost, from [`Service::refused_newer`],
-    /// and so is an accepted client of another build than `info`'s, from
-    /// [`Service::skewed`]. A hello declaring a capability its role may not
-    /// is refused too, and a method that needs a capability the hello did
-    /// not declare is refused before its params are read, so the service
-    /// never hears it ([`Declared`]).
-    fn route(
-        &mut self,
-        method: &str,
-        params: Option<Value>,
-        info: &DaemonInfo,
-        service: &impl Service,
-    ) -> Result<Route, RpcError> {
-        match (&*self, method) {
-            (Self::AwaitingHello, HELLO) => {
-                // The version is read first and alone, so a client of
-                // another version hears that, not that the rest of its
-                // hello is one this daemon cannot read.
-                let client = hello_protocol(params.as_ref())?;
-                if let Some(mismatch) = VersionMismatch::between(PROTOCOL_VERSION, client) {
-                    let mismatch = match mismatch.fix {
-                        VersionFix::RestartDaemon => VersionMismatch {
-                            restart: Some(service.refused_newer(client)),
-                            ..mismatch
-                        },
-                        VersionFix::UpdateClient => mismatch,
-                    };
-                    return Err(
-                        RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
-                            .with_data(encode(&mismatch)?),
-                    );
-                }
-                let hello = decode_params::<Hello>(params)?;
-                let build = hello.build.clone();
-                let (declared, client) = Declared::accept(hello)?;
-                let skew = build
-                    .filter(|build| *build != info.build)
-                    .map(|build| BuildSkew {
-                        restart: service.skewed(&client, &build),
-                    });
-                let response = encode_result::<Hello>(&HelloResponse {
-                    protocol: PROTOCOL_VERSION,
-                    daemon: info.clone(),
-                    skew,
-                })?;
-                *self = Self::Ready(declared);
-                Ok(Route::Hello { response, client })
-            }
-            (Self::AwaitingHello, method) => Err(RpcError::new(
-                ErrorCode::HandshakeRequired,
-                format!("send {HELLO} before {method}"),
-            )),
-            (Self::Ready(_), HELLO) => Err(RpcError::new(
-                ErrorCode::InvalidRequest,
-                format!("{HELLO} was already accepted on this connection"),
-            )),
-            (Self::Ready(declared), method) => {
-                declared.permit(method)?;
-                match method {
-                    SESSION_ATTACH => {
-                        let params = decode_params::<SessionAttach>(params)?;
-                        declared.permit_setup(&params.setup)?;
-                        Ok(Route::Attach(AttachRequest::Attach(params)))
-                    }
-                    SESSION_OBSERVE => decode_params::<SessionObserve>(params)
-                        .map(|params| Route::Attach(AttachRequest::Observe(params))),
-                    SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
-                    AUTH_LOGIN => decode_params::<AuthLogin>(params).map(Route::Login),
-                    CONFIG_GET => decode_params::<ConfigGet>(params)
-                        .map(|params| Route::Watch(WatchRequest::Config(params))),
-                    MODEL_LIST => decode_params::<ModelListMethod>(params)
-                        .map(|params| Route::Watch(WatchRequest::Models(params))),
-                    method => {
-                        let call = ServiceCall::decode(method, params)?;
-                        match &call {
-                            ServiceCall::NewSession(SessionNewParams { setup, .. })
-                            | ServiceCall::ForkSession(SessionForkParams { setup, .. }) => {
-                                declared.permit_setup(setup)?;
-                            }
-                            _ => {}
-                        }
-                        Ok(Route::Call(call))
-                    }
-                }
-            }
-        }
     }
 }
 

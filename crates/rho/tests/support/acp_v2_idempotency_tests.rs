@@ -299,3 +299,50 @@ fn v2_cancelling_a_retry_withdraws_the_held_prompt_and_frees_its_key() {
         ]
     );
 }
+
+// Covers: a prompt sent again with a key another connection's prompt
+// inserted is answered with that message's `messageId` while a turn runs,
+// not held until the turn ends.
+// Owner: ACP v2 prompt retries with the daemon, over two real stdio servers
+#[test]
+fn v2_answers_a_retry_the_daemon_knows_while_a_turn_runs() {
+    let workspace = Workspace::new();
+    let release = workspace.project.join("release");
+    let mut first = server(&workspace);
+    let session_id = new_session(&mut first, &workspace);
+    let m1 = message_id(&prompt(&mut first, "k1", &session_id, "first", "K1"), "k1");
+
+    let mut second = server(&workspace);
+    second
+        .request(
+            "session/resume",
+            json!({"sessionId": session_id, "cwd": workspace.project}),
+        )
+        .0
+        .unwrap();
+    let mut log = Vec::new();
+    send_keyed(
+        &mut second,
+        "p2",
+        &session_id,
+        &blocking_prompt(&release),
+        None,
+    );
+    read_until(&second, &mut log, |message| message["id"] == "p2");
+    send_keyed(&mut second, "r1", &session_id, "first", Some("K1"));
+    read_until(&second, &mut log, |message| message["id"] == "r1");
+    std::fs::write(&release, "").unwrap();
+    read_until(&second, &mut log, idle);
+
+    let m2 = message_id(&log, "p2");
+    assert_eq!(
+        lifecycle(&log),
+        [
+            format!("user_message {m2}"),
+            "running".into(),
+            format!("reply p2 {m2}"),
+            format!("reply r1 {m1}"),
+            "idle".into(),
+        ]
+    );
+}

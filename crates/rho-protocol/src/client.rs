@@ -2,7 +2,7 @@
 //! the daemon's notifications.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     future::Future,
     sync::{
         atomic::{AtomicI64, Ordering},
@@ -21,14 +21,14 @@ use crate::{
     jsonrpc,
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, ConfigChangedNotification, ConfigChangedParams, Hello, Method,
-        ModelChangedNotification, ModelList, Notification, SessionDetachedNotification,
+        AuthLoginPromptParams, ConfigChangedNotification, ConfigChangedParams, HelloAnswered,
+        Method, ModelChangedNotification, ModelList, Notification, SessionDetachedNotification,
         SessionDetachedParams, SessionEventEnvelope, SessionEventParams, AUTH_LOGIN_FINISHED,
         AUTH_LOGIN_PROMPT, CONFIG_CHANGED, MODEL_CHANGED, SESSION_DETACHED, SESSION_EVENT,
     },
-    BuildId, ClientHello, ErrorCode, FrameError, HelloParams, HelloResponse, Message,
-    MessageReader, MessageWriter, ParseError, Request, RequestId, Response, RpcError,
-    VersionMismatch, PROTOCOL_VERSION,
+    BuildId, ClientHello, DaemonFeature, ErrorCode, FrameError, HelloAnswer, HelloParams,
+    HelloResponse, Message, MessageReader, MessageWriter, ParseError, Request, RequestId, Response,
+    RpcError, VersionMismatch, PROTOCOL_VERSION,
 };
 
 /// A handshaken connection to the daemon.
@@ -43,6 +43,8 @@ pub struct Client {
     shared: Arc<Shared>,
     writes: mpsc::UnboundedSender<Write>,
     next_id: AtomicI64,
+    /// What the daemon's hello answer named it does.
+    features: BTreeSet<DaemonFeature>,
 }
 
 /// The daemon's notifications on one connection, in the order it sent them.
@@ -219,6 +221,7 @@ impl Client {
             shared,
             writes,
             next_id: AtomicI64::new(1),
+            features: BTreeSet::new(),
         };
         (this.finish_handshake(hello, receiver), io)
     }
@@ -226,7 +229,7 @@ impl Client {
     /// Sends `rho/hello` on this connection, whose I/O already runs, and
     /// checks the daemon's answer.
     async fn finish_handshake(
-        self,
+        mut self,
         hello: ClientHello,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     ) -> Result<(Self, Notifications, HelloResponse), ClientError> {
@@ -242,8 +245,11 @@ impl Client {
             capabilities,
             build: Some(BuildId::of_this_crate()),
         };
-        let hello = match self.request::<Hello>(&params).await {
-            Ok(hello) => hello,
+        let hello = match self.request::<HelloAnswered>(&params).await {
+            Ok(HelloAnswer { response, features }) => {
+                self.features = features;
+                response
+            }
             Err(ClientError::Rpc { method, error })
                 if error.error_code() == Some(ErrorCode::VersionMismatch) =>
             {
@@ -269,6 +275,17 @@ impl Client {
             envelopes: false,
         };
         Ok((self, notifications, hello))
+    }
+
+    /// What the daemon said it does in its hello answer, which a daemon of
+    /// an earlier protocol minor may not: none from a daemon that predates
+    /// [`HelloAnswer::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+    pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
+        &self.features
     }
 
     /// Sends one request and waits for its response. Requests may overlap;

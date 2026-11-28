@@ -259,6 +259,18 @@ impl Session {
         result
     }
 
+    /// The [`MessageKey`] of every keyed display row the session saved, on
+    /// every branch of its tree, not only the active one.
+    pub(crate) fn saved_message_keys(&self) -> anyhow::Result<Vec<MessageKey>> {
+        self.with_session_tree(|tree| {
+            Ok(tree
+                .nodes_in_storage_order()
+                .flat_map(|node| node.display_messages())
+                .filter_map(|row| row.key.clone())
+                .collect())
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn tree_facts(&self) -> anyhow::Result<SessionTreeFacts> {
         self.with_session_tree(|tree| Ok(tree.facts()))

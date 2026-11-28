@@ -17,6 +17,7 @@
 //! (`sessions/restart_resume.rs`).
 
 use std::{
+    collections::BTreeSet,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -32,19 +33,20 @@ use rho_protocol::{
     AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, BuildId, ClientInfo, ConfigGetParams,
     ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema, ConfigSetParams, ConfigSetResponse,
     ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
-    ConfigWatch, DaemonStatus, DetachReason, HooksFileGetParams, HooksFileGetResponse,
-    HooksFileSetParams, HooksFileSetResponse, HooksListParams, HooksListResponse, JobListResponse,
-    LoginStream, McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams,
-    McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams, ModelRefreshParams,
-    ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion, RestartCost, RpcError,
-    Service, SessionAnswerParams, SessionAnswerResponse, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionCancelResponse, SessionConfigureParams,
-    SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse, SessionForkParams,
-    SessionForkResponse, SessionHoldParams, SessionHoldResponse, SessionListDetailedResponse,
-    SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
-    SessionNewParams, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
-    SessionPromptParams, SessionRenameParams, SessionRenameResponse, SessionSearchParams,
-    SessionSearchResponse, SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
+    ConfigWatch, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
+    HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
+    HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
+    McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams,
+    ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion,
+    RestartCost, RpcError, Service, SessionAnswerParams, SessionAnswerResponse,
+    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
+    SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
+    SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
+    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
+    SessionMarkResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
+    SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSearchResponse,
+    SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
     SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
     Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
 };
@@ -433,6 +435,17 @@ impl Service for DaemonHost {
         params: SessionPromptParams,
     ) -> Result<SessionPromptAnswer, RpcError> {
         self.sessions.prompt(params).await
+    }
+
+    fn features(&self) -> BTreeSet<DaemonFeature> {
+        BTreeSet::from([DaemonFeature::PromptRetries])
+    }
+
+    async fn prompt_sent(
+        &self,
+        params: SessionPromptSentParams,
+    ) -> Result<SessionPromptSentResponse, RpcError> {
+        self.sessions.prompt_sent(params).await
     }
 
     async fn cancel_session(

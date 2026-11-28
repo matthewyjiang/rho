@@ -104,10 +104,10 @@ pub(super) fn spawn(
         };
         match result {
             Ok(Prompted::SentAgain { turn, message }) => {
-                // The daemon names the first prompt's message unless that
-                // prompt inserted none it knew, which a turn `rho acp`
-                // starts always does: the retry gets one named after the
-                // turn.
+                // The daemon names the first prompt's message once it is
+                // in, unless that prompt's turn began or ended inserting
+                // none it knew, as a workflow start that shows no message
+                // does: the retry gets one named after the turn.
                 let message_id = message.map_or_else(
                     || format!("rho-user-{turn}"),
                     |message| message.as_str().to_owned(),

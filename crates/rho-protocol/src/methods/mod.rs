@@ -13,6 +13,7 @@
 //! | [`SESSION_NEW`] | [`SessionNewParams`] | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
+//! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerParams`] | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
@@ -164,9 +165,9 @@ pub use config_table::{
     ConfigTableSetResponse, TableChange, TableEntry, CONFIG_TABLE_GET, CONFIG_TABLE_SET,
 };
 pub use daemon::{
-    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonInfo, DaemonStatus, HelloParams,
-    HelloResponse, PendingUpgrade, RestartParams, RestartResponse, StatusParams, StopParams,
-    StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
+    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonFeature, DaemonInfo, DaemonStatus,
+    HelloAnswer, HelloParams, HelloResponse, PendingUpgrade, RestartParams, RestartResponse,
+    StatusParams, StopParams, StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -269,10 +270,11 @@ pub use session::{
     SessionDetachParams, SessionDetachResponse, SessionDetachedParams, SessionEventEnvelope,
     SessionEventParams, SessionForkParams, SessionForkResponse, SessionId, SessionNewParams,
     SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
-    SessionPromptResponse, SessionSteerParams, SessionSteerResponse, SessionUnsteerParams,
-    SessionUnsteerResponse, SessionWorktree, UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL,
-    SESSION_DETACH, SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE,
-    SESSION_PROMPT, SESSION_STEER, SESSION_UNSTEER,
+    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSteerParams,
+    SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, SessionWorktree,
+    UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH, SESSION_DETACHED,
+    SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT, SESSION_PROMPT_SENT,
+    SESSION_STEER, SESSION_UNSTEER,
 };
 pub use session_hooks::{
     HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReloadResponse, SESSION_HOOKS_RELOAD,
@@ -312,6 +314,17 @@ pub trait Method {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
     type Result: Serialize + DeserializeOwned + JsonSchema;
+}
+
+/// [`HELLO`] as the daemon answers it, which [`crate::Client`] decodes
+/// whole: [`HelloAnswer`], where [`Hello`] reads its [`HelloResponse`]
+/// alone. The schema publishes the method once, under [`Hello`].
+pub struct HelloAnswered;
+
+impl Method for HelloAnswered {
+    const NAME: &'static str = HELLO;
+    type Params = HelloParams;
+    type Result = HelloAnswer;
 }
 
 /// [`SESSION_PROMPT`] as the daemon answers it, which
@@ -394,7 +407,8 @@ macro_rules! protocol {
 
 protocol! {
     methods {
-        Hello = HELLO: HelloParams => HelloResponse,
+        // NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+        Hello = HELLO: HelloParams => HelloResponse as HelloAnswer,
         Status = DAEMON_STATUS: StatusParams => DaemonStatus,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
@@ -402,6 +416,7 @@ protocol! {
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse as SessionPromptAnswer,
+        SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
         SessionSteer = SESSION_STEER: SessionSteerParams => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,

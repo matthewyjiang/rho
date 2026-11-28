@@ -391,7 +391,17 @@ fn opening_feed(
     ));
     let saved = runtime.saved_history();
     let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
-    let keys = PromptKeys::loaded(job, rows.as_deref().unwrap_or_default());
+    let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
+        saved.message_keys().unwrap_or_else(|error| {
+            tracing::warn!(
+                job = %job.id,
+                error = format!("{error:#}"),
+                "could not read the session's saved message keys; a prompt sent again with the key of a saved message starts a turn"
+            );
+            Vec::new()
+        })
+    });
+    let keys = PromptKeys::loaded(job, &saved_keys);
     if let Some(turn) = saved
         .zip(rows)
         .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))

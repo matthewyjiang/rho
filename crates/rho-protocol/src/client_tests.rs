@@ -8,8 +8,8 @@ use crate::{
         DetachReason, JobList, Seq, SessionEvent, SessionId, Status, DAEMON_STATUS, JOB_LIST,
         SESSION_DETACHED, SESSION_EVENT,
     },
-    ClientInfo, CredentialStoreKind, CredentialStoreStatus, DaemonStatus, JobListParams,
-    JobListResponse, ProtocolVersion, RestartCost, StatusParams, VersionFix,
+    ClientInfo, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus,
+    JobListParams, JobListResponse, ProtocolVersion, RestartCost, StatusParams, VersionFix,
 };
 
 fn client_hello() -> ClientHello {
@@ -74,6 +74,49 @@ async fn accept_hello(reader: &mut DaemonReader, write: &mut DaemonWriter) {
         })],
     )
     .await;
+}
+
+// Covers: the client keeps what the daemon's hello answer names it does: an
+// earlier daemon names nothing, so a client relies on no feature, and one a
+// newer daemon names that this crate does not know reads as unknown.
+// Owner: protocol client handshake.
+#[tokio::test]
+async fn the_hello_answer_names_the_daemons_features() {
+    let cases = [
+        (None, BTreeSet::new()),
+        (
+            Some(json!(["prompt_retries"])),
+            BTreeSet::from([DaemonFeature::PromptRetries]),
+        ),
+        (
+            Some(json!(["from_a_newer_daemon", "prompt_retries"])),
+            BTreeSet::from([DaemonFeature::Unknown, DaemonFeature::PromptRetries]),
+        ),
+    ];
+    for (features, expected) in cases {
+        let (client, server) = duplex(64 * 1024);
+        let daemon = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut reader = MessageReader::new(read);
+            let hello = read_request(&mut reader).await;
+            let mut result = json!({
+                "protocol": PROTOCOL_VERSION,
+                "daemon": {"version": "test", "pid": 1, "build": "daemon build"},
+            });
+            if let Some(features) = features {
+                result["features"] = features;
+            }
+            write_lines(
+                &mut write,
+                &[json!({"jsonrpc": "2.0", "id": hello.id, "result": result})],
+            )
+            .await;
+            (reader, write)
+        });
+        let (client, _notifications, _) = Client::handshake(client, client_hello()).await.unwrap();
+        let _daemon = daemon.await.unwrap();
+        assert_eq!(client.daemon_features(), &expected);
+    }
 }
 
 // Covers: the wire form of a version mismatch (a rejected hello's error data,

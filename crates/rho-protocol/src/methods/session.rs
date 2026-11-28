@@ -22,6 +22,8 @@ pub const SESSION_NEW: &str = "rho/session/new";
 pub const SESSION_FORK: &str = "rho/session/fork";
 /// Start a turn on a session that has none in progress.
 pub const SESSION_PROMPT: &str = "rho/session/prompt";
+/// Look up a prompt sent before with an idempotency key, starting nothing.
+pub const SESSION_PROMPT_SENT: &str = "rho/session/prompt_sent";
 /// Cancel a session's turn in progress, if any.
 pub const SESSION_CANCEL: &str = "rho/session/cancel";
 /// Stage input for a running turn's next model request.
@@ -446,6 +448,46 @@ impl SessionPromptAnswer {
             sent_again: true,
             ..Self::new(response, message)
         }
+    }
+}
+
+/// Params of [`SESSION_PROMPT_SENT`]: whether an earlier prompt on
+/// `session` named `idempotency_key`, which a client asks before it holds a
+/// prompt back, so a prompt sent again is answered at once instead of after
+/// the turn under way. Daemons that name
+/// [`super::DaemonFeature::PromptRetries`] serve it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionPromptSentParams {
+    pub session: SessionId,
+    pub idempotency_key: IdempotencyKey,
+}
+
+impl SessionPromptSentParams {
+    pub fn new(session: SessionId, idempotency_key: IdempotencyKey) -> Self {
+        Self {
+            session,
+            idempotency_key,
+        }
+    }
+}
+
+/// Result of [`SESSION_PROMPT_SENT`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionPromptSentResponse {
+    /// How [`SESSION_PROMPT`] answers the prompt sent again with the key, as
+    /// [`SessionPromptAnswer::retry`] does, once the earlier prompt's turn
+    /// began and inserted its message; absent when the session knows no
+    /// earlier prompt naming the key, or is not loaded, which a prompt
+    /// with the key then learns from [`SESSION_PROMPT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<SessionPromptAnswer>,
+}
+
+impl SessionPromptSentResponse {
+    pub fn new(answer: Option<SessionPromptAnswer>) -> Self {
+        Self { answer }
     }
 }
 

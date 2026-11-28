@@ -149,6 +149,59 @@ pub struct HelloResponse {
     pub skew: Option<BuildSkew>,
 }
 
+/// What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that
+/// struct cannot take in a protocol minor. A client that reads only
+/// [`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]
+/// names what the daemon it connected to said.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+///
+/// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
+/// so a field is a major change. Until then the schema publishes
+/// [`HELLO`]'s result as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HelloAnswer {
+    #[serde(flatten)]
+    pub response: HelloResponse,
+    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// client relies on one only once the daemon names it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub features: BTreeSet<DaemonFeature>,
+}
+
+impl HelloAnswer {
+    /// `response`, from a daemon that does `features`.
+    pub fn new(response: HelloResponse, features: BTreeSet<DaemonFeature>) -> Self {
+        Self { response, features }
+    }
+}
+
+/// Something a daemon does that a daemon of an earlier protocol minor may
+/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
+/// add features.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DaemonFeature {
+    /// It knows a [`super::SessionPromptParams::idempotency_key`] for as
+    /// long as the prompt's message is saved, and answers a prompt sent
+    /// again with its key with [`super::SessionPromptAnswer::sent_again`]
+    /// set and the first prompt's message, and it serves
+    /// [`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the
+    /// latest turn's key, and answers a prompt sent again as one that
+    /// started that turn.
+    PromptRetries,
+    /// A feature a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 /// Params of [`DAEMON_STATUS`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusParams {}
