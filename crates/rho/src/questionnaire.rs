@@ -1,9 +1,9 @@
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use rho_tools::tool::ToolSpec;
+
+use crate::config::QuestionnaireExpiry;
 
 pub const TOOL_NAME: &str = "questionnaire";
 const MAX_QUESTIONS: usize = 8;
@@ -46,10 +46,11 @@ pub struct QuestionnaireQuestion {
     pub choices: Vec<QuestionnaireChoice>,
     #[serde(default)]
     pub allow_other: bool,
-    /// The model's answer if the user does not answer before the form
-    /// expires, normalized as `default` is.
+    /// The model's answer values if the user does not answer before the
+    /// form expires: choice labels in the choices' own case, `yes` or `no`
+    /// for a confirm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub if_unanswered: Option<Value>,
+    pub if_unanswered: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,8 +139,8 @@ pub struct QuestionnaireResponse {
     pub answers: Vec<QuestionnaireAnswer>,
     #[serde(default)]
     pub source: rho_sdk::HostInputSource,
-    /// What the model must know about where the answers came from, as
-    /// that the user did not answer.
+    /// What the model must know about where the answers came from: for
+    /// an expired form, that the user did not answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -152,6 +153,8 @@ impl QuestionnaireResponse {
                 "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it."
                     .to_owned(),
             ),
+            rho_sdk::HostInputSource::User | rho_sdk::HostInputSource::Session => None,
+            // A source newer than this host says nothing more.
             _ => None,
         };
         Self {
@@ -231,115 +234,117 @@ struct RawDetailedChoice {
 }
 
 /// The tool's spec for a session whose forms with fallback answers expire
-/// after `expiry`; with `None` they never do, and the spec leaves
-/// `if_unanswered` and `assumption` out.
-pub fn tool_spec(expiry: Option<Duration>) -> ToolSpec {
+/// as `expiry` says; with expiry off the spec leaves `if_unanswered` and
+/// `assumption` out, so the model never offers fallbacks nobody uses.
+pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
     let mut description = "Ask a concise selection form only when missing input blocks correctness, safety, or requested preferences. Use concrete choice or multi_select questions, with allow_other when needed. Avoid free-text fields unless truly unavoidable. Defaults only preselect.".to_owned();
-    let mut input_schema = json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["questions"],
-        "properties": {
-            "title": {
-                "type": "string",
-                "description": "Optional short form title."
-            },
-            "reason": {
-                "type": "string",
-                "description": "Optional brief explanation of why these answers are needed."
-            },
-            "questions": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": MAX_QUESTIONS,
-                "description": "The main form. Include every related missing input here. Use a one-item array only when exactly one answer is needed.",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["question", "type"],
-                    "properties": {
-                        "id": {
-                            "type": "string",
-                            "description": "Stable key for the answer. Omitted ids become q1, q2, etc."
-                        },
-                        "question": {
-                            "type": "string",
-                            "description": "The concise question or field label to show the user."
-                        },
-                        "header": {
-                            "type": "string",
-                            "maxLength": 16,
-                            "description": "Very short label (max 16 chars, e.g. Branch, Test suites) shown on this question's tab in multi-question forms. Defaults to the question text."
-                        },
-                        "help": {
-                            "type": "string",
-                            "description": "Optional short per-question help text."
-                        },
-                        "type": {
-                            "type": "string",
-                            "enum": ["choice", "multi_select", "confirm"],
-                            "description": "Question type. Use choice for one answer, multi_select for several, confirm for yes/no. Defaults to choice when choices are provided."
-                        },
-                        "choices": {
-                            "type": "array",
-                            "items": {
-                                "oneOf": [
-                                    { "type": "string" },
-                                    {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": ["label"],
-                                        "properties": {
-                                            "label": {
-                                                "type": "string",
-                                                "description": "The concise choice label returned as the answer."
-                                            },
-                                            "description": {
-                                                "type": "string",
-                                                "description": "Optional short detail shown below the label."
-                                            }
-                                        }
-                                    }
-                                ]
-                            },
-                            "description": "Concrete answers the user can select from. Use {label, description} objects when a choice needs more detail. Plain strings remain supported. Required for choice and multi_select."
-                        },
-                        "allow_other": {
-                            "type": "boolean",
-                            "description": "Add an Other option so the user only types when none of the concrete choices fit."
-                        },
-                        "default": {
-                            "description": "Optional default answer. For multi_select, use an array of selected choices. For confirm, use true/false or yes/no.",
-                            "oneOf": [
-                                { "type": "string" },
-                                { "type": "boolean" },
-                                { "type": "number" },
-                                { "type": "array", "items": { "type": "string" } }
-                            ]
-                        },
-                        "default_selection": {
-                            "type": "string",
-                            "enum": ["selected", "focused"],
-                            "description": "How to apply default. selected pre-selects it. focused only moves the cursor and may mark the choice recommended, so the user still confirms. Requires default. Defaults to selected."
-                        },
-                        "required": {
-                            "type": "boolean",
-                            "description": "Whether a non-empty answer is required. Defaults to true."
-                        }
-                    }
-                }
-            }
+    let mut form = json!({
+        "title": {
+            "type": "string",
+            "description": "Optional short form title."
+        },
+        "reason": {
+            "type": "string",
+            "description": "Optional brief explanation of why these answers are needed."
         }
     });
-    if let Some(expiry) = expiry {
+    let mut question = json!({
+        "id": {
+            "type": "string",
+            "description": "Stable key for the answer. Omitted ids become q1, q2, etc."
+        },
+        "question": {
+            "type": "string",
+            "description": "The concise question or field label to show the user."
+        },
+        "header": {
+            "type": "string",
+            "maxLength": 16,
+            "description": "Very short label (max 16 chars, e.g. Branch, Test suites) shown on this question's tab in multi-question forms. Defaults to the question text."
+        },
+        "help": {
+            "type": "string",
+            "description": "Optional short per-question help text."
+        },
+        "type": {
+            "type": "string",
+            "enum": ["choice", "multi_select", "confirm"],
+            "description": "Question type. Use choice for one answer, multi_select for several, confirm for yes/no. Defaults to choice when choices are provided."
+        },
+        "choices": {
+            "type": "array",
+            "items": {
+                "oneOf": [
+                    { "type": "string" },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["label"],
+                        "properties": {
+                            "label": {
+                                "type": "string",
+                                "description": "The concise choice label returned as the answer."
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "Optional short detail shown below the label."
+                            }
+                        }
+                    }
+                ]
+            },
+            "description": "Concrete answers the user can select from. Use {label, description} objects when a choice needs more detail. Plain strings remain supported. Required for choice and multi_select."
+        },
+        "allow_other": {
+            "type": "boolean",
+            "description": "Add an Other option so the user only types when none of the concrete choices fit."
+        },
+        "default": {
+            "description": "Optional default answer. For multi_select, use an array of selected choices. For confirm, use true/false or yes/no.",
+            "oneOf": [
+                { "type": "string" },
+                { "type": "boolean" },
+                { "type": "number" },
+                { "type": "array", "items": { "type": "string" } }
+            ]
+        },
+        "default_selection": {
+            "type": "string",
+            "enum": ["selected", "focused"],
+            "description": "How to apply default. selected pre-selects it. focused only moves the cursor and may mark the choice recommended, so the user still confirms. Requires default. Defaults to selected."
+        },
+        "required": {
+            "type": "boolean",
+            "description": "Whether a non-empty answer is required. Defaults to true."
+        }
+    });
+    if let Some(after) = expiry.duration() {
         description.push(' ');
-        description.push_str(&expiry::description(expiry));
-        expiry::extend_schema(&mut input_schema);
+        description.push_str(&expiry::description(after));
+        form["assumption"] = expiry::assumption_schema();
+        question["if_unanswered"] = expiry::if_unanswered_schema();
     }
+    form["questions"] = json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_QUESTIONS,
+        "description": "The main form. Include every related missing input here. Use a one-item array only when exactly one answer is needed.",
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "type"],
+            "properties": question
+        }
+    });
     ToolSpec {
         name: TOOL_NAME.into(),
         description,
-        input_schema,
+        input_schema: json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["questions"],
+            "properties": form
+        }),
     }
 }
 
@@ -484,7 +489,8 @@ fn parse_question(
         kind,
         &choices,
         raw.allow_other,
-    )?;
+    )?
+    .map(expiry::answer_values);
     if fallback_given && required && if_unanswered.is_none() {
         return Err(format!(
             "questions[{index}].if_unanswered must not be empty for a required question"

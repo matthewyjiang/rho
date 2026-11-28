@@ -29,9 +29,9 @@ pub(super) fn skill_bundle(
 }
 
 /// The `questionnaire` tool, for a session whose forms with fallback
-/// answers expire after `expiry`, or never with `None`.
+/// answers expire as `expiry` says.
 pub(super) fn questionnaire_bundle(
-    expiry: Option<std::time::Duration>,
+    expiry: crate::config::QuestionnaireExpiry,
 ) -> super::sdk_registry::StaticToolBundle {
     super::sdk_registry::StaticToolBundle::new(vec![Arc::new(QuestionnaireTool { expiry })])
 }
@@ -248,7 +248,7 @@ fn valid_skill_name(name: &str) -> bool {
 /// Asks the user a form. Its spec tells the model how long a form with
 /// fallback answers waits; the daemon runs that clock.
 pub(super) struct QuestionnaireTool {
-    expiry: Option<std::time::Duration>,
+    expiry: crate::config::QuestionnaireExpiry,
 }
 
 impl SdkTool for QuestionnaireTool {

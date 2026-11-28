@@ -256,7 +256,7 @@ Confirmation prompts, such as deleting a session, work the same way: click an op
 ## Questionnaire fallbacks
 
 The model decides for each questionnaire whether it could carry on without
-you. If it could, it gives every question an `if_unanswered` answer and states
+you. If it could, it gives every required question an `if_unanswered` answer and states
 its assumption; the form then shows a countdown such as `Continuing with nextest
 in 4:32`, with the assumption under it, and expires after the
 [questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by

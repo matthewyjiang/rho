@@ -376,7 +376,7 @@ pub enum QuestionnaireExpiry {
 /// what expiry avoids, so this is the p90 of the present mode, rounded to 5
 /// minutes. Any interaction holds the form, so it only has to cover the time
 /// a present user takes to notice it.
-pub const DEFAULT_QUESTIONNAIRE_EXPIRY_SECONDS: std::num::NonZeroU64 =
+const DEFAULT_QUESTIONNAIRE_EXPIRY_SECONDS: std::num::NonZeroU64 =
     std::num::NonZeroU64::new(300).unwrap();
 
 impl QuestionnaireExpiry {

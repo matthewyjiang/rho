@@ -146,8 +146,8 @@ fn fallbacks_that_do_not_fit_their_question_are_refused() {
 #[test]
 fn the_spec_offers_fallbacks_only_while_forms_expire() {
     for (expiry, offered) in [
-        (Some(std::time::Duration::from_secs(300)), true),
-        (None, false),
+        (crate::config::QuestionnaireExpiry::default(), true),
+        (crate::config::QuestionnaireExpiry::Off, false),
     ] {
         let schema = tool_spec(expiry).input_schema;
         pretty_assertions::assert_eq!(

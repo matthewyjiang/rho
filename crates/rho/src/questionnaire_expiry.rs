@@ -5,6 +5,12 @@
 //! `[questionnaire] timeout_seconds`, and the turn carries on with those
 //! answers; any other form waits for the user. The daemon runs the clock
 //! (`daemon_host::sessions::inputs`).
+//!
+//! Names: the model says `if_unanswered` and `assumption`; the SDK and the
+//! wire call them the request's timeout fallback and its reason
+//! (`HostInputSource::TimeoutFallback`, `InputTimeout`); the user's setting
+//! is `[questionnaire] timeout_seconds` (`QuestionnaireExpiry`). They are one
+//! concept: the answers a form expires with.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -68,22 +74,25 @@ impl QuestionnaireRequest {
         (offered && covered).then(|| {
             self.questions
                 .iter()
-                .filter_map(|question| Some((&question.id, question.if_unanswered.as_ref()?)))
-                .fold(HostInputResponse::new(), |response, (id, answer)| {
-                    response.answer(id, answer_values(answer))
+                .filter_map(|question| Some((&question.id, question.if_unanswered.clone()?)))
+                .fold(HostInputResponse::new(), |response, (id, values)| {
+                    response.answer(id, values)
                 })
         })
     }
 }
 
-/// A normalized `if_unanswered` as answer values: one for a single answer,
-/// each label of a multi_select's list.
-fn answer_values(answer: &Value) -> Vec<String> {
+/// A normalized answer, as `normalize_answer` returns it, as answer
+/// values: one for a single answer, each label of a multi_select's list.
+pub(super) fn answer_values(answer: Value) -> Vec<String> {
     match answer {
-        Value::String(value) => vec![value.clone()],
+        Value::String(value) => vec![value],
         Value::Array(values) => values
-            .iter()
-            .filter_map(|value| value.as_str().map(str::to_owned))
+            .into_iter()
+            .filter_map(|value| match value {
+                Value::String(value) => Some(value),
+                _ => None,
+            })
             .collect(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
     }
@@ -138,21 +147,25 @@ pub(super) fn description(after: Duration) -> String {
     )
 }
 
-/// Adds `assumption` and each question's `if_unanswered` to the tool's
-/// input `schema`, for sessions whose forms expire.
-pub(super) fn extend_schema(schema: &mut Value) {
-    schema["properties"]["assumption"] = json!({
+/// The schema of the form's `assumption`, for sessions whose forms expire.
+pub(super) fn assumption_schema() -> Value {
+    json!({
         "type": "string",
         "description": "With if_unanswered: what you're going with, in one short line the user sees while the form waits, e.g. \"carrying on with nextest; say otherwise anytime\"."
-    });
-    schema["properties"]["questions"]["items"]["properties"]["if_unanswered"] = json!({
+    })
+}
+
+/// The schema of a question's `if_unanswered`, for sessions whose forms
+/// expire.
+pub(super) fn if_unanswered_schema() -> Value {
+    json!({
         "description": "Your answer if the user doesn't answer in time, shaped like an answer: a choice label, a list of labels for multi_select, true or false for confirm.",
         "oneOf": [
             { "type": "string" },
             { "type": "boolean" },
             { "type": "array", "items": { "type": "string" } }
         ]
-    });
+    })
 }
 
 /// `after` in the largest whole unit that states it exactly: `5 minutes`,

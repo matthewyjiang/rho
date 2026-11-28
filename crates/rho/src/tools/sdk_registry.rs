@@ -369,7 +369,7 @@ impl AppToolSet {
         }
         if capabilities.contains(&ToolCapability::Questionnaire) {
             tool_set.add_bundle(super::sdk_features::questionnaire_bundle(
-                config.questionnaire.expiry.duration(),
+                config.questionnaire.expiry,
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {

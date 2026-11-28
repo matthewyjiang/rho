@@ -326,7 +326,7 @@ static QUESTIONNAIRE_TIMEOUT: Setting<Config, u64> = Setting {
         "agent",
         Some("Questions"),
         "Questionnaire timeout",
-        "Seconds a form waits before the model carries on with its own answers, when it gave one for every question. Default 300; 0 means forms always wait. Interaction pauses the timer.",
+        "Seconds a form waits before the model carries on with its own answers, when it gave one for every required question. 0 means forms always wait. Interaction pauses the timer.",
         Apply::NextSession,
     ),
     spec: IntegerSpec {
