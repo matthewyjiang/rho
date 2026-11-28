@@ -267,6 +267,12 @@ fn v2_resume_during_another_clients_turn_cuts_at_replay_complete() {
         )
     );
 
+    // The plan shows again as a markdown plan, then its approval is asked.
+    let plan = second.recv("the pending plan");
+    assert_eq!(
+        plan["params"]["update"]["plan"]["type"], "markdown",
+        "{plan:#}"
+    );
     let asked = second.recv("the pending permission request");
     assert_eq!(kind(&asked), "session/request_permission", "{asked:#}");
     second.send(&json!({

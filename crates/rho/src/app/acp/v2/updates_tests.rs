@@ -84,6 +84,29 @@ fn v1_updates_take_their_v2_shapes() {
             })),
         ),
         (
+            "a cleared todo list removes the plan",
+            v1::SessionUpdate::Plan(v1::Plan::new(Vec::new())),
+            Some(json!({"sessionUpdate": "plan_removed", "planId": "rho-todos"})),
+        ),
+        (
+            "a call a cancel interrupted is cancelled, without Rho's marker",
+            v1::SessionUpdate::ToolCallUpdate(
+                v1::ToolCallUpdate::new(
+                    "call-1",
+                    v1::ToolCallUpdateFields::new().status(v1::ToolCallStatus::Failed),
+                )
+                .meta(serde_json::Map::from_iter([(
+                    "rho/toolCancelled".to_owned(),
+                    json!(true),
+                )])),
+            ),
+            Some(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "cancelled",
+            })),
+        ),
+        (
             "command input hint",
             v1::SessionUpdate::AvailableCommandsUpdate(v1::AvailableCommandsUpdate::new(vec![
                 v1::AvailableCommand::new("compact", "Compact the context").input(
@@ -151,14 +174,90 @@ fn config_options_use_v2_ids() {
     );
 }
 
-// Covers: v1 shows a deleted file as an emptied one; v2 must tell them apart
-// (`delete` vs `modify`) and keep Rho's internal marker off the wire.
+// Covers: v1 shows a deleted file as an emptied one, and a move as the
+// source's deletion and a new file; v2 must tell a deletion from an emptied
+// file (`delete` vs `modify`), send a move as one `move` change whose patch
+// renames the file, keep an unmarked delete and add apart, and keep Rho's
+// internal markers off the wire.
 // Owner: ACP v2 boundary, v1 -> v2 update mapping
 // Unix paths: `/work/...` is not absolute on Windows, which gets no patch.
 #[cfg(unix)]
 #[test]
-fn diffs_tell_deleted_files_from_emptied_ones() {
+fn marked_diffs_become_delete_and_move_changes() {
+    let marked = |diff: v1::Diff, key: &str, value: Value| {
+        v1::ToolCallContent::Diff(diff.meta(serde_json::Map::from_iter([(key.to_owned(), value)])))
+    };
+    let deleted = |path: &str, old: &str| {
+        marked(
+            v1::Diff::new(path, "").old_text(old.to_owned()),
+            "rho/fileDeleted",
+            json!(true),
+        )
+    };
+    let diffs = |content: Vec<v1::ToolCallContent>| {
+        v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
+            "call-5",
+            v1::ToolCallUpdateFields::new().content(content),
+        ))
+    };
     let cases = [
+        (
+            "a move is one move change, its source's deletion folded in",
+            diffs(vec![
+                deleted("/work/a.txt", "old\n"),
+                marked(
+                    v1::Diff::new("/work/b.txt", "new\n"),
+                    "rho/movedFrom",
+                    json!("/work/a.txt"),
+                ),
+            ]),
+            Some(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-5",
+                "content": [{
+                    "type": "diff",
+                    "changes": [{
+                        "operation": "move",
+                        "oldPath": "/work/a.txt",
+                        "path": "/work/b.txt",
+                        "fileType": "text",
+                    }],
+                    "patch": {
+                        "format": "git_patch",
+                        "text": "diff --git /work/a.txt /work/b.txt\nrename from /work/a.txt\nrename to /work/b.txt\n--- /work/a.txt\n+++ /work/b.txt\n@@ -1 +1 @@\n-old\n+new\n",
+                    },
+                }],
+            })),
+        ),
+        (
+            "an unmarked deletion and new file stay apart",
+            diffs(vec![
+                deleted("/work/a.txt", "x\n"),
+                v1::ToolCallContent::Diff(v1::Diff::new("/work/b.txt", "x\n")),
+            ]),
+            Some(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-5",
+                "content": [
+                    {
+                        "type": "diff",
+                        "changes": [{"operation": "delete", "path": "/work/a.txt", "fileType": "text"}],
+                        "patch": {
+                            "format": "git_patch",
+                            "text": "diff --git /work/a.txt /work/a.txt\ndeleted file mode 100644\n--- /work/a.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
+                        },
+                    },
+                    {
+                        "type": "diff",
+                        "changes": [{"operation": "add", "path": "/work/b.txt", "fileType": "text"}],
+                        "patch": {
+                            "format": "git_patch",
+                            "text": "diff --git /work/b.txt /work/b.txt\nnew file mode 100644\n--- /dev/null\n+++ /work/b.txt\n@@ -0,0 +1 @@\n+x\n",
+                        },
+                    },
+                ],
+            })),
+        ),
         (
             "a deleted file is a delete change, without Rho's marker",
             v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(

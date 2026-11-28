@@ -311,7 +311,8 @@ fn a_live_compaction_shows_no_notice_without_cards() {
 
 // Covers: the first report of a tool call opens its card, defaulting what it
 // leaves out; later reports patch only the fields they carry, so a status
-// change does not blank the host's title or content
+// change does not blank the host's title or content. What v1 cannot say (a
+// deletion, a move, a cancel) rides in `_meta` for ACP v2
 // Owner: ACP event mapping
 #[test]
 fn tool_calls_open_a_card_then_patch_it() {
@@ -341,6 +342,16 @@ fn tool_calls_open_a_card_then_patch_it() {
                 new_text: String::new(),
                 deleted: true,
             },
+            wire::ToolContent::Diff {
+                path: "/w/src/new.rs".into(),
+                old_text: None,
+                new_text: "d".into(),
+                deleted: false,
+            },
+            wire::ToolContent::Moved {
+                from: "/w/src/old.rs".into(),
+                path: "/w/src/new.rs".into(),
+            },
             wire::ToolContent::Unknown,
         ]),
         ..tool_update("c1")
@@ -351,7 +362,12 @@ fn tool_calls_open_a_card_then_patch_it() {
         ..tool_update("c2")
     };
 
-    let mapped = [started, finished, unnamed]
+    let cancelled = wire::ToolCallUpdate {
+        status: Some(wire::ToolStatus::Cancelled),
+        ..tool_update("c2")
+    };
+
+    let mapped = [started, finished, unnamed, cancelled]
         .into_iter()
         .flat_map(|update| mapping.map(&SessionEvent::tool_call(update)))
         .collect::<Vec<_>>();
@@ -383,12 +399,31 @@ fn tool_calls_open_a_card_then_patch_it() {
                                     json!(true),
                                 )])),
                         ),
+                        // Nor that a new file was moved; `_meta` names its
+                        // source.
+                        ToolCallContent::Diff(Diff::new("/w/src/new.rs", "d").meta(
+                            serde_json::Map::from_iter([(
+                                "rho/movedFrom".to_owned(),
+                                json!("/w/src/old.rs"),
+                            )]),
+                        )),
                     ]),
             )),
             SessionUpdate::ToolCall(
                 ToolCall::new(ToolCallId::new("c2"), "tool")
                     .kind(ToolKind::Other)
                     .status(ToolCallStatus::InProgress),
+            ),
+            // Nor that a cancel interrupted a call; `_meta` does.
+            SessionUpdate::ToolCallUpdate(
+                ToolCallUpdate::new(
+                    ToolCallId::new("c2"),
+                    ToolCallUpdateFields::new().status(ToolCallStatus::Failed),
+                )
+                .meta(serde_json::Map::from_iter([(
+                    "rho/toolCancelled".to_owned(),
+                    json!(true),
+                )])),
             ),
         ]
     );

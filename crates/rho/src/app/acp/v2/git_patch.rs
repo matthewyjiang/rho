@@ -9,22 +9,52 @@ use similar::TextDiff;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum FileContents<'a> {
     Created(&'a str),
-    Modified { old: &'a str, new: &'a str },
+    Modified {
+        old: &'a str,
+        new: &'a str,
+    },
     Deleted(&'a str),
+    /// Moved here from `from`, and possibly edited on the way.
+    Moved {
+        from: &'a Path,
+        old: &'a str,
+        new: &'a str,
+    },
 }
 
 /// How long one file's diff may search for a minimal patch.
 const PATCH_DIFF_DEADLINE: Duration = Duration::from_millis(250);
 
 /// The patch for the change to the file at `path`. `None` when there is
-/// nothing to render or the path needs Git's quoting, which v2 makes
+/// nothing to render or a path needs Git's quoting, which v2 makes
 /// optional: the change list stays authoritative.
 pub(super) fn file_patch(path: &Path, contents: FileContents<'_>) -> Option<String> {
     let path = plain_absolute(path)?;
-    let (mode_line, from, to, old, new) = match contents {
-        FileContents::Created(new) => ("new file mode 100644\n", "/dev/null", path, "", new),
-        FileContents::Modified { old, new } => ("", path, path, old, new),
-        FileContents::Deleted(old) => ("deleted file mode 100644\n", path, "/dev/null", old, ""),
+    // Git names a created or deleted file on both sides of `diff --git`,
+    // and `/dev/null` only on the side of `---`/`+++` it is missing from.
+    let (source, extended, from, to, old, new) = match contents {
+        FileContents::Created(new) => (
+            path,
+            "new file mode 100644\n".to_owned(),
+            "/dev/null",
+            path,
+            "",
+            new,
+        ),
+        FileContents::Modified { old, new } => (path, String::new(), path, path, old, new),
+        FileContents::Deleted(old) => (
+            path,
+            "deleted file mode 100644\n".to_owned(),
+            path,
+            "/dev/null",
+            old,
+            "",
+        ),
+        FileContents::Moved { from, old, new } => {
+            let from = plain_absolute(from)?;
+            let rename = format!("rename from {from}\nrename to {path}\n");
+            (from, rename, from, path, old, new)
+        }
     };
     // Runs inside the update's send. Repetitive 50,000-line rewrites took
     // under 100 ms in a release build; past the deadline the diff is still
@@ -35,10 +65,10 @@ pub(super) fn file_patch(path: &Path, contents: FileContents<'_>) -> Option<Stri
         .unified_diff()
         .header(from, to)
         .to_string();
-    if hunks.is_empty() && mode_line.is_empty() {
+    if hunks.is_empty() && extended.is_empty() {
         return None;
     }
-    Some(format!("diff --git {path} {path}\n{mode_line}{hunks}"))
+    Some(format!("diff --git {source} {path}\n{extended}{hunks}"))
 }
 
 /// `path` as patch text, when Git would print it unquoted.

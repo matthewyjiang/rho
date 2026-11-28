@@ -12,7 +12,10 @@
 //! prompts (`inputs.rs`), and `OptionsChanged` is diffed against what the
 //! host last saw ([`options_changed`]).
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use agent_client_protocol::v1::schema::{
     AvailableCommandsUpdate, CompactionId, CompactionStatus, CompactionUpdate, ConfigOptionUpdate,
@@ -26,12 +29,8 @@ use agent_client_protocol::v1::schema::{
 use rho_protocol::{self as wire, SessionEvent};
 use serde_json::Value;
 
-use super::{host_features::HostFeatures, options, permission};
+use super::{host_features::HostFeatures, markers, options, permission};
 use crate::permission::PermissionMode;
-
-/// v1 diffs cannot tell a deleted file from an emptied one, so a deletion
-/// says so in `_meta`; ACP v2's structured changes read it.
-pub(super) const DELETED_FILE_META_KEY: &str = "rho/fileDeleted";
 
 /// Hosts with their own transcript use this marker to avoid duplicating it.
 const REPLAY_META_KEY: &str = "isReplay";
@@ -200,17 +199,20 @@ impl Updates {
         let content = update
             .content
             .as_ref()
-            .map(|content| content.iter().filter_map(tool_content).collect::<Vec<_>>());
+            .map(|content| tool_contents(content));
         let locations = update
             .locations
             .as_ref()
             .map(|locations| locations.iter().map(location).collect::<Vec<_>>());
+        let meta = (update.status == Some(wire::ToolStatus::Cancelled))
+            .then(|| markers::flag(markers::TOOL_CANCELLED));
         if self.seen_tools.insert(update.id.as_str().to_owned()) {
             let title = update.title.as_deref().unwrap_or(UNNAMED_TOOL_TITLE);
             let mut call = ToolCall::new(id, title)
                 .kind(update.kind.map_or(ToolKind::Other, tool_kind))
                 .status(update.status.map_or(ToolCallStatus::Pending, tool_status))
-                .raw_input(update.raw_input.clone());
+                .raw_input(update.raw_input.clone())
+                .meta(meta);
             if let Some(content) = content {
                 call = call.content(content);
             }
@@ -235,9 +237,9 @@ impl Updates {
             .raw_input(update.raw_input.clone())
             .content(content)
             .locations(locations);
-        Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-            id, fields,
-        )))
+        Some(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(id, fields).meta(meta),
+        ))
     }
 
     /// A background result's card, as a finished tool call. Cards keep it out
@@ -432,36 +434,56 @@ fn tool_status(status: wire::ToolStatus) -> ToolCallStatus {
         wire::ToolStatus::InProgress => ToolCallStatus::InProgress,
         wire::ToolStatus::Completed => ToolCallStatus::Completed,
         wire::ToolStatus::Failed => ToolCallStatus::Failed,
+        // v1 has no `cancelled`; `tool_call` marks it in `_meta`.
+        wire::ToolStatus::Cancelled => ToolCallStatus::Failed,
         // `Unknown`, or a status a newer daemon sends: still running.
         _ => ToolCallStatus::InProgress,
     }
 }
 
-fn tool_content(content: &wire::ToolContent) -> Option<ToolCallContent> {
-    Some(match content {
-        wire::ToolContent::Text { text } => ToolCallContent::from(text.as_str()),
-        wire::ToolContent::Image { mime_type, data } => ToolCallContent::from(ContentBlock::Image(
-            ImageContent::new(data.as_str(), mime_type.as_str()),
-        )),
-        wire::ToolContent::Diff {
-            path,
-            old_text,
-            new_text,
-            deleted,
-        } => {
-            let diff = Diff::new(path.clone(), new_text.as_str()).old_text(old_text.clone());
-            ToolCallContent::Diff(if *deleted {
-                diff.meta(serde_json::Map::from_iter([(
-                    DELETED_FILE_META_KEY.to_owned(),
-                    Value::Bool(true),
-                )]))
-            } else {
-                diff
+/// A call's content, which v1 shows piece by piece. A move is the
+/// source's deletion and a new file, which names its source.
+fn tool_contents(content: &[wire::ToolContent]) -> Vec<ToolCallContent> {
+    let moves: HashMap<&Path, &Path> = content
+        .iter()
+        .filter_map(|content| match content {
+            wire::ToolContent::Moved { from, path } => Some((path.as_path(), from.as_path())),
+            _ => None,
+        })
+        .collect();
+    content
+        .iter()
+        .filter_map(|content| {
+            Some(match content {
+                wire::ToolContent::Text { text } => ToolCallContent::from(text.as_str()),
+                wire::ToolContent::Image { mime_type, data } => ToolCallContent::from(
+                    ContentBlock::Image(ImageContent::new(data.as_str(), mime_type.as_str())),
+                ),
+                wire::ToolContent::Diff {
+                    path,
+                    old_text,
+                    new_text,
+                    deleted,
+                } => {
+                    let meta = if *deleted {
+                        Some(markers::flag(markers::DELETED_FILE))
+                    } else {
+                        moves
+                            .get(path.as_path())
+                            .and_then(|from| markers::path(markers::MOVED_FROM, from))
+                    };
+                    ToolCallContent::Diff(
+                        Diff::new(path.clone(), new_text.as_str())
+                            .old_text(old_text.clone())
+                            .meta(meta),
+                    )
+                }
+                // `Moved` marks the diffs above; `Unknown`, or content a
+                // newer daemon sends.
+                _ => return None,
             })
-        }
-        // `Unknown`, or content a newer daemon sends.
-        _ => return None,
-    })
+        })
+        .collect()
 }
 
 /// ACP counts `line` from 1 on v1 and v2 alike; the daemon's rows count from 0.

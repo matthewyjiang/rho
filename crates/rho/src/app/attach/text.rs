@@ -120,15 +120,20 @@ impl<O: Write, E: Write> TextView<O, E> {
                 lines.push_str(&format!("• {title}\n"));
                 entry.insert(ShownCall {
                     title: title.clone(),
-                    failed: false,
+                    ended: false,
                 })
             }
             // Not shown until it has a title.
             (Entry::Vacant(_), None) => return Ok(()),
         };
-        if update.status == Some(ToolStatus::Failed) && !call.failed {
-            call.failed = true;
-            lines.push_str(&format!("• {} failed\n", call.title));
+        let ended = match update.status {
+            Some(ToolStatus::Failed) => Some("failed"),
+            Some(ToolStatus::Cancelled) => Some("cancelled"),
+            _ => None,
+        };
+        if let (Some(ended), false) = (ended, call.ended) {
+            call.ended = true;
+            lines.push_str(&format!("• {} {ended}\n", call.title));
         }
         if lines.is_empty() {
             return Ok(());
@@ -198,8 +203,8 @@ impl<O: Write, E: Write> TextView<O, E> {
 /// A tool call the view showed.
 struct ShownCall {
     title: String,
-    /// Whether its failure was shown.
-    failed: bool,
+    /// Whether its failure or cancel was shown.
+    ended: bool,
 }
 
 /// `text` as a quoted block: each line starts with `> `.

@@ -46,7 +46,7 @@ fn file_mutations_emit_acp_diffs() {
             ],
             vec![
                 json!({"type": "diff", "path": "a.txt", "oldText": "old\n", "newText": "", "_meta": {"rho/fileDeleted": true}}),
-                json!({"type": "diff", "path": "moved.txt", "newText": "updated\n"}),
+                json!({"type": "diff", "path": "moved.txt", "newText": "updated\n", "_meta": {"rho/movedFrom": "a.txt"}}),
                 json!({"type": "diff", "path": "deleted.txt", "oldText": "removed\n", "newText": "", "_meta": {"rho/fileDeleted": true}}),
                 json!({"type": "diff", "path": "added.txt", "newText": "added\n"}),
                 json!({"type": "diff", "path": "changed.txt", "oldText": "old\n", "newText": "changed\n"}),
@@ -130,6 +130,9 @@ fn file_mutations_emit_acp_diffs() {
             .into_iter()
             .map(|mut diff| {
                 diff["path"] = json!(workspace.project.join(diff["path"].as_str().unwrap()));
+                if let Some(from) = diff["_meta"]["rho/movedFrom"].as_str().map(str::to_owned) {
+                    diff["_meta"]["rho/movedFrom"] = json!(workspace.project.join(from));
+                }
                 diff
             })
             .collect();

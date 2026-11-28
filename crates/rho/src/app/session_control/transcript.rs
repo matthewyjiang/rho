@@ -142,6 +142,7 @@ fn status_name(status: ToolStatus) -> &'static str {
         ToolStatus::InProgress => "running",
         ToolStatus::Completed => "completed",
         ToolStatus::Failed => "failed",
+        ToolStatus::Cancelled => "cancelled",
         _ => "unknown",
     }
 }

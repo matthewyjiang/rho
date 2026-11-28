@@ -15,6 +15,7 @@ pub struct ToolFileChange {
     old_text: Option<Arc<str>>,
     new_text: Arc<str>,
     deleted: bool,
+    moved_from: Option<PathBuf>,
 }
 
 impl ToolFileChange {
@@ -25,6 +26,32 @@ impl ToolFileChange {
             old_text: None,
             new_text: new_text.into(),
             deleted: false,
+            moved_from: None,
+        }
+    }
+
+    /// The new file at `path` that a move of the file at `from` created,
+    /// with contents `new_text` after any edit the move made. Report the
+    /// source as [`Self::deleted`] beside it: a consumer that ignores
+    /// [`Self::moved_from`] then still sees every path the move changed.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-sdk): report a move as one moved change that carries
+    /// the source's text as `old_text`, and stop reporting the source
+    /// deleted beside it.
+    ///
+    /// Consumers that predate moves read `file_changes` as a list of
+    /// deletions, creations and edits, so until then the source's deletion
+    /// stays, and the move's old text lives only on it.
+    pub fn moved(
+        from: impl Into<PathBuf>,
+        path: impl Into<PathBuf>,
+        new_text: impl Into<Arc<str>>,
+    ) -> Self {
+        Self {
+            moved_from: Some(from.into()),
+            ..Self::created(path, new_text)
         }
     }
 
@@ -39,6 +66,7 @@ impl ToolFileChange {
             old_text: Some(old_text.into()),
             new_text: new_text.into(),
             deleted: false,
+            moved_from: None,
         }
     }
 
@@ -67,5 +95,11 @@ impl ToolFileChange {
     /// Whether the mutation removed the file rather than rewriting it.
     pub fn is_deleted(&self) -> bool {
         self.deleted
+    }
+
+    /// The path a moved file came from; `None` for every change but
+    /// [`Self::moved`].
+    pub fn moved_from(&self) -> Option<&Path> {
+        self.moved_from.as_deref()
     }
 }

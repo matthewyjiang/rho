@@ -13056,6 +13056,27 @@
           "type": "object"
         },
         {
+          "description": "A move: the file at `from` now lives at `path`. The same call also\nreports `from` deleted and `path` as a new file, each a\n[`Self::Diff`], so a client that does not know this variant sees a\ndeletion and a new file.\n\nNEXT_MAJOR(rho-protocol): fold into [`Self::Diff`] as a `moved_from`\nfield on the new file's diff, and stop reporting the source deleted;\n`Diff` is not `#[non_exhaustive]`, so a new field is a major change.",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "moved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
           "description": "An A2UI surface the `ui` tool shows the user: `messages` are checked\nA2UI v1.0 agent-to-renderer messages, all about surface `surface`,\nfor the client's A2UI processor. A call has at most one, and every\nupdate of the call repeats it unchanged, so a client applies the\nmessages once per call: when it first sees them, live or in a\nreplay. The user's actions on the surface go back with\n[`super::SESSION_SURFACE_ACTION`]. Only a session opened with\n[`super::Surfaces::Drawn`] sends it.",
           "properties": {
             "messages": {
@@ -13478,6 +13499,11 @@
             "completed",
             "failed"
           ],
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "A cancel of the turn interrupted it. A client that predates this\nstatus reads it as [`Self::Unknown`].",
           "type": "string"
         },
         {

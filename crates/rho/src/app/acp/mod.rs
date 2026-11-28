@@ -14,6 +14,7 @@ mod elicitation;
 mod host_features;
 mod initialize_screen;
 mod inputs;
+mod markers;
 mod options;
 mod permission;
 mod prompt;
@@ -131,6 +132,15 @@ pub(super) trait AcpClientPort: Send + Sync {
     /// again. Only ACP v2 reports it (the `unknown` state), so a v1 host
     /// has nothing to hear.
     fn unobservable(&self, _session_id: &SessionId) {}
+
+    /// Session `session_id` is about to ask the host to approve `plan`,
+    /// markdown. Only ACP v2 shows a plan as such (a markdown
+    /// `plan_update`); a v1 host reads it on the approval's card.
+    fn plan_proposed(&self, _session_id: &SessionId, _plan: &str) {}
+
+    /// The plan [`Self::plan_proposed`] showed is no longer proposed: the
+    /// host kept planning, or the request ended without its approval.
+    fn plan_withdrawn(&self, _session_id: &SessionId) {}
 }
 
 /// A session's background work went from `previous` to `current`.

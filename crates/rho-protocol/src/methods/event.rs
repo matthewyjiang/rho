@@ -437,6 +437,9 @@ pub enum ToolStatus {
     InProgress,
     Completed,
     Failed,
+    /// A cancel of the turn interrupted it. A client that predates this
+    /// status reads it as [`Self::Unknown`].
+    Cancelled,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -467,6 +470,18 @@ pub enum ToolContent {
         new_text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         deleted: bool,
+    },
+    /// A move: the file at `from` now lives at `path`. The same call also
+    /// reports `from` deleted and `path` as a new file, each a
+    /// [`Self::Diff`], so a client that does not know this variant sees a
+    /// deletion and a new file.
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold into [`Self::Diff`] as a `moved_from`
+    /// field on the new file's diff, and stop reporting the source deleted;
+    /// `Diff` is not `#[non_exhaustive]`, so a new field is a major change.
+    Moved {
+        from: PathBuf,
+        path: PathBuf,
     },
     /// An A2UI surface the `ui` tool shows the user: `messages` are checked
     /// A2UI v1.0 agent-to-renderer messages, all about surface `surface`,

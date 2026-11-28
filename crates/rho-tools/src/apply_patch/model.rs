@@ -71,8 +71,8 @@ impl FileChange {
                 ..
             } => match move_from {
                 Some(source) => vec![
-                    ToolFileChange::deleted(source.path, source.content),
-                    ToolFileChange::created(target, new_content),
+                    ToolFileChange::deleted(&source.path, source.content),
+                    ToolFileChange::moved(source.path, target, new_content),
                 ],
                 None => vec![ToolFileChange::modified(target, old_content, new_content)],
             },

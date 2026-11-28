@@ -26,7 +26,10 @@ use rho_protocol::{
     CardTone, ContentBlock, Location, PlanEntry, PlanStatus, SessionEvent as WireEvent, SteerId,
     ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
 };
-use rho_sdk::{model, tool::ToolMetadata};
+use rho_sdk::{
+    model,
+    tool::{ToolMetadata, ToolOutput},
+};
 use serde_json::Value;
 
 use crate::{
@@ -293,6 +296,33 @@ fn result_content(text: &str, images: &[model::ImageContent]) -> Vec<ToolContent
 
 fn text_content(text: impl Into<String>) -> ToolContent {
     ToolContent::Text { text: text.into() }
+}
+
+/// A tool's output as a call's content: what the model got, as replay shows
+/// it, then the files it changed. A change is a diff of whole texts; output
+/// that only carries a patch shows the patch as text. A move also reports
+/// its source deleted, so it is a diff of each path and then the move.
+fn output_content(output: &ToolOutput, cwd: &Path) -> Vec<ToolContent> {
+    let mut content = result_content(output.content(), output.images());
+    let metadata = output.presentation();
+    if metadata.file_changes().is_empty() {
+        content.extend(metadata.unified_diff().map(text_content));
+    }
+    for change in metadata.file_changes() {
+        let path = cwd.join(change.path());
+        let moved = change.moved_from().map(|from| ToolContent::Moved {
+            from: cwd.join(from),
+            path: path.clone(),
+        });
+        content.push(ToolContent::Diff {
+            path,
+            old_text: change.old_text().map(str::to_owned),
+            new_text: change.new_text().to_owned(),
+            deleted: change.is_deleted(),
+        });
+        content.extend(moved);
+    }
+    content
 }
 
 /// One card per row of a background result's transcript: the rows a turn
