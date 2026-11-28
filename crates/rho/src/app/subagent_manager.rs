@@ -402,7 +402,7 @@ impl SubagentManager {
     }
 
     /// Records that tool call `call` started run `id`, which
-    /// [`Self::started_by`] answers.
+    /// [`Self::run_started_by`] answers.
     pub(crate) fn record_starter(&self, id: &str, call: &str) {
         if let Some(entry) = self
             .inner
@@ -414,15 +414,22 @@ impl SubagentManager {
         }
     }
 
-    /// The run tool call `call` started, running or not, with its own
-    /// session when its runtime keeps one. `None` when more than one did: a
-    /// provider may reuse a call id across turns, and no run is better than
-    /// another call's.
-    pub(crate) fn started_by(&self, call: &str) -> Option<(String, Option<rho_sdk::SessionId>)> {
+    /// The run tool call `call` of the bound parent session started,
+    /// running or not, with its own session when its runtime keeps one.
+    /// `None` when more than one did: a provider may reuse a call id across
+    /// turns, and no run is better than another call's.
+    pub(crate) fn run_started_by(
+        &self,
+        call: &str,
+    ) -> Option<(String, Option<rho_sdk::SessionId>)> {
+        let parent = self.parent.lock().expect("delegated session lock").clone();
+        let parent = parent.placement.parent_session_id()?;
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut started = entries
             .iter()
-            .filter(|(_, entry)| entry.started_by.as_deref() == Some(call))
+            .filter(|(_, entry)| {
+                entry.session_id == parent && entry.started_by.as_deref() == Some(call)
+            })
             .map(|(id, entry)| (id.clone(), entry.handle.session().cloned()));
         let run = started.next()?;
         started.next().is_none().then_some(run)

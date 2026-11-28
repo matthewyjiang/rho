@@ -133,9 +133,9 @@ pub use methods::{
     CompactionStatus, CompactionTrigger, ContentBlock, Cursor, DaemonFeature, DaemonInfo,
     DaemonStatus, DefaultAnswer, DefaultStyle, DetachReason, EnvironmentOverride, GrantAccess,
     GrantWorkspaces, HelloAnswer, HelloParams, HelloResponse, IdempotencyKey, InputAnswer,
-    InputAsker, InputRequest, InputRequestId, InputSubagent, InputTimeout, JobId, JobKind,
-    JobListParams, JobListResponse, JobLive, JobState, JobSummary, JobUsage, Location, MessageId,
-    Operation, PathScope, PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus,
+    InputAsker, InputRequest, InputRequestId, InputTimeout, JobId, JobKind, JobListParams,
+    JobListResponse, JobLive, JobState, JobSummary, JobUsage, Location, MessageId, Operation,
+    PathScope, PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus,
     ProjectTrustMismatch, PromptAuthor, Question, QuestionAnswer, QuestionAsk, QueuePlace, Replay,
     Resolution, RestartParams, RestartResponse, RetryReason, Selection, Seq, SessionActivity,
     SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
@@ -172,7 +172,7 @@ pub use methods::{
     BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
     SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-    SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
+    SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };
 pub use methods::{
     BranchLookup, BranchPullRequest, LinkedPullRequest, ListedSessionPullRequests,

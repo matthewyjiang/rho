@@ -131,6 +131,26 @@ pub enum BackgroundItem {
     Unknown,
 }
 
+/// A subagent as a client follows it: its run, as
+/// [`BackgroundItem::Subagent`] names it, and its own session when its
+/// runtime keeps one, which [`super::SESSION_OBSERVE`] follows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SubagentRef {
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl SubagentRef {
+    pub fn new(run: impl Into<String>, session: Option<SessionId>) -> Self {
+        Self {
+            run: run.into(),
+            session,
+        }
+    }
+}
+
 /// Where a piece of background work is. Protocol minors may add statuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

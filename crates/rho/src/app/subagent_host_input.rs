@@ -18,6 +18,18 @@ pub(crate) struct ChildAsker {
     pub(crate) session: Option<rho_sdk::SessionId>,
 }
 
+impl ChildAsker {
+    /// The run as the wire names a subagent.
+    pub(crate) fn wire(&self) -> rho_protocol::SubagentRef {
+        rho_protocol::SubagentRef::new(
+            self.run_id.clone(),
+            self.session
+                .as_ref()
+                .map(|session| rho_protocol::SessionId::new(session.as_str())),
+        )
+    }
+}
+
 /// Questionnaires block the child until the parent answers, so this only needs
 /// to absorb a burst of parallel children before back-pressuring.
 const HOST_INPUT_QUEUE_CAPACITY: usize = 32;

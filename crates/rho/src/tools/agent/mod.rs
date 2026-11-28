@@ -38,12 +38,12 @@ use super::agent_output::{
 
 const SUBAGENT_MANAGER: &str = "subagents";
 const AGENT_TOOL: &str = "agent";
+const AGENTS_TOOL: &str = "agents";
 
 /// Whether a call to tool `name` starts a subagent.
 pub(crate) fn starts_subagent(name: &str) -> bool {
     name == AGENT_TOOL
 }
-const AGENTS_TOOL: &str = "agents";
 
 pub use crate::app::subagent_manager::{SubagentManager, SubagentNotification, SubagentSnapshot};
 

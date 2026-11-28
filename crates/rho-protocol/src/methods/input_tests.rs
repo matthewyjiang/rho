@@ -2,10 +2,9 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::{
-    Ask, InputAnswer, InputAsker, InputRequest, InputRequestId, InputSubagent, Question,
-    QuestionAsk, Selection,
+    Ask, InputAnswer, InputAsker, InputRequest, InputRequestId, Question, QuestionAsk, Selection,
 };
-use crate::{PermissionMode, SessionId};
+use crate::{PermissionMode, SessionId, SubagentRef};
 
 // Covers: a plan approval's answer without feedback is on the wire as it
 // was before answers could carry any, so a client and a daemon on either
@@ -105,7 +104,7 @@ fn a_requests_subagent_is_optional_on_the_wire() {
         (
             request(
                 InputAsker::Subagent,
-                Some(InputSubagent::new("run-1", Some(SessionId::new("child-1")))),
+                Some(SubagentRef::new("run-1", Some(SessionId::new("child-1")))),
             ),
             json!({
                 "id": 3,

@@ -104,7 +104,7 @@ struct OpenedCall {
     process: Option<String>,
     /// The subagent an `agent` call started, as the session's subagents
     /// knew it when the turn saved; none after a daemon restart.
-    subagent: Option<rho_protocol::ToolContent>,
+    subagent: Option<rho_protocol::SubagentRef>,
 }
 
 impl SavedTurn {
@@ -120,18 +120,24 @@ impl SavedTurn {
         let mcp_tools = tools.mcp_report().tool_names();
         let plan = plan_entries(&tools.todo_state());
         let mut showed: HashMap<&str, VecDeque<bool>> = HashMap::new();
+        let mut succeeded: HashMap<&str, Vec<bool>> = HashMap::new();
         for row in rows {
             if let Message::ToolResult(result) = &row.message {
                 showed
                     .entry(result.id.as_str())
                     .or_default()
                     .push_back(crate::tools::ui::showed(result));
+                succeeded
+                    .entry(result.id.as_str())
+                    .or_default()
+                    .push(!result.is_failure());
             }
         }
         let mut calls = Capture {
             tools,
             ids,
             showed,
+            succeeded,
             opened: Vec::new(),
         };
         // Rendering once, a row at a time, records the calls and finds the
@@ -283,6 +289,9 @@ struct Capture<'a> {
     /// surface, in the rows' order: the answer for the calls opened under
     /// the id, in theirs. A call the rows hold no result for showed none.
     showed: HashMap<&'a str, VecDeque<bool>>,
+    /// Whether each saved result under an id says its call succeeded, in
+    /// the rows' order.
+    succeeded: HashMap<&'a str, Vec<bool>>,
     opened: Vec<OpenedCall>,
 }
 
@@ -309,8 +318,14 @@ impl CallSource for Capture<'_> {
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
             .and_then(|_| self.tools.processes()?.process_started_by(saved));
+        // Only the one call under its id that succeeded started a run: a
+        // provider that reuses ids may have given another call this one's.
+        let started = self
+            .succeeded
+            .get(saved)
+            .is_some_and(|succeeded| succeeded.as_slice() == [true]);
         let subagent = call
-            .filter(|call| starts_subagent(&call.name))
+            .filter(|call| started && starts_subagent(&call.name))
             .and_then(|_| tools::subagent(self.tools.subagents(), saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
@@ -437,7 +452,7 @@ struct ReplayedCall {
     /// after their own content.
     terminal: Option<rho_protocol::ToolContent>,
     /// The subagent it started, which its results show last.
-    subagent: Option<rho_protocol::ToolContent>,
+    subagent: Option<rho_protocol::SubagentRef>,
 }
 
 impl ReplayedCall {
@@ -454,7 +469,11 @@ impl ReplayedCall {
             .flat_map(|result| result_content(&result.content, &result.images))
             .chain(self.surface.as_deref().map(SurfaceContent::wire))
             .chain(self.terminal.clone())
-            .chain(self.subagent.clone())
+            .chain(
+                self.subagent
+                    .clone()
+                    .map(rho_protocol::ToolContent::Subagent),
+            )
             .collect()
     }
 }

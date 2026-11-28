@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{Location, ToolContent, ToolKind};
+use rho_protocol::{Location, SubagentRef, ToolContent, ToolKind, ToolStatus};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use rho_tools::{
     apply_patch::{parse_patch, Hunk},
@@ -226,15 +226,21 @@ impl BackgroundStarts {
         self.started.insert(id.to_owned(), launch);
     }
 
-    /// What call `id`, now finished, shows of the work it started: its
-    /// process's terminal, while it runs, or its subagent.
-    pub(super) fn finished(&mut self, id: &str) -> Option<ToolContent> {
-        match self.started.remove(id)? {
+    /// What call `id`, now finished as `status`, shows of the work it
+    /// started: its process's terminal, while it runs, or its subagent. A
+    /// call that failed started nothing, so a run another call with the
+    /// same id started is not its own.
+    pub(super) fn finished(&mut self, id: &str, status: ToolStatus) -> Option<ToolContent> {
+        let launch = self.started.remove(id)?;
+        if status != ToolStatus::Completed {
+            return None;
+        }
+        match launch {
             Launch::Process => {
                 let processes = self.processes.as_ref()?;
                 terminal(Some(processes), &processes.process_started_by(id)?)
             }
-            Launch::Subagent => subagent(self.subagents.as_ref(), id),
+            Launch::Subagent => subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent),
         }
     }
 
@@ -254,12 +260,12 @@ pub(super) fn terminal(processes: Option<&ProcessManager>, process: &str) -> Opt
 
 /// The subagent `agent` call `call` started, as long as `subagents` knows
 /// the run.
-pub(super) fn subagent(subagents: Option<&SubagentManager>, call: &str) -> Option<ToolContent> {
-    let (run, session) = subagents?.started_by(call)?;
-    Some(ToolContent::Subagent {
+pub(super) fn subagent(subagents: Option<&SubagentManager>, call: &str) -> Option<SubagentRef> {
+    let (run, session) = subagents?.run_started_by(call)?;
+    Some(SubagentRef::new(
         run,
-        session: session.map(|session| rho_protocol::SessionId::new(session.to_string())),
-    })
+        session.map(|session| rho_protocol::SessionId::new(session.as_str())),
+    ))
 }
 
 #[cfg(test)]

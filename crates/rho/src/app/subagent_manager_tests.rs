@@ -106,9 +106,9 @@ fn task_identity_prefers_nonblank_generated_titles() {
     assert_eq!(manager.task_identity("def456"), None);
 }
 
-// Covers: an `agent` call names the run it started, and none when a
-// provider reused the call's id for another run, rather than another call's
-// run.
+// Covers: an `agent` call names the run it started for the bound parent
+// session, none when a provider reused the call's id for another run, and
+// none started for another session, rather than a run that is not its own.
 // Owner: delegated manager's call-to-run record.
 #[test]
 fn a_call_names_its_run_only_when_it_started_one() {
@@ -119,15 +119,23 @@ fn a_call_names_its_run_only_when_it_started_one() {
         root.path().to_path_buf(),
         crate::app::subagent_pool::SubagentPool::Own,
     );
-    for run in ["run-a", "run-b", "run-c"] {
-        manager.insert_completed_for_test(run, "session", None);
+    manager.bind_parent_session(
+        "session",
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+    );
+    for (run, session, call) in [
+        ("run-a", "session", "call-1"),
+        ("run-b", "session", "call-2"),
+        ("run-c", "session", "call-2"),
+        ("run-d", "other", "call-4"),
+    ] {
+        manager.insert_completed_for_test(run, session, None);
+        manager.record_starter(run, call);
     }
-    manager.record_starter("run-a", "call-1");
-    manager.record_starter("run-b", "call-2");
-    manager.record_starter("run-c", "call-2");
 
     assert_eq!(
-        ["call-1", "call-2", "call-3"].map(|call| manager.started_by(call)),
-        [Some(("run-a".to_owned(), None)), None, None]
+        ["call-1", "call-2", "call-3", "call-4"].map(|call| manager.run_started_by(call)),
+        [Some(("run-a".to_owned(), None)), None, None, None]
     );
 }

@@ -143,7 +143,7 @@ pub use background::{
     BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
     SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-    SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
+    SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };
 pub use catalog::{
     DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,
@@ -185,8 +185,8 @@ pub use hooks_list::{
 };
 pub use input::{
     ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
-    InputRequest, InputRequestId, InputSubagent, InputTimeout, Operation, PathScope,
-    PermissionMode, PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, Selection,
+    InputRequest, InputRequestId, InputTimeout, Operation, PathScope, PermissionMode,
+    PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, Selection,
     SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
     SessionAnswerResponse, SessionControlAction, SessionHoldParams, SessionHoldResponse,
     SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,

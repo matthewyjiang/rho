@@ -3912,13 +3912,13 @@
         "subagent": {
           "anyOf": [
             {
-              "$ref": "#/$defs/InputSubagent"
+              "$ref": "#/$defs/SubagentRef"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The subagent that asks, when [`InputAsker::Subagent`] does; absent\notherwise, and from a daemon that predates it."
+          "description": "The subagent that asks, when [`InputAsker::Subagent`] does; absent\notherwise, and from a daemon that predates it. The request is still\nthis session's, and [`SESSION_ANSWER`] answers it here."
         },
         "timeout": {
           "anyOf": [
@@ -3954,28 +3954,6 @@
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
-    },
-    "InputSubagent": {
-      "description": "The subagent behind an input request: its run, as\n[`super::BackgroundItem::Subagent`] names it, and its own session when\nits runtime keeps one. The request is still the parent session's, and\n[`SESSION_ANSWER`] answers it there.",
-      "properties": {
-        "run": {
-          "type": "string"
-        },
-        "session": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SessionId"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "run"
-      ],
-      "type": "object"
     },
     "InputTimeout": {
       "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers, in a session whose user set\n`[questionnaire] timeout_seconds`, has one (#1660).",
@@ -12379,6 +12357,28 @@
       "description": "One loaded session's event stream. A new daemon, or a reload, starts\na new stream.",
       "type": "string"
     },
+    "SubagentRef": {
+      "description": "A subagent as a client follows it: its run, as\n[`BackgroundItem::Subagent`] names it, and its own session when its\nruntime keeps one, which [`super::SESSION_OBSERVE`] follows.",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "type": "object"
+    },
     "SummaryRequestPath": {
       "anyOf": [
         {
@@ -13203,29 +13203,16 @@
           "type": "object"
         },
         {
-          "description": "The subagent an `agent` call started, by its run id, as\n[`super::BackgroundItem::Subagent`] names it, and its own session,\nwhich a client follows with [`super::SESSION_OBSERVE`]; runtimes that\nkeep no Rho session have none. The finished call shows it whether the\nsubagent still runs or not, as long as the daemon knows the run: a\nreplay after a daemon restart leaves it out.",
+          "$ref": "#/$defs/SubagentRef",
+          "description": "The subagent a finished `agent` call started, whether it still runs\nor not, as long as the daemon knows the run: a replay after a daemon\nrestart leaves it out, and so does a call that failed.",
           "properties": {
-            "run": {
-              "type": "string"
-            },
-            "session": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/SessionId"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "type": {
               "const": "subagent",
               "type": "string"
             }
           },
           "required": [
-            "type",
-            "run"
+            "type"
           ],
           "type": "object"
         },

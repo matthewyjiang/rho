@@ -107,14 +107,7 @@ async fn take_questions(
                 let (Some(asked), Some(session)) = (asked, session.upgrade()) else {
                     return;
                 };
-                let asker = Asker::Subagent(wire::InputSubagent::new(
-                    asked.asker.run_id.clone(),
-                    asked
-                        .asker
-                        .session
-                        .as_ref()
-                        .map(|session| wire::SessionId::new(session.to_string())),
-                ));
+                let asker = Asker::Subagent(asked.asker.wire());
                 let (notice, request) = open.open(asked);
                 session.feed.publish([wire::SessionEvent::Notice { text: notice }]);
                 let event = SessionEvent::QuestionAsked {

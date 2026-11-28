@@ -84,7 +84,7 @@ pub(super) enum Asker {
     Turn,
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and no turn waits on it.
-    Subagent(wire::InputSubagent),
+    Subagent(wire::SubagentRef),
 }
 
 /// A request as the runtime knows it, with what checking an answer needs.

@@ -546,9 +546,10 @@ impl LiveEvents {
                     .and_then(|output| crate::tools::ui::shown_surface(output.presentation()))
                     .or(reported);
                 finished.content.extend(surface);
-                finished
-                    .content
-                    .extend(self.background_starts.finished(call_id.as_str()));
+                let started = self
+                    .background_starts
+                    .finished(call_id.as_str(), finished.status);
+                finished.content.extend(started);
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.

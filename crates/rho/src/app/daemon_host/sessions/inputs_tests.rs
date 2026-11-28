@@ -198,7 +198,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
 
 /// A subagent's asker: run `run-1`, writing session `child-1`.
 fn subagent() -> Asker {
-    Asker::Subagent(wire::InputSubagent::new(
+    Asker::Subagent(wire::SubagentRef::new(
         "run-1",
         Some(wire::SessionId::new("child-1")),
     ))
@@ -329,7 +329,7 @@ fn a_subagents_question_outlives_the_turn() {
         ),
         (
             wire::InputAsker::Subagent,
-            Some(wire::InputSubagent::new(
+            Some(wire::SubagentRef::new(
                 "run-1",
                 Some(wire::SessionId::new("child-1"))
             )),
