@@ -755,8 +755,10 @@ impl Replay {
 /// The status a saved result shows: a call a cancelled turn interrupted
 /// ended `cancelled`, as live closes an attached one; any other failure
 /// `failed`, as an interruption by a failed run or a lost process does live.
-/// Live still shows a detached job the cancel interrupted `failed`: its
-/// failure arrives before the run's cancel.
+/// No rho tool runs detached (every `execution_mode` is `Sync`), so live and
+/// replay agree. Only an SDK host with async tools differs: live shows a
+/// detached job the cancel interrupted `failed`, since its failure arrives
+/// before the run's cancel.
 fn result_status(result: &ToolResult, turn_end: Option<TurnEnd>) -> ToolStatus {
     if !result.is_failure() {
         return ToolStatus::Completed;
