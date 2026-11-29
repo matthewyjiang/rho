@@ -2,7 +2,6 @@ use super::{
     command_palette::{complete_slash_command, slash_command_args},
     event_adapter::ViewModelEvent,
     paste_burst::normalize_paste,
-    transcript_events::final_answer_delta,
     *,
 };
 use crate::tui::composer_buffer::ComposerEditKey;
@@ -298,23 +297,6 @@ fn slash_command_args_can_keep_collapsed_display_separate_from_expanded_prompt()
 #[test]
 fn normalize_paste_converts_carriage_returns() {
     assert_eq!(normalize_paste("a\r\nb\rc"), "a\nb\nc");
-}
-
-#[test]
-fn final_answer_delta_handles_unstreamed_suffix_and_mismatch() {
-    assert_eq!(
-        final_answer_delta("", "final"),
-        FinalAnswerDelta::Append("final")
-    );
-    assert_eq!(
-        final_answer_delta("hello", "hello world"),
-        FinalAnswerDelta::Append(" world")
-    );
-    assert_eq!(final_answer_delta("hello", "hello"), FinalAnswerDelta::None);
-    assert_eq!(
-        final_answer_delta("hello", "goodbye"),
-        FinalAnswerDelta::Mismatch
-    );
 }
 
 #[test]

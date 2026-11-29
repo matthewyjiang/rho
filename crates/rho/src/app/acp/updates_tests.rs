@@ -522,3 +522,53 @@ fn replayed_updates_are_marked() {
         [json!({"isReplay": true}), json!(null)]
     );
 }
+
+fn answer_chunk(message: &str, text: &str) -> SessionEvent {
+    SessionEvent::AgentMessageChunk {
+        message: wire::MessageId::new(message),
+        text: text.into(),
+    }
+}
+
+fn answered(text: &str) -> SessionEvent {
+    SessionEvent::TurnEnded {
+        turn: wire::TurnId::new("t1"),
+        outcome: wire::TurnOutcome::Answered {
+            text: text.into(),
+            stop: wire::AnswerStop::EndTurn,
+        },
+    }
+}
+
+// Covers: a turn's end shows the answer text its chunks did not as one
+// more agent chunk: a message of its own, under an id this mapping mints,
+// or the rest of the streamed message, under that message's id
+// Owner: ACP event mapping
+#[test]
+fn a_turns_end_shows_the_answer_text_no_chunk_did() {
+    let cases = [
+        (
+            "an answer that was never streamed",
+            vec![],
+            vec![SessionUpdate::AgentMessageChunk(message(
+                "rho-msg-n-1",
+                "Done.",
+            ))],
+        ),
+        (
+            "a reply whose last chunks went missing",
+            vec![answer_chunk("m1", "Done")],
+            vec![SessionUpdate::AgentMessageChunk(message("m1", "."))],
+        ),
+    ];
+    for (name, before, expected) in cases {
+        let mut updates = updates(features(/*compaction*/ false, /*notices*/ false));
+        for event in &before {
+            updates.observe(event);
+            updates.map(event);
+        }
+        let end = answered("Done.");
+        updates.observe(&end);
+        assert_eq!(updates.map(&end), expected, "{name}");
+    }
+}

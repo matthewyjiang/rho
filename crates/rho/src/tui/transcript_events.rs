@@ -24,17 +24,8 @@ use super::{
     render::padded_content_width,
     stream::StreamFragment,
     usage_cost::{add_optional, merge_usage, usage_with_estimated_cost, CostSource},
-    App, AssistantEntry, Entry, FinalAnswerDelta, LiveStreamPreview, ReasoningEntry, StreamKind,
-    ToolEntry,
+    App, AssistantEntry, Entry, LiveStreamPreview, ReasoningEntry, StreamKind, ToolEntry,
 };
-
-pub(super) fn final_answer_delta<'a>(emitted_text: &str, answer: &'a str) -> FinalAnswerDelta<'a> {
-    match answer.strip_prefix(emitted_text) {
-        Some("") => FinalAnswerDelta::None,
-        Some(suffix) => FinalAnswerDelta::Append(suffix),
-        None => FinalAnswerDelta::Mismatch,
-    }
-}
 
 fn should_finish_streams_before_recording(event: &ViewModelEvent) -> bool {
     match event {

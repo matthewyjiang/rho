@@ -584,13 +584,6 @@ pub(super) enum PasteBurstKey {
     Enter,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum FinalAnswerDelta<'a> {
-    None,
-    Append(&'a str),
-    Mismatch,
-}
-
 impl StreamKind {
     pub(super) fn style(self) -> Style {
         match self {
