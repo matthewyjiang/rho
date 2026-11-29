@@ -48,7 +48,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::active_prompt::ActivePrompt,
     session::{
-        tree::{DisplayKeys, DisplayRowOrigin, MessageKey, NodeId},
+        tree::{DisplayKeys, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
         Session as StoredSession, SessionPersistence, SessionProvenance,
     },
     tools::todo::TodoState,
@@ -261,11 +261,13 @@ impl SessionRuntime {
     }
 
     /// Saves the settled turn with the display rows its step checkpoints
-    /// have not written yet. `assistant_text` is the reply to show when the
-    /// turn's history rows could not be followed.
+    /// have not written yet, recording that it ended as `ended`.
+    /// `assistant_text` is the reply to show when the turn's history rows
+    /// could not be followed.
     pub(super) fn persist_turn(
         &mut self,
         checkpoint: &TurnCheckpoint,
+        ended: TurnEnd,
         assistant_text: Option<&str>,
     ) -> anyhow::Result<()> {
         let snapshot = self.durable_snapshot();
@@ -281,7 +283,7 @@ impl SessionRuntime {
                     .map(Message::assistant_text),
             );
         }
-        stored.save_snapshot_keyed(&snapshot, &pending.rows, &pending.keys)?;
+        stored.save_settled_turn(&snapshot, &pending.rows, &pending.keys, ended)?;
         display.mark_written(pending);
         Ok(())
     }
@@ -294,7 +296,7 @@ impl SessionRuntime {
         checkpoint: &TurnCheckpoint,
         outcome: &RunOutcome,
     ) -> anyhow::Result<()> {
-        self.persist_turn(checkpoint, Some(outcome.text()))?;
+        self.persist_turn(checkpoint, TurnEnd::Completed, Some(outcome.text()))?;
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -339,7 +341,9 @@ impl SessionRuntime {
     /// delivered before the failure. The turn's own error is the one to
     /// report, so a failed save is only logged.
     pub(super) fn persist_failed_turn(&mut self, checkpoint: &TurnCheckpoint) {
-        if let Err(error) = self.persist_turn(checkpoint, /*assistant_text*/ None) {
+        if let Err(error) =
+            self.persist_turn(checkpoint, TurnEnd::Failed, /*assistant_text*/ None)
+        {
             tracing::warn!(%error, "could not save failed turn");
         }
     }

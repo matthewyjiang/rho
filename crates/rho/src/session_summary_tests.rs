@@ -181,6 +181,7 @@ fn v4_tree_session_summary_matches_active_display() {
                         message: Message::user_text("tree display prompt"),
                     }],
                     display_keys: Default::default(),
+                    turn_end: None,
                 },
             },
         ],

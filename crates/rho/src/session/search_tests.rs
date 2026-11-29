@@ -674,6 +674,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
             message,
             saved_at: Some(7_000),
             key: None,
+            turn_end: None,
         })
         .collect::<Vec<_>>();
     rows.push(tree::ProjectedMessage {
@@ -681,6 +682,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         message: Message::user_text("added by the load"),
         saved_at: None,
         key: None,
+        turn_end: None,
     });
     let locations = vec![None; rows.len()];
 

@@ -25,7 +25,7 @@ use super::{
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage},
+    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, TurnEnd},
     tools::{
         agent::starts_subagent,
         mcp::exported_name::McpToolNames,
@@ -52,7 +52,9 @@ use crate::{
 /// saved in, as compaction ids do; tool call ids derive from the provider's
 /// saved ids, numbered after the rows saved before.
 /// A call the history left without a result, as a killed process does,
-/// closes `failed`, since history is not running work. The turn's replay
+/// closes `failed`, since history is not running work. A call whose saved
+/// result is the interrupted placeholder of a cancelled turn's settling
+/// save shows `cancelled`. The turn's replay
 /// ends with the session's plan as it stood, when it had one.
 ///
 /// Calls carry the cards Rho's TUI draws for them
@@ -427,6 +429,8 @@ struct Replay {
     /// When the row being rendered was saved, which the events that show
     /// it carry ([`Self::push`]).
     saved_at: Option<u64>,
+    /// How the turn whose final save holds the row being rendered ended.
+    turn_end: Option<TurnEnd>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -492,6 +496,7 @@ impl Replay {
             opened: 0,
             message_ids: MessageIds::default(),
             saved_at: None,
+            turn_end: None,
             shown: None,
             events: Vec::new(),
         }
@@ -502,6 +507,7 @@ impl Replay {
         self.message_ids
             .enter(row.origin.as_ref(), row.key.as_ref());
         self.saved_at = row.saved_at;
+        self.turn_end = row.turn_end;
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -673,12 +679,8 @@ impl Replay {
     /// a call's content as a whole, so it keeps earlier output. An orphan
     /// result still opens a complete card.
     fn result(&mut self, result: &Arc<ToolResult>, calls: &mut dyn CallSource) {
-        let ok = !result.is_failure();
-        let status = if ok {
-            ToolStatus::Completed
-        } else {
-            ToolStatus::Failed
-        };
+        let status = result_status(result, self.turn_end);
+        let ok = status == ToolStatus::Completed;
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));
@@ -747,6 +749,22 @@ impl Replay {
             }
         }
         self.push(WireEvent::tool_call(opened));
+    }
+}
+
+/// The status a saved result shows: a call a cancelled turn interrupted
+/// ended `cancelled`, as live closes an attached one; any other failure
+/// `failed`, as an interruption by a failed run or a lost process does live.
+/// Live still shows a detached job the cancel interrupted `failed`: its
+/// failure arrives before the run's cancel.
+fn result_status(result: &ToolResult, turn_end: Option<TurnEnd>) -> ToolStatus {
+    if !result.is_failure() {
+        return ToolStatus::Completed;
+    }
+    match turn_end {
+        Some(TurnEnd::Cancelled) if result.is_interrupted() => ToolStatus::Cancelled,
+        Some(TurnEnd::Completed | TurnEnd::Cancelled | TurnEnd::Failed | TurnEnd::Unknown)
+        | None => ToolStatus::Failed,
     }
 }
 

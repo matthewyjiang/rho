@@ -69,6 +69,9 @@ pub(crate) struct ProjectedMessage {
     /// The key a live turn showed it under; `None` for rows saved without
     /// one, as by rho before keys, or by commands.
     pub(crate) key: Option<MessageKey>,
+    /// How the turn whose final save holds the row ended; `None` for rows
+    /// any other save holds, and for rows the load adds.
+    pub(crate) turn_end: Option<TurnEnd>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -118,6 +121,23 @@ impl fmt::Display for NodeId {
 pub(crate) enum SessionNodeKind {
     Commit,
     Compaction,
+}
+
+/// How a turn ended, recorded on the save that settled it
+/// ([`SessionNode::turn_end`]): the saved, data-free form of the turn's
+/// outcome, which says why the calls that save interrupted stopped. A new
+/// end must stay a plain name, as `Unknown` reads only those; data an end
+/// needs goes in a node field of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TurnEnd {
+    Completed,
+    Cancelled,
+    Failed,
+    /// An end a later rho records, which reads as no end this one knows,
+    /// so its node still loads. Never written.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -182,6 +202,11 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// Read into [`StoredDisplayMessage::key`] when the node loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_keys: DisplayKeys,
+    /// How the turn ended when this node is its final save; `None` for
+    /// every other save, and in files written before turn ends were
+    /// recorded. Rho before them ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) turn_end: Option<TurnEnd>,
 }
 
 /// A node whose display rows are full messages.
@@ -215,6 +240,7 @@ impl SessionNode {
             transition: self.transition,
             display_messages,
             display_keys: DisplayKeys::new(),
+            turn_end: self.turn_end,
         })
     }
 }
@@ -266,6 +292,10 @@ impl RestoredNode {
 
     pub(crate) fn display_messages(&self) -> &[StoredDisplayMessage] {
         &self.record.display_messages
+    }
+
+    pub(crate) fn turn_end(&self) -> Option<TurnEnd> {
+        self.record.turn_end
     }
 
     pub(crate) fn revision(&self) -> Revision {

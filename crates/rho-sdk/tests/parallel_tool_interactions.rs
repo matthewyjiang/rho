@@ -819,10 +819,7 @@ async fn concurrent_pending_preparations_cancel_into_every_result_slot() {
             .collect::<Vec<_>>(),
         ["preparing", "not-prepared-one", "not-prepared-two"]
     );
-    assert!(results.iter().all(|result| result.is_failure()));
-    assert!(results
-        .iter()
-        .all(|result| result.content == "tool call interrupted before completion"));
+    assert!(results.iter().all(|result| result.is_interrupted()));
 }
 
 #[tokio::test]

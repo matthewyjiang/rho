@@ -11,7 +11,7 @@ use super::snapshot_delta::StoredSnapshotDelta;
 use super::tree::SessionTreeFacts;
 use super::tree::{
     MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree, StoredCompactionFacts,
-    StoredStateTransition,
+    StoredStateTransition, TurnEnd,
 };
 use super::{index, Session};
 
@@ -41,7 +41,12 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<()> {
-        self.save_snapshot_with_compaction_facts(snapshot, display_tail, /*keys*/ &[], None)?;
+        self.save_node(
+            snapshot,
+            display_tail,
+            /*keys*/ &[],
+            NodeMarks::default(),
+        )?;
         Ok(())
     }
 
@@ -53,7 +58,24 @@ impl Session {
         display_tail: &[Message],
         keys: &[(usize, MessageKey)],
     ) -> anyhow::Result<()> {
-        self.save_snapshot_with_compaction_facts(snapshot, display_tail, keys, None)?;
+        self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
+        Ok(())
+    }
+
+    /// [`Self::save_snapshot_keyed`] for the save that settles a turn, which
+    /// records how the turn ended on its node.
+    pub(crate) fn save_settled_turn(
+        &self,
+        snapshot: &SessionSnapshot,
+        display_tail: &[Message],
+        keys: &[(usize, MessageKey)],
+        turn_end: TurnEnd,
+    ) -> anyhow::Result<()> {
+        let marks = NodeMarks {
+            turn_end: Some(turn_end),
+            ..NodeMarks::default()
+        };
+        self.save_node(snapshot, display_tail, keys, marks)?;
         Ok(())
     }
 
@@ -65,8 +87,7 @@ impl Session {
         display_tail: &[Message],
         keys: &[(usize, MessageKey)],
     ) -> anyhow::Result<NodeId> {
-        let (node, _) =
-            self.save_snapshot_with_compaction_facts(snapshot, display_tail, keys, None)?;
+        let (node, _) = self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
         Ok(node)
     }
 
@@ -76,29 +97,29 @@ impl Session {
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
     ) -> anyhow::Result<()> {
-        self.save_snapshot_with_compaction_facts(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            Some(StoredCompactionFacts {
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
                 previous_messages: outcome.previous_messages(),
                 current_messages: outcome.current_messages(),
                 previous_tokens: outcome.previous_tokens(),
                 current_tokens: outcome.current_tokens(),
                 cost_usd_micros: outcome.cost_usd_micros(),
             }),
-        )?;
+            ..NodeMarks::default()
+        };
+        self.save_node(snapshot, display_tail, /*keys*/ &[], marks)?;
         Ok(())
     }
 
-    /// Saves `snapshot` as a node after the active leaf; returns the node and,
-    /// when it could be built, its mirrored index record.
-    fn save_snapshot_with_compaction_facts(
+    /// Saves `snapshot` as a node after the active leaf, with `marks` on it;
+    /// returns the node and, when it could be built, its mirrored index
+    /// record.
+    fn save_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         keys: &[(usize, MessageKey)],
-        supplied_compaction_facts: Option<StoredCompactionFacts>,
+        marks: NodeMarks,
     ) -> anyhow::Result<(NodeId, Option<super::SessionIndexRecord>)> {
         if snapshot.session_id().as_str() != self.id {
             anyhow::bail!(
@@ -125,7 +146,7 @@ impl Session {
             SessionNodeKind::Commit
         };
         let compaction_facts = compaction_changed.then(|| {
-            supplied_compaction_facts.unwrap_or_else(|| StoredCompactionFacts {
+            marks.compaction.unwrap_or_else(|| StoredCompactionFacts {
                 previous_messages: parent.as_ref().map_or(0, |parent| parent.history_len()),
                 current_messages: snapshot.history().len(),
                 previous_tokens: snapshot
@@ -174,6 +195,7 @@ impl Session {
             transition,
             display_messages,
             display_keys: keys.to_vec(),
+            turn_end: marks.turn_end,
         };
 
         self.commit_tree_entry(&mut cursor, &mut tree, SessionEntry::Node { node })?;
@@ -203,11 +225,11 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<super::SessionIndexRecord> {
-        let (_, record) = self.save_snapshot_with_compaction_facts(
+        let (_, record) = self.save_node(
             snapshot,
             display_tail,
             /*keys*/ &[],
-            None,
+            NodeMarks::default(),
         )?;
         record.ok_or_else(|| anyhow::anyhow!("save produced no mirrored index record"))
     }
@@ -520,4 +542,14 @@ fn store_cached_tree(cursor: &mut AppendCursor, path: &std::path::Path, tree: Se
         Some(_) => cursor.store_tree(tree, path),
         None => cursor.invalidate_tree(),
     }
+}
+
+/// What a save records on its node besides state and display rows.
+#[derive(Default)]
+struct NodeMarks {
+    /// The compaction's counts, for a save that compacted; else derived
+    /// from the snapshot when the save turns out to compact.
+    compaction: Option<StoredCompactionFacts>,
+    /// How the turn ended, for the save that settles it.
+    turn_end: Option<TurnEnd>,
 }

@@ -8,7 +8,7 @@ use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 use super::super::persistence::active_display_from_tree;
 use super::super::tree::{
     DisplayKeys, MessageKey, SessionNodeKind, SessionTree, SessionTreeItemKind,
-    StoredStateTransition,
+    StoredStateTransition, TurnEnd,
 };
 use super::super::Session;
 
@@ -249,6 +249,50 @@ fn keyed_display_rows_load_with_their_keys() {
         loaded.into_iter().map(|row| row.key).collect::<Vec<_>>(),
         vec![None, Some(MessageKey::new("turn-1"))]
     );
+}
+
+// Covers: a turn's final save records how the turn ended, and its rows load
+// with it, while other saves' rows load with none. A node a later rho wrote,
+// with an end or a field this one does not know, still loads, its end read
+// as unknown, as rho before turn ends reads the field this one writes.
+// Owner: session persistence
+#[test]
+fn a_turns_final_save_records_how_it_ended() {
+    let (_root, _cwd, session) = create_session();
+    let prompt = [Message::user_text("prompt")];
+    let reply = [Message::assistant_text("reply")];
+    let history = [prompt.clone(), reply.clone()].concat();
+    session
+        .save_snapshot(&snapshot(&session, 1, prompt.to_vec()), &prompt)
+        .unwrap();
+    session
+        .save_settled_turn(
+            &snapshot(&session, 2, history.clone()),
+            &reply,
+            &[],
+            TurnEnd::Cancelled,
+        )
+        .unwrap();
+    let ends = |session: &Session| {
+        active_display_from_tree(&SessionTree::load(session.path()).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|row| row.turn_end)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ends(&session), vec![None, Some(TurnEnd::Cancelled)]);
+
+    let text = std::fs::read_to_string(session.path()).unwrap();
+    let mut lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = lines.last_mut().unwrap();
+    last["turn_end"] = "abandoned".into();
+    last["a_later_field"] = serde_json::json!({"kept": true});
+    let rewritten: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(session.path(), rewritten).unwrap();
+    assert_eq!(ends(&session), vec![None, Some(TurnEnd::Unknown)]);
 }
 
 // Covers: the keys of the rows a session saved are read from every branch

@@ -36,9 +36,7 @@ fn uncovered_async_call_inserts_placeholder_and_keeps_later_turn() {
         vec![
             Message::user_text("go"),
             call("a"),
-            Message::ToolResult(
-                ToolResult::failed("a", "tool call interrupted before completion").into()
-            ),
+            Message::ToolResult(ToolResult::interrupted("a").into()),
             Message::user_text("later"),
             call("b"),
             result("b"),

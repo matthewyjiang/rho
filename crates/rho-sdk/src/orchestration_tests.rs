@@ -30,7 +30,7 @@ use crate::{
     SelectionMode, Session, SessionId, SessionOptions, SessionState, UserInput,
 };
 
-use super::{apply_staged_steering, execute_run, tool_settlement::INTERRUPTED_TOOL_RESULT_CONTENT};
+use super::{apply_staged_steering, execute_run};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -341,10 +341,6 @@ async fn wait_for_flag(flag: &AtomicBool) {
     .expect("test probe timed out");
 }
 
-fn interrupted_result(id: &str) -> ToolResult {
-    ToolResult::failed(id, INTERRUPTED_TOOL_RESULT_CONTENT)
-}
-
 fn session_tool_results(session: &Session) -> Vec<ToolResult> {
     session
         .history()
@@ -427,7 +423,7 @@ async fn cancellation_before_the_first_tool_interrupts_every_unresolved_call() {
     wait_for_flag(&metadata_reached).await;
     assert!(!called.load(Ordering::Acquire));
 
-    cancel_and_continue(&session, &mut run, vec![interrupted_result("first")]).await;
+    cancel_and_continue(&session, &mut run, vec![ToolResult::interrupted("first")]).await;
 }
 
 #[tokio::test]
@@ -452,7 +448,7 @@ async fn cancellation_during_a_tool_interrupts_the_current_call() {
     }
     wait_for_flag(&called).await;
 
-    cancel_and_continue(&session, &mut run, vec![interrupted_result("pending")]).await;
+    cancel_and_continue(&session, &mut run, vec![ToolResult::interrupted("pending")]).await;
 }
 
 #[tokio::test]
@@ -498,7 +494,7 @@ async fn cancellation_between_tools_preserves_completed_results() {
         &mut run,
         vec![
             ToolResult::succeeded("completed", "completed"),
-            interrupted_result("unresolved"),
+            ToolResult::interrupted("unresolved"),
         ],
     )
     .await;
@@ -548,7 +544,7 @@ async fn cancellation_during_progress_preserves_a_completed_tool_and_interrupts_
         &mut run,
         vec![
             ToolResult::succeeded("progress", "progress-complete"),
-            interrupted_result("later"),
+            ToolResult::interrupted("later"),
         ],
     )
     .await;
@@ -577,7 +573,7 @@ async fn cancellation_while_awaiting_host_input_interrupts_the_call() {
         }
     }
 
-    cancel_and_continue(&session, &mut run, vec![interrupted_result("input")]).await;
+    cancel_and_continue(&session, &mut run, vec![ToolResult::interrupted("input")]).await;
 }
 
 #[tokio::test]
@@ -597,7 +593,7 @@ async fn simple_completion_host_input_cancellation_remains_replay_safe() {
     assert!(matches!(error, Error::InvalidHostResponse { .. }));
     assert_eq!(
         session_tool_results(&session),
-        vec![interrupted_result("input")]
+        vec![ToolResult::interrupted("input")]
     );
 
     let outcome = session.complete("continue").await.unwrap();

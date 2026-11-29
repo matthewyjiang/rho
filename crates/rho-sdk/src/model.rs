@@ -79,6 +79,11 @@ pub enum ToolResultStatus {
     Failed,
 }
 
+/// What the model reads for an [`ToolResult::interrupted`] call. Saved
+/// sessions hold this text, and [`ToolResult::is_interrupted`] matches it,
+/// so it must never change.
+const INTERRUPTED_TOOL_RESULT_CONTENT: &str = "tool call interrupted before completion";
+
 /// Result returned to a model after a tool call.
 ///
 /// `images` are untrusted tool data, not user instructions. Provider
@@ -118,6 +123,28 @@ impl ToolResult {
 
     pub fn failed(id: impl Into<String>, content: impl Into<String>) -> Self {
         Self::new(id, ToolResultStatus::Failed, content)
+    }
+
+    /// The failed result that stands in for a call that never finished:
+    /// a run's cancel or failure interrupted it, or its session ended first.
+    pub fn interrupted(id: impl Into<String>) -> Self {
+        Self::failed(id, INTERRUPTED_TOOL_RESULT_CONTENT)
+    }
+
+    /// Whether this is an [`Self::interrupted`] result, which says the call
+    /// never finished rather than that it failed.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-sdk): add `ToolResultStatus::Interrupted` and match it here instead of the placeholder text.
+    ///
+    /// `ToolResultStatus` is exhaustive and saved in sessions, so a minor can
+    /// only mark an interrupted result by its text. Construct one with
+    /// [`Self::interrupted`] and test with this method, never the text.
+    pub fn is_interrupted(&self) -> bool {
+        self.status == ToolResultStatus::Failed
+            && self.content == INTERRUPTED_TOOL_RESULT_CONTENT
+            && self.images.is_empty()
     }
 
     /// Replaces the images returned with this result.
