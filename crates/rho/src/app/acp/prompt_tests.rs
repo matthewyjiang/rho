@@ -34,6 +34,11 @@ fn turn_outcomes_answer_the_prompt() {
             Ok(StopReason::EndTurn),
         ),
         (
+            "a host command's answer",
+            answered(AnswerStop::Command),
+            Ok(StopReason::EndTurn),
+        ),
+        (
             "output limit",
             answered(AnswerStop::MaxTokens),
             Ok(StopReason::MaxTokens),

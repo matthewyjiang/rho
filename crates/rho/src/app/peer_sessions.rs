@@ -414,7 +414,7 @@ impl PeerNotice {
                 tone: Warning,
                 outcome: Outcome::Refused,
             },
-            // `EndTurn`, `Unknown`, and any reason a newer SDK adds.
+            // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK adds.
             TurnEnded(PeerTurnEnd::Answered { .. }) => Reading {
                 state: "completed",
                 said: String::new(),

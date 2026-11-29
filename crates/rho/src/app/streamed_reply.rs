@@ -9,7 +9,7 @@
 //! session stream delivers, shown or not (ACP never echoes a host its own
 //! prompt), and it tells them at the turn's end what is missing.
 
-use rho_protocol::{MessageId, SessionEvent, TurnOutcome};
+use rho_protocol::{AnswerStop, MessageId, SessionEvent, TurnOutcome};
 
 /// The agent message a session's stream last showed, as far as its turn's
 /// answer goes.
@@ -41,7 +41,8 @@ impl StreamedReply {
     /// of its answer the stream did not show: the whole answer when nothing
     /// of it was streamed since the last tool call, result card or user
     /// message, the rest when the streamed reply begins it, and nothing when
-    /// they differ, as after a provider restarted its response.
+    /// they differ, as after a provider restarted its response, or when a
+    /// host command answered ([`AnswerStop::Command`]).
     pub(crate) fn observe(&mut self, event: &SessionEvent) -> Option<MissingReply> {
         match event {
             SessionEvent::AgentMessageChunk { message, text } => {
@@ -76,8 +77,15 @@ impl StreamedReply {
     }
 
     fn missing(&self, outcome: &TurnOutcome) -> Option<MissingReply> {
-        let (TurnOutcome::Answered { text, .. } | TurnOutcome::MaxSteps { text }) = outcome else {
-            return None;
+        let text = match outcome {
+            // A host command showed its result as it ran; a replay need not
+            // hold that message, so nothing streamed says what is missing.
+            TurnOutcome::Answered {
+                stop: AnswerStop::Command,
+                ..
+            } => return None,
+            TurnOutcome::Answered { text, .. } | TurnOutcome::MaxSteps { text } => text,
+            _ => return None,
         };
         let (message, streamed) = match &self.reply {
             Some((message, streamed)) => (Some(message), streamed.as_str()),

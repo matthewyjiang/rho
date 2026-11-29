@@ -18,12 +18,17 @@
           "type": "string"
         },
         {
+          "const": "command",
+          "description": "No model ran: a host command, such as `/compact` or `/workflow:`,\nanswered with its result, or a T3 wake turn relayed what woke it. The\nturn showed `text` as an agent message, which a replay of the session\nneed not hold, so a client does not reconcile its chunks with it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
         }
       ],
-      "description": "Why the model stopped at its final answer. A daemon that does not know\nwhy, as for a reason a newer SDK adds, sends `unknown`."
+      "description": "Why the turn stopped at its final answer. A daemon that does not know\nwhy, as for a reason a newer SDK adds, sends `unknown`."
     },
     "Applies": {
       "anyOf": [
@@ -13741,7 +13746,7 @@
     "TurnOutcome": {
       "anyOf": [
         {
-          "description": "The model gave its final answer. `text` is the answer whole, as the\nturn saved it, which a client that missed chunks or saw a provider\nretry restart a reply can show instead of what it gathered.",
+          "description": "The turn gave its final answer: the model's, or a host command's\nresult (`stop` is [`AnswerStop::Command`]). `text` is the answer\nwhole. Unless `stop` is `command`, it is as the turn saved it, which\na client that missed chunks or saw a provider retry restart a reply\ncan show instead of what it gathered.",
           "properties": {
             "stop": {
               "$ref": "#/$defs/AnswerStop"

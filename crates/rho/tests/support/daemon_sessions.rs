@@ -759,7 +759,8 @@ async fn an_authentication_failures_diagnostic_goes_to_the_daemon_log_only() {
 // Covers: `/compact` runs in a daemon session with no model turn: clients
 // see the command, one compaction that starts and completes under one id,
 // its usage, then what the compaction did as an agent message, which the
-// turn answers with too (#1670).
+// turn answers with too, as a command's answer (#1670), so no client takes
+// it for a reply a replay is missing.
 // Owner: daemon session commands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compact_reports_its_compaction_and_answers_with_the_result() {
@@ -830,7 +831,7 @@ async fn compact_reports_its_compaction_and_answers_with_the_result() {
                 "turn_ended",
             ],
             true,
-            reply.map(|text| (text, AnswerStop::EndTurn)),
+            reply.map(|text| (text, AnswerStop::Command)),
         ),
         "{compact_turn:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()
@@ -1226,7 +1227,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
 // workflow as a child job, with no model turn: clients see the prompt and
 // the start notice as the messages a later client replays from the saved
 // session, under the same ids, and the turn answers with the notice, which
-// names the run (#1670).
+// names the run, as a command's answer (#1670).
 // Owner: daemon session commands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workflow_command_starts_its_run_without_a_model_turn() {
@@ -1253,11 +1254,15 @@ async fn a_workflow_command_starts_its_run_without_a_model_turn() {
     let shown = conversation(&watcher.events);
     let (notice, answer) = match shown.as_slice() {
         [SessionEvent::UserMessage { .. }, SessionEvent::AgentMessageChunk { text, .. }, SessionEvent::TurnEnded {
-            outcome: TurnOutcome::Answered { text: answer, .. },
+            outcome:
+                TurnOutcome::Answered {
+                    text: answer,
+                    stop: AnswerStop::Command,
+                },
             ..
         }] => (text.clone(), answer.clone()),
         _ => panic!(
-            "the prompt, then the notice, then an answer: {shown:#?}\nlog:\n{}",
+            "the prompt, then the notice, then a command's answer: {shown:#?}\nlog:\n{}",
             sandbox.isolated.daemon_log()
         ),
     };

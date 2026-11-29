@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum TurnOutcome {
-    /// The model gave its final answer. `text` is the answer whole, as the
-    /// turn saved it, which a client that missed chunks or saw a provider
-    /// retry restart a reply can show instead of what it gathered.
+    /// The turn gave its final answer: the model's, or a host command's
+    /// result (`stop` is [`AnswerStop::Command`]). `text` is the answer
+    /// whole. Unless `stop` is `command`, it is as the turn saved it, which
+    /// a client that missed chunks or saw a provider retry restart a reply
+    /// can show instead of what it gathered.
     Answered { text: String, stop: AnswerStop },
     /// The turn used its model-step limit before the model answered; `text`
     /// is the reply text of its last step, possibly empty.
@@ -30,7 +32,7 @@ pub enum TurnOutcome {
     Unknown,
 }
 
-/// Why the model stopped at its final answer. A daemon that does not know
+/// Why the turn stopped at its final answer. A daemon that does not know
 /// why, as for a reason a newer SDK adds, sends `unknown`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +44,11 @@ pub enum AnswerStop {
     MaxTokens,
     /// The model refused.
     Refusal,
+    /// No model ran: a host command, such as `/compact` or `/workflow:`,
+    /// answered with its result, or a T3 wake turn relayed what woke it. The
+    /// turn showed `text` as an agent message, which a replay of the session
+    /// need not hold, so a client does not reconcile its chunks with it.
+    Command,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

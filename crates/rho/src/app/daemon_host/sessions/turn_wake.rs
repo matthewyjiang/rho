@@ -177,6 +177,6 @@ pub(super) async fn watch(
     view.session.feed.publish([reply]);
     Ok(Ran::Completed(wire::TurnOutcome::Answered {
         text: summary,
-        stop: wire::AnswerStop::EndTurn,
+        stop: wire::AnswerStop::Command,
     }))
 }
