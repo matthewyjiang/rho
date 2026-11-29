@@ -350,27 +350,18 @@ impl Inputs {
     /// with a running timeout: a request answered, withdrawn, or held since
     /// is left as it is.
     pub(super) fn time_out(&mut self, id: InputRequestId) {
-        let Entry::Occupied(open) = self.open.entry(id) else {
+        let Entry::Occupied(mut open) = self.open.entry(id) else {
             return;
         };
         // Only a running clock has a timer; a held request has no timeout.
-        if !matches!(
-            open.get().timeout,
-            Some(Timeout {
-                clock: Clock::Running,
-                ..
-            })
-        ) {
-            return;
-        }
-        let Open {
-            control,
-            timeout: Some(Timeout { answer, .. }),
-            ..
-        } = open.remove()
+        let Some(Timeout { answer, .. }) = open
+            .get_mut()
+            .timeout
+            .take_if(|timeout| matches!(timeout.clock, Clock::Running))
         else {
-            unreachable!("matched as running above");
+            return;
         };
+        let Open { control, .. } = open.remove();
         if control.is_closed() {
             self.events.push(resolved(id, Resolution::Withdrawn));
             return;
