@@ -111,8 +111,8 @@ fn questions(
     if let Some(reason) = &ask.reason {
         form = form.with_reason(reason);
     }
-    let Some((answers, reason)) = timeout.and_then(|timeout| match &timeout.answer {
-        InputAnswer::Answers { answers } => Some((answers, &timeout.reason)),
+    let Some((answers, assumption)) = timeout.and_then(|timeout| match &timeout.answer {
+        InputAnswer::Answers { answers } => Some((answers, &timeout.assumption)),
         _ => None,
     }) else {
         return Ok(form);
@@ -124,10 +124,11 @@ fn questions(
         });
     // A fallback the form rejects only goes unshown; the daemon still
     // answers with it at the deadline.
-    Ok(form
-        .clone()
-        .with_timeout_fallback(fallback, reason)
-        .unwrap_or(form))
+    let timed = match assumption {
+        Some(assumption) => form.clone().with_timeout_fallback(fallback, assumption),
+        None => form.clone().with_timeout_fallback_without_reason(fallback),
+    };
+    Ok(timed.unwrap_or(form))
 }
 
 fn question(question: &wire::Question) -> Result<HostQuestion, rho_sdk::Error> {

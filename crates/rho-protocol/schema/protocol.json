@@ -3981,11 +3981,18 @@
       "type": "integer"
     },
     "InputTimeout": {
-      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer and the reason with a countdown.",
+      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer, and the agent's assumption when\nit gave one, with a countdown.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
           "description": "What the daemon answers with."
+        },
+        "assumption": {
+          "description": "What the agent assumed it would go with if nobody answers, in one\nshort line for the user; absent when it gave no assumption, and from\na daemon that predates it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "deadline_ms": {
           "description": "Unix time, in milliseconds, when the daemon answers.",
@@ -3994,7 +4001,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "The agent's assumption: what it goes with if nobody answers, in one\nshort line for the user.",
+          "description": "One short line for the user: the agent's `assumption` when it\ngave one, and otherwise the daemon's summary of `answer`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop InputTimeout.reason; clients read assumption\n\nClients that predate `assumption` show this line, so it stays filled\nuntil a major. Clients that read `assumption` describe the answer\nthemselves when it is absent, and need not compare the two.",
           "type": "string"
         }
       },

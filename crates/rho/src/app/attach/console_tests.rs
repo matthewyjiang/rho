@@ -62,6 +62,7 @@ fn question(id: u64, default: Option<&str>) -> InputRequest {
             deadline_ms: NOW_MS + 30_000,
             answer: InputAnswer::Dismiss,
             reason: "nobody answered".into(),
+            assumption: None,
         }),
         asker: Default::default(),
         subagent: None,

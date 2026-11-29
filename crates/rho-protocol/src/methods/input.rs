@@ -112,16 +112,30 @@ impl InputAsker {
 /// client answers the request or holds it first. Only a question whose
 /// agent offered fallback answers for every required question has one, and
 /// none does in a session whose user set `[questionnaire] timeout_seconds`
-/// to 0 (#1660). Show the user the answer and the reason with a countdown.
+/// to 0 (#1660). Show the user the answer, and the agent's assumption when
+/// it gave one, with a countdown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputTimeout {
     /// Unix time, in milliseconds, when the daemon answers.
     pub deadline_ms: u64,
     /// What the daemon answers with.
     pub answer: InputAnswer,
-    /// The agent's assumption: what it goes with if nobody answers, in one
-    /// short line for the user.
+    /// One short line for the user: the agent's `assumption` when it
+    /// gave one, and otherwise the daemon's summary of `answer`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop InputTimeout.reason; clients read assumption
+    ///
+    /// Clients that predate `assumption` show this line, so it stays filled
+    /// until a major. Clients that read `assumption` describe the answer
+    /// themselves when it is absent, and need not compare the two.
     pub reason: String,
+    /// What the agent assumed it would go with if nobody answers, in one
+    /// short line for the user; absent when it gave no assumption, and from
+    /// a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumption: Option<String>,
 }
 
 /// What an input request asks.

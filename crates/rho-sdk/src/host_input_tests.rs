@@ -26,12 +26,23 @@ fn timeout_provenance_requires_the_explicit_fallback() {
     assert!(timed
         .validate(&fallback.clone().answer("mode", ["fast"]))
         .is_err());
+    // A fallback offered without a reason is the same fallback, with none.
+    let unexplained = request()
+        .with_timeout_fallback_without_reason(answers.clone())
+        .unwrap();
+    assert_eq!(
+        (unexplained.timeout_fallback(), unexplained.timeout_reason()),
+        (Some(fallback), None)
+    );
     for invalid in [
         HostInputResponse::new(),
         answers.clone().answer("unknown", ["a"]),
     ] {
         assert!(request()
-            .with_timeout_fallback(invalid, "Fallback")
+            .with_timeout_fallback(invalid.clone(), "Fallback")
+            .is_err());
+        assert!(request()
+            .with_timeout_fallback_without_reason(invalid)
             .is_err());
     }
     assert!(request().with_timeout_fallback(answers, " ").is_err());
