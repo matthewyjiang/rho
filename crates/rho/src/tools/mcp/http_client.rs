@@ -16,6 +16,7 @@ use rmcp::{
         auth::AuthClient,
         streamable_http_client::{
             SseError, StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
+            StreamableHttpResponseLimits,
         },
     },
 };
@@ -43,9 +44,10 @@ impl McpTransportClient {
     }
 }
 
-// Every method, including the `_with_max_sse_event_size` variants, delegates
-// to the same method on the inner client. Falling back to the trait defaults
-// would silently drop the transport's SSE event-size limit.
+// Every method, including the `_with_max_sse_event_size` and
+// `_with_response_limits` variants, delegates to the same method on the inner
+// client. Falling back to the trait defaults would silently drop the
+// transport's configured SSE event and response body limits.
 impl StreamableHttpClient for McpTransportClient {
     type Error = reqwest::Error;
 
@@ -102,6 +104,43 @@ impl StreamableHttpClient for McpTransportClient {
                         auth_header,
                         custom_headers,
                         max_sse_event_size,
+                    )
+                    .await
+            }
+        }
+    }
+
+    async fn post_message_with_response_limits(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session_id: Option<Arc<str>>,
+        auth_header: Option<String>,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+        limits: StreamableHttpResponseLimits,
+    ) -> Result<StreamableHttpPostResponse, TransportError> {
+        match self {
+            Self::Plain(client) => {
+                client
+                    .post_message_with_response_limits(
+                        uri,
+                        message,
+                        session_id,
+                        auth_header,
+                        custom_headers,
+                        limits,
+                    )
+                    .await
+            }
+            Self::Authorized(client) => {
+                client
+                    .post_message_with_response_limits(
+                        uri,
+                        message,
+                        session_id,
+                        auth_header,
+                        custom_headers,
+                        limits,
                     )
                     .await
             }
