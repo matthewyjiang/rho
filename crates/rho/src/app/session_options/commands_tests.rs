@@ -3,6 +3,7 @@ use rho_protocol as wire;
 
 use super::{available_commands, skill_commands};
 use crate::{
+    agent::AgentRuntimeSpec,
     app::session_commands::{test_support::Fixture, BuiltInCommand, CommandSet, Hosting},
     skills::{Skill, SkillSource},
 };
@@ -63,30 +64,35 @@ fn agent_commands_are_listed_for_orchestration_tools_alone() {
         sessions_label: "test sessions",
     };
 
-    let listed = available_commands(&fixture.scope(), commands)
-        .into_iter()
-        .map(|command| (command.name, command.audience))
+    let scope = fixture.scope();
+    let rho_agents = scope
+        .files
+        .agent_catalog()
+        .unwrap()
+        .iter()
+        .filter(|entry| matches!(entry.definition.runtime, AgentRuntimeSpec::Rho { .. }))
+        .map(|entry| format!("agent:{}", entry.definition.id))
         .collect::<Vec<_>>();
 
-    // The built-in agents and skills come along, so the oracle is the rule
-    // itself: an agent definition's command is orchestration-only, and
-    // every other command is everyone's.
-    let expected = listed
-        .iter()
-        .map(|(name, _)| {
-            let audience = if name.starts_with("agent:") {
-                wire::CommandAudience::Orchestration
-            } else {
-                wire::CommandAudience::Everyone
-            };
-            (name.clone(), audience)
-        })
+    let (orchestration, everyone): (Vec<_>, Vec<_>) = available_commands(&scope, commands)
+        .into_iter()
+        .partition(|command| command.audience == wire::CommandAudience::Orchestration);
+
+    let orchestration = orchestration
+        .into_iter()
+        .map(|command| command.name)
         .collect::<Vec<_>>();
-    assert_eq!(listed, expected);
-    assert!(
-        listed.iter().any(|(name, _)| name == "agent:child-rho")
-            && listed.iter().any(|(name, _)| name == "init"),
-        "{listed:?}"
+    let not_everyones = everyone
+        .into_iter()
+        .filter(|command| command.audience != wire::CommandAudience::Everyone)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        (
+            orchestration,
+            not_everyones,
+            rho_agents.contains(&"agent:child-rho".to_string())
+        ),
+        (rho_agents, Vec::new(), true)
     );
 }
 

@@ -13,8 +13,8 @@ use crate::display::{
 };
 use crate::methods::{
     AnswerStop, Applies, ApprovalSource, Ask, AuthKind, AuthStatus, BackgroundItem,
-    BackgroundStatus, BranchLookup, Budget, CardTone, CommandKind, CompactionStatus,
-    CompactionTrigger, ConfigLayer, ConfigNamespace, ConfigTable, ContentBlock,
+    BackgroundStatus, BranchLookup, Budget, CardTone, CommandAudience, CommandKind,
+    CompactionStatus, CompactionTrigger, ConfigLayer, ConfigNamespace, ConfigTable, ContentBlock,
     CredentialStoreKind, DefaultStyle, DetachReason, ExcerptRole, InputAsker, IntegerUnit, JobKind,
     JobState, LoginOutcome, ModelListKind, ModelRefreshOutcome, ModelRuntime, Operation, PathScope,
     PermissionMode, PlanStatus, ProcessState, ProcessStream, PromptAuthor, PullRequestCheckStatus,
@@ -78,7 +78,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 118] = [
+    let cases: [(&str, bool); 119] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -225,6 +225,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), ReasoningLevel::Unknown),
         ),
         ("CommandKind", reads_as(unseen(), CommandKind::Unknown)),
+        (
+            "CommandAudience",
+            reads_as(unseen(), CommandAudience::Unknown),
+        ),
         ("AuthKind", reads_as(unseen(), AuthKind::Unknown)),
         ("AuthStatus", reads_as(unseen(), AuthStatus::Unknown)),
         (
