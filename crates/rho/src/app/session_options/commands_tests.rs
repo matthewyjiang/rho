@@ -3,6 +3,7 @@ use rho_protocol as wire;
 
 use super::{available_commands, skill_commands};
 use crate::{
+    agent::AgentRuntimeSpec,
     app::session_commands::{test_support::Fixture, BuiltInCommand, CommandSet, Hosting},
     skills::{Skill, SkillSource},
 };
@@ -46,6 +47,52 @@ fn a_menu_leaves_out_built_ins_and_kinds_its_host_does_not_run() {
             skill("rho-init"),
             skill("rho-workflow-authoring"),
         ]
+    );
+}
+
+// Covers: a host that runs agents lists one `/agent:<id>` command per Rho
+// agent definition for orchestration tools alone, so the TUI and rho-ui keep
+// it out of their suggestions, while every other command stays everyone's.
+// Owner: session options
+#[test]
+fn agent_commands_are_listed_for_orchestration_tools_alone() {
+    let fixture = Fixture::new();
+    let commands = CommandSet {
+        built_ins: &[BuiltInCommand::Init],
+        workflows: Hosting::Runs,
+        agents: Hosting::Runs,
+        sessions_label: "test sessions",
+    };
+
+    let scope = fixture.scope();
+    let rho_agents = scope
+        .files
+        .agent_catalog()
+        .unwrap()
+        .iter()
+        .filter(|entry| matches!(entry.definition.runtime, AgentRuntimeSpec::Rho { .. }))
+        .map(|entry| format!("agent:{}", entry.definition.id))
+        .collect::<Vec<_>>();
+
+    let (orchestration, everyone): (Vec<_>, Vec<_>) = available_commands(&scope, commands)
+        .into_iter()
+        .partition(|command| command.audience == wire::CommandAudience::Orchestration);
+
+    let orchestration = orchestration
+        .into_iter()
+        .map(|command| command.name)
+        .collect::<Vec<_>>();
+    let not_everyones = everyone
+        .into_iter()
+        .filter(|command| command.audience != wire::CommandAudience::Everyone)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        (
+            orchestration,
+            not_everyones,
+            rho_agents.contains(&"agent:child-rho".to_string())
+        ),
+        (rho_agents, Vec::new(), true)
     );
 }
 

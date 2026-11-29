@@ -70,14 +70,20 @@ pub(super) fn modes(options: &wire::PermissionModeOptions) -> Option<SessionMode
     Some(SessionModeState::new(mode_id(current), available))
 }
 
-/// The session's commands as the host's menu lists them. A command of a
-/// kind a newer daemon sends is left out rather than shown as something it
-/// is not.
+/// The session's commands as the host's menu lists them. ACP hosts are
+/// orchestration tools, so orchestration-only commands such as
+/// `/agent:<id>` are listed too. A command of a kind or audience a newer
+/// daemon sends is left out rather than shown as something it is not.
 pub(super) fn available_commands(commands: &[wire::SessionCommand]) -> Vec<AvailableCommand> {
     commands.iter().filter_map(advertised_command).collect()
 }
 
 fn advertised_command(command: &wire::SessionCommand) -> Option<AvailableCommand> {
+    match command.audience {
+        wire::CommandAudience::Everyone | wire::CommandAudience::Orchestration => {}
+        // `Unknown`, or an audience a newer daemon sends.
+        _ => return None,
+    }
     let name = match command.kind {
         wire::CommandKind::Slash => command.name.clone(),
         wire::CommandKind::Skill => format!("${}", command.name),

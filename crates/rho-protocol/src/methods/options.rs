@@ -296,6 +296,40 @@ pub struct SessionCommand {
     /// absent for a command that takes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_hint: Option<String>,
+    /// Which hosts list the command in their menus. Absent means
+    /// [`CommandAudience::Everyone`], as from a daemon older than this field.
+    /// Leaving a command out of a menu never stops it from running when
+    /// typed in full.
+    #[serde(default, skip_serializing_if = "CommandAudience::is_everyone")]
+    pub audience: CommandAudience,
+}
+
+/// Which hosts list a [`SessionCommand`] in their menus. A host lists only
+/// the audiences it knows it belongs to, so it leaves out
+/// [`Self::Unknown`]. Protocol minors may add values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CommandAudience {
+    /// Every host: a person's composer, such as the TUI's or rho-ui's, and
+    /// an orchestration tool, such as an ACP host.
+    #[default]
+    Everyone,
+    /// Orchestration tools that drive sessions, such as ACP hosts like T3
+    /// Code, which start child sessions with `/agent:<id> <task>`. A
+    /// person's composer leaves it out of its suggestions and completion.
+    Orchestration,
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl CommandAudience {
+    /// Whether every host lists the command, so the wire leaves it out.
+    pub fn is_everyone(&self) -> bool {
+        *self == Self::Everyone
+    }
 }
 
 /// How a prompt runs a command.

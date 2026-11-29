@@ -84,10 +84,7 @@ impl App {
         };
         let prefix = prefix.trim_start_matches('/').to_ascii_lowercase();
         let offered: Vec<_> = self
-            .daemon_options
-            .iter()
-            .flat_map(|options| &options.commands)
-            .filter(|command| command.kind == rho_protocol::CommandKind::Slash)
+            .suggested_commands(rho_protocol::CommandKind::Slash)
             .collect();
         let session_choice = |command: &rho_protocol::SessionCommand| CommandChoice {
             name: command.name.clone(),
@@ -134,6 +131,22 @@ impl App {
                 .map(|command| session_choice(command)),
         );
         choices
+    }
+
+    /// The session's commands of `kind` that a person's composer suggests and
+    /// completes: those for everyone. An orchestration-only command, such as
+    /// `/agent:<id>`, still runs when typed in full, since a submit checks
+    /// every command the session lists.
+    pub(super) fn suggested_commands(
+        &self,
+        kind: rho_protocol::CommandKind,
+    ) -> impl Iterator<Item = &rho_protocol::SessionCommand> {
+        self.daemon_options
+            .iter()
+            .flat_map(|options| &options.commands)
+            .filter(move |command| {
+                command.kind == kind && command.audience == rho_protocol::CommandAudience::Everyone
+            })
     }
 
     /// Skills for palette matching, served from the timed cache when fresh.

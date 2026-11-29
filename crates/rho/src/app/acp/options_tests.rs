@@ -258,31 +258,56 @@ fn picks_become_daemon_changes() {
 }
 
 // Covers: a skill is advertised as `$<skill>`, which T3 Code's `$` menu
-// requires, a slash command by name with its hint, and a command of a kind
-// a newer daemon sends is left out rather than shown as something it is not
+// requires, a slash command by name with its hint, an orchestration-only
+// command like any other, since ACP hosts are the orchestration tools it is
+// for, and a command of a kind or audience a newer daemon sends is left out
+// rather than shown as something it is not
 // Owner: ACP commands
 #[test]
 fn available_commands_render_each_kind_and_skip_unknown_ones() {
-    let command = |name: &str, kind, input_hint: Option<&str>| wire::SessionCommand {
+    let command = |name: &str, kind, input_hint: Option<&str>, audience| wire::SessionCommand {
         name: name.into(),
         kind,
         description: format!("{name} description"),
         input_hint: input_hint.map(str::to_owned),
+        audience,
     };
+    let everyone = wire::CommandAudience::Everyone;
 
     let advertised = available_commands(&[
-        command("prompt:review", wire::CommandKind::Slash, Some("[$1]")),
-        command("demo", wire::CommandKind::Skill, None),
-        command("later", wire::CommandKind::Unknown, None),
+        command(
+            "prompt:review",
+            wire::CommandKind::Slash,
+            Some("[$1]"),
+            everyone,
+        ),
+        command("demo", wire::CommandKind::Skill, None, everyone),
+        command(
+            "agent:worker",
+            wire::CommandKind::Slash,
+            Some("<task>"),
+            wire::CommandAudience::Orchestration,
+        ),
+        command("later", wire::CommandKind::Unknown, None, everyone),
+        command(
+            "elsewhere",
+            wire::CommandKind::Slash,
+            None,
+            wire::CommandAudience::Unknown,
+        ),
     ]);
 
+    let hinted = |name: &str, hint: &str| {
+        AvailableCommand::new(name, format!("{name} description")).input(
+            AvailableCommandInput::Unstructured(UnstructuredCommandInput::new(hint)),
+        )
+    };
     assert_eq!(
         advertised,
         [
-            AvailableCommand::new("prompt:review", "prompt:review description").input(
-                AvailableCommandInput::Unstructured(UnstructuredCommandInput::new("[$1]"))
-            ),
+            hinted("prompt:review", "[$1]"),
             AvailableCommand::new("$demo", "demo description"),
+            hinted("agent:worker", "<task>"),
         ]
     );
 }
