@@ -220,7 +220,9 @@ fn status_update(id: ToolCallId, status: Option<ToolStatus>) -> ToolCallUpdate {
 /// names the call, never a live phase:
 /// - a shell call is its bare command: the call's `command_line` metadata,
 ///   else the command read from its arguments;
-/// - a status-first header keeps its identity and drops the phase;
+/// - a status-first header keeps its identity and drops the phase, except
+///   a `sessions` call's, which is its action and the session, query, or
+///   prompt it names;
 /// - an MCP call leads with its server.
 ///
 /// A replayed call whose tool the session no longer has gets no metadata,
@@ -243,6 +245,14 @@ fn tool_title(
         } => command,
         // A shell call with no command yet; `$` alone would read as one.
         ToolHeader::Shell { command: None, .. } => name.to_owned(),
+        // Its verb has a tense, which a title set once would keep after
+        // the call ended: the action names it instead.
+        ToolHeader::StatusFirst { detail, .. } if name == crate::session::search::TOOL_NAME => {
+            match arguments.and_then(|arguments| arguments.get("action")?.as_str()) {
+                Some(action) => format!("{action} {detail}"),
+                None => name.to_owned(),
+            }
+        }
         ToolHeader::StatusFirst { identity, .. } => identity,
         ToolHeader::Call {
             verb,

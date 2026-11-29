@@ -54,11 +54,10 @@ impl Call {
     /// action but `search` and `recall`, and `read` without an `anchor`,
     /// which reads saved history instead.
     pub(super) fn parse(arguments: &Value) -> Option<Self> {
-        let mut arguments = arguments.as_object()?.clone();
-        let action = Action::from_name(arguments.get("action")?.as_str()?)?;
-        if action == Action::Read && arguments.contains_key("anchor") {
+        let super::Route::Control(action) = super::Route::of(arguments)? else {
             return None;
-        }
+        };
+        let mut arguments = arguments.as_object()?.clone();
         arguments.remove("action");
         Some(Self { action, arguments })
     }

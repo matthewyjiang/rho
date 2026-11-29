@@ -28,6 +28,78 @@ mod control;
 
 pub(crate) use control::share_agent_budget;
 
+/// What a `sessions` call does, by its arguments: reads saved history, or
+/// calls the session-control core. Every reader of a call routes it here,
+/// so the tool, its cards, and its session links agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    History(HistoryAction),
+    Control(crate::app::session_control::Action),
+}
+
+/// A call that reads saved history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryAction {
+    /// Searches the index of saved sessions.
+    Search,
+    /// Reads a passage a search found: a `read` with an `anchor`.
+    Read,
+    /// Reads back a tool result compaction elided from this session.
+    Recall,
+}
+
+impl Route {
+    /// The route of a call with `arguments`: its `action`, and for a
+    /// `read`, whether it names an `anchor`. A `null` anchor counts as
+    /// absent, as every `null` argument does (see [`Action::parse`]).
+    pub(crate) fn of(arguments: &serde_json::Value) -> Option<Self> {
+        use crate::app::session_control::Action as Control;
+        let name = arguments.get("action")?.as_str()?;
+        let anchored = arguments
+            .get("anchor")
+            .is_some_and(|anchor| !anchor.is_null());
+        Some(match name {
+            "search" => Self::History(HistoryAction::Search),
+            "recall" => Self::History(HistoryAction::Recall),
+            "read" if anchored => Self::History(HistoryAction::Read),
+            name => Self::Control(Control::from_name(name)?),
+        })
+    }
+
+    /// Whether the call acts on, follows, or opens one session the daemon
+    /// has, which its result names as `session`: every control action but
+    /// `list`. A history `read`'s `session` is a search handle.
+    pub(crate) fn names_one_session(self) -> bool {
+        use crate::app::session_control::Action as Control;
+        matches!(self, Self::Control(action) if action != Control::List)
+    }
+}
+
+/// Whether a call with `arguments` names one session (see
+/// [`Route::names_one_session`]).
+pub(crate) fn names_one_session(arguments: &serde_json::Value) -> bool {
+    Route::of(arguments).is_some_and(Route::names_one_session)
+}
+
+/// A call's result `content` read as `T`: its JSON, which a control
+/// result follows with a line saying rho will tell the caller when the
+/// session's turn ends.
+pub(crate) fn result<T: serde::de::DeserializeOwned>(content: &str) -> Option<T> {
+    serde_json::Deserializer::from_str(content)
+        .into_iter()
+        .next()?
+        .ok()
+}
+
+/// The session a control call's result `content` names.
+pub(crate) fn result_session(content: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        session: String,
+    }
+    result::<Named>(content).map(|named| named.session)
+}
+
 /// Tool arguments: index-backed prior-session actions, current-session
 /// recall, which never touches the search index, or a call of the
 /// session-control core.

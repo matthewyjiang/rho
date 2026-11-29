@@ -441,14 +441,14 @@ fn read(
     } = target;
     let (predicate, scope_value) = scoped(scope, workspace);
     let sql = format!(
-        "select e.rowid,e.role,e.text,e.omitted
+        "select e.rowid,e.role,e.text,e.omitted,f.id
          from evidence e join files f on f.key=e.session
          where e.session=?1 and {predicate} and e.anchor=?4"
     );
     let row = connection.query_row(&sql, params![session,scope_value,current,anchor], |row| {
-        Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,usize>(3)?))
+        Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,usize>(3)?,row.get::<_,String>(4)?))
     }).optional()?.ok_or_else(|| anyhow::anyhow!("session anchor not found in requested scope; read with the scope the search used, or search again if the transcript changed"))?;
-    let (rowid, role, text, omitted) = row;
+    let (rowid, role, text, omitted, id) = row;
     // SQLite text length/substr stop at NUL. Rust windows preserve raw tool
     // errors containing NUL and use the same Unicode offsets as search.
     let total = text.chars().count();
@@ -475,6 +475,7 @@ fn read(
     Ok(ReadResponse {
         context,
         session: session.to_owned(),
+        id,
         anchor: anchor.to_owned(),
         role,
         text,

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{Location, SubagentRef, ToolContent, ToolKind, ToolStatus};
+use rho_protocol::{Location, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use rho_tools::{
     apply_patch::{parse_patch, Hunk},
@@ -22,9 +22,13 @@ use crate::{
         agent::starts_subagent,
         plan_exit,
         process::{starts_process, ProcessManager},
+        sessions::{names_one_session, result_session},
         todo,
     },
 };
+
+/// The tool whose calls may name another session.
+const SESSIONS_TOOL: &str = crate::session::search::TOOL_NAME;
 
 /// The read tool, whose `offset` argument is the first line it shows.
 const READ_FILE_TOOL: &str = "read_file";
@@ -183,23 +187,46 @@ struct GrepLine {
     line: u64,
 }
 
-/// The calls of a run under way that start background work, by provider
-/// id, so each shows the work it started once it finishes: a `process`
-/// start its process's terminal, an `agent` call its subagent.
-pub(super) struct BackgroundStarts {
+/// The session saved call `call`, which ended `status` with `text`, named,
+/// as a replay shows it.
+pub(super) fn saved_session(
+    call: &rho_sdk::model::ToolCall,
+    status: ToolStatus,
+    text: &str,
+) -> Option<ToolContent> {
+    let named = call.name == SESSIONS_TOOL
+        && status == ToolStatus::Completed
+        && names_one_session(&call.arguments);
+    named.then(|| session_content(text)).flatten()
+}
+
+/// The session a `sessions` call's result `text` names.
+fn session_content(text: &str) -> Option<ToolContent> {
+    let session = result_session(text)?;
+    Some(ToolContent::Session(SessionRef::new(
+        rho_protocol::SessionId::new(session),
+    )))
+}
+
+/// The calls of a run under way that link what they started or acted on,
+/// by provider id, so each shows it once it finishes: a `process` start
+/// its process's terminal, an `agent` call its subagent, and a `sessions`
+/// call that names one session that session.
+pub(super) struct CallLinks {
     processes: Option<ProcessManager>,
     subagents: Option<SubagentManager>,
-    started: HashMap<String, Launch>,
+    started: HashMap<String, Link>,
 }
 
-/// What a call starts.
+/// What a call links.
 #[derive(Clone, Copy)]
-enum Launch {
+enum Link {
     Process,
     Subagent,
+    Session,
 }
 
-impl BackgroundStarts {
+impl CallLinks {
     /// For a session whose background processes are `processes` and whose
     /// subagents are `subagents`.
     pub(super) fn new(
@@ -214,33 +241,44 @@ impl BackgroundStarts {
     }
 
     /// Call `id` to tool `name` with `arguments` started; only a `process`
-    /// start or an `agent` call counts.
+    /// start, an `agent` call, or a `sessions` call that names one session
+    /// counts.
     pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
-        let launch = if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
-            Launch::Process
+        let link = if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
+            Link::Process
         } else if starts_subagent(name) {
-            Launch::Subagent
+            Link::Subagent
+        } else if name == SESSIONS_TOOL && arguments.is_some_and(names_one_session) {
+            Link::Session
         } else {
             return;
         };
-        self.started.insert(id.to_owned(), launch);
+        self.started.insert(id.to_owned(), link);
     }
 
-    /// What call `id`, now finished as `status`, shows of the work it
-    /// started: its process's terminal, while it runs, whatever the call
-    /// reported, as a replay shows it; or its subagent, only when it
-    /// succeeded, since a failed `agent` call started no run, and one
-    /// another call with the same id started is not its own.
-    pub(super) fn finished(&mut self, id: &str, status: ToolStatus) -> Option<ToolContent> {
+    /// What call `id`, now finished as `status` with result `text`, links:
+    /// its process's terminal, while it runs, whatever the call reported,
+    /// as a replay shows it; its subagent, only when it succeeded, since a
+    /// failed `agent` call started no run, and one another call with the
+    /// same id started is not its own; or the session its result names,
+    /// only when it succeeded.
+    pub(super) fn finished(
+        &mut self,
+        id: &str,
+        status: ToolStatus,
+        text: Option<&str>,
+    ) -> Option<ToolContent> {
+        let succeeded = status == ToolStatus::Completed;
         match self.started.remove(id)? {
-            Launch::Process => {
+            Link::Process => {
                 let processes = self.processes.as_ref()?;
                 terminal(Some(processes), &processes.process_started_by(id)?)
             }
-            Launch::Subagent if status == ToolStatus::Completed => {
+            Link::Subagent if succeeded => {
                 subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent)
             }
-            Launch::Subagent => None,
+            Link::Session if succeeded => session_content(text?),
+            Link::Subagent | Link::Session => None,
         }
     }
 

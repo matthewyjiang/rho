@@ -17,7 +17,7 @@ pub(crate) mod process;
 pub(crate) mod pull_request;
 pub mod rho;
 mod sdk_features;
-mod sessions;
+pub(crate) mod sessions;
 pub(crate) mod todo;
 pub(crate) mod tool_name;
 pub(crate) use sdk_features::message_parent_bundle;

@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Location, SubagentRef, ToolContent, ToolKind, ToolStatus};
+use rho_protocol::{Location, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use serde_json::json;
 
-use super::{finished_locations, kind, started_locations, BackgroundStarts};
+use super::{finished_locations, kind, saved_session, started_locations, CallLinks};
 use crate::app::subagent_manager::SubagentManager;
 use crate::tools::process::{ProcessLimits, ProcessManager};
 
@@ -211,8 +211,56 @@ async fn a_finished_call_links_what_it_started() {
         let call = format!("{name}-{status:?}");
         processes.record_starter(&process, &call);
         subagents.record_starter("run", &call);
-        let mut starts = BackgroundStarts::new(Some(processes.clone()), Some(subagents.clone()));
+        let mut starts = CallLinks::new(Some(processes.clone()), Some(subagents.clone()));
         starts.started(&call, name, arguments);
-        assert_eq!(starts.finished(&call, status), expected, "{call}");
+        assert_eq!(starts.finished(&call, status, None), expected, "{call}");
+    }
+}
+
+// Covers: a `sessions` call that succeeded names the one session it acted
+// on, whose id its result gives, live and on replay alike, even with the
+// line that follows a control result; a failed call, a `list`, and a
+// history read, whose `session` is a search handle, name none.
+// Owner: session event session links
+#[test]
+fn a_finished_sessions_call_names_its_session() {
+    let named = ToolContent::Session(SessionRef::new(rho_protocol::SessionId::new("s1")));
+    let told = "{\n  \"session\": \"s1\"\n}\nrho tells you when this turn ends or asks a question.";
+    let prompt = json!({"action": "prompt", "session": "s1", "prompt": "go", "cursor": null});
+    let list = json!({"action": "list"});
+    let history = json!({"action": "read", "session": "s1", "anchor": "m1"});
+    let cases = [
+        ("prompt", &prompt, ToolStatus::Completed, told, Some(named)),
+        ("failed prompt", &prompt, ToolStatus::Failed, told, None),
+        (
+            "list",
+            &list,
+            ToolStatus::Completed,
+            r#"{"sessions": [], "more": false}"#,
+            None,
+        ),
+        (
+            "history read",
+            &history,
+            ToolStatus::Completed,
+            r#"{"session": "s1"}"#,
+            None,
+        ),
+    ];
+    for (case, arguments, status, text, expected) in cases {
+        let mut calls = CallLinks::new(/*processes*/ None, /*subagents*/ None);
+        calls.started(case, "sessions", Some(arguments));
+        assert_eq!(
+            calls.finished(case, status, Some(text)),
+            expected,
+            "live {case}"
+        );
+        let saved =
+            rho_sdk::model::ToolCall::new(case.into(), "sessions".into(), arguments.clone());
+        assert_eq!(
+            saved_session(&saved, status, text),
+            expected,
+            "replay {case}"
+        );
     }
 }

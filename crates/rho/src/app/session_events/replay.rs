@@ -465,8 +465,8 @@ impl ReplayedCall {
     }
 
     /// The call's content: every result's, in order, then the surface it
-    /// showed, the terminal of the process it started, and the subagent it
-    /// started.
+    /// showed, the terminal of the process it started, the subagent it
+    /// started, and the session it named.
     fn content(&self) -> Vec<rho_protocol::ToolContent> {
         self.results
             .iter()
@@ -477,6 +477,11 @@ impl ReplayedCall {
                 self.subagent
                     .clone()
                     .map(rho_protocol::ToolContent::Subagent),
+            )
+            .chain(
+                self.results.last().and_then(|result| {
+                    tools::saved_session(&self.call, self.status, &result.content)
+                }),
             )
             .collect()
     }

@@ -506,11 +506,31 @@ pub enum ToolContent {
     /// or not, as long as the daemon knows the run: a replay after a daemon
     /// restart leaves it out, and so does a call that failed.
     Subagent(super::SubagentRef),
+    /// The session a `sessions` call named or started, such as the one a
+    /// `prompt`, `wait`, or `answer` acted on, or the one a `new` opened,
+    /// for a client to link to. A call that failed, or that named no single
+    /// session (a `list`, or a history `search`, `recall`, or anchored
+    /// `read`), has none.
+    Session(SessionRef),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// A session another session's call names, as [`ToolContent::Session`]
+/// carries it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionRef {
+    pub session: super::SessionId,
+}
+
+impl SessionRef {
+    pub fn new(session: super::SessionId) -> Self {
+        Self { session }
+    }
 }
 
 /// One piece of a prompt or a user message.

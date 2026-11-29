@@ -74,6 +74,7 @@ Scenarios use `RHO_TUI_TEST_MODE=matrix` automatically. Exact prompts:
 | `fixture questionnaire` | Red/blue questionnaire |
 | `fixture progress tool` | Progress updates then fixed result |
 | `fixture delay` | Partial output, long wait for cancellation |
+| `fixture sessions call <json>` | Makes the `sessions` calls `<json>` gives in one turn; `$NEW` is the last started session, `$WORKSPACE` the workspace |
 | `fixture markdown headings` | Streams ATX headings across split deltas |
 | `fixture markdown emphasis stream` | Streams stable prose, then open emphasis, then close |
 | `fixture bulk one` / `fixture bulk two` | Long transcript for scrolling |

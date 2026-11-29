@@ -112,9 +112,9 @@ pub(crate) struct LiveEvents {
     /// Whether the run under way was cancelled, so the calls it leaves
     /// open close `cancelled` rather than `failed`.
     run_cancelled: bool,
-    /// The calls under way that start background work, each of which shows
-    /// that work once it finishes.
-    background_starts: tools::BackgroundStarts,
+    /// The calls under way that start background work or name a session,
+    /// each of which links it once it finishes.
+    call_links: tools::CallLinks,
     /// The context fill last reported, which usage the provider counts
     /// within a response repeats.
     used_tokens: Option<u64>,
@@ -201,7 +201,7 @@ impl LiveEvents {
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
             run_cancelled: false,
-            background_starts: tools::BackgroundStarts::new(
+            call_links: tools::CallLinks::new(
                 tools.processes().cloned(),
                 tools.subagents().cloned(),
             ),
@@ -490,7 +490,7 @@ impl LiveEvents {
                     .proposed
                     .remove(call_id.as_str())
                     .map(|call| call.arguments);
-                self.background_starts
+                self.call_links
                     .started(call_id.as_str(), name, arguments.as_ref());
                 // A call its streamed arguments already opened keeps its id.
                 let (id, superseded) = match self.announced.get_mut(call_id.as_str()) {
@@ -546,10 +546,11 @@ impl LiveEvents {
                     .and_then(|output| crate::tools::ui::shown_surface(output.presentation()))
                     .or(reported);
                 finished.content.extend(surface);
-                let started = self
-                    .background_starts
-                    .finished(call_id.as_str(), finished.status);
-                finished.content.extend(started);
+                let text = result.output().map(|output| output.content());
+                let linked = self
+                    .call_links
+                    .finished(call_id.as_str(), finished.status, text);
+                finished.content.extend(linked);
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.
@@ -689,7 +690,7 @@ impl LiveEvents {
         self.steers.clear();
         self.applied_unseen.clear();
         self.surfaces.clear();
-        self.background_starts.clear();
+        self.call_links.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
         let compaction =

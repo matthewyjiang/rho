@@ -492,6 +492,11 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                             .meta(markers::subagent(child)),
                     )
                 }
+                // A peer session a `sessions` call named: ACP v2's `session`
+                // content may only name a session the host already knows,
+                // through its own setup or a child's announcement, and a
+                // peer session is neither. The call's text names it.
+                wire::ToolContent::Session(_) => return None,
                 // `Moved` marks the diffs above; `Unknown`, content a newer
                 // daemon sends, or a terminal or child a v1 host could not
                 // show.

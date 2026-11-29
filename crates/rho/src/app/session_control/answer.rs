@@ -37,7 +37,7 @@ impl SessionControl {
             })
             .await;
         match answered {
-            Ok(_) => Ok(AnswerResult {}),
+            Ok(_) => Ok(AnswerResult { session }),
             Err(DaemonError::Request(ClientError::Rpc { error, .. }))
                 if error.error_code() == Some(ErrorCode::InputNotOpen) =>
             {

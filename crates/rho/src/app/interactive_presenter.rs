@@ -459,21 +459,13 @@ impl InteractiveToolPresenter {
                 image_asset: None,
             };
         }
-        if view.kind == ToolKind::Sessions {
-            if let Some(mut card) = sessions_format::finished_card(&view.arguments, content, ok) {
-                card.push_notice_facts(view.metadata.presentation_notices());
-                return FinishedToolPresentation {
-                    presentation: rho_protocol::display::Presentation::SummaryCard(card),
-                    image_asset: None,
-                };
-            }
-        }
         let presented = presentation(view, finished_card(view, content, ok, &self.cwd, data));
         FinishedToolPresentation {
             // Workflow receipts keep diagnostics and artifacts behind expansion,
-            // with errors promoted to facts. Skills and plan approvals also
-            // collapse to receipts, except failures use ordinary error cards.
-            presentation: if view.kind == ToolKind::Workflow
+            // with errors promoted to facts, and so do sessions calls. Skills
+            // and plan approvals also collapse to receipts, except failures
+            // use ordinary error cards.
+            presentation: if matches!(view.kind, ToolKind::Workflow | ToolKind::Sessions)
                 || (matches!(view.kind, ToolKind::Skill | ToolKind::ExitPlanMode) && ok)
             {
                 rho_protocol::display::Presentation::SummaryCard(presented.card)

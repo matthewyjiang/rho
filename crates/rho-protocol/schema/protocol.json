@@ -11516,6 +11516,18 @@
       ],
       "type": "object"
     },
+    "SessionRef": {
+      "description": "A session another session's call names, as [`ToolContent::Session`]\ncarries it.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "SessionRenameParams": {
       "description": "Params of [`SESSION_RENAME`].",
       "properties": {
@@ -13232,6 +13244,20 @@
           "properties": {
             "type": {
               "const": "subagent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SessionRef",
+          "description": "The session a `sessions` call named or started, such as the one a\n`prompt`, `wait`, or `answer` acted on, or the one a `new` opened,\nfor a client to link to. A call that failed, or that named no single\nsession (a `list`, or a history `search`, `recall`, or anchored\n`read`), has none.",
+          "properties": {
+            "type": {
+              "const": "session",
               "type": "string"
             }
           },

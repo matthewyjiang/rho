@@ -1,146 +1,110 @@
-//! Sessions owns the evidence-to-card projection; renderers only know receipts.
+//! Cards for `sessions` calls. A call searches saved history (`history`:
+//! `search`, `recall`, and a `read` with an `anchor`) or acts on sessions
+//! the daemon has (`control`: every other action). Each half projects its
+//! calls' arguments and JSON results into cards; renderers only see cards.
+//!
+//! Every card reads `<verb>  <target>`, with the verb progressive while the
+//! call runs and past once it ended: `waiting on 1a2b3c4d`, then `waited
+//! Fix fold jump · completed`.
 
-use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
-use serde::Deserialize;
+use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
 use serde_json::Value;
 
-use super::format::string_arg;
+use super::format::{push_error_output, split_body_lines, string_arg, truncate};
+use crate::tools::sessions::{result, Route};
 
+#[path = "interactive_presenter_sessions/control.rs"]
+mod control;
+#[path = "interactive_presenter_sessions/history.rs"]
+mod history;
+
+/// A header verb in both tenses.
+#[derive(Clone, Copy)]
+struct Verb {
+    running: &'static str,
+    done: &'static str,
+}
+
+impl Verb {
+    const fn new(running: &'static str, done: &'static str) -> Self {
+        Self { running, done }
+    }
+
+    /// The header naming `target`, in the tense of a card with `status`: an
+    /// interrupted call never ended, so it keeps the running verb.
+    fn header(self, status: ToolCardStatus, target: impl Into<String>) -> ToolHeader {
+        let verb = match status {
+            ToolCardStatus::Ok | ToolCardStatus::Error => self.done,
+            ToolCardStatus::Running | ToolCardStatus::Interrupted | ToolCardStatus::Unknown => {
+                self.running
+            }
+            // A status a newer protocol adds.
+            _ => self.running,
+        };
+        ToolHeader::status_first(verb, target)
+    }
+}
+
+/// The card of a call with `arguments` before it finished, from its
+/// arguments alone.
 pub(super) fn preview_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
-    let (verb, primary) = match arguments.get("action").and_then(Value::as_str) {
-        Some("search") => (
-            "sessions.search",
-            string_arg(arguments, "query").map(|q| format!("{q:?}")),
-        ),
-        Some("read") => (
-            "sessions.read",
-            // Match the eight-character session identity used by the sessions CLI.
-            string_arg(arguments, "session").map(|id| id.chars().take(8).collect()),
-        ),
-        Some("recall") => ("sessions.recall", string_arg(arguments, "recall_id")),
-        _ => ("sessions", None),
+    let header = match Route::of(arguments) {
+        Some(Route::History(action)) => history::preview_header(action, arguments, status),
+        Some(Route::Control(action)) => control::preview_header(action, arguments, status),
+        None => ToolHeader::call(crate::session::search::TOOL_NAME, None),
     };
-    ToolCard::new(status, ToolFamily::Default, ToolHeader::call(verb, primary))
+    ToolCard::new(status, ToolFamily::Default, header)
 }
 
-/// Unknown or malformed payloads use the normal visible-output fallback.
-/// Errors must never disappear into a collapsed evidence body.
-pub(super) fn finished_card(arguments: &Value, content: &str, ok: bool) -> Option<ToolCard> {
+/// The card of a finished call. A failure shows its error; a result the
+/// card cannot read shows as it came, under the call's header.
+pub(super) fn finished_card(arguments: &Value, content: &str, ok: bool) -> ToolCard {
+    let status = ToolCardStatus::from_finished(ok);
     if !ok {
-        return None;
+        let mut card = preview_card(arguments, status);
+        push_error_output(&mut card, content);
+        return card;
     }
-    let mut card = preview_card(arguments, ToolCardStatus::Ok);
-    let mut lines = Vec::new();
-    let (summary, index) = match arguments.get("action")?.as_str()? {
-        "search" => search_receipt(serde_json::from_str(content).ok()?, &mut lines),
-        "read" => {
-            let result: ReadResult = serde_json::from_str(content).ok()?;
-            let excerpt = result.excerpt;
-            let mut summary = format!(
-                "{} · chars {}–{} of {}",
-                excerpt.role, excerpt.start, excerpt.end, excerpt.total_chars
-            );
-            if result.next_start.is_some() {
-                summary.push_str(" · more available");
-            }
-            if excerpt.omitted_blocks > 0 {
-                summary.push_str(&format!(" · {} blocks omitted", excerpt.omitted_blocks));
-            }
-            lines.push(format!("session: {}", result.session));
-            lines.push(format!("anchor: {}", excerpt.anchor));
-            lines.push(String::new());
-            lines.extend(excerpt.text.lines().map(str::to_owned));
-            if let Some(start) = result.next_start {
-                lines.push(format!("passage continues at char {start}"));
-            }
-            if let Some(anchor) = result.next_anchor {
-                lines.push(format!("next anchor: {anchor}"));
-            }
-            if let Some(anchor) = result.previous_anchor {
-                lines.push(format!("previous anchor: {anchor}"));
-            }
-            (summary, result.index)
-        }
-        _ => return None,
+    let card = match Route::of(arguments) {
+        Some(Route::History(action)) => history::finished_card(action, arguments, content),
+        Some(Route::Control(action)) => control::finished_card(action, arguments, content),
+        None => None,
     };
-    card.push_fact(ToolFact::Meta { text: summary });
-    if index.skipped_files > 0 || index.omitted_records > 0 {
-        card.push_fact(ToolFact::Meta {
-            text: format!(
-                "index omissions: {} files skipped · {} records omitted",
-                index.skipped_files, index.omitted_records
-            ),
-        });
-    }
-    card.body = ToolBody::Lines(lines);
-    Some(card)
+    card.unwrap_or_else(|| {
+        let mut card = preview_card(arguments, status);
+        card.body = ToolBody::Lines(split_body_lines(content));
+        card
+    })
 }
 
-/// Builds the receipt summary and fills the expanded body for one search page.
-fn search_receipt(page: SearchResult, lines: &mut Vec<String>) -> (String, IndexReport) {
-    let mut body = Vec::new();
-    let (count, total, noun) = match page.listing {
-        SearchListing::Sessions {
-            total_sessions,
-            sessions,
-        } => {
-            let count = sessions.len();
-            for group in sessions {
-                body.push(String::new());
-                body.push(format!("session {} · {}", group.id, group.workspace));
-                body.push(format!("handle: {}", group.session));
-                body.push(format!(
-                    "{} matching {}",
-                    group.matching_messages,
-                    plural(group.matching_messages, "message")
-                ));
-                for excerpt in group.excerpts {
-                    push_excerpt(&mut body, excerpt);
-                }
-                if group.omitted_matches > 0 {
-                    body.push(format!(
-                        "{} more matching messages not included",
-                        group.omitted_matches
-                    ));
-                }
-            }
-            (count, total_sessions, "session")
-        }
-        SearchListing::Matches {
-            session,
-            total_matches,
-            matches,
-        } => {
-            let count = matches.len();
-            if let Some(session) = session {
-                body.push(String::new());
-                body.push(format!("handle: {session}"));
-            }
-            for excerpt in matches {
-                push_excerpt(&mut body, excerpt);
-            }
-            (count, total_matches, "message")
-        }
-    };
-    let noun = plural(total, noun);
-    let mut summary = if total == 0 {
-        format!("no matching {noun} · {}", page.scope)
-    } else if count == total {
-        format!("{count} matching {noun} · {}", page.scope)
+/// A body of `lines`, or none to expand when there are none.
+fn body(lines: Vec<String>) -> ToolBody {
+    if lines.is_empty() {
+        ToolBody::None
     } else {
-        format!("{count} of {total} matching {noun} · {}", page.scope)
-    };
-    if let Some(offset) = page.next_offset {
-        summary.push_str(" · more results available");
-        lines.push(format!("next search offset: {offset}"));
+        ToolBody::Lines(lines)
     }
-    if let Some(budget) = page.output_budget_bytes {
-        summary.push_str(&format!(" · output limited to {budget} bytes"));
-    }
-    // Blank lines separate sections, so none leads an otherwise empty body.
-    let skip = usize::from(lines.is_empty() && body.first().is_some_and(String::is_empty));
-    lines.extend(body.into_iter().skip(skip));
-    (summary, page.index)
+}
+
+/// The short form of a session id or handle, as `rho sessions` shows it.
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+/// `text`'s first non-empty line, quoted and shortened to fit a header or
+/// fact, and whether that left any of `text` out.
+fn quoted_first_line(text: &str) -> (String, bool) {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    let shown = truncate(first, 72);
+    let whole = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = shown != whole || lines.next().is_some();
+    (format!("\"{shown}\""), cut)
+}
+
+/// `count` and `noun`, plural unless `count` is 1.
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {}", plural(count, noun))
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -151,78 +115,12 @@ fn plural(count: usize, noun: &str) -> String {
     }
 }
 
-fn push_excerpt(lines: &mut Vec<String>, excerpt: Excerpt) {
-    lines.push(String::new());
-    lines.push(format!(
-        "{} · {} · chars {}–{} of {}",
-        excerpt.role, excerpt.anchor, excerpt.start, excerpt.end, excerpt.total_chars
-    ));
-    lines.extend(excerpt.text.lines().map(str::to_owned));
-    if excerpt.omitted_blocks > 0 {
-        lines.push(format!("{} blocks omitted", excerpt.omitted_blocks));
-    }
+/// The `session` argument, shortened, for a card whose result has not
+/// named the session yet.
+fn session_arg(arguments: &Value) -> String {
+    string_arg(arguments, "session").map_or_else(|| "session".to_owned(), |id| short_id(&id))
 }
 
-#[derive(Deserialize)]
-struct SearchResult {
-    index: IndexReport,
-    scope: String,
-    next_offset: Option<usize>,
-    output_budget_bytes: Option<usize>,
-    #[serde(flatten)]
-    listing: SearchListing,
-}
-
-/// Prior-session scopes list session groups; scope `current` lists messages.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum SearchListing {
-    Sessions {
-        total_sessions: usize,
-        sessions: Vec<SessionGroup>,
-    },
-    Matches {
-        session: Option<String>,
-        total_matches: usize,
-        matches: Vec<Excerpt>,
-    },
-}
-
-#[derive(Deserialize)]
-struct SessionGroup {
-    session: String,
-    id: String,
-    workspace: String,
-    matching_messages: usize,
-    excerpts: Vec<Excerpt>,
-    omitted_matches: usize,
-}
-
-#[derive(Deserialize)]
-struct Excerpt {
-    anchor: String,
-    role: String,
-    start: usize,
-    end: usize,
-    total_chars: usize,
-    text: String,
-    omitted_blocks: usize,
-}
-
-#[derive(Deserialize)]
-struct ReadResult {
-    index: IndexReport,
-    session: String,
-    #[serde(flatten)]
-    excerpt: Excerpt,
-    next_start: Option<usize>,
-    next_anchor: Option<String>,
-    previous_anchor: Option<String>,
-}
-
-/// Keep incomplete-index notices visible, but omit routine cache statistics.
-#[derive(Deserialize)]
-struct IndexReport {
-    skipped_files: usize,
-    omitted_records: usize,
-}
+#[cfg(test)]
+#[path = "interactive_presenter_sessions_tests.rs"]
+mod tests;

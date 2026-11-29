@@ -202,7 +202,7 @@ async fn a_hub_drives_a_session_a_person_opened_on_a_remote() {
             )),
             steered["id"].is_string(),
             steered["server"].clone(),
-            cancelled,
+            cancelled.map(|cancelled| cancelled["server"].clone()),
             settled["state"].clone(),
         ),
         (
@@ -212,7 +212,7 @@ async fn a_hub_drives_a_session_a_person_opened_on_a_remote() {
             ],
             true,
             json!("lab-box"),
-            Ok(json!({"server": "lab-box"})),
+            Ok(json!("lab-box")),
             json!("cancelled"),
         ),
         "remote log:\n{}",

@@ -12,7 +12,7 @@ const RELEASE_POLL: Duration = Duration::from_millis(20);
 /// Names the workspace the PTY harness reads and writes fixture files in. A
 /// daemon-hosted fixture runs in the daemon, whose working directory is `/`,
 /// not the workspace, so it finds them through this.
-const WORKSPACE_ENV: &str = "RHO_TUI_FIXTURE_WORKSPACE";
+pub(super) const WORKSPACE_ENV: &str = "RHO_TUI_FIXTURE_WORKSPACE";
 
 /// Where the workspace's `file` is: in the harness's workspace, or relative
 /// to this process's working directory, which is the workspace in process.

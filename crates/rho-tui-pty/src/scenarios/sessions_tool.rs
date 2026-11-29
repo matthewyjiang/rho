@@ -50,7 +50,7 @@ fn exercise_cards(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("sessions search complete", STREAM)?;
     // Title insertion shifts card rows; settle it before the later mouse steps.
     harness.wait_for_text("session titled:", STREAM)?;
-    harness.assert_screen_contains("sessions.search(\"quartz\")")?;
+    harness.assert_screen_contains("searched  \"quartz\"")?;
     harness.assert_screen_contains("1 matching session · repo")?;
     assert_evidence_hidden(harness)?;
 
@@ -89,7 +89,8 @@ fn exercise_cards(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("read_collapsed");
     harness.submit_text("fixture sessions read")?;
     harness.wait_for_text("sessions read complete", STREAM)?;
-    let header = format!("sessions.read({})", &session[..8]);
+    // The read names the session it read, never the search handle it took.
+    let header = format!("read  history {}", &SESSION_ID[..8]);
     harness.assert_screen_contains(&header)?;
     let summary = format!("user · chars 0–{} of {}", EVIDENCE.len(), EVIDENCE.len());
     harness.assert_screen_contains(&summary)?;
@@ -102,7 +103,7 @@ fn exercise_cards(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("read_expanded_by_click");
     click_card(harness, &header)?;
     harness.wait_for_text(EVIDENCE, SETTLE)?;
-    harness.assert_screen_contains(&format!("session: {session}"))?;
+    harness.assert_screen_contains(&format!("session: {SESSION_ID}"))?;
     harness.assert_screen_contains(&format!("anchor: {anchor}"))?;
     harness.assert_screen_contains("next anchor:")?;
     click_card(harness, &header)?;
@@ -121,21 +122,21 @@ fn exercise_cards(harness: &mut PtyHarness) -> Result<()> {
     harness.set_phase("empty_search_receipt");
     harness.submit_text("fixture sessions empty")?;
     harness.wait_for_text("sessions empty complete", STREAM)?;
-    harness.assert_screen_contains("sessions.search(\"absentneedle\")")?;
+    harness.assert_screen_contains("searched  \"absentneedle\"")?;
     harness.assert_screen_contains("no matching sessions · repo")?;
     assert_evidence_hidden(harness)?;
 
     harness.set_phase("error_stays_visible");
     harness.submit_text("fixture sessions error")?;
     harness.wait_for_text("sessions error complete", STREAM)?;
-    harness.assert_screen_contains("✗ sessions.search")?;
+    harness.assert_screen_contains("✗ searched")?;
     harness.assert_screen_contains("sessions search query must not be empty")?;
 
     // This session's own first turn is searchable once saved, as one message.
     harness.set_phase("current_scope_search");
     harness.submit_text("fixture sessions current")?;
     harness.wait_for_text("sessions current complete", STREAM)?;
-    harness.assert_screen_contains("sessions.search(\"search complete\")")?;
+    harness.assert_screen_contains("searched  \"search complete\"")?;
     harness.assert_screen_contains("1 matching message · current")?;
     harness.inject_key(&Key::Ctrl('o'))?;
     harness.wait_for_text("assistant · ", SETTLE)

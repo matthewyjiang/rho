@@ -36,7 +36,8 @@ Over stdio the host has write access unless you start the server [read-only](#re
   "state": "completed",
   "done": true,
   "outcome": {"type": "answered", "text": "…", "stop": "end_turn"},
-  "cursor": "4f0a…:42"
+  "cursor": "4f0a…:42",
+  "title": "Fix the flaky test"
 }
 ```
 
@@ -45,6 +46,7 @@ Over stdio the host has write access unless you start the server [read-only](#re
 - `outcome.text` is the final answer. `read` returns the whole conversation.
 - `inputs` lists the approvals or questions the turn waits on. A subagent's question stops `wait` too, even with no turn running.
 - `turn` is the turn `state` is of.
+- `title` is the session's title, as `list` gives it, once it has one. `read`, `prompt`, `steer`, and `cancel` return it too, beside the `session` they acted on.
 
 ## Sessions you opened yourself
 
