@@ -7,9 +7,9 @@ use std::{
 
 use agent_client_protocol::{
     v1::schema::{
-        CompleteElicitationNotification, CreateElicitationRequest, CreateElicitationResponse,
-        RequestPermissionRequest, RequestPermissionResponse, SessionId as AcpSessionId,
-        SessionNotification, SessionUpdate,
+        CompleteElicitationNotification, ContentBlock, CreateElicitationRequest,
+        CreateElicitationResponse, RequestPermissionRequest, RequestPermissionResponse,
+        SessionId as AcpSessionId, SessionNotification, SessionUpdate,
     },
     Error as AcpError,
 };
@@ -242,9 +242,14 @@ struct Pump {
 
 impl Pump {
     fn start(state: JobState, turn: Option<&str>, script: Script) -> Self {
+        Self::opening(attach_response(Replay::Reset, 0, state, turn), script)
+    }
+
+    /// A pump started on the opening attach `response`, whose replay the
+    /// host already has.
+    fn opening(response: SessionAttachResponse, script: Script) -> Self {
         let host = Arc::new(Host::default());
         let script = Arc::new(script);
-        let response = attach_response(Replay::Reset, 0, state, turn);
         let shared = Arc::new(Shared {
             options: Mutex::new(response.options.clone()),
             background: Mutex::default(),
@@ -339,6 +344,20 @@ impl Pump {
             .send(Inbound::Control(Control::Flush(done)))
             .unwrap();
         flushed.await.unwrap();
+    }
+
+    /// The text of each agent message chunk the host was sent.
+    fn replies(&self) -> Vec<String> {
+        let sent = self.host.sent.lock().unwrap();
+        sent.iter()
+            .filter_map(|notification| match &notification.update {
+                SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+                    ContentBlock::Text(text) => Some(text.text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
     }
 
     fn attachment(&self) -> Attachment {
@@ -443,6 +462,35 @@ async fn armed_prompts_match_their_own_turn() {
         };
         assert_eq!(seen, expected, "{label}");
     }
+}
+
+// Covers: an answer no chunk showed reaches the host as the prompt's turn
+// ends, also after a history the host already has whose last reply reads
+// the same: the host's own prompt, which it is not echoed, still starts a
+// new reply
+// Owner: ACP session pump
+#[tokio::test]
+async fn an_unstreamed_answer_reaches_the_host_after_a_skipped_history() {
+    let response = attach_response(Replay::Reset, 2, JobState::Idle, None);
+    let mut pump = Pump::opening(response, Script::default());
+    pump.live(user("m0"));
+    pump.live(SessionEvent::AgentMessageChunk {
+        message: wire::MessageId::new("r0"),
+        text: "Done.".into(),
+    });
+    let mut prompt = pump.arm(Some("t1"));
+    pump.live(running("t1"));
+    pump.live(user("m1"));
+    pump.live(ended("t1", answered("Done.")));
+    pump.flush().await;
+
+    assert_eq!(
+        (
+            pump.replies(),
+            prompt.outcome().map(|outcome| outcome.is_ok())
+        ),
+        (vec!["Done.".to_owned()], Some(true))
+    );
 }
 
 // Covers: a host told that a turn it did not prompt is running, at attach

@@ -611,6 +611,7 @@ impl Relay {
                     if lock(&self.state).released {
                         return Next::Stop(Stopped::Released);
                     }
+                    self.updates.observe(&event);
                     let Some(position) = self.position.as_mut() else {
                         return Next::Stop(Stopped::Ended);
                     };
@@ -620,7 +621,7 @@ impl Relay {
                             match &self.show {
                                 Show::Live => self.live(&event),
                                 Show::History { .. } => self.replayed(&event),
-                                Show::Skip => self.updates.shown(&event),
+                                Show::Skip => {}
                             }
                             if left == 0 {
                                 self.history_over();

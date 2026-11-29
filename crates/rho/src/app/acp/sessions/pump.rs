@@ -455,6 +455,7 @@ impl Pump {
     }
 
     async fn event(&mut self, seq: Seq, event: SessionEvent) {
+        self.updates.observe(&event);
         if let SessionEvent::Usage {
             used_tokens,
             window_tokens,
@@ -495,7 +496,6 @@ impl Pump {
             Show::Missed => self.live(event).await,
             // The host has the history; only the followed turn reads it.
             Show::Skip => {
-                self.updates.shown(&event);
                 self.follow_turn(&event);
             }
         }
@@ -626,7 +626,7 @@ impl Pump {
             // The host already shows its own prompt.
             SessionEvent::UserMessage { .. } if own => {}
             // Mapped above; `follow_turn` settled the followed turn's, and
-            // the host follows any other no other way.
+            // the host learns of any other turn's end no other way.
             SessionEvent::TurnEnded { .. } => {}
             SessionEvent::State { state, turn } => {
                 let before = self

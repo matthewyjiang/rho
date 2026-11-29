@@ -8,10 +8,12 @@
 //!
 //! A turn's end maps to the answer text its chunks did not show, as one
 //! more agent chunk ([`StreamedReply`]): a provider that returns a reply
-//! without streaming it leaves it only there.
+//! without streaming it leaves it only there. So that it knows what the
+//! host was shown, the stream reader passes [`Updates::observe`] every
+//! event it reads, mapped or not, before mapping any.
 //!
-//! Events that are not transcript updates map to nothing here; the session
-//! pump handles them (`sessions/pump.rs`): `TurnEnded` ends a prompt,
+//! Other events that are not transcript updates map to nothing here; the
+//! session pump handles them (`sessions/pump.rs`): `TurnEnded` ends a prompt,
 //! `State` tracks the attachment's job and Herdr, `Input*` open or close host
 //! prompts (`inputs.rs`), and `OptionsChanged` is diffed against what the
 //! host last saw ([`options_changed`]).
@@ -34,7 +36,10 @@ use rho_protocol::{self as wire, SessionEvent};
 use serde_json::Value;
 
 use super::{host_features::HostFeatures, markers, options, permission};
-use crate::{app::streamed_reply::StreamedReply, permission::PermissionMode};
+use crate::{
+    app::streamed_reply::{MissingReply, StreamedReply},
+    permission::PermissionMode,
+};
 
 /// Hosts with their own transcript use this marker to avoid duplicating it.
 const REPLAY_META_KEY: &str = "isReplay";
@@ -60,6 +65,9 @@ pub(super) struct Updates {
     started_compactions: HashSet<String>,
     /// What the host was shown of the turn's reply, which its end completes.
     reply: StreamedReply,
+    /// The answer text the last observed turn end carried that no chunk
+    /// showed, until that end is mapped.
+    missing_reply: Option<MissingReply>,
     /// Prefix of the IDs this mapping mints, unique per process, so hosts
     /// that keep their transcript across reconnects never merge two.
     nonce: String,
@@ -77,21 +85,23 @@ impl Updates {
             seen_tools: HashSet::new(),
             started_compactions: HashSet::new(),
             reply: StreamedReply::default(),
+            missing_reply: None,
             nonce,
             minted: 0,
         }
     }
 
-    /// Takes `event` as one the host already has, as a resume without
-    /// replay skips the history: a turn's end then completes only what the
-    /// host was shown.
-    pub(super) fn shown(&mut self, event: &SessionEvent) {
-        self.reply.observe(event);
+    /// Takes `event` as the stream delivered it: once for every event,
+    /// whether the host is shown it, has it already (a resume without
+    /// replay skips the history), or follows it another way (its own
+    /// prompt), and before [`Self::map`] maps it.
+    pub(super) fn observe(&mut self, event: &SessionEvent) {
+        self.missing_reply = self.reply.observe(event);
     }
 
-    /// The ACP updates `event` shows as.
+    /// The ACP updates `event` shows as. A turn's end shows what
+    /// [`Self::observe`] found missing of its answer.
     pub(super) fn map(&mut self, event: &SessionEvent) -> Vec<SessionUpdate> {
-        let missing_reply = self.reply.observe(event);
         match event {
             // A steer shows as the user message it applied as.
             SessionEvent::UserMessage {
@@ -167,7 +177,9 @@ impl Updates {
                 display: _,
             } => vec![self.card(title, markdown, plain, *tone)],
             SessionEvent::Notice { text } => vec![self.notice(text)],
-            SessionEvent::TurnEnded { .. } => missing_reply
+            SessionEvent::TurnEnded { .. } => self
+                .missing_reply
+                .take()
                 .map(|missing| {
                     let message = match missing.continues {
                         Some(message) => MessageId::new(message.as_str()),
