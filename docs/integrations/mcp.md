@@ -50,7 +50,7 @@ In a [daemon](../daemon.md) session, the ambient environment is that of the clie
 
 The explicit overlay is applied after sanitization, so it may intentionally restore a variable under the name a server expects. **Configuration is the trust boundary:** enabling a server is permission to start it for discovery and to expose its tools. Tool calls are RPCs on that already-running session; they do not re-request process or network capabilities and are not blocked by plan mode. The process is not an operating-system sandbox and runs with the current user's rights.
 
-Rho closes MCP sessions during normal session shutdown. The stdio transport closes the child's input, waits for clean exit, and kills the child if it does not exit through the transport's cleanup path. Initialization failures also drop and clean up the child.
+Rho closes MCP sessions during normal session shutdown. The stdio transport closes the child's input and waits for a clean exit. On Unix, a child still running after 3 seconds gets `SIGTERM` and another 3 seconds before it is killed; on other platforms it is killed after the first wait. Initialization failures also drop and clean up the child.
 
 ## Streamable HTTP servers
 
