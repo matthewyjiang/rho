@@ -137,7 +137,8 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
     }));
     let asks = pretty(json!({
         "session": ID, "state": "waiting_for_input", "done": true,
-        "inputs": [{"id": 7, "ask": {"kind": "question", "title": "Pick a fix", "questions": [{
+        "inputs": [{"id": 7, "ask": {"kind": "question", "title": "Pick a fix",
+            "reason": "Two fixes pass the tests.", "questions": [{
             "id": "fix", "prompt": "Which fix?", "header": "Fix", "selection": "one",
             "allow_other": false, "required": true,
             "default": {"values": ["clamp"], "style": "selected"},
@@ -149,6 +150,8 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
         "outcome": {"type": "failed", "error": {"kind": "provider", "message": "rate limited\nretry later"}},
     }));
     let running = pretty(json!({"session": ID, "state": "running", "done": false}));
+    let long = "it keeps the jump bounded ".repeat(6);
+    let long = long.trim_end().to_owned();
     let wait_for = json!({"action": "wait", "session": ID, "timeout_secs": 50});
 
     let cases = [
@@ -220,6 +223,16 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             done("answered", "Fix fold jump").with_facts(vec![meta("fix: clamp · why: it, fits")]),
         ),
         (
+            "answer too long for its line",
+            json!({"action": "answer", "session": ID, "request": 7,
+                   "answers": {"fix": ["clamp"], "why": [long.as_str()]}}),
+            titled.as_str(),
+            true,
+            done("answered", "Fix fold jump")
+                .with_facts(vec![meta("fix: clamp · why: it keeps the jump bounded it keeps the jump bounded it keeps the jump bounded it keeps the jump bound…")])
+                .with_body(ToolBody::Lines(vec!["fix: clamp".into(), format!("why: {long}")])),
+        ),
+        (
             "decline",
             json!({"action": "answer", "session": ID, "request": 7, "decline": true}),
             titled.as_str(),
@@ -251,7 +264,12 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             true,
             done("waited", "1a2b3c4d · needs an answer")
                 .with_facts(vec![meta("asks \"Pick a fix\" · 1 question · request 7")])
-                .with_body(lines(&["Fix: Which fix?", "  • Clamp (default)", "  • Skip"])),
+                .with_body(lines(&[
+                    "Two fixes pass the tests.",
+                    "Fix: Which fix?",
+                    "  • Clamp (default)",
+                    "  • Skip",
+                ])),
         ),
         (
             "wait, failed",

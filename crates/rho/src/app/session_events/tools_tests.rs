@@ -220,7 +220,8 @@ async fn a_finished_call_links_what_it_started() {
 // Covers: a `sessions` call that succeeded names the one session it acted
 // on, whose id its result gives, live and on replay alike, even with the
 // line that follows a control result; a failed call, a `list`, and a
-// history read, whose `session` is a search handle, name none.
+// history read, whose `session` is a search handle, name none, even under
+// an id an earlier call that would have named one started with.
 // Owner: session event session links
 #[test]
 fn a_finished_sessions_call_names_its_session() {
@@ -249,6 +250,8 @@ fn a_finished_sessions_call_names_its_session() {
     ];
     for (case, arguments, status, text, expected) in cases {
         let mut calls = CallLinks::new(/*processes*/ None, /*subagents*/ None);
+        // A provider that reuses an id: the earlier call's link is dropped.
+        calls.started(case, "sessions", Some(&prompt));
         calls.started(case, "sessions", Some(arguments));
         assert_eq!(
             calls.finished(case, status, Some(text)),

@@ -130,7 +130,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
         }
         Action::Answer => {
             let mut card = card(titled(content, |answered: &AnswerResult| &answered.session)?.0);
-            card.push_fact(meta(answer_summary(arguments)));
+            push_answers(&mut card, arguments);
             card
         }
         Action::Read => {
@@ -323,9 +323,16 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
     card.push_fact(ToolFact::Meta { text });
 }
 
-/// A question ask's questions, each with its choices, the default marked.
+/// A question ask's reason, then its questions, each with its choices, the
+/// default marked.
 fn question_lines(ask: &QuestionAsk) -> Vec<String> {
-    let mut lines = Vec::new();
+    // Why it asks, which a person needs to choose.
+    let mut lines: Vec<String> = ask
+        .reason
+        .iter()
+        .flat_map(|reason| reason.lines())
+        .map(str::to_owned)
+        .collect();
     for question in &ask.questions {
         let label = question.header.as_deref().unwrap_or(&question.id);
         lines.push(format!("{label}: {}", question.prompt));
@@ -361,21 +368,34 @@ fn push_message_body(card: &mut ToolCard, message: Option<String>) {
     }
 }
 
-/// An answer's answers, `question: value, value` each, or that it declined.
-fn answer_summary(arguments: &Value) -> String {
+/// An answer's answers, `question: value, value` each, on one line, with
+/// all of them to expand when that line left some out; or that it declined.
+fn push_answers(card: &mut ToolCard, arguments: &Value) {
     let answers = arguments
         .get("answers")
         .and_then(|answers| BTreeMap::<String, Vec<String>>::deserialize(answers).ok());
-    match answers {
-        Some(answers) => super::truncate(
-            &answers
+    let Some(answers) = answers else {
+        card.push_fact(ToolFact::Meta {
+            text: "declined".to_owned(),
+        });
+        return;
+    };
+    let answers: Vec<String> = answers
+        .iter()
+        .map(|(question, values)| format!("{question}: {}", values.join(", ")))
+        .collect();
+    let whole = answers.join(" · ");
+    let shown = super::truncate(&whole, 120);
+    let cut = shown != whole;
+    card.push_fact(ToolFact::Meta { text: shown });
+    if cut {
+        card.body = body(
+            answers
                 .iter()
-                .map(|(question, values)| format!("{question}: {}", values.join(", ")))
-                .collect::<Vec<_>>()
-                .join(" · "),
-            120,
-        ),
-        None => "declined".to_owned(),
+                .flat_map(|answer| answer.lines())
+                .map(str::to_owned)
+                .collect(),
+        );
     }
 }
 

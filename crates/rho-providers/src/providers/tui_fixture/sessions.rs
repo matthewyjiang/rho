@@ -13,7 +13,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{completed, completed_tool_call, tool_result};
+use super::{completed, completed_tool_call, tool_result, user_text};
 
 pub(super) fn intercept(
     prompt: &str,
@@ -131,8 +131,16 @@ fn calls(prompt: &str, request: &ModelRequest<'_>) -> Option<Result<ModelRespons
     for (ix, call) in batch.iter().enumerate() {
         let id = format!("fixture-sessions-call-{at}-{ix}");
         let Some(result) = after.iter().find_map(|message| match message {
-            Message::ToolResult(result) if result.id == id => Some(result),
-            _ => None,
+            Message::ToolResult(result) => (result.id == id).then_some(result),
+            Message::System(_)
+            | Message::User(_)
+            | Message::Assistant(_)
+            | Message::EnrichedAssistant(_)
+            | Message::AbortedAssistant(_)
+            | Message::CompactionSummary(_)
+            | Message::ModelContext(_)
+            | Message::BoundaryInput(_)
+            | Message::ReasoningShift(_) => None,
         }) else {
             let mut call = call.clone();
             substitute(
@@ -179,27 +187,15 @@ fn substitute(value: &mut serde_json::Value, placeholders: &[(&str, &str)]) {
 }
 
 fn assistant_text(message: &Message) -> Option<String> {
-    let content: &[rho_sdk::model::ContentBlock] = match message {
-        Message::Assistant(content) => content,
-        Message::EnrichedAssistant(message) => &message.content,
-        _ => return None,
-    };
-    Some(text_of(content))
-}
-
-fn user_text(message: &Message) -> Option<String> {
-    let (Message::User(content) | Message::BoundaryInput(content)) = message else {
-        return None;
-    };
-    Some(text_of(content))
-}
-
-fn text_of(content: &[rho_sdk::model::ContentBlock]) -> String {
-    content
-        .iter()
-        .filter_map(|block| match block {
-            rho_sdk::model::ContentBlock::Text(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect()
+    use rho_sdk::model::ContentBlock;
+    let content = message.completed_assistant_content()?;
+    Some(
+        content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.as_str()),
+                ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
+            })
+            .collect(),
+    )
 }

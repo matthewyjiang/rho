@@ -244,6 +244,8 @@ impl CallLinks {
     /// start, an `agent` call, or a `sessions` call that names one session
     /// counts.
     pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
+        // A provider may reuse an id: the earlier call's link is not this one's.
+        self.started.remove(id);
         let link = if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
             Link::Process
         } else if starts_subagent(name) {
