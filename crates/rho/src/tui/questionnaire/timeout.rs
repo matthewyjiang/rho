@@ -1,6 +1,7 @@
 //! The countdown a questionnaire shows while the daemon would answer it
 //! with the agent's fallback at a deadline. The form never submits the
-//! fallback itself: an answer it sent would count as the user's own.
+//! fallback itself: an answer it sent would count as the user's own. A form
+//! queued behind an older request waits for the daemon to start its clock.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,11 @@ pub(super) enum QuestionnaireTimer {
         /// The agent's assumption, when the daemon reports one.
         assumption: Option<String>,
     },
+    /// The daemon has not started the clock: an older request is open.
+    Waiting {
+        continuing: String,
+        assumption: Option<String>,
+    },
     Paused,
 }
 
@@ -25,18 +31,39 @@ impl QuestionnaireComposer {
     /// Counts down `remaining` until the daemon answers with the request's
     /// fallback. Any interaction pauses it.
     pub(in crate::tui) fn count_down_to_fallback(&mut self, remaining: Duration, now: Instant) {
-        let continuing = self.request.timeout_fallback().map_or_else(
+        self.timeout = Some(QuestionnaireTimer::Running {
+            opened: now,
+            duration: remaining,
+            continuing: self.continuing(),
+            assumption: self.request.timeout_reason().map(str::to_owned),
+        });
+    }
+
+    /// Waits for the daemon to start the countdown, as it does once the
+    /// requests before this one close. Any interaction pauses it.
+    pub(in crate::tui) fn wait_for_countdown(&mut self) {
+        self.timeout = Some(QuestionnaireTimer::Waiting {
+            continuing: self.continuing(),
+            assumption: self.request.timeout_reason().map(str::to_owned),
+        });
+    }
+
+    /// The daemon started the clock this form waited for: it counts down
+    /// `remaining`, unless the person touched the form first.
+    pub(in crate::tui) fn start_countdown(&mut self, remaining: Duration, now: Instant) {
+        if matches!(self.timeout, Some(QuestionnaireTimer::Waiting { .. })) {
+            self.count_down_to_fallback(remaining, now);
+        }
+    }
+
+    /// The fallback the form continues with, by label.
+    fn continuing(&self) -> String {
+        self.request.timeout_fallback().map_or_else(
             || "the agent's answers".to_owned(),
             |fallback| {
                 crate::questionnaire::fallback_summary(self.request.questions(), fallback.answers())
             },
-        );
-        self.timeout = Some(QuestionnaireTimer::Running {
-            opened: now,
-            duration: remaining,
-            continuing,
-            assumption: self.request.timeout_reason().map(str::to_owned),
-        });
+        )
     }
 
     pub(in crate::tui) fn observe_input(&mut self, event: &crossterm::event::Event) {
@@ -56,6 +83,11 @@ impl QuestionnaireComposer {
 
     pub(in crate::tui) fn timeout_running(&self) -> bool {
         matches!(self.timeout, Some(QuestionnaireTimer::Running { .. }))
+    }
+
+    /// Whether the person touched a form that counts down, or waits to.
+    pub(in crate::tui) fn timeout_paused(&self) -> bool {
+        matches!(self.timeout, Some(QuestionnaireTimer::Paused))
     }
 
     /// The countdown line at `now`, with the fallback it continues with,
@@ -79,6 +111,15 @@ impl QuestionnaireComposer {
                     assumption.as_deref(),
                 ))
             }
+            QuestionnaireTimer::Waiting {
+                continuing,
+                assumption,
+            } => Some((
+                format!(
+                    "Waiting on an earlier request before counting down to {continuing}; any key pauses"
+                ),
+                assumption.as_deref(),
+            )),
             QuestionnaireTimer::Paused => Some((
                 "Countdown paused; submit or cancel to continue".into(),
                 None,

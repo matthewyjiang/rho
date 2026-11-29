@@ -340,6 +340,7 @@ async fn apply(
         | SessionEvent::Card { .. }
         | SessionEvent::InputResolved { .. }
         | SessionEvent::InputHeld { .. }
+        | SessionEvent::InputTimeoutStarted { .. }
         | SessionEvent::OptionsChanged { .. }
         | SessionEvent::SteeringDelivered { .. }
         | SessionEvent::CacheWarm { .. }

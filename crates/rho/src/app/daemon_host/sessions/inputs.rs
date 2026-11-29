@@ -16,6 +16,11 @@
 //! timeout_seconds` off, a question whose agent offered fallback answers
 //! times out, and the daemon answers it with them, unless a client answers
 //! it first or holds it, as a client does once its user starts on it.
+//!
+//! Clients show the oldest open request, so a question's clock starts only
+//! once it is the oldest: one queued behind another waits, its timeout
+//! [`wire::InputTimeout::queued`], until the requests before it close, and
+//! then gets its whole timeout ([`Inputs::start_front_clock`]).
 
 use std::{
     collections::{btree_map::Entry, BTreeMap},
@@ -59,9 +64,23 @@ pub(super) struct Inputs {
     /// clients learn of them ([`Self::send_answers`]), so nothing the turn
     /// does with an answer reaches clients before the answer does.
     answers: Vec<(mpsc::UnboundedSender<TurnControl>, TurnControl)>,
-    /// Timeouts opened since the last [`Self::take_timeouts`]: each request
+    /// Timeouts started since the last [`Self::take_timeouts`]: each request
     /// times out after its duration unless it closes or is held first.
     timeouts: Vec<(InputRequestId, Duration)>,
+}
+
+/// What an open request gets if nobody answers it in time.
+struct Timeout {
+    answer: TurnControl,
+    clock: Clock,
+}
+
+/// Whether a timeout's clock runs.
+enum Clock {
+    /// Waits for the requests before it to close, then runs this long.
+    Queued(Duration),
+    /// Runs: a timer answers the request at its deadline.
+    Running,
 }
 
 /// One open request, and where its answer goes. The runtime's ids are
@@ -73,7 +92,7 @@ struct Open {
     waiting: Waiting,
     /// What the turn gets if the request times out; `None` when it has no
     /// timeout or a client held it.
-    timeout: Option<TurnControl>,
+    timeout: Option<Timeout>,
 }
 
 /// Whose request it is, which says what ends it unanswered.
@@ -132,7 +151,7 @@ impl Inputs {
         std::mem::take(&mut self.events)
     }
 
-    /// The timeouts opened since the last call, for the caller to run:
+    /// The timeouts started since the last call, for the caller to run:
     /// [`Self::time_out`] each request once its duration passes.
     pub(super) fn take_timeouts(&mut self) -> Vec<(InputRequestId, Duration)> {
         std::mem::take(&mut self.timeouts)
@@ -208,19 +227,26 @@ impl Inputs {
         };
         let id = InputRequestId(self.next);
         self.next += 1;
+        // Ids count up, so any request still open is older and shows first.
+        let queued = !self.open.is_empty();
         // Only a question whose agent offered fallback answers times out,
         // and only when the session's questions do.
         let (wire_timeout, timeout) = match (&waiting, self.question_timeout) {
             (Waiting::Question { id: asked, request }, Some(after)) => request
                 .timeout_fallback()
-                .zip(asks::timeout(request, deadline_ms(now, after)))
+                .zip(asks::timeout(request, deadline_ms(now, after), queued))
                 .map(|(fallback, wire_timeout)| {
-                    self.timeouts.push((id, after));
+                    let clock = if queued {
+                        Clock::Queued(after)
+                    } else {
+                        self.timeouts.push((id, after));
+                        Clock::Running
+                    };
                     let answer = TurnControl::AnswerQuestion {
                         id: asked.clone(),
                         answer: Ok(fallback.clone()),
                     };
-                    (wire_timeout, answer)
+                    (wire_timeout, Timeout { answer, clock })
                 }),
             (Waiting::Question { .. }, None) | (Waiting::Approval(_) | Waiting::Plan { .. }, _) => {
                 None
@@ -298,14 +324,41 @@ impl Inputs {
         }
     }
 
+    /// Starts the clock of the oldest open request, the one clients show,
+    /// if it is still queued: it now times out `now` plus its whole
+    /// duration. Run after every change, so a request's clock starts as
+    /// the last request before it closes.
+    pub(super) fn start_front_clock(&mut self, now: SystemTime) {
+        let Some((&id, open)) = self.open.iter_mut().next() else {
+            return;
+        };
+        let Some(timeout) = &mut open.timeout else {
+            return;
+        };
+        let Clock::Queued(after) = timeout.clock else {
+            return;
+        };
+        timeout.clock = Clock::Running;
+        self.timeouts.push((id, after));
+        self.events.push(wire::SessionEvent::InputTimeoutStarted {
+            id,
+            deadline_ms: deadline_ms(now, after),
+        });
+    }
+
     /// Answers request `id` with its timeout's answer, if it is still open
-    /// with a timeout: a request answered, withdrawn, or held since is left
-    /// as it is.
+    /// with a running timeout: a request answered, withdrawn, or held since
+    /// is left as it is.
     pub(super) fn time_out(&mut self, id: InputRequestId) {
         let Entry::Occupied(mut open) = self.open.entry(id) else {
             return;
         };
-        let Some(answer) = open.get_mut().timeout.take() else {
+        // Only a running clock has a timer; a held request has no timeout.
+        let Some(Timeout { answer, .. }) = open
+            .get_mut()
+            .timeout
+            .take_if(|timeout| matches!(timeout.clock, Clock::Running))
+        else {
             return;
         };
         let Open { control, .. } = open.remove();
@@ -400,13 +453,15 @@ impl LoadedSession {
     /// turns the answers it accepted. All under the requests' lock, so
     /// clients see requests open and close, and the job's state follow
     /// them, in the order they happened, and before anything the turn does
-    /// with an answer. Starts the timeouts the change opened.
+    /// with an answer. Starts the clock of a request the change brought to
+    /// the front, and the timeouts the change started.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
         // A panic mid-change leaves the requests as they were or with one
         // request moved, which the turn's end clears.
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
+        inputs.start_front_clock(SystemTime::now());
         let events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);
         // The starter could not answer a question for the user alone, so

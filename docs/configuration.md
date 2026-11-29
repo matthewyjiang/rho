@@ -440,7 +440,7 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 
 ## Questionnaire timeout
 
-When the model could carry on without you, it gives each required question its own answer (`if_unanswered`) and says what it is going with. Such a form expires after 5 minutes by default, and the turn continues with those answers. A form the model truly needs you for has no fallback and waits. Set another duration in whole seconds, or `0` to make every form wait:
+When the model could carry on without you, it gives each required question its own answer (`if_unanswered`) and says what it is going with. Such a form expires after 5 minutes by default, and the turn continues with those answers. The time counts from when the form reaches the front: a form queued behind another question or an approval gets its whole timeout once the ones before it close. A form the model truly needs you for has no fallback and waits. Set another duration in whole seconds, or `0` to make every form wait:
 
 ```toml
 [questionnaire]

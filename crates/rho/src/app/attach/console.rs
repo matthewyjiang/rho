@@ -130,12 +130,26 @@ impl<E: Write> Console<E> {
         for request in inputs {
             match self.open.get_mut(&request.id) {
                 // Known: only its timeout can have changed, which a hold
-                // while this client caught up stopped.
+                // while this client caught up stopped, or whose queued
+                // clock started meanwhile.
                 Some(known) => {
+                    let was_queued = known
+                        .timeout
+                        .as_ref()
+                        .is_some_and(|timeout| timeout.running_deadline_ms().is_none());
                     if known.timeout.is_some() && request.timeout.is_none() {
                         self.held.insert(request.id);
                     }
                     known.timeout = request.timeout.clone();
+                    let started = request.timeout.as_ref().and_then(|timeout| {
+                        Some((timeout.running_deadline_ms()?, &timeout.reason))
+                    });
+                    if let (true, Some((deadline_ms, reason))) = (was_queued, started) {
+                        if self.answering(request.id) {
+                            let line = countdown(deadline_ms, reason, now_ms);
+                            self.say(&line)?;
+                        }
+                    }
                 }
                 None => self.arrived(request.clone(), now_ms)?,
             }
@@ -157,6 +171,20 @@ impl<E: Write> Console<E> {
                 if let Some(request) = self.open.get_mut(id) {
                     request.timeout = None;
                     self.held.insert(*id);
+                }
+            }
+            SessionEvent::InputTimeoutStarted { id, deadline_ms } => {
+                let Some(timeout) = self
+                    .open
+                    .get_mut(id)
+                    .and_then(|request| request.timeout.as_mut())
+                else {
+                    return Ok(());
+                };
+                timeout.start(*deadline_ms);
+                let line = countdown(*deadline_ms, &timeout.reason, now_ms);
+                if self.answering(*id) {
+                    self.say(&line)?;
                 }
             }
             _ => return Ok(()),
@@ -312,9 +340,15 @@ impl<E: Write> Console<E> {
         } else if matches!(self.input, Input::Closed) {
             text.push_str("rho: not reading input; answer it from another client\n");
         } else if let Some(timeout) = &request.timeout {
+            let when = match timeout.running_deadline_ms() {
+                Some(deadline_ms) => format!(
+                    "the daemon answers it in {}s",
+                    seconds_left(deadline_ms, now_ms)
+                ),
+                None => "its countdown starts once the requests before it close; then the daemon answers it".to_owned(),
+            };
             text.push_str(&format!(
-                "rho: the daemon answers it in {}s unless it is answered first ({})\n",
-                seconds_left(timeout.deadline_ms, now_ms),
+                "rho: {when} unless it is answered first ({})\n",
                 one_line(&timeout.reason)
             ));
         }
@@ -361,11 +395,11 @@ impl<E: Write> Console<E> {
             prompt.opening()
         );
         if let Some(timeout) = &request.timeout {
-            text.push_str(&format!(
-                "rho: the daemon answers in {}s unless you answer first or type /hold ({})\n",
-                seconds_left(timeout.deadline_ms, now_ms),
-                one_line(&timeout.reason)
-            ));
+            text.push_str(&match timeout.running_deadline_ms() {
+                Some(deadline_ms) => countdown(deadline_ms, &timeout.reason, now_ms),
+                // `input_timeout_started` then says when it runs out.
+                None => "rho: its countdown starts once the requests before it close\n".to_owned(),
+            });
         }
         self.enter(Input::Answering(prompt), now_ms);
         self.say(&text)
@@ -386,6 +420,16 @@ pub(super) fn one_line(field: &str) -> String {
 fn is_command(line: &str) -> bool {
     line.strip_prefix('/')
         .is_some_and(|word| !word.is_empty() && word.chars().all(|ch| ch.is_ascii_alphabetic()))
+}
+
+/// The line that tells the user, at `now_ms`, that the daemon answers the
+/// request they are answering at `deadline_ms`, and its timeout's `reason`.
+fn countdown(deadline_ms: u64, reason: &str, now_ms: u64) -> String {
+    format!(
+        "rho: the daemon answers in {}s unless you answer first or type /hold ({})\n",
+        seconds_left(deadline_ms, now_ms),
+        one_line(reason)
+    )
 }
 
 /// Whole seconds from `now_ms` until `deadline_ms`, rounded up.

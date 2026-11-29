@@ -358,8 +358,9 @@ fn an_attach_reports_the_saved_title_until_a_title_change() {
 }
 
 // Covers: an attach reports the input requests open as they stand after
-// its replay: resolved ones gone, and a held one without the timeout it
-// opened with, so a late client neither shows a countdown nor misses one.
+// its replay: resolved ones gone, a held one without the timeout it opened
+// with, and a queued one whose clock started with its deadline, so a late
+// client neither shows a countdown it should not nor misses one.
 // Owner: daemon session feed.
 #[test]
 fn an_attach_reports_open_requests_as_they_stand() {
@@ -372,6 +373,7 @@ fn an_attach_reports_open_requests_as_they_stand() {
         tool_call: None,
         timeout: Some(wire::InputTimeout {
             deadline_ms: 1,
+            queued: true,
             answer: wire::InputAnswer::KeepPlanning { feedback: None },
             reason: "safe".into(),
             assumption: None,
@@ -397,12 +399,22 @@ fn an_attach_reports_open_requests_as_they_stand() {
             id: wire::InputRequestId(1),
             resolution: wire::Resolution::TimedOut,
         },
+        wire::SessionEvent::InputTimeoutStarted {
+            id: wire::InputRequestId(2),
+            deadline_ms: 9,
+        },
     ]);
     let held = wire::InputRequest {
         timeout: None,
         ..request(0)
     };
-    assert_eq!(feed.attach(None).inputs, vec![held, request(2)]);
+    let mut started = request(2);
+    started.timeout = started.timeout.map(|timeout| wire::InputTimeout {
+        deadline_ms: 9,
+        queued: false,
+        ..timeout
+    });
+    assert_eq!(feed.attach(None).inputs, vec![held, started]);
 }
 
 // Covers: clients hear of an options change once, and an attach reports the

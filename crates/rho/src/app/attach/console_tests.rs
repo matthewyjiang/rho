@@ -60,6 +60,7 @@ fn question(id: u64, default: Option<&str>) -> InputRequest {
         tool_call: None,
         timeout: Some(InputTimeout {
             deadline_ms: NOW_MS + 30_000,
+            queued: false,
             answer: InputAnswer::Dismiss,
             reason: "nobody answered".into(),
             assumption: None,
@@ -92,6 +93,30 @@ enum Step {
     Early(&'static str),
     Refused(u64, Refusal),
     Closed,
+}
+
+/// Plays `steps` on a new console: each takes the actions and writes the
+/// text given with it.
+fn play(steps: Vec<(Step, Vec<Action>, String)>) {
+    let mut console = Console::new(Vec::new());
+    for (n, (step, actions, told)) in steps.into_iter().enumerate() {
+        let typed = |line, at_ms| Typed { line, at_ms };
+        let taken = match step {
+            Step::Attached(inputs, replay) => console
+                .attached(&inputs, replay, NOW_MS)
+                .map(|()| Vec::new()),
+            Step::Event(event) => console.event(&event, NOW_MS).map(|()| Vec::new()),
+            Step::Line(line) => console.line(typed(line, NOW_MS), NOW_MS),
+            Step::Early(line) => console.line(typed(line, NOW_MS - 1), NOW_MS),
+            Step::Refused(id, refusal) => console
+                .refused(InputRequestId(id), refusal, NOW_MS)
+                .map(|()| Vec::new()),
+            Step::Closed => console.closed().map(|()| Vec::new()),
+        }
+        .unwrap();
+        let written = String::from_utf8(std::mem::take(&mut console.err)).unwrap();
+        assert_eq!((taken, written), (actions, told), "step {n}");
+    }
 }
 
 const APPROVAL_OPTIONS: &str = "  1 allow once · 2 allow for session · 3 deny\n";
@@ -286,25 +311,7 @@ fn the_console_answers_open_requests_in_turn_and_steers_otherwise() {
                 .to_owned(),
         ),
     ];
-    let mut console = Console::new(Vec::new());
-    for (n, (step, actions, told)) in steps.into_iter().enumerate() {
-        let typed = |line, at_ms| Typed { line, at_ms };
-        let taken = match step {
-            Step::Attached(inputs, replay) => console
-                .attached(&inputs, replay, NOW_MS)
-                .map(|()| Vec::new()),
-            Step::Event(event) => console.event(&event, NOW_MS).map(|()| Vec::new()),
-            Step::Line(line) => console.line(typed(line, NOW_MS), NOW_MS),
-            Step::Early(line) => console.line(typed(line, NOW_MS - 1), NOW_MS),
-            Step::Refused(id, refusal) => console
-                .refused(InputRequestId(id), refusal, NOW_MS)
-                .map(|()| Vec::new()),
-            Step::Closed => console.closed().map(|()| Vec::new()),
-        }
-        .unwrap();
-        let written = String::from_utf8(std::mem::take(&mut console.err)).unwrap();
-        assert_eq!((taken, written), (actions, told), "step {n}");
-    }
+    play(steps);
 }
 
 // Covers: a hold the daemon never confirmed leaves the request timed, so
@@ -364,4 +371,82 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
     let asked_again = String::from_utf8(console.err).unwrap();
 
     assert_eq!(asked_again, asked);
+}
+
+/// [`question`], queued behind an older request: its clock waits to start.
+fn queued_question(id: u64) -> InputRequest {
+    let mut request = question(id, None);
+    if let Some(timeout) = request.timeout.as_mut() {
+        timeout.queued = true;
+    }
+    request
+}
+
+fn timeout_started(id: u64) -> Step {
+    Step::Event(SessionEvent::InputTimeoutStarted {
+        id: InputRequestId(id),
+        deadline_ms: NOW_MS + 30_000,
+    })
+}
+
+const WAITS: &str = "rho: its countdown starts once the requests before it close\n";
+const QUEUED: &str = "rho: its countdown starts once the requests before it close; then the daemon answers it unless it is answered first (nobody answered)\n";
+
+// Covers: a timed question queued behind an older request tells no
+// countdown until the daemon starts its clock, then tells the seconds
+// left, also when the clock started while it caught up after a lag, or
+// when it is shown while a request this console cannot answer is still
+// before it.
+// Owner: rho attach console (unit).
+#[test]
+fn a_queued_question_tells_its_countdown_once_started() {
+    let mut unknown = approval(1, "");
+    unknown.ask = Ask::Unknown;
+    play(vec![
+        (
+            Step::Attached(
+                vec![approval(1, "fetch page 1"), queued_question(2)],
+                Replay::Reset,
+            ),
+            vec![],
+            format!(
+                "{}{APPROVAL_OPTIONS}rho: the turn waits for answers to \"Name\"\n{QUEUED}",
+                network(1)
+            ),
+        ),
+        (
+            Step::Line("1"),
+            vec![Action::Answer(InputRequestId(1), InputAnswer::AllowOnce)],
+            format!(
+                "rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
+            ),
+        ),
+        (resolved(1, Resolution::Answered), vec![], String::new()),
+        (timeout_started(2), vec![], TIMED.to_owned()),
+    ]);
+    // The clock started while this client caught up after a lag: the
+    // reattach tells it.
+    play(vec![
+        (
+            Step::Attached(vec![queued_question(2)], Replay::Reset),
+            vec![],
+            format!(
+                "rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
+            ),
+        ),
+        (
+            Step::Attached(vec![question(2, None)], Replay::Tail),
+            vec![],
+            TIMED.to_owned(),
+        ),
+    ]);
+    play(vec![(
+        Step::Attached(vec![unknown, queued_question(2)], Replay::Reset),
+        vec![],
+        format!(
+            "rho: the turn waits for input\n\
+             rho: this rho cannot answer it; answer it from another client\n\
+             rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
+        ),
+    )]);
 }

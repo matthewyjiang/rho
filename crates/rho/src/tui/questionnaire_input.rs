@@ -18,6 +18,11 @@ impl App {
         matches!(self.input_ui.composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_running())
     }
 
+    /// Whether the person touched the open form's countdown.
+    pub(super) fn questionnaire_timeout_paused(&self) -> bool {
+        matches!(self.input_ui.composer(), ComposerMode::Questionnaire(questionnaire) if questionnaire.timeout_paused())
+    }
+
     /// Questionnaires own editing, but allow read-only transcript inspection
     /// in both idle and running turns. Never route through the full composer
     /// handler here: it can queue input, paste, or change model state.

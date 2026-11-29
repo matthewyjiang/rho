@@ -222,6 +222,9 @@ impl App {
                     self.close_daemon_input(id, notice).await;
                 }
                 DaemonView::InputHeld(id) => self.daemon_input_held(id),
+                DaemonView::InputTimeoutStarted { id, deadline_ms } => {
+                    self.daemon_input_timeout_started(id, deadline_ms);
+                }
                 DaemonView::TurnSince(since) if self.turn.is_busy() => {
                     self.turn.start_loading_at(since);
                 }

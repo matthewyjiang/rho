@@ -252,6 +252,14 @@ pub enum SessionEvent {
     /// Input request `id`'s timeout stopped: a client held it with
     /// [`super::SESSION_HOLD`], so it waits for an answer.
     InputHeld { id: InputRequestId },
+    /// Input request `id`'s [`super::InputTimeout::queued`] clock started,
+    /// as the older requests before it closed: the daemon answers it at
+    /// `deadline_ms`, Unix time in milliseconds, unless a client answers or
+    /// holds it first. At most once per request, and never once held.
+    InputTimeoutStarted {
+        id: InputRequestId,
+        deadline_ms: u64,
+    },
     /// Turn `turn` ended, and how (#1669).
     TurnEnded {
         turn: TurnId,

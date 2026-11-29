@@ -191,6 +191,12 @@ pub(super) enum DaemonView {
     },
     /// Input request `id` no longer times out: a client held it.
     InputHeld(InputRequestId),
+    /// Input request `id`'s queued clock started: the daemon answers it at
+    /// `deadline_ms`.
+    InputTimeoutStarted {
+        id: InputRequestId,
+        deadline_ms: u64,
+    },
     /// The turn under way started at this instant, before the TUI followed
     /// it: its clock counts from there.
     TurnSince(Instant),
@@ -535,6 +541,11 @@ impl DaemonEvents {
                 self.inputs.resolved(id, resolution).into_iter().collect()
             }
             SessionEvent::InputHeld { id } => self.inputs.held(id).into_iter().collect(),
+            SessionEvent::InputTimeoutStarted { id, deadline_ms } => self
+                .inputs
+                .timeout_started(id, deadline_ms)
+                .into_iter()
+                .collect(),
             SessionEvent::OptionsChanged { options } => {
                 vec![DaemonView::Options(options)]
             }

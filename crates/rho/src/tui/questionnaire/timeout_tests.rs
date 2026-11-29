@@ -73,3 +73,32 @@ fn deferred_text_edits_pause_the_countdown_without_another_terminal_event() {
         assert_eq!((edited, composer.timeout_running()), (true, false));
     }
 }
+
+// Covers: a form queued behind an older request shows no running countdown
+// until the daemon starts its clock; one the person touched while it
+// waited stays paused, so the TUI holds it rather than counting down.
+// Owner: pure questionnaire timer policy.
+#[test]
+fn a_waiting_form_counts_down_only_once_started_and_untouched() {
+    for (touched, expected) in [(false, (false, true, false)), (true, (false, false, true))] {
+        let mut composer = countdown();
+        composer.wait_for_countdown();
+        let waiting = composer.timeout_running();
+        if touched {
+            composer.observe_input(&Event::Key(KeyEvent::new(
+                KeyCode::Char('g'),
+                KeyModifiers::NONE,
+            )));
+        }
+        composer.start_countdown(Duration::from_secs(60), Instant::now());
+        assert_eq!(
+            (
+                waiting,
+                composer.timeout_running(),
+                composer.timeout_paused()
+            ),
+            expected,
+            "touched {touched}"
+        );
+    }
+}
