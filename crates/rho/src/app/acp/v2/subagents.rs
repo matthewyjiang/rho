@@ -44,9 +44,10 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as AcpError};
 use rho_protocol::{
-    methods::SessionObserve, BackgroundItem, BackgroundStatus, BackgroundWork, ClientError,
-    DetachReason, ErrorCode, JobState, Replay, SessionAttachResponse, SessionEvent, SessionId,
-    SessionObserveParams, SessionOptions,
+    methods::{JobList, SessionObserve},
+    BackgroundItem, BackgroundStatus, BackgroundWork, ClientError, DetachReason, ErrorCode,
+    JobKind, JobListParams, JobState, JobSummary, Replay, SessionAttachResponse, SessionEvent,
+    SessionId, SessionObserveParams, SessionOptions,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -99,7 +100,8 @@ struct Child {
 #[derive(Default)]
 struct ChildState {
     told: Option<Told>,
-    /// How its run ended, as the parent's background list says.
+    /// How its run ended, as the parent's background list or the daemon's
+    /// job list says.
     ended: Option<BackgroundStatus>,
     /// Whether its relay stopped, so no `turn_ended` of its stream is to
     /// come.
@@ -193,6 +195,22 @@ impl Subagents {
         work: &[BackgroundWork],
     ) {
         for (child, session) in sessions(work) {
+            self.relay(cx, parent, child, session, Show::Live);
+        }
+    }
+
+    /// Relays `child`, which `parent` linked, unless it was relayed before.
+    pub(super) fn linked(
+        &self,
+        cx: &V2ConnectionTo<Client>,
+        parent: &v2::SessionId,
+        child: String,
+        session: SessionId,
+    ) {
+        let relayed = lock(&self.children)
+            .get(&child)
+            .is_some_and(|known| known.relay.is_some());
+        if !relayed {
             self.relay(cx, parent, child, session, Show::Live);
         }
     }
@@ -484,10 +502,38 @@ impl Relay {
                 Next::Stop(stopped) => {
                     self.daemon.unroute(&self.session);
                     self.history_over();
+                    if matches!(stopped, Stopped::Ended) {
+                        self.learn_how_it_ended().await;
+                    }
                     self.stopped(stopped);
                     return;
                 }
             }
+        }
+    }
+
+    /// Asks the daemon how the child's run ended, unless the host was told
+    /// or the parent's background list said: a run that ended before its
+    /// session could be followed has a saved replay that does not say, and
+    /// one that started and ended between two of its parent's background
+    /// reports is never listed. A rare case, so the job list's size is
+    /// paid only then.
+    async fn learn_how_it_ended(&self) {
+        {
+            let state = lock(&self.state);
+            if state.told == Some(Told::Idle) || state.ended.is_some() {
+                return;
+            }
+        }
+        let jobs = match self.daemon.request::<JobList>(&JobListParams {}).await {
+            Ok(response) => response.jobs,
+            Err(error) => {
+                tracing::debug!(%error, "could not ask how a subagent's run ended");
+                return;
+            }
+        };
+        if let Some(status) = run_ended(&jobs, &self.session) {
+            lock(&self.state).ended.get_or_insert(status);
         }
     }
 
@@ -723,6 +769,24 @@ impl Relay {
             told,
             update,
         );
+    }
+}
+
+/// How the subagent run that wrote `session` ended, as `jobs` says, once it
+/// did.
+fn run_ended(jobs: &[JobSummary], session: &SessionId) -> Option<BackgroundStatus> {
+    let job = jobs
+        .iter()
+        .rev()
+        .find(|job| job.kind == JobKind::Subagent && job.session.as_ref() == Some(session))?;
+    match job.state {
+        JobState::Completed => Some(BackgroundStatus::Completed),
+        JobState::Failed | JobState::TimedOut => Some(BackgroundStatus::Failed),
+        JobState::Cancelled => Some(BackgroundStatus::Cancelled),
+        JobState::Interrupted | JobState::Unknown => Some(BackgroundStatus::Unknown),
+        JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
+        // A state a newer daemon sends.
+        _ => Some(BackgroundStatus::Unknown),
     }
 }
 

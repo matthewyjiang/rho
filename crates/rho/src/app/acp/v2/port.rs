@@ -99,13 +99,14 @@ impl V2Port {
     }
 
     fn deliver(&self, notification: v1::SessionNotification) -> Result<(), AcpError> {
+        let linked = updates::linked_children(&notification.update);
         match updates::notification(notification) {
             Ok(Some(notification))
                 if self.replayed.is_some() && !is_history(&notification.update) =>
             {
                 Ok(())
             }
-            Ok(Some(notification)) => self.send_converted(notification),
+            Ok(Some(notification)) => self.send_converted(notification, &linked),
             Ok(None) => Ok(()),
             // A card the host cannot draw must not fail the turn that
             // produced it, so it is dropped and logged instead.
@@ -116,16 +117,30 @@ impl V2Port {
         }
     }
 
-    fn send_converted(&self, notification: v2::UpdateSessionNotification) -> Result<(), AcpError> {
+    /// Sends `notification`, announcing each child it `linked` that the
+    /// host was not told of. Live, a linked child with a session of its own
+    /// is relayed from here, as one that started and ended between two of
+    /// its parent's background reports is never listed.
+    fn send_converted(
+        &self,
+        notification: v2::UpdateSessionNotification,
+        linked: &[SubagentRef],
+    ) -> Result<(), AcpError> {
         let parent = &notification.session_id;
-        for child in updates::session_references(&notification.update) {
+        for child in linked {
+            let id = child_id(&child.run, child.session.as_ref());
             let known = self
                 .subagents
                 .as_ref()
-                .is_some_and(|subagents| subagents.is_child_of(&parent.0, &child.0));
+                .is_some_and(|subagents| subagents.is_child_of(&parent.0, &id));
             if !known {
-                let announced = v2::SubagentUpdate::new(child.clone());
+                let announced = v2::SubagentUpdate::new(id.clone());
                 self.send_update(parent, v2::SessionUpdate::SubagentUpdate(announced))?;
+            }
+            if let (Some(subagents), Some(session), None) =
+                (&self.subagents, &child.session, &self.replayed)
+            {
+                subagents.linked(&self.cx, parent, id, session.clone());
             }
         }
         if let (Some(replayed), Some(message)) =

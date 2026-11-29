@@ -26,6 +26,7 @@ use std::{
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::{schema::MaybeUndefined, v1::schema as v1, v2::schema as v2};
+use rho_protocol::SubagentRef;
 
 use super::{bridge, git_patch::FileContents, subagents::child_id};
 use crate::app::acp::markers;
@@ -120,21 +121,19 @@ pub(super) fn chunk_message_id(
     }
 }
 
-/// The sessions `update`'s `session` content items name, which the host
-/// must have been told of first.
-pub(super) fn session_references(update: &v2::SessionUpdate) -> Vec<v2::SessionId> {
-    let contents: Vec<&v2::ToolCallContent> = match update {
-        v2::SessionUpdate::ToolCallUpdate(call) => match &call.content {
-            MaybeUndefined::Value(content) => content.iter().collect(),
-            MaybeUndefined::Undefined | MaybeUndefined::Null => Vec::new(),
-        },
-        v2::SessionUpdate::ToolCallContentChunk(chunk) => vec![&chunk.content],
-        _ => Vec::new(),
+/// The children Rho's v1 `update` links, which v2 shows as `session`
+/// content items: the host must have been told of each first, and one
+/// with a session of its own can be relayed from the link alone.
+pub(super) fn linked_children(update: &v1::SessionUpdate) -> Vec<SubagentRef> {
+    let contents: &[v1::ToolCallContent] = match update {
+        v1::SessionUpdate::ToolCall(call) => &call.content,
+        v1::SessionUpdate::ToolCallUpdate(call) => call.fields.content.as_deref().unwrap_or(&[]),
+        _ => &[],
     };
     contents
-        .into_iter()
+        .iter()
         .filter_map(|content| match content {
-            v2::ToolCallContent::Session(session) => Some(session.session_id.clone()),
+            v1::ToolCallContent::Content(content) => markers::subagent_in(content.meta.as_ref()),
             _ => None,
         })
         .collect()

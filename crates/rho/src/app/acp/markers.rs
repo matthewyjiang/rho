@@ -43,6 +43,11 @@ pub(super) fn subagent(child: &SubagentRef) -> Option<Meta> {
     Some(Meta::from_iter([(SUBAGENT.to_owned(), child)]))
 }
 
+/// The subagent the [`SUBAGENT`] marker in `meta` names, left in place.
+pub(super) fn subagent_in(meta: Option<&Meta>) -> Option<SubagentRef> {
+    serde_json::from_value(meta?.get(SUBAGENT)?.clone()).ok()
+}
+
 /// The subagent the [`SUBAGENT`] marker in `meta` names, which it loses.
 pub(super) fn take_subagent(meta: &mut Option<Meta>) -> Option<SubagentRef> {
     serde_json::from_value(take(meta, SUBAGENT)?).ok()
