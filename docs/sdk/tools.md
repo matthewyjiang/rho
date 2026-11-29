@@ -270,8 +270,12 @@ the form, and stops automatic submission once the user starts interacting.
 Hosts that do not implement this policy continue waiting for user input.
 
 The builder requires a nonempty reason and valid answers for every required
-question. Retrieve the tagged response through `request.timeout_fallback()` and
-explain the consequence through `request.timeout_reason()`. A response tagged
+question. `HostInputRequest::with_timeout_fallback_without_reason(response)`
+(`rho-sdk` **6.3.0** and later) attaches the same fallback for an asker that
+gives no reason; `request.timeout_reason()` is then `None`, and a host that
+shows the fallback describes its answers itself. Retrieve the tagged response
+through `request.timeout_fallback()` and explain the consequence through
+`request.timeout_reason()`. A response tagged
 `HostInputSource::TimeoutFallback` must exactly match the request's fallback;
 `HostInputRequest::validate` rejects invented or modified timeout answers.
 Normal `HostInputResponse::new()` answers have `HostInputSource::User`.
@@ -295,8 +299,9 @@ the shape of that question's answer, and a short form-level `assumption`:
 Use a choice label, a string array for multi-select questions, or a boolean for
 confirm questions. A form expires only when every required question has an
 `if_unanswered`; otherwise it waits. A fallback that does not fit its question
-fails before the form opens. Without an `assumption`, the host shows a summary of
-the fallback answers. There is no model-controlled duration: the session's
+fails before the form opens. Without an `assumption`, the tool offers the
+fallback without a reason, and the host shows a summary of the fallback answers.
+There is no model-controlled duration: the session's
 `[questionnaire].timeout_seconds` sets it (5 minutes by default, `0` for off),
 and the tool's description tells the model that duration. With expiry off, the
 schema leaves `if_unanswered` and `assumption` out. The older form-level

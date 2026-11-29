@@ -117,15 +117,20 @@ pub(super) fn plan_approval(request: &PlanApprovalRequest) -> Ask {
 
 /// The wire timeout of a question whose agent offered fallback answers,
 /// when the daemon answers it with them at `deadline_ms`, with the agent's
-/// assumption as its reason; `None` for a question without.
+/// assumption if it gave one; `None` for a question without.
 pub(super) fn timeout(request: &HostInputRequest, deadline_ms: u64) -> Option<wire::InputTimeout> {
-    let (fallback, reason) = request.timeout_fallback().zip(request.timeout_reason())?;
+    let fallback = request.timeout_fallback()?;
+    let assumption = request.timeout_reason().map(str::to_owned);
+    let reason = assumption.clone().unwrap_or_else(|| {
+        crate::questionnaire::fallback_summary(request.questions(), fallback.answers())
+    });
     Some(wire::InputTimeout {
         deadline_ms,
         answer: wire::InputAnswer::Answers {
             answers: fallback.answers().clone(),
         },
-        reason: reason.to_owned(),
+        reason,
+        assumption,
     })
 }
 

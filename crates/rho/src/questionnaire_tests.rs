@@ -15,6 +15,59 @@ fn form(fallbacks: [Value; 3]) -> Value {
     json!({ "questions": questions })
 }
 
+// Covers: the line that stands in for a missing assumption names the
+// answer alone for one question, each question's header for several, and
+// is never blank, even for a fallback that answers nothing.
+// Owner: questionnaire fallback summary.
+#[test]
+fn a_fallback_summary_is_one_nonblank_line() {
+    use rho_sdk::{HostChoice, HostQuestion, SelectionMode};
+    let questions = [
+        HostQuestion::new(
+            "runner",
+            "Runner?",
+            vec![HostChoice::new("nextest", "cargo-nextest")],
+            SelectionMode::One,
+        )
+        .unwrap()
+        .with_header("Runner")
+        .optional(),
+        HostQuestion::new(
+            "suites",
+            "Suites?",
+            vec![
+                HostChoice::new("unit", "Unit"),
+                HostChoice::new("pty", "PTY"),
+            ],
+            SelectionMode::Many,
+        )
+        .unwrap()
+        .optional(),
+    ];
+    let answers = |pairs: &[(&str, &[&str])]| {
+        pairs
+            .iter()
+            .map(|(id, values)| {
+                let values = values.iter().map(|value| (*value).to_owned()).collect();
+                ((*id).to_owned(), values)
+            })
+            .collect::<std::collections::BTreeMap<String, Vec<String>>>()
+    };
+    let cases = [
+        ("one", answers(&[("runner", &["nextest"])]), "cargo-nextest"),
+        (
+            "several",
+            answers(&[("runner", &["nextest"]), ("suites", &["unit", "pty"])]),
+            "Runner: cargo-nextest; suites: Unit, PTY",
+        ),
+        ("an empty answer", answers(&[("suites", &[])]), "none"),
+        ("no answers", answers(&[]), "no answers"),
+    ];
+    for (case, answers, expected) in cases {
+        assert_eq!(fallback_summary(&questions, &answers), expected, "{case}");
+    }
+}
+
 // Covers: a form expires only when every required question has a fallback
 // in its own answer shape; a default never stands in for one, and the old
 // form-level on_timeout still parses into the same fallback.

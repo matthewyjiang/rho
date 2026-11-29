@@ -442,25 +442,34 @@ const QUESTION_TIMEOUT: Duration = Duration::from_secs(60);
 
 // Covers: only a question whose agent offered fallback answers, in a
 // session whose questions time out, gets a timeout: clients see when and
-// with what the daemon answers it, and why, and the caller is handed the
-// timeout to run.
+// with what the daemon answers it, and the agent's assumption only when it
+// gave one, and the caller is handed the timeout to run.
 // Owner: daemon input requests.
 #[test]
 fn only_a_question_with_fallback_answers_times_out() {
-    let times_out = (
-        Some(wire::InputTimeout {
-            deadline_ms: 60_000,
-            answer: answers(&[("answer", &["yes"])]),
-            reason: "safe default".into(),
-        }),
-        vec![(InputRequestId(0), QUESTION_TIMEOUT)],
-    );
+    let times_out = |reason: &str, assumption: Option<&str>| {
+        (
+            Some(wire::InputTimeout {
+                deadline_ms: 60_000,
+                answer: answers(&[("answer", &["yes"])]),
+                reason: reason.into(),
+                assumption: assumption.map(str::to_owned),
+            }),
+            vec![(InputRequestId(0), QUESTION_TIMEOUT)],
+        )
+    };
     let cases = [
         (
-            "question with fallback answers",
+            "question with fallback answers and an assumption",
             Some(QUESTION_TIMEOUT),
-            question_with_fallback("q", "safe default"),
-            times_out,
+            question_with_fallback("q", Some("safe default")),
+            times_out("safe default", Some("safe default")),
+        ),
+        (
+            "question with fallback answers and no assumption",
+            Some(QUESTION_TIMEOUT),
+            question_with_fallback("q", None),
+            times_out("yes", None),
         ),
         (
             "question without",
@@ -477,7 +486,7 @@ fn only_a_question_with_fallback_answers_times_out() {
         (
             "questions do not time out",
             None,
-            question_with_fallback("q", "safe default"),
+            question_with_fallback("q", Some("safe default")),
             (None, Vec::new()),
         ),
     ];
@@ -597,7 +606,7 @@ fn a_question_times_out_only_while_open_and_not_held() {
             turn,
             open,
         };
-        let timed = question_with_fallback("q", "safe");
+        let timed = question_with_fallback("q", Some("safe"));
         assert_eq!(play(&timed, steps), expected, "{case}");
     }
 }
@@ -610,7 +619,7 @@ fn a_question_times_out_only_while_open_and_not_held() {
 fn holding_tells_clients_only_when_it_stops_a_timeout() {
     let id = InputRequestId(0);
     let held = wire::SessionEvent::InputHeld { id };
-    let timed = question_with_fallback("q", "safe");
+    let timed = question_with_fallback("q", Some("safe"));
     let cases = [
         (
             "held",

@@ -100,8 +100,9 @@ pub(super) fn answer_values(answer: Value) -> Vec<String> {
 
 /// Fallback `answers` to `questions` as one short line, by choice label:
 /// `nextest` when one question has an answer, `Runner: nextest; Suites:
-/// unit, pty` when several do. Stands in for the assumption a model left
-/// out, and hosts show it beside the countdown.
+/// unit, pty` when several do, and `no answers` when none does, as an SDK
+/// tool may offer for an all-optional form. Stands in for the assumption a
+/// model left out, and hosts show it beside the countdown.
 pub fn fallback_summary(
     questions: &[HostQuestion],
     answers: &BTreeMap<String, Vec<String>>,
@@ -127,6 +128,7 @@ pub fn fallback_summary(
         .filter_map(|question| Some((question, answers.get(question.id())?)))
         .collect();
     match answered.as_slice() {
+        [] => "no answers".to_owned(),
         [(question, values)] => labels(question, values),
         _ => answered
             .iter()

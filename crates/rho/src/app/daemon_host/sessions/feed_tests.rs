@@ -374,6 +374,7 @@ fn an_attach_reports_open_requests_as_they_stand() {
             deadline_ms: 1,
             answer: wire::InputAnswer::KeepPlanning { feedback: None },
             reason: "safe".into(),
+            assumption: None,
         }),
         asker: Default::default(),
         subagent: None,

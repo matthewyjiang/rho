@@ -279,15 +279,11 @@ impl SdkTool for QuestionnaireTool {
                 host_request = host_request.with_reason(reason);
             }
             if let Some(fallback) = request.fallback() {
-                let assumption = request.assumption.clone().unwrap_or_else(|| {
-                    crate::questionnaire::fallback_summary(
-                        host_request.questions(),
-                        fallback.answers(),
-                    )
-                });
-                host_request = host_request
-                    .with_timeout_fallback(fallback, assumption)
-                    .map_err(map_sdk_error)?;
+                host_request = match &request.assumption {
+                    Some(assumption) => host_request.with_timeout_fallback(fallback, assumption),
+                    None => host_request.with_timeout_fallback_without_reason(fallback),
+                }
+                .map_err(map_sdk_error)?;
             }
             let response = context
                 .request_host_input(host_request)

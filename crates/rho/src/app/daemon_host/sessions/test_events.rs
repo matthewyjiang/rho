@@ -68,12 +68,15 @@ pub(super) fn elicitation(name: &str) -> SessionEvent {
     }
 }
 
-/// A question whose agent offers answering `yes`, for `reason`, if nobody
-/// answers in time.
-pub(super) fn question_with_fallback(name: &str, reason: &str) -> SessionEvent {
-    let request = questionnaire()
-        .with_timeout_fallback(HostInputResponse::new().answer("answer", ["yes"]), reason)
-        .unwrap();
+/// A question whose agent offers answering `yes` if nobody answers in
+/// time, assuming `assumption` when it gives one.
+pub(super) fn question_with_fallback(name: &str, assumption: Option<&str>) -> SessionEvent {
+    let fallback = HostInputResponse::new().answer("answer", ["yes"]);
+    let request = match assumption {
+        Some(assumption) => questionnaire().with_timeout_fallback(fallback, assumption),
+        None => questionnaire().with_timeout_fallback_without_reason(fallback),
+    }
+    .unwrap();
     SessionEvent::QuestionAsked {
         id: question_id(name),
         call_id: None,

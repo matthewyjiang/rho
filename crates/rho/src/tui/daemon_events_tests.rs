@@ -877,6 +877,7 @@ fn timed_question(id: u64) -> InputRequest {
                 answers: BTreeMap::from([("colour".to_owned(), vec!["red".to_owned()])]),
             },
             reason: "red keeps the build going".into(),
+            assumption: Some("red keeps the build going".into()),
         }),
         asker: Default::default(),
         subagent: None,

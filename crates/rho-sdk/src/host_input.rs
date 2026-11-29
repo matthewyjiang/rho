@@ -202,7 +202,8 @@ pub struct HostInputRequest {
     title: String,
     reason: Option<String>,
     questions: Vec<HostQuestion>,
-    timeout_fallback: Option<(HostInputResponse, String)>,
+    /// The fallback answers, with the reason the asker gave, if any.
+    timeout_fallback: Option<(HostInputResponse, Option<String>)>,
     user_only: bool,
 }
 
@@ -290,19 +291,46 @@ impl HostInputRequest {
             });
         }
         response.source = HostInputSource::TimeoutFallback;
-        self.timeout_fallback = Some((response, reason));
+        self.timeout_fallback = Some((response, Some(reason)));
+        Ok(self)
+    }
+
+    /// Like [`Self::with_timeout_fallback`], for an asker that gives no
+    /// reason: [`Self::timeout_reason`] is `None`, and a host that shows the
+    /// fallback describes its answers itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidHostResponse`] if `response` does not answer
+    /// this questionnaire.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-sdk): take the reason of with_timeout_fallback as an Option and remove with_timeout_fallback_without_reason
+    ///
+    /// [`Self::with_timeout_fallback`] requires a reason, and changing its
+    /// argument type would break callers, so a fallback without one has its
+    /// own builder until a major.
+    pub fn with_timeout_fallback_without_reason(
+        mut self,
+        mut response: HostInputResponse,
+    ) -> Result<Self, Error> {
+        self.validate_answers(&response)?;
+        response.source = HostInputSource::TimeoutFallback;
+        self.timeout_fallback = Some((response, None));
         Ok(self)
     }
 
     /// Validated answers a host may submit after its own inactivity deadline.
+    /// The fallback stands on its own: [`Self::timeout_reason`] may be `None`.
     pub fn timeout_fallback(&self) -> Option<&HostInputResponse> {
         self.timeout_fallback.as_ref().map(|(response, _)| response)
     }
 
+    /// Why the asker offers the fallback; `None` without a fallback, and for
+    /// one offered [without a reason](Self::with_timeout_fallback_without_reason).
     pub fn timeout_reason(&self) -> Option<&str> {
-        self.timeout_fallback
-            .as_ref()
-            .map(|(_, reason)| reason.as_str())
+        self.timeout_fallback.as_ref()?.1.as_deref()
     }
 
     pub fn id(&self) -> &HostInputId {
