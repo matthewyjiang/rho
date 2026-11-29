@@ -183,13 +183,13 @@ impl Updates {
                 .missing_reply
                 .take()
                 .map(|missing| {
-                    let message = match missing.continues {
-                        Some(message) => MessageId::new(message.as_str()),
-                        None => MessageId::new(self.mint("rho-msg")),
-                    };
-                    SessionUpdate::AgentMessageChunk(
-                        ContentChunk::new(ContentBlock::from(missing.text)).message_id(message),
-                    )
+                    let message = missing
+                        .continues
+                        .unwrap_or_else(|| wire::MessageId::new(self.mint("rho-msg")));
+                    SessionUpdate::AgentMessageChunk(chunk(
+                        ContentBlock::from(missing.text),
+                        &message,
+                    ))
                 })
                 .into_iter()
                 .collect(),

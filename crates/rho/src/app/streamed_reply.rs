@@ -37,12 +37,11 @@ pub(crate) struct MissingReply {
 }
 
 impl StreamedReply {
-    /// Takes `event`, the stream's next. At a turn's end, returns its
-    /// answer's text
-    /// the stream did not show: the whole answer when nothing of it was
-    /// streamed since the last tool call or user message, the rest when
-    /// the streamed reply begins it, and nothing when they differ, as
-    /// after a provider restarted its response.
+    /// Takes `event`, the stream's next. At a turn's end, returns the text
+    /// of its answer the stream did not show: the whole answer when nothing
+    /// of it was streamed since the last tool call, result card or user
+    /// message, the rest when the streamed reply begins it, and nothing when
+    /// they differ, as after a provider restarted its response.
     pub(crate) fn observe(&mut self, event: &SessionEvent) -> Option<MissingReply> {
         match event {
             SessionEvent::AgentMessageChunk { message, text } => {
