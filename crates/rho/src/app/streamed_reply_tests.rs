@@ -82,8 +82,9 @@ fn rest(message: &str, text: &str) -> Option<MissingReply> {
 // all of an answer nothing streamed, or a later step's after a tool call or
 // a result; the rest of a reply whose last chunks went missing; nothing for
 // a reply streamed whole, one that differs (a retry the stream showed), an
-// empty answer, or an outcome with no answer. A user message, a restarted
-// response or a thought ends what streamed before it.
+// empty answer, an outcome with no answer, or a host command's answer,
+// which a replay shows only as what the command did (a compaction). A user
+// message, a restarted response or a thought ends what streamed before it.
 // Owner: shared turn-answer reconciliation (TUI and ACP)
 #[test]
 fn a_turns_end_finds_the_answer_text_its_stream_missed() {
@@ -143,6 +144,15 @@ fn a_turns_end_finds_the_answer_text_its_stream_missed() {
                 text: "Partial.".into(),
             }),
             whole("Partial."),
+        ),
+        (
+            "a host command's answer after a turn that only called tools",
+            vec![user(), tool_call()],
+            ended(TurnOutcome::Answered {
+                text: "context compacted".into(),
+                stop: AnswerStop::Command,
+            }),
+            None,
         ),
         (
             "an outcome with no answer",

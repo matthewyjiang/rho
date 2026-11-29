@@ -759,7 +759,8 @@ async fn an_authentication_failures_diagnostic_goes_to_the_daemon_log_only() {
 // Covers: `/compact` runs in a daemon session with no model turn: clients
 // see the command, one compaction that starts and completes under one id,
 // its usage, then what the compaction did as an agent message, which the
-// turn answers with too (#1670).
+// turn answers with too, as a command's answer (#1670), so no client takes
+// it for a reply a replay is missing.
 // Owner: daemon session commands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compact_reports_its_compaction_and_answers_with_the_result() {
@@ -830,7 +831,7 @@ async fn compact_reports_its_compaction_and_answers_with_the_result() {
                 "turn_ended",
             ],
             true,
-            reply.map(|text| (text, AnswerStop::EndTurn)),
+            reply.map(|text| (text, AnswerStop::Command)),
         ),
         "{compact_turn:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()

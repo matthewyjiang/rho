@@ -638,7 +638,7 @@ async fn compact(
     Ok(match summary {
         Some(text) => Ran::Completed(wire::TurnOutcome::Answered {
             text,
-            stop: wire::AnswerStop::EndTurn,
+            stop: wire::AnswerStop::Command,
         }),
         None => Ran::Cancelled,
     })
@@ -698,7 +698,7 @@ async fn start_workflow(
     view.began();
     Ok(Ran::Completed(wire::TurnOutcome::Answered {
         text: notice,
-        stop: wire::AnswerStop::EndTurn,
+        stop: wire::AnswerStop::Command,
     }))
 }
 

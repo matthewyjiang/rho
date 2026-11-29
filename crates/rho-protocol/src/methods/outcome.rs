@@ -42,6 +42,11 @@ pub enum AnswerStop {
     MaxTokens,
     /// The model refused.
     Refusal,
+    /// No model ran: a host command, such as `/compact`, answered with its
+    /// result. The turn showed `text` as an agent message, which a replay of
+    /// the session need not hold, so a client does not reconcile its chunks
+    /// with it.
+    Command,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

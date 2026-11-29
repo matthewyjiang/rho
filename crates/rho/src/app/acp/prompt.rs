@@ -294,7 +294,7 @@ impl From<AcpError> for Refused {
 pub(super) fn stop_reason(outcome: TurnOutcome) -> Result<StopReason, AcpError> {
     match outcome {
         TurnOutcome::Answered { stop, .. } => Ok(match stop {
-            AnswerStop::EndTurn | AnswerStop::Unknown => StopReason::EndTurn,
+            AnswerStop::EndTurn | AnswerStop::Command | AnswerStop::Unknown => StopReason::EndTurn,
             AnswerStop::MaxTokens => StopReason::MaxTokens,
             AnswerStop::Refusal => StopReason::Refusal,
             // A reason a newer daemon sends.

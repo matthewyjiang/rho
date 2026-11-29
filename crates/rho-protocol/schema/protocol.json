@@ -18,6 +18,11 @@
           "type": "string"
         },
         {
+          "const": "command",
+          "description": "No model ran: a host command, such as `/compact`, answered with its\nresult. The turn showed `text` as an agent message, which a replay of\nthe session need not hold, so a client does not reconcile its chunks\nwith it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
