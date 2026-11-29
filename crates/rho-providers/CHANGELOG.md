@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.4.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.3.1...rho-providers-v3.4.0) (2026-11-29)
+
+
+### Features
+
+* **questionnaire:** let the model choose forms that expire with its own fallback answers ([#2086](https://github.com/matthewyjiang/rho/issues/2086)) ([40c3ab6](https://github.com/matthewyjiang/rho/commit/40c3ab6e1d1bf67a9772520deac1d63c7f3dceae))
+* **tui:** give sessions tool calls their own cards ([#2091](https://github.com/matthewyjiang/rho/issues/2091)) ([c8dee75](https://github.com/matthewyjiang/rho/commit/c8dee7533d3276b0d03e5f73bcc23226a74b629e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.2.0 to 6.3.0
+
 ## [3.3.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.3.0...rho-providers-v3.3.1) (2026-11-27)
 
 

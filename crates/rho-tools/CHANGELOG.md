@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.7.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.6.0...rho-agent-tools-v2.7.0) (2026-11-29)
+
+
+### Features
+
+* **config:** mark settings that belong to one machine or that only another method changes ([#2061](https://github.com/matthewyjiang/rho/issues/2061)) ([5f68b84](https://github.com/matthewyjiang/rho/commit/5f68b8486c40f6ba1f1569a84cab8bf2f0b5a57f))
+
+
+### Bug Fixes
+
+* **acp:** report ACP v2 tool calls, plans, diffs and elicitations in their Preview shapes ([#2080](https://github.com/matthewyjiang/rho/issues/2080)) ([8429455](https://github.com/matthewyjiang/rho/commit/8429455eeb246e0efbd6396449081bf643deca72))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.2.0 to 6.3.0
+
 ## [2.6.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.5.0...rho-agent-tools-v2.6.0) (2026-11-27)
 
 
