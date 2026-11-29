@@ -3,8 +3,9 @@
 //! The wire event mirrors ACP (`rho-protocol` `event.rs`), so most events
 //! map field for field. [`Updates::map`] is pure apart from what the stream
 //! itself decides: which tool calls the host already saw, so the first
-//! report of a call opens its card and later ones patch it, and the IDs it
-//! mints for messages and cards the daemon gives none.
+//! report of a call opens its card and later ones patch it, the IDs it
+//! mints for messages and cards the daemon gives none, and what
+//! [`Updates::observe`] found missing of a turn's answer.
 //!
 //! A turn's end maps to the answer text its chunks did not show, as one
 //! more agent chunk ([`StreamedReply`]): a provider that returns a reply
@@ -13,10 +14,11 @@
 //! event it reads, mapped or not, before mapping any.
 //!
 //! Other events that are not transcript updates map to nothing here; the
-//! session pump handles them (`sessions/pump.rs`): `TurnEnded` ends a prompt,
-//! `State` tracks the attachment's job and Herdr, `Input*` open or close host
-//! prompts (`inputs.rs`), and `OptionsChanged` is diffed against what the
-//! host last saw ([`options_changed`]).
+//! session pump handles them (`sessions/pump.rs`), as it does `TurnEnded`,
+//! which also ends a prompt: `State` tracks the attachment's job and
+//! Herdr, `Input*` open or close host prompts (`inputs.rs`), and
+//! `OptionsChanged` is diffed against what the host last saw
+//! ([`options_changed`]).
 
 use std::{
     collections::{HashMap, HashSet},

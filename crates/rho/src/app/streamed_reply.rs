@@ -1,12 +1,13 @@
-//! What a client has shown of a turn's reply, so the turn's answer can
-//! fill in the text that never arrived in chunks.
+//! What a session's stream said of a turn's reply, so the turn's answer
+//! can fill in the text that never arrived in chunks.
 //!
 //! The daemon streams `AgentMessageChunk`s only from the provider's output
 //! deltas. A reply a provider returns whole, with no deltas, reaches clients
 //! only as the `text` of the turn's `TurnEnded` outcome, which
 //! [`rho_protocol::TurnOutcome::Answered`] says clients reconcile with. The
-//! TUI and the ACP adapter both feed every session event they show to a
-//! [`StreamedReply`], which tells them at the turn's end what is missing.
+//! TUI and the ACP adapter both feed a [`StreamedReply`] every event their
+//! session stream delivers, shown or not (ACP never echoes a host its own
+//! prompt), and it tells them at the turn's end what is missing.
 
 use rho_protocol::{MessageId, SessionEvent, TurnOutcome};
 
@@ -36,7 +37,8 @@ pub(crate) struct MissingReply {
 }
 
 impl StreamedReply {
-    /// Takes `event` as shown. At a turn's end, returns its answer's text
+    /// Takes `event`, the stream's next. At a turn's end, returns its
+    /// answer's text
     /// the stream did not show: the whole answer when nothing of it was
     /// streamed since the last tool call or user message, the rest when
     /// the streamed reply begins it, and nothing when they differ, as
@@ -100,3 +102,7 @@ impl StreamedReply {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "streamed_reply_tests.rs"]
+mod tests;

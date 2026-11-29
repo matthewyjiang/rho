@@ -530,24 +530,19 @@ fn answer_chunk(message: &str, text: &str) -> SessionEvent {
     }
 }
 
-fn turn_ended(outcome: wire::TurnOutcome) -> SessionEvent {
+fn answered(text: &str) -> SessionEvent {
     SessionEvent::TurnEnded {
         turn: wire::TurnId::new("t1"),
-        outcome,
+        outcome: wire::TurnOutcome::Answered {
+            text: text.into(),
+            stop: wire::AnswerStop::EndTurn,
+        },
     }
 }
 
-fn answered(text: &str) -> SessionEvent {
-    turn_ended(wire::TurnOutcome::Answered {
-        text: text.into(),
-        stop: wire::AnswerStop::EndTurn,
-    })
-}
-
-// Covers: a turn's end shows the answer text its chunks did not, as one
-// more agent chunk: the whole answer a provider returned without streaming
-// it, the rest of a reply whose last chunks went missing, and nothing for a
-// reply streamed whole or one that differs (a retry the stream showed)
+// Covers: a turn's end shows the answer text its chunks did not as one
+// more agent chunk: a message of its own, under an id this mapping mints,
+// or the rest of the streamed message, under that message's id
 // Owner: ACP event mapping
 #[test]
 fn a_turns_end_shows_the_answer_text_no_chunk_did() {
@@ -555,7 +550,6 @@ fn a_turns_end_shows_the_answer_text_no_chunk_did() {
         (
             "an answer that was never streamed",
             vec![],
-            answered("Done."),
             vec![SessionUpdate::AgentMessageChunk(message(
                 "rho-msg-n-1",
                 "Done.",
@@ -563,52 +557,17 @@ fn a_turns_end_shows_the_answer_text_no_chunk_did() {
         ),
         (
             "a reply whose last chunks went missing",
-            vec![answer_chunk("m1", "Good ")],
-            answered("Good morning."),
-            vec![SessionUpdate::AgentMessageChunk(message("m1", "morning."))],
-        ),
-        (
-            "a reply streamed whole",
-            vec![answer_chunk("m1", "Good "), answer_chunk("m1", "morning.")],
-            answered("Good morning."),
-            Vec::new(),
-        ),
-        (
-            "a later step's answer after a tool call",
-            vec![
-                answer_chunk("m1", "Let me read it."),
-                SessionEvent::ToolCall(Box::new(tool_update("call-1"))),
-            ],
-            answered("It says hello."),
-            vec![SessionUpdate::AgentMessageChunk(message(
-                "rho-msg-n-1",
-                "It says hello.",
-            ))],
-        ),
-        (
-            "a step limit's unstreamed last reply",
-            vec![],
-            turn_ended(wire::TurnOutcome::MaxSteps {
-                text: "Partial.".into(),
-            }),
-            vec![SessionUpdate::AgentMessageChunk(message(
-                "rho-msg-n-1",
-                "Partial.",
-            ))],
-        ),
-        (
-            "a reply the answer does not begin with",
-            vec![answer_chunk("m1", "Hello")],
-            answered("Goodbye"),
-            Vec::new(),
+            vec![answer_chunk("m1", "Done")],
+            vec![SessionUpdate::AgentMessageChunk(message("m1", "."))],
         ),
     ];
-    for (name, before, end, expected) in cases {
+    for (name, before, expected) in cases {
         let mut updates = updates(features(/*compaction*/ false, /*notices*/ false));
         for event in &before {
             updates.observe(event);
             updates.map(event);
         }
+        let end = answered("Done.");
         updates.observe(&end);
         assert_eq!(updates.map(&end), expected, "{name}");
     }
