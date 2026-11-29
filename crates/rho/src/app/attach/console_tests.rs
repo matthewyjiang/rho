@@ -389,12 +389,14 @@ fn timeout_started(id: u64) -> Step {
     })
 }
 
+const WAITS: &str = "rho: its countdown starts once the requests before it close\n";
 const QUEUED: &str = "rho: its countdown starts once the requests before it close; then the daemon answers it unless it is answered first (nobody answered)\n";
 
 // Covers: a timed question queued behind an older request tells no
 // countdown until the daemon starts its clock, then tells the seconds
-// left; one shown while a request this console cannot answer is still
-// before it says its clock waits for that one.
+// left, also when the clock started while it caught up after a lag, or
+// when it is shown while a request this console cannot answer is still
+// before it.
 // Owner: rho attach console (unit).
 #[test]
 fn a_queued_question_tells_its_countdown_once_started() {
@@ -415,10 +417,28 @@ fn a_queued_question_tells_its_countdown_once_started() {
         (
             Step::Line("1"),
             vec![Action::Answer(InputRequestId(1), InputAnswer::AllowOnce)],
-            format!("rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}"),
+            format!(
+                "rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
+            ),
         ),
         (resolved(1, Resolution::Answered), vec![], String::new()),
         (timeout_started(2), vec![], TIMED.to_owned()),
+    ]);
+    // The clock started while this client caught up after a lag: the
+    // reattach tells it.
+    play(vec![
+        (
+            Step::Attached(vec![queued_question(2)], Replay::Reset),
+            vec![],
+            format!(
+                "rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
+            ),
+        ),
+        (
+            Step::Attached(vec![question(2, None)], Replay::Tail),
+            vec![],
+            TIMED.to_owned(),
+        ),
     ]);
     play(vec![(
         Step::Attached(vec![unknown, queued_question(2)], Replay::Reset),
@@ -426,8 +446,7 @@ fn a_queued_question_tells_its_countdown_once_started() {
         format!(
             "rho: the turn waits for input\n\
              rho: this rho cannot answer it; answer it from another client\n\
-             rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}\
-             rho: its countdown starts once the requests before it close\n"
+             rho: the turn waits for answers to \"Name\"\n{NAME}  pick one; {CLOSES}{WAITS}"
         ),
     )]);
 }

@@ -118,6 +118,14 @@ impl InputAsker {
 /// The clock starts once the request is the session's oldest open one, the
 /// one clients show: a request queued behind another is [`Self::queued`]
 /// until [`super::SessionEvent::InputTimeoutStarted`] gives its deadline.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): mark InputTimeout #[non_exhaustive], so a field added in a minor breaks no struct literal
+///
+/// Its fields are public and it is not `#[non_exhaustive]`, so a Rust
+/// client that builds one with a struct literal must name each field a
+/// minor adds, as `assumption` and `queued` were.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputTimeout {
     /// Unix time, in milliseconds, when the daemon answers; while
@@ -134,7 +142,10 @@ pub struct InputTimeout {
     ///
     /// Clients that predate `queued` count down to `deadline_ms`, so it
     /// stays filled with the earliest deadline, which under-reports the
-    /// user's time rather than over-reporting it.
+    /// user's time rather than over-reporting it. Read the clock with
+    /// [`Self::running_deadline_ms`] and apply the event with
+    /// [`Self::start`], which keep their shape at the major.
+
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
     /// What the daemon answers with.
@@ -155,6 +166,21 @@ pub struct InputTimeout {
     /// a daemon that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assumption: Option<String>,
+}
+
+impl InputTimeout {
+    /// When the daemon answers, Unix time in milliseconds, once the clock
+    /// runs; `None` while [`Self::queued`].
+    pub fn running_deadline_ms(&self) -> Option<u64> {
+        (!self.queued).then_some(self.deadline_ms)
+    }
+
+    /// Applies [`super::SessionEvent::InputTimeoutStarted`]: the clock now
+    /// runs to `deadline_ms`.
+    pub fn start(&mut self, deadline_ms: u64) {
+        self.deadline_ms = deadline_ms;
+        self.queued = false;
+    }
 }
 
 /// What an input request asks.

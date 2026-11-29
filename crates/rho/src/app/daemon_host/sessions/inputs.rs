@@ -23,7 +23,7 @@
 //! then gets its whole timeout ([`Inputs::start_front_clock`]).
 
 use std::{
-    collections::BTreeMap,
+    collections::{btree_map::Entry, BTreeMap},
     sync::{Arc, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -350,25 +350,26 @@ impl Inputs {
     /// with a running timeout: a request answered, withdrawn, or held since
     /// is left as it is.
     pub(super) fn time_out(&mut self, id: InputRequestId) {
-        // Only a running clock has a timer; a held request has no timeout.
-        let Some(Open {
-            timeout:
-                Some(Timeout {
-                    clock: Clock::Running,
-                    ..
-                }),
-            ..
-        }) = self.open.get(&id)
-        else {
+        let Entry::Occupied(open) = self.open.entry(id) else {
             return;
         };
-        let Some(Open {
+        // Only a running clock has a timer; a held request has no timeout.
+        if !matches!(
+            open.get().timeout,
+            Some(Timeout {
+                clock: Clock::Running,
+                ..
+            })
+        ) {
+            return;
+        }
+        let Open {
             control,
             timeout: Some(Timeout { answer, .. }),
             ..
-        }) = self.open.remove(&id)
+        } = open.remove()
         else {
-            return;
+            unreachable!("matched as running above");
         };
         if control.is_closed() {
             self.events.push(resolved(id, Resolution::Withdrawn));

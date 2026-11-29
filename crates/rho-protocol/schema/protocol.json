@@ -3981,7 +3981,7 @@
       "type": "integer"
     },
     "InputTimeout": {
-      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer, and the agent's assumption when\nit gave one, with a countdown.\n\nThe clock starts once the request is the session's oldest open one, the\none clients show: a request queued behind another is [`Self::queued`]\nuntil [`super::SessionEvent::InputTimeoutStarted`] gives its deadline.",
+      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer, and the agent's assumption when\nit gave one, with a countdown.\n\nThe clock starts once the request is the session's oldest open one, the\none clients show: a request queued behind another is [`Self::queued`]\nuntil [`super::SessionEvent::InputTimeoutStarted`] gives its deadline.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark InputTimeout #[non_exhaustive], so a field added in a minor breaks no struct literal\n\nIts fields are public and it is not `#[non_exhaustive]`, so a Rust\nclient that builds one with a struct literal must name each field a\nminor adds, as `assumption` and `queued` were.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
@@ -4001,7 +4001,7 @@
           "type": "integer"
         },
         "queued": {
-          "description": "Whether the clock waits to start, as it does while an older request\nof the session is open: count no time down until\n[`super::SessionEvent::InputTimeoutStarted`]. Absent once started,\nand from a daemon that predates it, whose clock always runs.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make InputTimeout.deadline_ms an Option, absent while queued; drop queued\n\nClients that predate `queued` count down to `deadline_ms`, so it\nstays filled with the earliest deadline, which under-reports the\nuser's time rather than over-reporting it.",
+          "description": "Whether the clock waits to start, as it does while an older request\nof the session is open: count no time down until\n[`super::SessionEvent::InputTimeoutStarted`]. Absent once started,\nand from a daemon that predates it, whose clock always runs.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make InputTimeout.deadline_ms an Option, absent while queued; drop queued\n\nClients that predate `queued` count down to `deadline_ms`, so it\nstays filled with the earliest deadline, which under-reports the\nuser's time rather than over-reporting it. Read the clock with\n[`Self::running_deadline_ms`] and apply the event with\n[`Self::start`], which keep their shape at the major.",
           "type": "boolean"
         },
         "reason": {

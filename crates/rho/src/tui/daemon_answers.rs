@@ -151,8 +151,7 @@ impl App {
             .filter(|request| request.id == id)
             .find_map(|request| request.timeout.as_mut())
         {
-            timeout.deadline_ms = deadline_ms;
-            timeout.queued = false;
+            timeout.start(deadline_ms);
         }
         let shown = self.daemon_answers.shown.as_ref();
         if !shown.is_some_and(|shown| shown.id == id && shown.times_out) {
@@ -373,11 +372,10 @@ impl App {
         if let (Some(timeout), ComposerMode::Questionnaire(questionnaire)) =
             (timeout, self.input_ui.composer_mut())
         {
-            if timeout.queued {
-                questionnaire.wait_for_countdown();
-            } else {
-                questionnaire
-                    .count_down_to_fallback(remaining_until(timeout.deadline_ms), Instant::now());
+            match timeout.running_deadline_ms() {
+                Some(deadline_ms) => questionnaire
+                    .count_down_to_fallback(remaining_until(deadline_ms), Instant::now()),
+                None => questionnaire.wait_for_countdown(),
             }
         }
         Ok(reply)

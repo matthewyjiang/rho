@@ -18,8 +18,8 @@ use std::{
 };
 
 use rho_protocol::{
-    Ask, InputAnswer, InputRequest, InputRequestId, InputTimeout, Operation, PathScope, Replay,
-    Resolution, SessionEvent,
+    Ask, InputAnswer, InputRequest, InputRequestId, Operation, PathScope, Replay, Resolution,
+    SessionEvent,
 };
 
 use super::prompt::{Prompt, Reply};
@@ -130,12 +130,26 @@ impl<E: Write> Console<E> {
         for request in inputs {
             match self.open.get_mut(&request.id) {
                 // Known: only its timeout can have changed, which a hold
-                // while this client caught up stopped.
+                // while this client caught up stopped, or whose queued
+                // clock started meanwhile.
                 Some(known) => {
+                    let was_queued = known
+                        .timeout
+                        .as_ref()
+                        .is_some_and(|timeout| timeout.running_deadline_ms().is_none());
                     if known.timeout.is_some() && request.timeout.is_none() {
                         self.held.insert(request.id);
                     }
                     known.timeout = request.timeout.clone();
+                    let started = request.timeout.as_ref().and_then(|timeout| {
+                        Some((timeout.running_deadline_ms()?, &timeout.reason))
+                    });
+                    if let (true, Some((deadline_ms, reason))) = (was_queued, started) {
+                        if self.answering(request.id) {
+                            let line = countdown(deadline_ms, reason, now_ms);
+                            self.say(&line)?;
+                        }
+                    }
                 }
                 None => self.arrived(request.clone(), now_ms)?,
             }
@@ -167,9 +181,8 @@ impl<E: Write> Console<E> {
                 else {
                     return Ok(());
                 };
-                timeout.deadline_ms = *deadline_ms;
-                timeout.queued = false;
-                let line = countdown(timeout, now_ms);
+                timeout.start(*deadline_ms);
+                let line = countdown(*deadline_ms, &timeout.reason, now_ms);
                 if self.answering(*id) {
                     self.say(&line)?;
                 }
@@ -300,15 +313,6 @@ impl<E: Write> Console<E> {
         Some(Action::Hold(id))
     }
 
-    /// The oldest open request this console has not answered: the one
-    /// whose clock the daemon runs, when it is timed.
-    fn oldest_unanswered(&self) -> Option<InputRequestId> {
-        self.open
-            .keys()
-            .copied()
-            .find(|id| !self.answered.contains(id))
-    }
-
     /// Whether request `id` is being answered.
     fn answering(&self, id: InputRequestId) -> bool {
         matches!(&self.input, Input::Answering(prompt) if prompt.id() == id)
@@ -336,14 +340,12 @@ impl<E: Write> Console<E> {
         } else if matches!(self.input, Input::Closed) {
             text.push_str("rho: not reading input; answer it from another client\n");
         } else if let Some(timeout) = &request.timeout {
-            let when = if timeout.queued {
-                "its countdown starts once the requests before it close; then the daemon answers it"
-                    .to_owned()
-            } else {
-                format!(
+            let when = match timeout.running_deadline_ms() {
+                Some(deadline_ms) => format!(
                     "the daemon answers it in {}s",
-                    seconds_left(timeout.deadline_ms, now_ms)
-                )
+                    seconds_left(deadline_ms, now_ms)
+                ),
+                None => "its countdown starts once the requests before it close; then the daemon answers it".to_owned(),
             };
             text.push_str(&format!(
                 "rho: {when} unless it is answered first ({})\n",
@@ -392,15 +394,12 @@ impl<E: Write> Console<E> {
             asked(&request.ask),
             prompt.opening()
         );
-        match &request.timeout {
-            Some(timeout) if !timeout.queued => text.push_str(&countdown(timeout, now_ms)),
-            // Its clock starts once the requests before it close, and
-            // `input_timeout_started` then says when it runs out. One this
-            // console cannot answer may be among them.
-            Some(_) if self.oldest_unanswered() != Some(prompt.id()) => {
-                text.push_str("rho: its countdown starts once the requests before it close\n")
-            }
-            Some(_) | None => {}
+        if let Some(timeout) = &request.timeout {
+            text.push_str(&match timeout.running_deadline_ms() {
+                Some(deadline_ms) => countdown(deadline_ms, &timeout.reason, now_ms),
+                // `input_timeout_started` then says when it runs out.
+                None => "rho: its countdown starts once the requests before it close\n".to_owned(),
+            });
         }
         self.enter(Input::Answering(prompt), now_ms);
         self.say(&text)
@@ -423,13 +422,13 @@ fn is_command(line: &str) -> bool {
         .is_some_and(|word| !word.is_empty() && word.chars().all(|ch| ch.is_ascii_alphabetic()))
 }
 
-/// The line that tells the user, at `now_ms`, when the daemon answers the
-/// request they are answering with `timeout`.
-fn countdown(timeout: &InputTimeout, now_ms: u64) -> String {
+/// The line that tells the user, at `now_ms`, that the daemon answers the
+/// request they are answering at `deadline_ms`, and its timeout's `reason`.
+fn countdown(deadline_ms: u64, reason: &str, now_ms: u64) -> String {
     format!(
         "rho: the daemon answers in {}s unless you answer first or type /hold ({})\n",
-        seconds_left(timeout.deadline_ms, now_ms),
-        one_line(&timeout.reason)
+        seconds_left(deadline_ms, now_ms),
+        one_line(reason)
     )
 }
 

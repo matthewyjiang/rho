@@ -602,8 +602,7 @@ impl FeedState {
             }
             wire::SessionEvent::InputTimeoutStarted { id, deadline_ms } => {
                 if let Some(timeout) = self.inputs.get_mut(id).and_then(|r| r.timeout.as_mut()) {
-                    timeout.deadline_ms = *deadline_ms;
-                    timeout.queued = false;
+                    timeout.start(*deadline_ms);
                 }
             }
             wire::SessionEvent::TitleChanged { title } => self.title = Some(title.clone()),

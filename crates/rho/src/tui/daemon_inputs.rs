@@ -109,9 +109,7 @@ impl OpenInputs {
         deadline_ms: u64,
     ) -> Option<DaemonView> {
         let request = self.open.iter_mut().find(|open| open.id == id)?;
-        let timeout = request.timeout.as_mut()?;
-        timeout.deadline_ms = deadline_ms;
-        timeout.queued = false;
+        request.timeout.as_mut()?.start(deadline_ms);
         (!self.replaying).then_some(DaemonView::InputTimeoutStarted { id, deadline_ms })
     }
 

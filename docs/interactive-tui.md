@@ -273,9 +273,8 @@ answers through the `sessions` tool returns its answers with `source: "session"`
 
 The daemon answers an expired form, not the TUI, so a form expires on time even
 with no client attached. Requests show one at a time, oldest first, and a form's
-countdown starts only once it reaches the front: one queued behind another
-question or an approval reads `Waiting on an earlier request` and gets its
-whole timeout once the requests before it close.
+countdown starts only once the requests before it close: a form queued behind
+another question or an approval then gets its whole timeout.
 
 ## Activity rail
 

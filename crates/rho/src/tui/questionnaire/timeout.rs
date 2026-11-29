@@ -22,6 +22,7 @@ pub(super) enum QuestionnaireTimer {
     /// The daemon has not started the clock: an older request is open.
     Waiting {
         continuing: String,
+        assumption: Option<String>,
     },
     Paused,
 }
@@ -43,6 +44,7 @@ impl QuestionnaireComposer {
     pub(in crate::tui) fn wait_for_countdown(&mut self) {
         self.timeout = Some(QuestionnaireTimer::Waiting {
             continuing: self.continuing(),
+            assumption: self.request.timeout_reason().map(str::to_owned),
         });
     }
 
@@ -109,11 +111,14 @@ impl QuestionnaireComposer {
                     assumption.as_deref(),
                 ))
             }
-            QuestionnaireTimer::Waiting { continuing } => Some((
+            QuestionnaireTimer::Waiting {
+                continuing,
+                assumption,
+            } => Some((
                 format!(
                     "Waiting on an earlier request before counting down to {continuing}; any key pauses"
                 ),
-                None,
+                assumption.as_deref(),
             )),
             QuestionnaireTimer::Paused => Some((
                 "Countdown paused; submit or cancel to continue".into(),

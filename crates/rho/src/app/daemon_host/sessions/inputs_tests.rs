@@ -792,3 +792,64 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
         assert_eq!(inputs.take_events(), expected, "{case}");
     }
 }
+
+// Covers: a loaded session starts a queued question's clock as soon as the
+// change that closed the request before it is made, so a later attach sees
+// it running, and its timer then answers it at the deadline; a miss leaves
+// the question queued forever, never expiring.
+// Owner: daemon input requests (`LoadedSession::change_inputs`).
+#[tokio::test]
+async fn a_change_that_closes_the_front_starts_the_queued_clock() {
+    use crate::app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::{
+                test_sessions::{load, Load},
+                Sessions,
+            },
+        },
+        pull_requests::ScriptedForge,
+    };
+
+    let (root, home) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
+    let sessions = Sessions::new(
+        std::sync::Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Busy).await;
+    let (control, _turn) = mpsc::unbounded_channel();
+    for event in [approval(0), question_with_fallback("q", Some("safe"))] {
+        session.change_inputs(|inputs| {
+            inputs.note(Asker::Turn, &control, &event, std::time::SystemTime::now());
+        });
+    }
+    let queued = |session: &super::LoadedSession| {
+        session
+            .feed
+            .attach(None)
+            .inputs
+            .iter()
+            .find_map(|request| request.timeout.as_ref().map(|timeout| timeout.queued))
+    };
+    let before = queued(&session);
+    // The session's timers run on the test's clock from here.
+    tokio::time::pause();
+    session
+        .change_inputs(|inputs| inputs.answer(InputRequestId(0), InputAnswer::AllowOnce))
+        .unwrap();
+    let started = queued(&session);
+    let timeout = crate::config::QuestionnaireConfig::default()
+        .expiry
+        .duration()
+        .expect("questions expire by default");
+    tokio::time::sleep(timeout + Duration::from_secs(1)).await;
+
+    assert_eq!(
+        (before, started, queued(&session)),
+        (Some(true), Some(false), None)
+    );
+}
