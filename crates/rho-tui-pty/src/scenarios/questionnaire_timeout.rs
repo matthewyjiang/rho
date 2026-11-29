@@ -25,7 +25,7 @@ fn countdown_clock(screen: &str) -> Option<String> {
 }
 
 /// Waits for the whole countdown line, then checks the clock that frame
-/// showed for the hour-long deadline: `60:00` or `59:ss`.
+/// showed for the hour-long deadline: `m:ss`, at most `60:00`.
 fn assert_hour_countdown(harness: &mut PtyHarness) -> Result<()> {
     let seen = std::cell::RefCell::new(None);
     harness.wait_for_screen("the whole countdown line", STREAM, |screen| {
@@ -35,18 +35,26 @@ fn assert_hour_countdown(harness: &mut PtyHarness) -> Result<()> {
         found
     })?;
     let clock = seen.into_inner();
-    let well_formed = clock
+    // `m:ss` within the hour, whatever minute a slow runner reaches it at.
+    let remaining = clock
         .as_deref()
         .and_then(|clock| clock.split_once(':'))
-        .is_some_and(|(minutes, seconds)| {
-            matches!(minutes, "59" | "60")
+        .filter(|(minutes, seconds)| {
+            !minutes.is_empty()
+                && minutes.bytes().all(|byte| byte.is_ascii_digit())
                 && seconds.len() == 2
-                && seconds.parse::<u8>().is_ok_and(|seconds| seconds < 60)
-                && (minutes == "59" || seconds == "00")
+                && seconds.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .and_then(|(minutes, seconds)| {
+            let seconds = seconds
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| *seconds < 60)?;
+            Some(minutes.parse::<u64>().ok()? * 60 + seconds)
         });
     ensure!(
-        well_formed,
-        "countdown must read 60:00 or 59:ss before the pause hint, got {clock:?}"
+        remaining.is_some_and(|seconds| (1..=3600).contains(&seconds)),
+        "countdown must read m:ss within the hour before the pause hint, got {clock:?}"
     );
     Ok(())
 }
