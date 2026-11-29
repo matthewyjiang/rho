@@ -19,7 +19,7 @@
         },
         {
           "const": "command",
-          "description": "No model ran: a host command, such as `/compact` or `/workflow:`,\nanswered with its result, or a T3 wake turn relayed what woke it. The turn showed `text` as an agent message, which a replay of\nthe session need not hold, so a client does not reconcile its chunks\nwith it.",
+          "description": "No model ran: a host command, such as `/compact` or `/workflow:`,\nanswered with its result, or a T3 wake turn relayed what woke it. The\nturn showed `text` as an agent message, which a replay of the session\nneed not hold, so a client does not reconcile its chunks with it.",
           "type": "string"
         },
         {

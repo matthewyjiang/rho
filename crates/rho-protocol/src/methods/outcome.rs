@@ -45,9 +45,9 @@ pub enum AnswerStop {
     /// The model refused.
     Refusal,
     /// No model ran: a host command, such as `/compact` or `/workflow:`,
-    /// answered with its result, or a T3 wake turn relayed what woke it. The turn showed `text` as an agent message, which a replay of
-    /// the session need not hold, so a client does not reconcile its chunks
-    /// with it.
+    /// answered with its result, or a T3 wake turn relayed what woke it. The
+    /// turn showed `text` as an agent message, which a replay of the session
+    /// need not hold, so a client does not reconcile its chunks with it.
     Command,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
