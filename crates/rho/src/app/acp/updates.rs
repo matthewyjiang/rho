@@ -6,6 +6,10 @@
 //! report of a call opens its card and later ones patch it, and the IDs it
 //! mints for messages and cards the daemon gives none.
 //!
+//! A turn's end maps to the answer text its chunks did not show, as one
+//! more agent chunk ([`StreamedReply`]): a provider that returns a reply
+//! without streaming it leaves it only there.
+//!
 //! Events that are not transcript updates map to nothing here; the session
 //! pump handles them (`sessions/pump.rs`): `TurnEnded` ends a prompt,
 //! `State` tracks the attachment's job and Herdr, `Input*` open or close host
@@ -30,7 +34,7 @@ use rho_protocol::{self as wire, SessionEvent};
 use serde_json::Value;
 
 use super::{host_features::HostFeatures, markers, options, permission};
-use crate::permission::PermissionMode;
+use crate::{app::streamed_reply::StreamedReply, permission::PermissionMode};
 
 /// Hosts with their own transcript use this marker to avoid duplicating it.
 const REPLAY_META_KEY: &str = "isReplay";
@@ -54,6 +58,8 @@ pub(super) struct Updates {
     /// Compactions seen starting and not yet ended. One that ends unseen
     /// is a saved one, which a replay sends as its end alone.
     started_compactions: HashSet<String>,
+    /// What the host was shown of the turn's reply, which its end completes.
+    reply: StreamedReply,
     /// Prefix of the IDs this mapping mints, unique per process, so hosts
     /// that keep their transcript across reconnects never merge two.
     nonce: String,
@@ -70,13 +76,22 @@ impl Updates {
             features,
             seen_tools: HashSet::new(),
             started_compactions: HashSet::new(),
+            reply: StreamedReply::default(),
             nonce,
             minted: 0,
         }
     }
 
+    /// Takes `event` as one the host already has, as a resume without
+    /// replay skips the history: a turn's end then completes only what the
+    /// host was shown.
+    pub(super) fn shown(&mut self, event: &SessionEvent) {
+        self.reply.observe(event);
+    }
+
     /// The ACP updates `event` shows as.
     pub(super) fn map(&mut self, event: &SessionEvent) -> Vec<SessionUpdate> {
+        let missing_reply = self.reply.observe(event);
         match event {
             // A steer shows as the user message it applied as.
             SessionEvent::UserMessage {
@@ -152,11 +167,22 @@ impl Updates {
                 display: _,
             } => vec![self.card(title, markdown, plain, *tone)],
             SessionEvent::Notice { text } => vec![self.notice(text)],
+            SessionEvent::TurnEnded { .. } => missing_reply
+                .map(|missing| {
+                    let message = match missing.continues {
+                        Some(message) => MessageId::new(message.as_str()),
+                        None => MessageId::new(self.mint("rho-msg")),
+                    };
+                    SessionUpdate::AgentMessageChunk(
+                        ContentChunk::new(ContentBlock::from(missing.text)).message_id(message),
+                    )
+                })
+                .into_iter()
+                .collect(),
             SessionEvent::State { .. }
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::InputHeld { .. }
-            | SessionEvent::TurnEnded { .. }
             | SessionEvent::OptionsChanged { .. }
             // The pump reports them, where the protocol has a place for them.
             | SessionEvent::Background { .. }

@@ -495,6 +495,7 @@ impl Pump {
             Show::Missed => self.live(event).await,
             // The host has the history; only the followed turn reads it.
             Show::Skip => {
+                self.updates.shown(&event);
                 self.follow_turn(&event);
             }
         }
@@ -615,12 +616,17 @@ impl Pump {
     }
 
     async fn live(&mut self, event: SessionEvent) {
+        // The answer text no chunk showed goes out before the prompt's
+        // response, which settling the followed turn sends.
+        if matches!(event, SessionEvent::TurnEnded { .. }) {
+            self.send_mapped(&event).await;
+        }
         let own = self.follow_turn(&event);
         match event {
             // The host already shows its own prompt.
             SessionEvent::UserMessage { .. } if own => {}
-            // The followed turn's, which `follow_turn` settled, or one the
-            // host follows no other way.
+            // Mapped above; `follow_turn` settled the followed turn's, and
+            // the host follows any other no other way.
             SessionEvent::TurnEnded { .. } => {}
             SessionEvent::State { state, turn } => {
                 let before = self

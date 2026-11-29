@@ -620,7 +620,7 @@ impl Relay {
                             match &self.show {
                                 Show::Live => self.live(&event),
                                 Show::History { .. } => self.replayed(&event),
-                                Show::Skip => {}
+                                Show::Skip => self.updates.shown(&event),
                             }
                             if left == 0 {
                                 self.history_over();
@@ -663,6 +663,8 @@ impl Relay {
             }
             SessionEvent::State { state, .. } => self.busy(Foreground::of(*state)),
             SessionEvent::TurnEnded { outcome, .. } => {
+                // The answer text no chunk showed comes before the idle.
+                self.mapped(event, Delivery::Live);
                 let end = TurnEnd::Ended(prompt::stop_reason(outcome.clone()));
                 let idle = v2::IdleStateUpdate::new().stop_reason(requests::stop_reason(&end));
                 self.tell_locked(
@@ -696,11 +698,12 @@ impl Relay {
                 }
             }
             SessionEvent::State { .. }
-            | SessionEvent::TurnEnded { .. }
             | SessionEvent::OptionsChanged { .. }
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::Background { .. } => {}
+            // A turn's end holds no state, only the answer text no chunk
+            // showed.
             event => self.mapped(event, Delivery::Replay),
         }
     }

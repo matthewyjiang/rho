@@ -41,10 +41,10 @@ use super::{
     activity::ProviderRetryHint,
     compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
     daemon_inputs::{AnswerRefusal, OpenInputs},
-    transcript_events::final_answer_delta,
-    FinalAnswerDelta, StreamKind,
+    StreamKind,
 };
 use crate::{
+    app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
     tools::todo::{TodoItem, TodoList, TodoStatus},
 };
@@ -267,12 +267,7 @@ pub(super) struct DaemonEvents {
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
     /// completes when chunks went missing.
-    reply: String,
-    /// Whether the step that streamed `reply` went on: it called tools, or
-    /// the model was given a background result. A turn's answer is its
-    /// last agent message, so after either an answer other than `reply` is
-    /// a later step's whose text never arrived in chunks.
-    stepped_since_reply: bool,
+    reply: StreamedReply,
     /// Each open call's last running card.
     running: HashMap<WireCallId, ToolCard>,
     /// Why a turn failed, which that turn's `failed` job state shows.
@@ -401,6 +396,7 @@ impl DaemonEvents {
     }
 
     fn map_event(&mut self, event: SessionEvent) -> Vec<DaemonView> {
+        let missing_reply = self.reply.observe(&event);
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -474,7 +470,6 @@ impl DaemonEvents {
                 // The model was given a result, so what it says next is a
                 // later step's.
                 self.open_message = None;
-                self.stepped_since_reply = true;
                 vec![match display {
                     Some(card) => DaemonView::Card(card),
                     None => DaemonView::Notice(card_text(title, &plain)),
@@ -482,7 +477,7 @@ impl DaemonEvents {
             }
             SessionEvent::Notice { text } => vec![DaemonView::Notice(text)],
             SessionEvent::TurnEnded { turn, outcome } => {
-                let views = self.turn_ended(turn, outcome);
+                let views = self.turn_ended(turn, outcome, missing_reply);
                 self.end_messages();
                 views
             }
@@ -611,13 +606,6 @@ impl DaemonEvents {
             .open_message
             .as_ref()
             .is_none_or(|(open_kind, open)| *open_kind != kind || *open != message);
-        if kind == StreamKind::Assistant {
-            if opens {
-                self.reply.clear();
-                self.stepped_since_reply = false;
-            }
-            self.reply.push_str(&text);
-        }
         self.open_message = Some((kind, message));
         DaemonView::Text {
             kind,
@@ -630,14 +618,11 @@ impl DaemonEvents {
     /// The next text, of any message, starts a new row.
     fn end_messages(&mut self) {
         self.open_message = None;
-        self.reply.clear();
-        self.stepped_since_reply = false;
     }
 
     fn tool_call(&mut self, update: ToolCallUpdate) -> Vec<DaemonView> {
         // The step's text ends at its calls; the next text starts a row.
         self.open_message = None;
-        self.stepped_since_reply = true;
         let ToolCallUpdate {
             id,
             status,
@@ -714,33 +699,24 @@ impl DaemonEvents {
         }
     }
 
-    fn turn_ended(&mut self, turn: TurnId, outcome: TurnOutcome) -> Vec<DaemonView> {
+    /// What the end of `turn` shows: the answer text its chunks missed
+    /// (`missing_reply`), or how it stopped.
+    fn turn_ended(
+        &mut self,
+        turn: TurnId,
+        outcome: TurnOutcome,
+        missing_reply: Option<MissingReply>,
+    ) -> Vec<DaemonView> {
         match outcome {
-            TurnOutcome::Answered { text, .. } | TurnOutcome::MaxSteps { text } => {
-                // An empty answer: the last step only called tools.
-                if self.stepped_since_reply && !text.is_empty() && text != self.reply {
-                    return vec![DaemonView::Text {
-                        kind: StreamKind::Assistant,
-                        text,
-                        opens: true,
-                        replayed: self.replay_end.is_some(),
-                    }];
-                }
-                match final_answer_delta(&self.reply, &text) {
-                    FinalAnswerDelta::None => Vec::new(),
-                    // The answer finishes a reply whose last chunks went
-                    // missing, or is the whole reply.
-                    FinalAnswerDelta::Append(suffix) => vec![DaemonView::Text {
-                        kind: StreamKind::Assistant,
-                        text: suffix.to_owned(),
-                        opens: self.reply.is_empty(),
-                        replayed: self.replay_end.is_some(),
-                    }],
-                    // A retried reply arrives as its own message, which the
-                    // transcript already shows after the discarded one.
-                    FinalAnswerDelta::Mismatch => Vec::new(),
-                }
-            }
+            TurnOutcome::Answered { .. } | TurnOutcome::MaxSteps { .. } => missing_reply
+                .map(|missing| DaemonView::Text {
+                    kind: StreamKind::Assistant,
+                    opens: missing.continues.is_none(),
+                    text: missing.text,
+                    replayed: self.replay_end.is_some(),
+                })
+                .into_iter()
+                .collect(),
             // A replayed cancel says so too, though the TUI was never busy
             // with that turn.
             TurnOutcome::Cancelled => vec![DaemonView::Status("model interrupted".into())],
