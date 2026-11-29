@@ -12,29 +12,41 @@ use crate::{
 use anyhow::{ensure, Result};
 
 const COUNTDOWN: &str = "Continuing with blue in ";
+const PAUSE_HINT: &str = "; any key pauses";
 
-/// Waits on the countdown's stable prefix, then checks the clock it shows
-/// for the hour-long deadline: `60:00` or `59:ss`, then the pause hint.
+/// The clock of the countdown line in `screen`, once the whole line has
+/// rendered: the text between [`COUNTDOWN`] and [`PAUSE_HINT`].
+fn countdown_clock(screen: &str) -> Option<String> {
+    screen.lines().find_map(|line| {
+        let (_, rest) = line.split_once(COUNTDOWN)?;
+        let (clock, _) = rest.split_once(PAUSE_HINT)?;
+        Some(clock.to_owned())
+    })
+}
+
+/// Waits for the whole countdown line, then checks the clock that frame
+/// showed for the hour-long deadline: `60:00` or `59:ss`.
 fn assert_hour_countdown(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_text(COUNTDOWN, STREAM)?;
-    let screen = harness.screen().contents();
-    let clock = screen
-        .lines()
-        .find_map(|line| line.split_once(COUNTDOWN).map(|(_, rest)| rest))
-        .and_then(|rest| rest.split_once("; any key pauses"))
-        .map(|(clock, _)| clock);
-    let well_formed =
-        clock
-            .and_then(|clock| clock.split_once(':'))
-            .is_some_and(|(minutes, seconds)| {
-                matches!(minutes, "59" | "60")
-                    && seconds.len() == 2
-                    && seconds.parse::<u8>().is_ok_and(|seconds| seconds < 60)
-                    && (minutes == "59" || seconds == "00")
-            });
+    let seen = std::cell::RefCell::new(None);
+    harness.wait_for_screen("the whole countdown line", STREAM, |screen| {
+        let clock = countdown_clock(&screen.contents());
+        let found = clock.is_some();
+        *seen.borrow_mut() = clock;
+        found
+    })?;
+    let clock = seen.into_inner();
+    let well_formed = clock
+        .as_deref()
+        .and_then(|clock| clock.split_once(':'))
+        .is_some_and(|(minutes, seconds)| {
+            matches!(minutes, "59" | "60")
+                && seconds.len() == 2
+                && seconds.parse::<u8>().is_ok_and(|seconds| seconds < 60)
+                && (minutes == "59" || seconds == "00")
+        });
     ensure!(
         well_formed,
-        "countdown must read 60:00 or 59:ss before the pause hint, got {clock:?}: {screen}"
+        "countdown must read 60:00 or 59:ss before the pause hint, got {clock:?}"
     );
     Ok(())
 }
