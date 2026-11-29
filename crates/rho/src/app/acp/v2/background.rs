@@ -7,7 +7,9 @@
 //! - a workflow run is a tool call Rho starts itself (`rho-workflow-<run>`),
 //!   since the `workflow` tool call that launched it already finished;
 //! - a subagent is a child session, named by its own session id, or by its
-//!   run id when its runtime keeps no Rho session.
+//!   run id when its runtime keeps no Rho session. A child with a session
+//!   reports its state itself ([`super::subagents`]), so its finalization
+//!   only withdraws the capability to cancel it.
 //!
 //! Each is announced (`terminal_update`, `tool_call_update`,
 //! `subagent_update`) before the first `state_update` that lists it, with
@@ -25,7 +27,7 @@ use std::{collections::BTreeMap, path::Path};
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as v2};
 use rho_protocol::{BackgroundItem, BackgroundStatus, BackgroundWork};
 
-use super::terminals;
+use super::{subagents::child_id, terminals};
 use crate::app::acp::Foreground;
 
 /// The prefix of the tool calls Rho starts for its workflow runs.
@@ -36,7 +38,10 @@ const WORKFLOW_TOOL_CALL: &str = "rho-workflow-";
 enum Entity {
     Terminal(String),
     ToolCall(String),
+    /// A subagent whose runtime keeps no Rho session, by its run.
     Subagent(String),
+    /// A subagent with a Rho session, which reports its state itself.
+    Child(String),
 }
 
 impl Entity {
@@ -47,11 +52,13 @@ impl Entity {
             BackgroundItem::Workflow { run } => {
                 Some(Self::ToolCall(format!("{WORKFLOW_TOOL_CALL}{run}")))
             }
-            BackgroundItem::Subagent { run, session } => Some(Self::Subagent(
-                session
-                    .as_ref()
-                    .map_or_else(|| run.clone(), |session| session.as_str().to_owned()),
-            )),
+            BackgroundItem::Subagent {
+                run,
+                session: Some(session),
+            } => Some(Self::Child(child_id(run, Some(session)))),
+            BackgroundItem::Subagent { run, session: None } => {
+                Some(Self::Subagent(child_id(run, None)))
+            }
             // An item a newer daemon sends; this rho cannot name it.
             _ => None,
         }
@@ -61,7 +68,9 @@ impl Entity {
         match self {
             Self::Terminal(id) => v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(&**id)),
             Self::ToolCall(id) => v2::BackgroundWork::ToolCall(v2::BackgroundToolCall::new(&**id)),
-            Self::Subagent(id) => v2::BackgroundWork::Subagent(v2::BackgroundSubagent::new(&**id)),
+            Self::Subagent(id) | Self::Child(id) => {
+                v2::BackgroundWork::Subagent(v2::BackgroundSubagent::new(&**id))
+            }
         }
     }
 }
@@ -102,16 +111,26 @@ fn listed(work: &[BackgroundWork]) -> Vec<v2::BackgroundWork> {
         .collect()
 }
 
-/// The updates that bring a host that saw `previous` to `current`: an
-/// announcement for each piece that started running, a process with the
-/// session's `workspace` as its directory, and the final state of each
-/// that stopped. One that left the list without being seen to end is
-/// finalized as far as the host can tell.
+/// What changed between two background lists.
+#[derive(Debug, Default)]
+pub(super) struct Changes {
+    /// The updates that bring a host that saw the first list to the second.
+    pub(super) updates: Vec<v2::SessionUpdate>,
+    /// Each child with a session that stopped, by its ACP id, and how its
+    /// run ended, which its relay reports ([`super::subagents`]).
+    pub(super) children_ended: Vec<(String, BackgroundStatus)>,
+}
+
+/// What brings a host that saw `previous` to `current`: an announcement for
+/// each piece that started running, a process with the session's
+/// `workspace` as its directory, and the final state of each that stopped.
+/// One that left the list without being seen to end is finalized as far as
+/// the host can tell.
 pub(super) fn changes(
     previous: &[BackgroundWork],
     current: &[BackgroundWork],
     workspace: &Path,
-) -> Vec<v2::SessionUpdate> {
+) -> Changes {
     let was_running = |item: &BackgroundItem| {
         previous
             .iter()
@@ -121,21 +140,33 @@ pub(super) fn changes(
         .iter()
         .filter(|work| work.status.is_running() && !was_running(&work.item))
         .filter_map(|work| announcement(work, workspace, /*output*/ None));
-    let stopped = previous
+    let stopped: Vec<BackgroundWork> = previous
         .iter()
         .filter(|work| work.status.is_running())
         .filter_map(
             |before| match current.iter().find(|work| work.item == before.item) {
                 Some(now) if now.status.is_running() => None,
-                Some(now) => finalization(now),
-                None => finalization(&BackgroundWork {
+                Some(now) => Some(now.clone()),
+                None => Some(BackgroundWork {
                     status: BackgroundStatus::Unknown,
                     exit_code: None,
                     ..before.clone()
                 }),
             },
-        );
-    started.chain(stopped).collect()
+        )
+        .collect();
+    Changes {
+        updates: started
+            .chain(stopped.iter().filter_map(finalization))
+            .collect(),
+        children_ended: stopped
+            .iter()
+            .filter_map(|work| match Entity::of(&work.item)? {
+                Entity::Child(id) => Some((id, work.status)),
+                Entity::Terminal(_) | Entity::ToolCall(_) | Entity::Subagent(_) => None,
+            })
+            .collect(),
+    }
 }
 
 /// The announcement of each piece of running `work`, which a resume sends
@@ -178,7 +209,7 @@ fn announcement(
                     v2::ToolCallCapabilities::new().cancel(v2::ToolCallCancelCapabilities::new()),
                 ),
         ),
-        Entity::Subagent(id) => v2::SessionUpdate::SubagentUpdate(
+        Entity::Subagent(id) | Entity::Child(id) => v2::SessionUpdate::SubagentUpdate(
             v2::SubagentUpdate::new(id)
                 .title(work.title.clone())
                 .state(v2::StateUpdate::Running(v2::RunningStateUpdate::new()))
@@ -219,24 +250,29 @@ fn finalization(work: &BackgroundWork) -> Option<v2::SessionUpdate> {
                     .capabilities(MaybeUndefined::Null),
             )
         }
-        Entity::Subagent(id) => {
-            let stop_reason = match work.status {
-                BackgroundStatus::Completed => Some(v2::StopReason::EndTurn),
-                BackgroundStatus::Cancelled => Some(v2::StopReason::Cancelled),
-                BackgroundStatus::Failed => Some(v2::StopReason::Error(v2::ErrorStopReason::new())),
-                BackgroundStatus::Unknown | BackgroundStatus::Running => None,
-                // A status a newer daemon sends.
-                _ => None,
-            };
-            v2::SessionUpdate::SubagentUpdate(
-                v2::SubagentUpdate::new(id)
-                    .state(v2::StateUpdate::Idle(
-                        v2::IdleStateUpdate::new().stop_reason(stop_reason),
-                    ))
-                    .capabilities(MaybeUndefined::Null),
-            )
-        }
+        // Its relay reports how it ended, on the child and the parent alike.
+        Entity::Child(id) => v2::SessionUpdate::SubagentUpdate(
+            v2::SubagentUpdate::new(id).capabilities(MaybeUndefined::Null),
+        ),
+        Entity::Subagent(id) => v2::SessionUpdate::SubagentUpdate(
+            v2::SubagentUpdate::new(id)
+                .state(subagent_idle(work.status))
+                .capabilities(MaybeUndefined::Null),
+        ),
     })
+}
+
+/// The `idle` of a subagent whose run ended as `status`.
+pub(super) fn subagent_idle(status: BackgroundStatus) -> v2::StateUpdate {
+    let stop_reason = match status {
+        BackgroundStatus::Completed => Some(v2::StopReason::EndTurn),
+        BackgroundStatus::Cancelled => Some(v2::StopReason::Cancelled),
+        BackgroundStatus::Failed => Some(v2::StopReason::Error(v2::ErrorStopReason::new())),
+        BackgroundStatus::Unknown | BackgroundStatus::Running => None,
+        // A status a newer daemon sends.
+        _ => None,
+    };
+    v2::StateUpdate::Idle(v2::IdleStateUpdate::new().stop_reason(stop_reason))
 }
 
 /// The running piece of `work` that terminal `terminal_id` names.
@@ -251,7 +287,8 @@ pub(super) fn tool_call(work: &[BackgroundWork], tool_call_id: &str) -> Option<B
 
 /// The running piece of `work` that child session `session_id` names.
 pub(super) fn subagent(work: &[BackgroundWork], session_id: &str) -> Option<BackgroundItem> {
-    running(work, &Entity::Subagent(session_id.to_owned()))
+    running(work, &Entity::Child(session_id.to_owned()))
+        .or_else(|| running(work, &Entity::Subagent(session_id.to_owned())))
 }
 
 fn running(work: &[BackgroundWork], entity: &Entity) -> Option<BackgroundItem> {

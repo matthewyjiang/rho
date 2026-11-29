@@ -35,6 +35,11 @@ use crate::permission::PermissionMode;
 /// Hosts with their own transcript use this marker to avoid duplicating it.
 const REPLAY_META_KEY: &str = "isReplay";
 
+/// The `_meta` that marks a notification as replayed history.
+pub(super) fn replay_meta() -> serde_json::Map<String, Value> {
+    serde_json::Map::from_iter([(REPLAY_META_KEY.to_owned(), Value::Bool(true))])
+}
+
 /// Shown when the provider's response was dropped and is being retried.
 const RESPONSE_DISCARDED_NOTICE: &str = "[provider response discarded; retrying]";
 
@@ -302,10 +307,7 @@ pub(super) fn notification(
     let notification = SessionNotification::new(session.clone(), update);
     match delivery {
         Delivery::Live => notification,
-        Delivery::Replay => notification.meta(serde_json::Map::from_iter([(
-            REPLAY_META_KEY.to_owned(),
-            Value::Bool(true),
-        )])),
+        Delivery::Replay => notification.meta(replay_meta()),
     }
 }
 
@@ -482,8 +484,17 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                 wire::ToolContent::Terminal { process } if features.display_terminals() => {
                     ToolCallContent::Terminal(Terminal::new(process.clone()))
                 }
+                // ACP v2 maps it to a `session` content item naming the
+                // child (`v2::updates`); v1 has no such content.
+                wire::ToolContent::Subagent(child) if features.child_sessions() => {
+                    ToolCallContent::Content(
+                        agent_client_protocol::v1::schema::Content::new(ContentBlock::from(""))
+                            .meta(markers::subagent(child)),
+                    )
+                }
                 // `Moved` marks the diffs above; `Unknown`, content a newer
-                // daemon sends, or a terminal a v1 host could not show.
+                // daemon sends, or a terminal or child a v1 host could not
+                // show.
                 _ => return None,
             })
         })

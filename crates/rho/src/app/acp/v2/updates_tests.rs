@@ -1,8 +1,10 @@
 use agent_client_protocol::v1::schema as v1;
 use pretty_assertions::assert_eq;
+use rho_protocol::{SessionId, SubagentRef};
 use serde_json::{json, Value};
 
-use super::notification;
+use super::{linked_children, notification};
+use crate::app::acp::markers;
 
 fn v2_json(update: v1::SessionUpdate) -> Option<Value> {
     notification(v1::SessionNotification::new("s", update))
@@ -308,5 +310,53 @@ fn marked_diffs_become_delete_and_move_changes() {
     ];
     for (label, update, expected) in cases {
         assert_eq!(v2_json(update), expected, "{label}");
+    }
+}
+
+// Covers: the children an update links are read from Rho's marker before
+// v2 conversion drops what it holds, with the child's own session when it
+// keeps one, so the port can announce each and relay one with a session
+// that its parent's background list never showed running; content that
+// links nothing names no child.
+// Owner: ACP v2 child session links
+#[test]
+fn links_name_their_child_and_its_session() {
+    let link = |child: &SubagentRef| {
+        v1::ToolCallContent::Content(
+            v1::Content::new(v1::ContentBlock::from("")).meta(markers::subagent(child)),
+        )
+    };
+    let with_session = SubagentRef::new("run-1", Some(SessionId::new("child-1")));
+    let without = SubagentRef::new("run-2", None);
+    let cases = [
+        (
+            "a started call links its child with its session",
+            v1::SessionUpdate::ToolCall(
+                v1::ToolCall::new("call-1", "worker").content(vec![link(&with_session)]),
+            ),
+            vec![with_session.clone()],
+        ),
+        (
+            "an update links a child on another runtime by its run",
+            v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
+                "call-2",
+                v1::ToolCallUpdateFields::new().content(vec![
+                    v1::ToolCallContent::Content(v1::Content::new(v1::ContentBlock::from("done"))),
+                    link(&without),
+                ]),
+            )),
+            vec![without],
+        ),
+        (
+            "an update that leaves the content as it was links nothing",
+            v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
+                "call-3",
+                v1::ToolCallUpdateFields::new().status(v1::ToolCallStatus::Completed),
+            )),
+            vec![],
+        ),
+    ];
+    for (case, update, expected) in cases {
+        assert_eq!(linked_children(&update), expected, "{case}");
     }
 }

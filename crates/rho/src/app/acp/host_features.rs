@@ -95,6 +95,12 @@ impl HostFeatures {
         }
     }
 
+    /// Whether the host is told of a session's subagents as child
+    /// sessions (ACP v2). An ACP v1 host hears only their results.
+    pub(super) const fn child_sessions(self) -> bool {
+        self.display_terminals()
+    }
+
     pub(super) fn from_initialize(request: &InitializeRequest, turns: Turns) -> Self {
         let capabilities = &request.client_capabilities;
         let session = capabilities.session.as_ref();

@@ -26,8 +26,9 @@ use std::{
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::{schema::MaybeUndefined, v1::schema as v1, v2::schema as v2};
+use rho_protocol::SubagentRef;
 
-use super::{bridge, git_patch::FileContents};
+use super::{bridge, git_patch::FileContents, subagents::child_id};
 use crate::app::acp::markers;
 
 /// The ID of Rho's todo list plan.
@@ -118,6 +119,24 @@ pub(super) fn chunk_message_id(
         | V2::AgentThoughtChunk(chunk) => Some(&chunk.message_id),
         _ => None,
     }
+}
+
+/// The children Rho's v1 `update` links, which v2 shows as `session`
+/// content items: the host must have been told of each first, and one
+/// with a session of its own can be relayed from the link alone.
+pub(super) fn linked_children(update: &v1::SessionUpdate) -> Vec<SubagentRef> {
+    let contents: &[v1::ToolCallContent] = match update {
+        v1::SessionUpdate::ToolCall(call) => &call.content,
+        v1::SessionUpdate::ToolCallUpdate(call) => call.fields.content.as_deref().unwrap_or(&[]),
+        _ => &[],
+    };
+    contents
+        .iter()
+        .filter_map(|content| match content {
+            v1::ToolCallContent::Content(content) => markers::subagent_in(content.meta.as_ref()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// For a message chunk, the update that resets its message to no content.
@@ -278,14 +297,19 @@ fn tool_call_contents(
                 diff,
                 source.map(|(_, source)| source),
             ))),
+            Piece::Session(child) => Ok(v2::ToolCallContent::Session(v2::SessionReference::new(
+                child.clone(),
+            ))),
             Piece::Other(content) => other_content(content),
         })
         .collect()
 }
 
-/// A piece of a v1 call's content, its diffs read for Rho's markers.
+/// A piece of a v1 call's content, read for Rho's markers.
 enum Piece {
     Diff(MarkedDiff),
+    /// The child session of the subagent an `agent` call started.
+    Session(v2::SessionId),
     Other(Box<v1::ToolCallContent>),
 }
 
@@ -300,6 +324,15 @@ impl Piece {
                     deleted,
                     moved_from,
                 })
+            }
+            v1::ToolCallContent::Content(mut content) => {
+                match markers::take_subagent(&mut content.meta) {
+                    Some(child) => Self::Session(v2::SessionId::new(child_id(
+                        &child.run,
+                        child.session.as_ref(),
+                    ))),
+                    None => Self::Other(Box::new(v1::ToolCallContent::Content(content))),
+                }
             }
             other => Self::Other(Box::new(other)),
         }

@@ -235,12 +235,18 @@ async fn host_answer(
     context: &InputContext,
 ) -> Result<Option<InputAnswer>, AcpError> {
     let InputContext {
-        acp_id,
         port,
         features,
         placeholders,
         ..
     } = context;
+    // A subagent's question goes to the child session the host was told
+    // of; it is still answered on this session.
+    let child = request
+        .subagent
+        .as_ref()
+        .and_then(|child| port.child_session(&context.acp_id, child));
+    let acp_id = child.as_ref().unwrap_or(&context.acp_id);
     match &request.ask {
         Ask::Approval(ask) => {
             let card = Card::of(request.tool_call.as_ref(), placeholders);

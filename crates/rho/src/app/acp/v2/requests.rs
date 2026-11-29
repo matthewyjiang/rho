@@ -452,7 +452,12 @@ fn rejects(kind: &v2::PermissionOptionKind) -> bool {
 /// reason for one whose end went unseen or that v2 cannot name. It lists the
 /// `background` work the turn left running.
 pub(super) fn idle(end: &TurnEnd, background: &[BackgroundWork]) -> v2::SessionUpdate {
-    let stop_reason = match end {
+    background::idle_state(stop_reason(end), background)
+}
+
+/// Why foreground work stopped, as a turn's `end` says, when v2 can say it.
+pub(super) fn stop_reason(end: &TurnEnd) -> Option<v2::StopReason> {
+    match end {
         TurnEnd::Ended(Ok(reason)) => match reason {
             v1::StopReason::EndTurn => Some(v2::StopReason::EndTurn),
             v1::StopReason::MaxTokens => Some(v2::StopReason::MaxTokens),
@@ -465,8 +470,7 @@ pub(super) fn idle(end: &TurnEnd, background: &[BackgroundWork]) -> v2::SessionU
             v2::ErrorStopReason::new().error(bridge::<_, v2::Error>(error).ok()),
         )),
         TurnEnd::Unseen => None,
-    };
-    background::idle_state(stop_reason, background)
+    }
 }
 
 #[cfg(test)]

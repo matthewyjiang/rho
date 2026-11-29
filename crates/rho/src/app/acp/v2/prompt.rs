@@ -39,7 +39,7 @@ use agent_client_protocol::{
     Client, Error as AcpError,
 };
 
-use super::{background, port::V2Port, requests};
+use super::{background, port::V2Port, requests, subagents::Subagents};
 use crate::app::acp::{
     prompt::{BusyPrompt, Entry, Prompted, Retries},
     sessions::Accept,
@@ -51,6 +51,7 @@ pub(super) fn spawn(
     request: v2::PromptRequest,
     responder: Responder<v2::PromptResponse>,
     cx: V2ConnectionTo<Client>,
+    subagents: Arc<Subagents>,
 ) -> Result<(), AcpError> {
     let v1_request = match requests::prompt_request(&request) {
         Ok(v1_request) => v1_request,
@@ -73,7 +74,7 @@ pub(super) fn spawn(
             });
         }
     };
-    let port = Arc::new(V2Port::new(cx.clone()));
+    let port = Arc::new(V2Port::new(cx.clone(), subagents));
     cx.spawn(async move {
         let session_id = request.session_id.clone();
         let unanswered = Arc::new(Mutex::new(Some(Answer { responder, retries })));
