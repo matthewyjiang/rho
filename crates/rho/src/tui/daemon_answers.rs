@@ -351,10 +351,8 @@ impl App {
         if let (Some(timeout), ComposerMode::Questionnaire(questionnaire)) =
             (timeout, self.input_ui.composer_mut())
         {
-            // Replaces the timer of the form's own the user's config may
-            // have started: only the daemon answers with the fallback.
             let remaining = Duration::from_millis(timeout.deadline_ms.saturating_sub(now_ms()));
-            questionnaire.count_down_to_other_answer(remaining, Instant::now());
+            questionnaire.count_down_to_fallback(remaining, Instant::now());
         }
         Ok(reply)
     }

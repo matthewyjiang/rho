@@ -76,10 +76,11 @@ fn focused_default_requires_selection_and_returns_its_value() {
     request.validate(&host).unwrap();
 }
 
-// Covers: optional omission differs from an explicitly registered empty fallback.
-// Owner: typed questionnaire reply channel; no SDK/JSON/SDK conversion is needed.
+// Covers: an optional question the user leaves unanswered is omitted, not
+// answered empty.
+// Owner: typed questionnaire reply channel.
 #[test]
-fn optional_answers_preserve_user_omission_and_explicit_fallback() {
+fn optional_answers_preserve_user_omission() {
     let question = HostQuestion::new(
         "language",
         "Language?",
@@ -91,24 +92,6 @@ fn optional_answers_preserve_user_omission_and_explicit_fallback() {
     let request = HostInputRequest::questionnaire("Optional", vec![question]).unwrap();
     let (host, _) = submit(request.clone(), |_| {});
     assert_eq!(host, HostInputResponse::new());
-    request.validate(&host).unwrap();
-
-    let fallback = HostInputResponse::new().answer("language", Vec::<String>::new());
-    let request = request
-        .with_timeout_fallback(fallback, "Leave language unset")
-        .unwrap();
-    let (reply_tx, mut reply_rx) = tokio::sync::oneshot::channel();
-    let mut composer =
-        QuestionnaireComposer::new(request.clone(), QuestionnaireResponseChannel::new(reply_tx));
-    let now = std::time::Instant::now();
-    composer.start_timeout(std::num::NonZeroU64::new(1), now);
-    assert!(composer
-        .submit_timeout_if_due(now + std::time::Duration::from_secs(1))
-        .is_some());
-    let QuestionnaireReply::Answer(host) = reply_rx.try_recv().unwrap() else {
-        panic!("expected fallback response");
-    };
-    assert_eq!(Some(&host), request.timeout_fallback());
     request.validate(&host).unwrap();
 }
 

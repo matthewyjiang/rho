@@ -155,7 +155,10 @@ fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
             format!("the session that started this one answered {asked}")
         }
         Resolution::TimedOut => match &request.timeout {
-            Some(timeout) => format!("timeout fallback: {}", timeout.reason),
+            Some(timeout) => format!(
+                "no answer in time; the agent carries on: {}",
+                timeout.reason
+            ),
             None => format!("the daemon answered {asked} at its timeout"),
         },
         // `Unknown`, or a resolution a newer daemon sends.

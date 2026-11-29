@@ -2307,22 +2307,42 @@ fn sandbox_with_question_timeout(seconds: u64) -> Sandbox {
     sandbox
 }
 
-/// Prompts `session` to ask which color, with `Blue` as the fallback
-/// answers, through the `tool-call` fixture.
-async fn ask_color_with_fallback(sandbox: &Sandbox, client: &Client, session: &SessionId) {
+/// Prompts `session` to ask which color, with `Blue` as its fallback
+/// answer, through the `tool-call` fixture; with `size`, also which size,
+/// with no fallback.
+async fn ask_color_with_fallback(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    size: AskSize,
+) {
+    let mut questions = vec![serde_json::json!({
+        "id": "color",
+        "question": "Which color?",
+        "choices": ["Red", "Blue"],
+        "if_unanswered": "blue",
+    })];
+    if size == AskSize::Too {
+        questions.push(serde_json::json!({
+            "id": "size",
+            "question": "Which size?",
+            "choices": ["S", "L"],
+        }));
+    }
     let call = serde_json::json!({
         "id": "ask",
         "name": "questionnaire",
-        "arguments": {
-            "questions": [{
-                "id": "color",
-                "question": "Which color?",
-                "choices": ["Red", "Blue"],
-            }],
-            "on_timeout": {"answers": {"color": "Blue"}, "reason": "either works"},
-        },
+        "arguments": {"questions": questions, "assumption": "either works"},
     });
     sandbox.prompt_tool_call(client, session, &call).await;
+}
+
+/// Whether [`ask_color_with_fallback`] also asks the size, which has no
+/// fallback answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AskSize {
+    Not,
+    Too,
 }
 
 pub(super) fn blue() -> InputAnswer {
@@ -2378,11 +2398,12 @@ fn resolutions(events: &[(Seq, SessionEvent)]) -> Vec<Resolution> {
         .collect()
 }
 
-// Covers: with `[questionnaire] timeout_seconds` set, a question whose
-// agent offered fallback answers tells clients with what and why it will
-// be answered, and, with nobody answering, the daemon answers it with the
-// fallback when the timeout passes: clients see it time out and the tool
-// gets the fallback answers, marked as the fallback (#1660).
+// Covers: a question whose agent offered fallback answers for every
+// question tells clients with what it will be answered and the agent's
+// assumption, and, with nobody answering, the daemon answers it with the
+// fallback when the timeout passes: clients see it time out, and the turn
+// carries on with a tool result that tells the model the user did not
+// answer (#1660).
 // Owner: daemon input requests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_nobody_answers_times_out_with_its_fallback() {
@@ -2391,7 +2412,7 @@ async fn a_question_nobody_answers_times_out_with_its_fallback() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    ask_color_with_fallback(&sandbox, &client, &session).await;
+    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Not).await;
 
     let result = color_result(&mut watcher).await;
     let job = settled(&sandbox, &client, |job| {
@@ -2410,6 +2431,7 @@ async fn a_question_nobody_answers_times_out_with_its_fallback() {
             serde_json::json!({
                 "answers": [{"id": "color", "answer": "Blue"}],
                 "source": "timeout_fallback",
+                "note": "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it.",
             }),
             JobState::Completed,
         ),
@@ -2430,7 +2452,7 @@ async fn a_held_question_waits_for_the_users_answer() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    ask_color_with_fallback(&sandbox, &client, &session).await;
+    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Not).await;
     watcher
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;
@@ -2467,6 +2489,55 @@ async fn a_held_question_waits_for_the_users_answer() {
             vec![Resolution::Answered],
             serde_json::json!({
                 "answers": [{"id": "color", "answer": "Blue"}],
+                "source": "user",
+            }),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a form whose agent left a required question without a fallback
+// answer never times out, even in a session whose questions expire after a
+// second: it opens without a timeout and takes the user's answer (#1660).
+// Owner: daemon input requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_without_a_fallback_for_every_question_waits() {
+    let sandbox = sandbox_with_question_timeout(1);
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Too).await;
+    watcher
+        .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+        .await;
+    let request = first_request(&watcher.events);
+    let both = InputAnswer::Answers {
+        answers: [
+            ("color".to_owned(), vec!["Red".to_owned()]),
+            ("size".to_owned(), vec!["L".to_owned()]),
+        ]
+        .into(),
+    };
+    let answered = answer(&client, &session, request.id, both).await;
+    let result = color_result(&mut watcher).await;
+
+    assert_eq!(
+        (
+            request.timeout,
+            answered,
+            resolutions(&watcher.events),
+            result
+        ),
+        (
+            None,
+            Ok(()),
+            vec![Resolution::Answered],
+            serde_json::json!({
+                "answers": [
+                    {"id": "color", "answer": "Red"},
+                    {"id": "size", "answer": "L"},
+                ],
                 "source": "user",
             }),
         ),

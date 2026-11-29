@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 
 use super::super::{Config, ConfigWarning};
@@ -96,10 +98,6 @@ fn out_of_range_values_name_the_key_limit_and_value() {
         (
             "[output]\nmax_output_bytes = -1\n",
             "`output.max_output_bytes`: must be at least 1; got -1",
-        ),
-        (
-            "[questionnaire]\ntimeout_seconds = 0\n",
-            "`questionnaire.timeout_seconds`: must be at least 1; got 0",
         ),
     ] {
         assert_eq!(load_error(text), expected, "{text}");
@@ -255,6 +253,24 @@ image_generation = true
         format!("{:#?}", Config::load(Some(path)).unwrap()),
         format!("{loaded:#?}")
     );
+}
+
+// Covers: forms with fallback answers expire by default, after the measured
+// default or the user's override, and `timeout_seconds = 0` turns expiry off.
+// Owner: config load
+#[test]
+fn questionnaire_expiry_is_on_by_default_and_zero_turns_it_off() {
+    for (text, expected) in [
+        ("", Some(Duration::from_secs(300))),
+        (
+            "[questionnaire]\ntimeout_seconds = 30\n",
+            Some(Duration::from_secs(30)),
+        ),
+        ("[questionnaire]\ntimeout_seconds = 0\n", None),
+    ] {
+        let (config, _) = parse_settings(text).unwrap();
+        assert_eq!(config.questionnaire.expiry.duration(), expected, "{text:?}");
+    }
 }
 
 // Covers: reading a missing file is the defaults and never creates it.

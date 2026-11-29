@@ -280,31 +280,32 @@ Adapters should preserve `response.source()` with `with_source`.
 This policy is only for safe, reversible decisions, never permissions or other
 authorization. Question defaults still only preselect or focus choices.
 
-The application's `questionnaire` tool accepts this optional top-level object:
+The application's `questionnaire` tool takes a fallback on each question, in
+the shape of that question's answer, and a short form-level `assumption`:
 
 ```json
 {
   "questions": [
-    {"id": "color", "question": "Preview color?", "type": "choice", "choices": ["red", "blue"], "default": "red"}
+    {"question": "Preview color?", "type": "choice", "choices": ["red", "blue"], "default": "red", "if_unanswered": "blue"}
   ],
-  "on_timeout": {
-    "answers": {"color": "blue"},
-    "reason": "Use blue for the reversible local preview"
-  }
+  "assumption": "carrying on with blue; say otherwise anytime"
 }
 ```
 
-Timed forms require explicit unique question IDs. Use exact labels for choices,
-string arrays for multi-select questions, and booleans for confirm questions.
-Optional questions may be omitted from the fallback map. Unknown IDs, invalid
-types or choices, duplicate selections, and missing required answers fail before
-the form opens. There is no model-controlled duration. The TUI uses the optional
-`[questionnaire].timeout_seconds` setting; omission disables timeouts.
+Use a choice label, a string array for multi-select questions, or a boolean for
+confirm questions. A form expires only when every required question has an
+`if_unanswered`; otherwise it waits. A fallback that does not fit its question
+fails before the form opens. Without an `assumption`, the host shows a summary of
+the fallback answers. There is no model-controlled duration: the session's
+`[questionnaire].timeout_seconds` sets it (5 minutes by default, `0` for off),
+and the tool's description tells the model that duration. With expiry off, the
+schema leaves `if_unanswered` and `assumption` out. The older form-level
+`on_timeout` object (`answers` by question id, and a `reason`) is still accepted
+and read as the same fallback.
 
 Tool output keeps the existing `answers` array and adds `source`, either `user`
-or `timeout_fallback`. Existing answer values retain their representation.
-The tool emits no interim result when timeout handling is disabled. It keeps
-waiting; the eventual result reports the answer source, not whether a timer was
-enabled.
+or `timeout_fallback`. An expired form's output also carries a `note` telling the
+model the user did not answer and these are its own fallback answers. Existing
+answer values retain their representation.
 
 See [hooks](/sdk/hooks), [security](/sdk/security), and the [threat model](/sdk/threat-model) before enabling tools.

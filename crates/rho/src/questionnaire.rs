@@ -3,12 +3,14 @@ use serde_json::{json, Value};
 
 use rho_tools::tool::ToolSpec;
 
+use crate::config::QuestionnaireExpiry;
+
 pub const TOOL_NAME: &str = "questionnaire";
 const MAX_QUESTIONS: usize = 8;
 
-#[path = "questionnaire_timeout.rs"]
-mod timeout;
-pub use timeout::QuestionnaireTimeout;
+#[path = "questionnaire_expiry.rs"]
+mod expiry;
+pub use expiry::fallback_summary;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionnaireRequest {
@@ -17,8 +19,10 @@ pub struct QuestionnaireRequest {
     #[serde(default)]
     pub reason: Option<String>,
     pub questions: Vec<QuestionnaireQuestion>,
+    /// What the model goes with if the form expires unanswered, in one
+    /// short line the user sees while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_timeout: Option<QuestionnaireTimeout>,
+    pub assumption: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +46,11 @@ pub struct QuestionnaireQuestion {
     pub choices: Vec<QuestionnaireChoice>,
     #[serde(default)]
     pub allow_other: bool,
+    /// The model's answer values if the user does not answer before the
+    /// form expires: choice labels in the choices' own case, `yes` or `no`
+    /// for a confirm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_unanswered: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +139,30 @@ pub struct QuestionnaireResponse {
     pub answers: Vec<QuestionnaireAnswer>,
     #[serde(default)]
     pub source: rho_sdk::HostInputSource,
+    /// What the model must know about where the answers came from: for
+    /// an expired form, that the user did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl QuestionnaireResponse {
+    /// `answers` given by `source`, noting answers the user did not give.
+    pub fn new(answers: Vec<QuestionnaireAnswer>, source: rho_sdk::HostInputSource) -> Self {
+        let note = match source {
+            rho_sdk::HostInputSource::TimeoutFallback => Some(
+                "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it."
+                    .to_owned(),
+            ),
+            rho_sdk::HostInputSource::User | rho_sdk::HostInputSource::Session => None,
+            // A source newer than this host says nothing more.
+            _ => None,
+        };
+        Self {
+            answers,
+            source,
+            note,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,7 +175,9 @@ pub struct QuestionnaireAnswer {
 #[serde(deny_unknown_fields)]
 struct RawQuestionnaireRequest {
     #[serde(default)]
-    on_timeout: Option<QuestionnaireTimeout>,
+    on_timeout: Option<expiry::LegacyOnTimeout>,
+    #[serde(default)]
+    assumption: Option<String>,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
@@ -179,6 +214,8 @@ struct RawQuestionnaireQuestion {
     choices: Vec<QuestionnaireChoice>,
     #[serde(default)]
     allow_other: bool,
+    #[serde(default)]
+    if_unanswered: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -196,106 +233,117 @@ struct RawDetailedChoice {
     description: Option<String>,
 }
 
-pub fn tool_spec() -> ToolSpec {
+/// The tool's spec for a session whose forms with fallback answers expire
+/// as `expiry` says; with expiry off the spec leaves `if_unanswered` and
+/// `assumption` out, so the model never offers fallbacks nobody uses.
+pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
+    let mut description = "Ask a concise selection form only when missing input blocks correctness, safety, or requested preferences. Use concrete choice or multi_select questions, with allow_other when needed. Avoid free-text fields unless truly unavoidable. Defaults only preselect.".to_owned();
+    let mut form = json!({
+        "title": {
+            "type": "string",
+            "description": "Optional short form title."
+        },
+        "reason": {
+            "type": "string",
+            "description": "Optional brief explanation of why these answers are needed."
+        }
+    });
+    let mut question = json!({
+        "id": {
+            "type": "string",
+            "description": "Stable key for the answer. Omitted ids become q1, q2, etc."
+        },
+        "question": {
+            "type": "string",
+            "description": "The concise question or field label to show the user."
+        },
+        "header": {
+            "type": "string",
+            "maxLength": 16,
+            "description": "Very short label (max 16 chars, e.g. Branch, Test suites) shown on this question's tab in multi-question forms. Defaults to the question text."
+        },
+        "help": {
+            "type": "string",
+            "description": "Optional short per-question help text."
+        },
+        "type": {
+            "type": "string",
+            "enum": ["choice", "multi_select", "confirm"],
+            "description": "Question type. Use choice for one answer, multi_select for several, confirm for yes/no. Defaults to choice when choices are provided."
+        },
+        "choices": {
+            "type": "array",
+            "items": {
+                "oneOf": [
+                    { "type": "string" },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["label"],
+                        "properties": {
+                            "label": {
+                                "type": "string",
+                                "description": "The concise choice label returned as the answer."
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "Optional short detail shown below the label."
+                            }
+                        }
+                    }
+                ]
+            },
+            "description": "Concrete answers the user can select from. Use {label, description} objects when a choice needs more detail. Plain strings remain supported. Required for choice and multi_select."
+        },
+        "allow_other": {
+            "type": "boolean",
+            "description": "Add an Other option so the user only types when none of the concrete choices fit."
+        },
+        "default": {
+            "description": "Optional default answer. For multi_select, use an array of selected choices. For confirm, use true/false or yes/no.",
+            "oneOf": [
+                { "type": "string" },
+                { "type": "boolean" },
+                { "type": "number" },
+                { "type": "array", "items": { "type": "string" } }
+            ]
+        },
+        "default_selection": {
+            "type": "string",
+            "enum": ["selected", "focused"],
+            "description": "How to apply default. selected pre-selects it. focused only moves the cursor and may mark the choice recommended, so the user still confirms. Requires default. Defaults to selected."
+        },
+        "required": {
+            "type": "boolean",
+            "description": "Whether a non-empty answer is required. Defaults to true."
+        }
+    });
+    if let Some(after) = expiry.duration() {
+        description.push(' ');
+        description.push_str(&expiry::description(after));
+        form["assumption"] = expiry::assumption_schema();
+        question["if_unanswered"] = expiry::if_unanswered_schema();
+    }
+    form["questions"] = json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_QUESTIONS,
+        "description": "The main form. Include every related missing input here. Use a one-item array only when exactly one answer is needed.",
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "type"],
+            "properties": question
+        }
+    });
     ToolSpec {
         name: TOOL_NAME.into(),
-        description: "Ask a concise selection form only when missing input blocks correctness, safety, or requested preferences. Main mode: concrete choice or multi_select questions with allow_other when needed. Avoid free-text fields unless truly unavoidable. Optional on_timeout offers explicit fallback answers only for safe, reversible decisions, never permissions, destructive actions, purchases, or other authorization. The user controls the timeout duration; omitted on_timeout always waits. Defaults only preselect and never authorize a timeout.".into(),
+        description,
         input_schema: json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["questions"],
-            "properties": {
-                "on_timeout": timeout::schema(),
-                "title": {
-                    "type": "string",
-                    "description": "Optional short form title."
-                },
-                "reason": {
-                    "type": "string",
-                    "description": "Optional brief explanation of why these answers are needed."
-                },
-                "questions": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": MAX_QUESTIONS,
-                    "description": "The main form. Include every related missing input here. Use a one-item array only when exactly one answer is needed.",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["question", "type"],
-                        "properties": {
-                            "id": {
-                                "type": "string",
-                                "description": "Stable key for the answer. Required and unique when on_timeout is present. Otherwise omitted ids become q1, q2, etc."
-                            },
-                            "question": {
-                                "type": "string",
-                                "description": "The concise question or field label to show the user."
-                            },
-                            "header": {
-                                "type": "string",
-                                "maxLength": 16,
-                                "description": "Very short label (max 16 chars, e.g. Branch, Test suites) shown on this question's tab in multi-question forms. Defaults to the question text."
-                            },
-                            "help": {
-                                "type": "string",
-                                "description": "Optional short per-question help text."
-                            },
-                            "type": {
-                                "type": "string",
-                                "enum": ["choice", "multi_select", "confirm"],
-                                "description": "Question type. Use choice for one answer, multi_select for several, confirm for yes/no. Defaults to choice when choices are provided."
-                            },
-                            "choices": {
-                                "type": "array",
-                                "items": {
-                                    "oneOf": [
-                                        { "type": "string" },
-                                        {
-                                            "type": "object",
-                                            "additionalProperties": false,
-                                            "required": ["label"],
-                                            "properties": {
-                                                "label": {
-                                                    "type": "string",
-                                                    "description": "The concise choice label returned as the answer."
-                                                },
-                                                "description": {
-                                                    "type": "string",
-                                                    "description": "Optional short detail shown below the label."
-                                                }
-                                            }
-                                        }
-                                    ]
-                                },
-                                "description": "Concrete answers the user can select from. Use {label, description} objects when a choice needs more detail. Plain strings remain supported. Required for choice and multi_select."
-                            },
-                            "allow_other": {
-                                "type": "boolean",
-                                "description": "Add an Other option so the user only types when none of the concrete choices fit."
-                            },
-                            "default": {
-                                "description": "Optional default answer. For multi_select, use an array of selected choices. For confirm, use true/false or yes/no.",
-                                "oneOf": [
-                                    { "type": "string" },
-                                    { "type": "boolean" },
-                                    { "type": "number" },
-                                    { "type": "array", "items": { "type": "string" } }
-                                ]
-                            },
-                            "default_selection": {
-                                "type": "string",
-                                "enum": ["selected", "focused"],
-                                "description": "How to apply default. selected pre-selects it. focused only moves the cursor and may mark the choice recommended, so the user still confirms. Requires default. Defaults to selected."
-                            },
-                            "required": {
-                                "type": "boolean",
-                                "description": "Whether a non-empty answer is required. Defaults to true."
-                            }
-                        }
-                    }
-                }
-            }
+            "properties": form
         }),
     }
 }
@@ -303,6 +351,7 @@ pub fn tool_spec() -> ToolSpec {
 pub fn parse_request(arguments: Value) -> Result<QuestionnaireRequest, String> {
     let raw: RawQuestionnaireRequest = serde_json::from_value(arguments)
         .map_err(|err| format!("invalid questionnaire arguments: {err}"))?;
+    let mut assumption = trim_optional(raw.assumption);
     let mut questions = raw.questions;
     let legacy_single_question = questions.is_empty() && raw.question.is_some();
     if questions.is_empty() {
@@ -319,6 +368,7 @@ pub fn parse_request(arguments: Value) -> Result<QuestionnaireRequest, String> {
                 required: None,
                 choices: Vec::new(),
                 allow_other: false,
+                if_unanswered: None,
             });
         }
     }
@@ -331,12 +381,9 @@ pub fn parse_request(arguments: Value) -> Result<QuestionnaireRequest, String> {
         ));
     }
 
-    if raw.on_timeout.is_some()
-        && questions
-            .iter()
-            .any(|question| question.id.as_ref().is_none_or(|id| id.trim().is_empty()))
-    {
-        return Err("on_timeout requires explicit unique ids on every question".into());
+    if let Some(legacy) = raw.on_timeout {
+        let reason = legacy.apply(&mut questions)?;
+        assumption = assumption.or(trim_optional(reason));
     }
     let questions = questions
         .into_iter()
@@ -344,14 +391,11 @@ pub fn parse_request(arguments: Value) -> Result<QuestionnaireRequest, String> {
         .map(|(index, question)| parse_question(index, question, legacy_single_question))
         .collect::<Result<Vec<_>, _>>()?;
     ensure_unique_ids(&questions)?;
-    if let Some(fallback) = &raw.on_timeout {
-        fallback.validate(&questions)?;
-    }
     Ok(QuestionnaireRequest {
         title: trim_optional(raw.title),
         reason: trim_optional(raw.reason),
         questions,
-        on_timeout: raw.on_timeout,
+        assumption,
     })
 }
 
@@ -364,10 +408,7 @@ fn parse_question(
     raw: RawQuestionnaireQuestion,
     allow_text: bool,
 ) -> Result<QuestionnaireQuestion, String> {
-    let id = match trim_optional(raw.id) {
-        Some(id) => id,
-        None => format!("q{}", index + 1),
-    };
+    let id = question_id(index, raw.id.as_deref());
     if !is_valid_id(&id) {
         return Err(format!(
             "questions[{index}].id must contain only ASCII letters, numbers, underscores, or dashes"
@@ -428,7 +469,33 @@ fn parse_question(
         ));
     }
 
-    let default = normalize_default(index, raw.default, kind, &choices, raw.allow_other)?;
+    let required = raw.required.unwrap_or_else(default_required);
+    let default = normalize_answer(
+        index,
+        "default",
+        raw.default,
+        kind,
+        &choices,
+        raw.allow_other,
+    )?;
+    let fallback_given = raw
+        .if_unanswered
+        .as_ref()
+        .is_some_and(|value| !value.is_null());
+    let if_unanswered = normalize_answer(
+        index,
+        "if_unanswered",
+        raw.if_unanswered,
+        kind,
+        &choices,
+        raw.allow_other,
+    )?
+    .map(expiry::answer_values);
+    if fallback_given && required && if_unanswered.is_none() {
+        return Err(format!(
+            "questions[{index}].if_unanswered must not be empty for a required question"
+        ));
+    }
     if matches!(
         raw.default_selection,
         QuestionnaireDefaultSelection::Focused
@@ -446,58 +513,69 @@ fn parse_question(
         default,
         default_selection: raw.default_selection,
         kind,
-        required: raw.required.unwrap_or_else(default_required),
+        required,
         choices,
         allow_other: raw.allow_other,
+        if_unanswered,
     })
 }
 
-fn normalize_default(
+/// Question `index`'s answer `field`, such as its `default`, as the values
+/// its kind takes: a choice's label in the choice's own case, `yes` or `no`
+/// for a confirm, a list of distinct labels for a multi_select. `None` for
+/// an absent or empty one.
+fn normalize_answer(
     index: usize,
-    default: Option<Value>,
+    field: &str,
+    answer: Option<Value>,
     kind: QuestionnaireQuestionKind,
     choices: &[QuestionnaireChoice],
     allow_other: bool,
 ) -> Result<Option<Value>, String> {
-    let Some(default) = default else {
+    let Some(answer) = answer else {
         return Ok(None);
     };
     if matches!(kind, QuestionnaireQuestionKind::MultiSelect) {
-        let values = match default {
+        let values = match answer {
             Value::Null => return Ok(None),
             Value::Array(values) => values
                 .into_iter()
-                .map(|value| scalar_default_value(index, value, /*in_array*/ true))
+                .map(|value| scalar_answer_value(index, field, value, /*in_array*/ true))
                 .collect::<Result<Vec<_>, _>>()?,
-            value => vec![scalar_default_value(index, value, /*in_array*/ false)?],
+            value => vec![scalar_answer_value(
+                index, field, value, /*in_array*/ false,
+            )?],
         };
         let mut normalized = Vec::new();
         for value in values {
             let Some(value) = trim_optional(Some(value)) else {
                 continue;
             };
-            match choices
+            let value = match choices
                 .iter()
                 .find(|choice| choice.label.eq_ignore_ascii_case(&value))
             {
-                Some(choice) => normalized.push(Value::String(choice.label.clone())),
-                None if allow_other => normalized.push(Value::String(value)),
+                Some(choice) => Value::String(choice.label.clone()),
+                None if allow_other => Value::String(value),
                 None => {
                     return Err(format!(
-                        "questions[{index}].default must match one of the choices"
+                        "questions[{index}].{field} must match one of the choices"
                     ));
                 }
+            };
+            if !normalized.contains(&value) {
+                normalized.push(value);
             }
         }
         return Ok((!normalized.is_empty()).then_some(Value::Array(normalized)));
     }
 
-    let value = match default {
+    let value = match answer {
         Value::Null => return Ok(None),
         Value::Bool(value) if matches!(kind, QuestionnaireQuestionKind::Confirm) => {
             if value { "yes" } else { "no" }.into()
         }
-        value => scalar_default_value(index, value, /*in_array*/ false)?,
+        value => scalar_answer_value(index, field, value, /*in_array*/ false)?,
     };
     let Some(value) = trim_optional(Some(value)) else {
         return Ok(None);
@@ -511,16 +589,21 @@ fn normalize_default(
             .or_else(|| allow_other.then_some(value))
             .map(Value::String)
             .map(Some)
-            .ok_or_else(|| format!("questions[{index}].default must match one of the choices")),
+            .ok_or_else(|| format!("questions[{index}].{field} must match one of the choices")),
         QuestionnaireQuestionKind::MultiSelect => unreachable!("multi_select handled above"),
         QuestionnaireQuestionKind::Confirm => normalize_confirm_value(&value)
             .map(Value::String)
             .map(Some)
-            .ok_or_else(|| format!("questions[{index}].default must be yes or no")),
+            .ok_or_else(|| format!("questions[{index}].{field} must be yes or no")),
     }
 }
 
-fn scalar_default_value(index: usize, value: Value, in_array: bool) -> Result<String, String> {
+fn scalar_answer_value(
+    index: usize,
+    field: &str,
+    value: Value,
+    in_array: bool,
+) -> Result<String, String> {
     match value {
         Value::String(value) => Ok(value),
         Value::Bool(value) => Ok(value.to_string()),
@@ -528,7 +611,7 @@ fn scalar_default_value(index: usize, value: Value, in_array: bool) -> Result<St
         Value::Null | Value::Array(_) | Value::Object(_) => {
             let location = if in_array { " array values" } else { "" };
             Err(format!(
-                "questions[{index}].default{location} must be strings, booleans, or numbers"
+                "questions[{index}].{field}{location} must be strings, booleans, or numbers"
             ))
         }
     }
@@ -552,6 +635,15 @@ fn ensure_unique_ids(questions: &[QuestionnaireQuestion]) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// Question `index`'s id: the one it gives, trimmed, or `q1`, `q2`, ... by
+/// its place in the form.
+fn question_id(index: usize, id: Option<&str>) -> String {
+    match id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => id.to_owned(),
+        None => format!("q{}", index + 1),
+    }
 }
 
 fn trim_optional(value: Option<String>) -> Option<String> {

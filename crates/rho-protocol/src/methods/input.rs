@@ -10,10 +10,10 @@
 //! disconnects answers nothing: with nobody attached the request stays
 //! open until someone answers it or the turn is cancelled.
 //!
-//! A request with an [`InputTimeout`] is the exception the user configured:
-//! the daemon answers it itself at the deadline, unless a client answers it
-//! first or holds it with [`SESSION_HOLD`], as a client does once its user
-//! starts on the request.
+//! A request with an [`InputTimeout`] is the exception the user's config
+//! allows: the daemon answers it itself at the deadline, unless a client
+//! answers it first or holds it with [`SESSION_HOLD`], as a client does
+//! once its user starts on the request.
 //!
 //! The other exception is a question: the session that started the asking
 //! session through session control may answer it with
@@ -110,15 +110,17 @@ impl InputAsker {
 
 /// An answer the daemon gives an input request at a deadline, unless a
 /// client answers the request or holds it first. Only a question whose
-/// agent offered fallback answers, in a session whose user set
-/// `[questionnaire] timeout_seconds`, has one (#1660).
+/// agent offered fallback answers for every required question has one, and
+/// none does in a session whose user set `[questionnaire] timeout_seconds`
+/// to 0 (#1660). Show the user the answer and the reason with a countdown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputTimeout {
     /// Unix time, in milliseconds, when the daemon answers.
     pub deadline_ms: u64,
     /// What the daemon answers with.
     pub answer: InputAnswer,
-    /// Why the agent offered that answer.
+    /// The agent's assumption: what it goes with if nobody answers, in one
+    /// short line for the user.
     pub reason: String,
 }
 

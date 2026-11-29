@@ -463,12 +463,7 @@ impl LoadedSession {
             job,
             jobs,
             runtime: Arc::new(tokio::sync::Mutex::new(Some(runtime))),
-            inputs: Mutex::new(Inputs::new(
-                config
-                    .questionnaire
-                    .timeout_seconds
-                    .map(|seconds| Duration::from_secs(seconds.get())),
-            )),
+            inputs: Mutex::new(Inputs::new(config.questionnaire.expiry.duration())),
             config: next_turn::SessionConfig::new(config, global),
             settings: Arc::clone(settings),
             environment,

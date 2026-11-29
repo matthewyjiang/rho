@@ -5,8 +5,6 @@
 //! schema all walk [`AGENT_SETTINGS`]; the structured tables that stay
 //! hand-edited are listed in `config_load::FILE_ONLY`.
 
-use std::num::NonZeroU64;
-
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
@@ -322,22 +320,24 @@ static AGENT_CONCURRENCY: Setting<Config, u64> = Setting {
     validate: any_value,
 };
 
-static QUESTIONNAIRE_TIMEOUT: Setting<Config, Option<u64>> = Setting {
+static QUESTIONNAIRE_TIMEOUT: Setting<Config, u64> = Setting {
     key: "questionnaire.timeout_seconds",
     meta: meta(
         "agent",
         Some("Questions"),
         "Questionnaire timeout",
-        "Seconds before a form with explicit fallback answers takes them. Unset never times out; interaction pauses the timer.",
+        "Seconds a form waits before the model carries on with its own answers, when it gave one for every required question. 0 means forms always wait. Interaction pauses the timer.",
         Apply::NextSession,
     ),
     spec: IntegerSpec {
-        min: 1,
+        min: 0,
         max: None,
         unit: Some(IntegerUnit::Seconds),
     },
-    get: |config| config.questionnaire.timeout_seconds.map(NonZeroU64::get),
-    set: |config, seconds| config.questionnaire.timeout_seconds = seconds.and_then(NonZeroU64::new),
+    get: |config| config.questionnaire.expiry.seconds(),
+    set: |config, seconds| {
+        config.questionnaire.expiry = super::QuestionnaireExpiry::from_seconds(seconds);
+    },
     validate: any_value,
 };
 

@@ -83,21 +83,10 @@ fn push_header_lines(
     if let Some(reason) = request.reason() {
         push_hanging_text(lines, "", reason, width, Theme::text());
     }
-    if let Some(notice) = questionnaire.timeout_notice(std::time::Instant::now()) {
+    if let Some((notice, assumption)) = questionnaire.timeout_notice(std::time::Instant::now()) {
         push_hanging_text(lines, "", &notice, width, Theme::input_prompt());
-        if let Some(reason) = request.timeout_reason() {
-            push_hanging_text(lines, "", reason, width, Theme::text());
-        }
-        if let Some(fallback) = request.timeout_fallback() {
-            for (id, values) in fallback.answers() {
-                push_hanging_text(
-                    lines,
-                    "",
-                    &format!("{id}: {}", values.join(", ")),
-                    width,
-                    Theme::dim(),
-                );
-            }
+        if let Some(assumption) = assumption {
+            push_hanging_text(lines, "", assumption, width, Theme::dim());
         }
     }
     if !lines.is_empty() {

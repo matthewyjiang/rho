@@ -12,8 +12,8 @@
 //! because a client left: one with nobody attached stays open until someone
 //! answers it or the turn withdraws it.
 //!
-//! The one exception is the user's own: with `[questionnaire]
-//! timeout_seconds` set, a question whose agent offered fallback answers
+//! The one exception is the user's own: unless they turned `[questionnaire]
+//! timeout_seconds` off, a question whose agent offered fallback answers
 //! times out, and the daemon answers it with them, unless a client answers
 //! it first or holds it, as a client does once its user starts on it.
 
@@ -46,7 +46,7 @@ mod asks;
 pub(super) struct Inputs {
     /// How long a question with fallback answers waits before the daemon
     /// answers it with them: the session's `[questionnaire]
-    /// timeout_seconds`, if set.
+    /// timeout_seconds`, unless the user turned it off.
     question_timeout: Option<Duration>,
     /// The id of the session's next request: ids are never reused while
     /// the daemon has the session loaded.
@@ -102,7 +102,7 @@ enum Waiting {
 
 impl Inputs {
     /// No requests open yet. Questions with fallback answers time out after
-    /// `question_timeout`, if set.
+    /// `question_timeout`, or never with `None`.
     pub(super) fn new(question_timeout: Option<Duration>) -> Self {
         Self {
             question_timeout,

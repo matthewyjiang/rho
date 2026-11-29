@@ -3956,7 +3956,7 @@
       "type": "integer"
     },
     "InputTimeout": {
-      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers, in a session whose user set\n`[questionnaire] timeout_seconds`, has one (#1660).",
+      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer and the reason with a countdown.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
@@ -3969,7 +3969,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "Why the agent offered that answer.",
+          "description": "The agent's assumption: what it goes with if nobody answers, in one\nshort line for the user.",
           "type": "string"
         }
       },

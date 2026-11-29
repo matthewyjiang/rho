@@ -1,69 +1,166 @@
 use super::*;
 
-// Covers: defaults or malformed fallbacks must not become automatic answers.
+fn form(fallbacks: [Value; 3]) -> Value {
+    let [color, checks, extra] = fallbacks;
+    let mut questions = json!([
+        {"id":"color", "question":"Color?", "type":"choice", "choices":["red","blue"], "default":"red"},
+        {"id":"checks", "question":"Checks?", "type":"multi_select", "choices":["unit","pty"]},
+        {"id":"extra", "question":"Extra?", "type":"confirm", "required":false}
+    ]);
+    for (question, fallback) in [color, checks, extra].into_iter().enumerate() {
+        if !fallback.is_null() {
+            questions[question]["if_unanswered"] = fallback;
+        }
+    }
+    json!({ "questions": questions })
+}
+
+// Covers: a form expires only when every required question has a fallback
+// in its own answer shape; a default never stands in for one, and the old
+// form-level on_timeout still parses into the same fallback.
 // Owner: questionnaire argument parser.
 #[test]
-fn timeout_requires_explicit_complete_typed_fallbacks() {
-    let valid = json!({
-        "questions": [
-            {"id":"color", "question":"Color?", "type":"choice", "choices":["red","blue"], "default":"red"},
-            {"id":"checks", "question":"Checks?", "type":"multi_select", "choices":["unit","pty"]},
-            {"id":"extra", "question":"Extra?", "type":"confirm", "required":false}
-        ],
-        "on_timeout":{"answers":{"color":"blue", "checks":["pty"]}, "reason":"Use blue and run PTY checks"}
+fn fallbacks_cover_every_required_question_before_a_form_expires() {
+    let covered = rho_sdk::HostInputResponse::new()
+        .answer("color", ["blue"])
+        .answer("checks", ["pty"])
+        .answer("extra", ["no"]);
+    let mut assumed = form([json!("Blue"), json!(["pty", "PTY"]), json!(false)]);
+    assumed["assumption"] = json!(" carrying on with blue ");
+    let mut legacy = form([Value::Null, Value::Null, Value::Null]);
+    legacy["on_timeout"] = json!({
+        "answers": {"color": "blue", "checks": ["pty"], "extra": false},
+        "reason": "carrying on with blue"
     });
-    let parsed = parse_request(valid.clone()).unwrap();
-    pretty_assertions::assert_eq!(parsed.questions[0].default, Some(json!("red")));
-    pretty_assertions::assert_eq!(
-        parsed.on_timeout.unwrap().answers["color"],
-        timeout::TimeoutAnswer::Text("blue".into())
-    );
-
-    for (pointer, value) in [
-        ("/questions/0/id", Value::Null),
-        ("/questions/0/id", json!("")),
-        ("/questions/1/id", json!("color")),
-        ("/on_timeout/reason", json!(" ")),
-        ("/on_timeout/answers", json!({"checks":["pty"]})),
+    let mut optional_left_out = form([json!("blue"), json!("pty"), Value::Null]);
+    optional_left_out["assumption"] = json!("carrying on with blue");
+    let blue = Some("carrying on with blue");
+    for (case, input, fallback, assumption) in [
+        ("every question", assumed, Some(covered.clone()), blue),
+        ("legacy on_timeout", legacy, Some(covered), blue),
         (
-            "/on_timeout/answers",
-            json!({"color":"blue", "checks":["pty"], "unknown":true}),
+            "optional question left out",
+            optional_left_out,
+            Some(
+                rho_sdk::HostInputResponse::new()
+                    .answer("color", ["blue"])
+                    .answer("checks", ["pty"]),
+            ),
+            blue,
         ),
-        ("/on_timeout/answers/color", json!("green")),
-        ("/on_timeout/answers/color", json!(true)),
-        ("/on_timeout/answers/color", json!(["blue"])),
-        ("/on_timeout/answers/color", Value::Null),
-        ("/on_timeout/answers/color", json!(42)),
-        ("/on_timeout/answers/color", json!({"value":"blue"})),
-        ("/on_timeout/answers/checks", json!("pty")),
-        ("/on_timeout/answers/checks", json!([])),
-        ("/on_timeout/answers/checks", json!(["pty", "pty"])),
-        ("/on_timeout/answers/checks", json!([1])),
         (
-            "/on_timeout/answers",
-            json!({"color":"blue", "checks":["pty"], "extra":"yes"}),
+            "required question left out",
+            form([json!("blue"), Value::Null, json!(true)]),
+            None,
+            None,
+        ),
+        (
+            "defaults alone",
+            form([Value::Null, Value::Null, Value::Null]),
+            None,
+            None,
+        ),
+        (
+            "optional questions without fallbacks",
+            json!({"questions": [{"question": "Extra?", "type": "confirm", "required": false}]}),
+            None,
+            None,
         ),
     ] {
-        let mut input = valid.clone();
-        *input.pointer_mut(pointer).unwrap() = value;
-        assert!(parse_request(input.clone()).is_err(), "accepted {input}");
+        let request = parse_request(input).unwrap();
+        pretty_assertions::assert_eq!(
+            (request.fallback(), request.assumption.as_deref()),
+            (fallback, assumption),
+            "{case}"
+        );
     }
-    let mut input = valid;
-    input["on_timeout"]["answers"]["extra"] = json!(false);
-    let fallback = parse_request(input.clone()).unwrap().on_timeout.unwrap();
-    pretty_assertions::assert_eq!(
-        serde_json::to_value(&fallback).unwrap(),
-        input["on_timeout"]
-    );
-    pretty_assertions::assert_eq!(
-        fallback.host_response(),
-        rho_sdk::HostInputResponse::new()
-            .answer("color", ["blue"])
-            .answer("checks", ["pty"])
-            .answer("extra", ["no"])
-    );
-    input["on_timeout"]["timeout_seconds"] = json!(1);
-    assert!(parse_request(input).is_err());
+}
+
+// Covers: a fallback that does not fit its question is refused with the
+// rest of the form, so the model fixes it instead of the form silently
+// never expiring.
+// Owner: questionnaire argument parser.
+#[test]
+fn fallbacks_that_do_not_fit_their_question_are_refused() {
+    let fits = || form([json!("blue"), json!(["pty"]), json!(true)]);
+    parse_request(fits()).unwrap();
+    for (case, pointer, value) in [
+        (
+            "unknown choice",
+            "/questions/0/if_unanswered",
+            json!("green"),
+        ),
+        (
+            "list for a choice",
+            "/questions/0/if_unanswered",
+            json!(["blue"]),
+        ),
+        (
+            "object",
+            "/questions/0/if_unanswered",
+            json!({"value":"blue"}),
+        ),
+        (
+            "unknown multi_select choice",
+            "/questions/1/if_unanswered",
+            json!(["e2e"]),
+        ),
+        (
+            "empty required multi_select",
+            "/questions/1/if_unanswered",
+            json!([]),
+        ),
+        (
+            "confirm that is not yes or no",
+            "/questions/2/if_unanswered",
+            json!("maybe"),
+        ),
+        (
+            "legacy unknown question",
+            "/on_timeout",
+            json!({"answers": {"shade": "blue"}}),
+        ),
+        (
+            "legacy and new on one question",
+            "/on_timeout",
+            json!({"answers": {"color": "red"}}),
+        ),
+        (
+            "legacy unknown field",
+            "/on_timeout",
+            json!({"answers": {}, "timeout_seconds": 1}),
+        ),
+    ] {
+        let mut input = fits();
+        match input.pointer_mut(pointer) {
+            Some(slot) => *slot = value,
+            None => input["on_timeout"] = value,
+        }
+        assert!(parse_request(input).is_err(), "{case}");
+    }
+}
+
+// Covers: the model only sees if_unanswered and assumption while forms
+// expire, so it never offers fallbacks the session would ignore.
+// Owner: questionnaire tool spec.
+#[test]
+fn the_spec_offers_fallbacks_only_while_forms_expire() {
+    for (expiry, offered) in [
+        (crate::config::QuestionnaireExpiry::default(), true),
+        (crate::config::QuestionnaireExpiry::Off, false),
+    ] {
+        let schema = tool_spec(expiry).input_schema;
+        pretty_assertions::assert_eq!(
+            (
+                schema.pointer("/properties/assumption").is_some(),
+                schema
+                    .pointer("/properties/questions/items/properties/if_unanswered")
+                    .is_some(),
+            ),
+            (offered, offered),
+            "{expiry:?}"
+        );
+    }
 }
 
 #[test]
@@ -88,7 +185,7 @@ fn parse_request_trims_optional_fields() {
     assert_eq!(
         request,
         QuestionnaireRequest {
-            on_timeout: None,
+            assumption: None,
             title: Some("Edit target".into()),
             reason: Some("I need a target".into()),
             questions: vec![QuestionnaireQuestion {
@@ -102,6 +199,7 @@ fn parse_request_trims_optional_fields() {
                 required: true,
                 choices: vec!["src/main.rs".into(), "src/lib.rs".into()],
                 allow_other: false,
+                if_unanswered: None,
             }],
         }
     );
