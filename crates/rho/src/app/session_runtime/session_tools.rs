@@ -72,8 +72,9 @@ impl<'a> SessionTools<'a> {
         self.0.processes()
     }
 
-    /// The session's in-process subagents, when it may start any. Only the
-    /// daemon's idle watcher reads them.
+    /// The session's in-process subagents, when it may start any: the
+    /// daemon's idle watcher reads them, and its event mapping names the
+    /// subagent each `agent` call started.
     pub(crate) fn subagents(self) -> Option<&'a SubagentManager> {
         self.0.subagents()
     }

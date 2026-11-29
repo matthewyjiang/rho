@@ -16,6 +16,7 @@ fn request(ask: Ask) -> InputRequest {
         tool_call: None,
         timeout: None,
         asker: Default::default(),
+        subagent: None,
     }
 }
 

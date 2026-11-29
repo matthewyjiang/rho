@@ -1,8 +1,10 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::{InputAnswer, Question, QuestionAsk, Selection};
-use crate::PermissionMode;
+use super::{
+    Ask, InputAnswer, InputAsker, InputRequest, InputRequestId, Question, QuestionAsk, Selection,
+};
+use crate::{PermissionMode, SessionId, SubagentRef};
 
 // Covers: a plan approval's answer without feedback is on the wire as it
 // was before answers could carry any, so a client and a daemon on either
@@ -80,5 +82,47 @@ fn a_questions_reason_is_optional_on_the_wire() {
     for (ask, wire) in cases {
         assert_eq!(serde_json::to_value(&ask).unwrap(), wire);
         assert_eq!(serde_json::from_value::<QuestionAsk>(wire).unwrap(), ask);
+    }
+}
+
+// Covers: a subagent's request names the subagent beside its `asker`, and
+// reads back as written; a turn's request, as every request from a daemon
+// that predates the field, leaves it out and reads as naming none.
+// Owner: protocol input requests
+#[test]
+fn a_requests_subagent_is_optional_on_the_wire() {
+    let request = |asker, subagent| InputRequest {
+        id: InputRequestId(3),
+        ask: Ask::Question(ask(None)),
+        tool_call: None,
+        timeout: None,
+        asker,
+        subagent,
+    };
+    let question = serde_json::to_value(Ask::Question(ask(None))).unwrap();
+    let cases = [
+        (
+            request(
+                InputAsker::Subagent,
+                Some(SubagentRef::new("run-1", Some(SessionId::new("child-1")))),
+            ),
+            json!({
+                "id": 3,
+                "ask": question,
+                "asker": "subagent",
+                "subagent": {"run": "run-1", "session": "child-1"},
+            }),
+        ),
+        (
+            request(InputAsker::Turn, None),
+            json!({"id": 3, "ask": question}),
+        ),
+    ];
+    for (request, wire) in cases {
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<InputRequest>(wire).unwrap(),
+            request
+        );
     }
 }

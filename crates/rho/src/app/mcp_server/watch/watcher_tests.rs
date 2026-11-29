@@ -28,6 +28,7 @@ fn question(id: u64) -> InputRequest {
         tool_call: None,
         timeout: None,
         asker: rho_protocol::InputAsker::Turn,
+        subagent: None,
     }
 }
 

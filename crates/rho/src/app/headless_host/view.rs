@@ -29,7 +29,7 @@ use crate::{
             cancelled_approval, PlanReport, SessionEvent, SessionRuntime, TurnControl, TurnIo,
             TurnView,
         },
-        subagent_host_input::SubagentHostInputBridge,
+        subagent_host_input::{ChildAsker, SubagentHostInputBridge},
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
@@ -370,8 +370,8 @@ impl<'a> TurnView for HeadlessView<'a> {
 /// bridge its TUI listens on.
 pub(crate) struct ParentQuestions {
     pub(crate) bridge: SubagentHostInputBridge,
-    pub(crate) run_id: String,
-    pub(crate) agent_id: String,
+    /// The child, as the parent names who asks.
+    pub(crate) asker: ChildAsker,
 }
 
 type Answer = Result<HostInputResponse, HostInputRefusal>;
@@ -390,18 +390,16 @@ impl ParentAsks {
         let token = CancellationToken::new();
         self.tokens.insert(id.clone(), token.clone());
         let bridge = parent.bridge.clone();
-        let (run_id, agent_id) = (parent.run_id.clone(), parent.agent_id.clone());
+        let asker = parent.asker.clone();
         self.pending.push(Box::pin(async move {
-            let answer = bridge
-                .request(run_id, agent_id, request, &token)
-                .await
-                .map_err(|error| match error {
-                    rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
-                    error => {
-                        tracing::debug!(%error, "parent did not answer a delegated question");
-                        HostInputRefusal::Declined
-                    }
-                });
+            let answered = bridge.request(asker, request, &token).await;
+            let answer = answered.map_err(|error| match error {
+                rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
+                error => {
+                    tracing::debug!(%error, "parent did not answer a delegated question");
+                    HostInputRefusal::Declined
+                }
+            });
             (id, answer)
         }));
     }

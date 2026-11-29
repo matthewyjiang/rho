@@ -502,6 +502,10 @@ pub enum ToolContent {
     Terminal {
         process: String,
     },
+    /// The subagent a finished `agent` call started, whether it still runs
+    /// or not, as long as the daemon knows the run: a replay after a daemon
+    /// restart leaves it out, and so does a call that failed.
+    Subagent(super::SubagentRef),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

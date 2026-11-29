@@ -9,14 +9,34 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::parent_bridge::ParentBridge;
 
+/// The delegated run that asks a questionnaire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChildAsker {
+    pub(crate) run_id: String,
+    pub(crate) agent_id: String,
+    /// The run's own session, when its runtime keeps one.
+    pub(crate) session: Option<rho_sdk::SessionId>,
+}
+
+impl ChildAsker {
+    /// The run as the wire names a subagent.
+    pub(crate) fn wire(&self) -> rho_protocol::SubagentRef {
+        rho_protocol::SubagentRef::new(
+            self.run_id.clone(),
+            self.session
+                .as_ref()
+                .map(|session| rho_protocol::SessionId::new(session.as_str())),
+        )
+    }
+}
+
 /// Questionnaires block the child until the parent answers, so this only needs
 /// to absorb a burst of parallel children before back-pressuring.
 const HOST_INPUT_QUEUE_CAPACITY: usize = 32;
 
 /// One questionnaire raised by a delegated run and awaiting a parent answer.
 pub(crate) struct SubagentHostInputRequest {
-    pub(crate) run_id: String,
-    pub(crate) agent_id: String,
+    pub(crate) asker: ChildAsker,
     pub(crate) request: HostInputRequest,
     pub(crate) response: oneshot::Sender<Result<HostInputResponse, Error>>,
 }
@@ -38,8 +58,9 @@ impl OpenChildQuestions {
     /// questionnaire to put to the person.
     pub(crate) fn open(&mut self, asked: SubagentHostInputRequest) -> (String, HostInputRequest) {
         let SubagentHostInputRequest {
-            run_id,
-            agent_id,
+            asker: ChildAsker {
+                run_id, agent_id, ..
+            },
             request,
             response,
         } = asked;
@@ -151,8 +172,7 @@ impl SubagentHostInputBridge {
     /// Forwards a child questionnaire to the parent and waits for its answer.
     pub(crate) async fn request(
         &self,
-        run_id: impl Into<String>,
-        agent_id: impl Into<String>,
+        asker: ChildAsker,
         request: HostInputRequest,
         cancellation: &CancellationToken,
     ) -> Result<HostInputResponse, Error> {
@@ -166,8 +186,7 @@ impl SubagentHostInputBridge {
             })?;
         let (response_tx, response_rx) = oneshot::channel();
         let pending = SubagentHostInputRequest {
-            run_id: run_id.into(),
-            agent_id: agent_id.into(),
+            asker,
             request,
             response: response_tx,
         };

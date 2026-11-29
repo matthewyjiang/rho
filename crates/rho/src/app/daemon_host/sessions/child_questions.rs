@@ -4,7 +4,8 @@
 //! A subagent outlives the turn that started it and may ask long after, so
 //! the session, not the turn, owns its subagents' question queue. One
 //! watcher per loaded session, started as the session is added, opens each
-//! question as an input request of the session (`inputs`, [`Asker::Subagent`])
+//! question as an input request of the session (`inputs`, [`Asker::Subagent`],
+//! naming the subagent)
 //! and gives the subagent whatever answer a client sends. No turn starts
 //! and the model is not called: the subagent goes on with the answer, and
 //! its result reaches the model as any other does.
@@ -106,6 +107,7 @@ async fn take_questions(
                 let (Some(asked), Some(session)) = (asked, session.upgrade()) else {
                     return;
                 };
+                let asker = Asker::Subagent(asked.asker.wire());
                 let (notice, request) = open.open(asked);
                 session.feed.publish([wire::SessionEvent::Notice { text: notice }]);
                 let event = SessionEvent::QuestionAsked {
@@ -114,7 +116,7 @@ async fn take_questions(
                     request: request.clone(),
                 };
                 session.change_inputs(|inputs| {
-                    inputs.note(Asker::Subagent, &control, &event, SystemTime::now());
+                    inputs.note(asker, &control, &event, SystemTime::now());
                 });
                 hooks.question_requested(&id, &request);
             }
@@ -143,10 +145,7 @@ async fn take_questions(
                 let Some(session) = session.upgrade() else {
                     return;
                 };
-                let event = SessionEvent::QuestionWithdrawn { id: abandoned };
-                session.change_inputs(|inputs| {
-                    inputs.note(Asker::Subagent, &control, &event, SystemTime::now());
-                });
+                session.change_inputs(|inputs| inputs.withdraw_question(&control, &abandoned));
             }
         }
     }

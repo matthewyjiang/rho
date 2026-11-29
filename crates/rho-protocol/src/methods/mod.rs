@@ -143,7 +143,7 @@ pub use background::{
     BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
     SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-    SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
+    SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };
 pub use catalog::{
     DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,

@@ -15,15 +15,16 @@ use rho_protocol::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
         SessionNew, SessionPrompt, SessionPromptAnswered,
     },
-    AnswerStop, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
-    ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor, DaemonNotification,
-    DetachReason, ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId,
-    JobKind, JobListParams, JobState, JobSummary, Notifications, Operation, PathScope, Replay,
-    Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
-    SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
-    SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId, ToolCallId, ToolContent,
-    ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client, ClientEnvironment,
+    ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor,
+    DaemonNotification, DetachReason, ErrorCode, IdempotencyKey, InputAnswer, InputRequest,
+    InputRequestId, JobId, JobKind, JobListParams, JobState, JobSummary, Notifications, Operation,
+    PathScope, Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams,
+    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionDetachParams,
+    SessionDetachedParams, SessionEvent, SessionEventParams, SessionHoldParams, SessionId,
+    SessionNewParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
+    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
+    TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -1071,6 +1072,99 @@ async fn a_subagent_is_a_child_job_of_its_session() {
     );
 }
 
+// Covers: a subagent's question names the subagent that asks, by the run
+// the session lists as background work and the subagent's own session, and
+// the `agent` call that started it names the same subagent in its content,
+// live and in a later client's replay, so a client can show both with the
+// subagent.
+// Owner: daemon subagent questions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
+    let sandbox = Sandbox::new();
+    // The fixture makes the call the prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut parent, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    // The run's prompt is a call too: it asks its parent and waits.
+    let ask = serde_json::json!({
+        "id": "ask",
+        "name": "questionnaire",
+        "arguments": {
+            "questions": [{
+                "id": "color",
+                "question": "Which color?",
+                "choices": ["Red", "Blue"],
+            }],
+        },
+    });
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": ask.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &session, &delegate).await;
+    // The question, the call's end and the background list come from
+    // separate tasks, in no set order.
+    let asked = |events: &[(Seq, SessionEvent)]| {
+        events.iter().find_map(|(_, event)| match event {
+            SessionEvent::InputRequested { request } => Some(request.clone()),
+            _ => None,
+        })
+    };
+    let listed = |events: &[(Seq, SessionEvent)]| {
+        events.iter().find_map(|(_, event)| match event {
+            SessionEvent::Background { work } => work.iter().find_map(|work| match &work.item {
+                BackgroundItem::Subagent { run, session } => {
+                    Some(SubagentRef::new(run.clone(), session.clone()))
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+    };
+    while asked(&parent.events).is_none()
+        || listed(&parent.events).is_none()
+        || delegated(&parent.events).is_none()
+    {
+        parent.read_until(|_| true).await;
+    }
+    let request = asked(&parent.events).expect("the subagent asked");
+    answer(&client, &session, request.id, blue()).await.unwrap();
+    settled_job(&sandbox, &client, &session).await;
+    let (mut later, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        later.read_until(|_| true).await;
+    }
+
+    let child = listed(&parent.events);
+    assert_eq!(
+        (
+            request.subagent,
+            delegated(&parent.events),
+            delegated(&later.events),
+            child.as_ref().map(|child| child.session.is_some()),
+        ),
+        (child.clone(), child.clone(), child, Some(true)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The subagent the `delegate` call's content names, once it finished.
+fn delegated(events: &[(Seq, SessionEvent)]) -> Option<SubagentRef> {
+    events.iter().rev().find_map(|(_, event)| match event {
+        SessionEvent::ToolCall(update) if update.id == ToolCallId::new("delegate") => update
+            .content
+            .iter()
+            .flatten()
+            .find_map(|content| match content {
+                ToolContent::Subagent(subagent) => Some(subagent.clone()),
+                _ => None,
+            }),
+        _ => None,
+    })
+}
+
 // Covers: a workflow run a daemon session starts is driven in the daemon in
 // the session's workspace, not the daemon's directory, and is listed as a
 // child job of the session's job, completed once the run succeeded; each of
@@ -2073,6 +2167,7 @@ async fn an_approval_waits_for_any_client_to_answer() {
                 tool_call: Some(ToolCallId::new("edit")),
                 timeout: None,
                 asker: rho_protocol::InputAsker::Turn,
+                subagent: None,
             }],
             JobState::WaitingForInput,
             Ok(()),

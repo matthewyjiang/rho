@@ -77,6 +77,7 @@ fn only_an_open_question_takes_an_answer() {
         tool_call: None,
         timeout: None,
         asker: InputAsker::Turn,
+        subagent: None,
     };
     let open = vec![
         request(1, Ask::Question(ask("Deploy to staging?"))),

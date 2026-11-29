@@ -67,6 +67,21 @@ pub struct InputRequest {
     /// Who waits on the answer; absent for the turn under way.
     #[serde(default, skip_serializing_if = "InputAsker::is_turn")]
     pub asker: InputAsker,
+    /// The subagent that asks, when [`InputAsker::Subagent`] does; absent
+    /// otherwise, and from a daemon that predates it. The request is still
+    /// this session's, and [`SESSION_ANSWER`] answers it here.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold InputRequest.subagent into InputAsker::Subagent
+    ///
+    /// The end state is `InputAsker::Subagent(SubagentRef)`. [`InputAsker`]
+    /// is a unit enum whose `Subagent` value older clients
+    /// read as a bare string, so the run rides beside it until a major can
+    /// give the variant data. Until then, read this field only when
+    /// `asker` is [`InputAsker::Subagent`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<super::SubagentRef>,
 }
 
 /// Who waits on an input request, which says what ends it unanswered.

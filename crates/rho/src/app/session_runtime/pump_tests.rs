@@ -25,7 +25,7 @@ use crate::{
         turn::TurnIo,
         QuestionSupport,
     },
-    app::subagent_host_input::SubagentHostInputRequest,
+    app::subagent_host_input::{ChildAsker, SubagentHostInputRequest},
     permission::PermissionMode,
     tools::plan_exit::{PlanExitDecision, PlanPermissionRequest},
 };
@@ -388,8 +388,11 @@ fn child_question() -> (
     let id = request.id().clone();
     let (response, answered) = oneshot::channel();
     let asked = SubagentHostInputRequest {
-        run_id: "ab12cd".into(),
-        agent_id: "worker".into(),
+        asker: ChildAsker {
+            run_id: "ab12cd".into(),
+            agent_id: "worker".into(),
+            session: None,
+        },
         request,
         response,
     };

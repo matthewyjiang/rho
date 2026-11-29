@@ -4,7 +4,16 @@ use rho_sdk::{
 };
 use tokio::time::{timeout, Duration};
 
-use super::SubagentHostInputBridge;
+use super::{ChildAsker, SubagentHostInputBridge};
+
+/// Run `run-1` of agent `worker`, writing session `child-1`.
+fn asker() -> ChildAsker {
+    ChildAsker {
+        run_id: "run-1".into(),
+        agent_id: "worker".into(),
+        session: Some(rho_sdk::SessionId::from_string("child-1").unwrap()),
+    }
+}
 
 fn sample_request() -> HostInputRequest {
     let question = HostQuestion::new(
@@ -24,12 +33,7 @@ fn sample_request() -> HostInputRequest {
 async fn unbound_bridge_rejects_child_requests() {
     let bridge = SubagentHostInputBridge::new();
     let error = bridge
-        .request(
-            "abc123",
-            "worker",
-            sample_request(),
-            &CancellationToken::new(),
-        )
+        .request(asker(), sample_request(), &CancellationToken::new())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("interactive parent session"));
@@ -45,7 +49,7 @@ async fn child_cancellation_ends_a_waiting_request() {
         let cancellation = cancellation.clone();
         async move {
             bridge
-                .request("abc123", "worker", sample_request(), &cancellation)
+                .request(asker(), sample_request(), &cancellation)
                 .await
         }
     });
@@ -69,7 +73,7 @@ async fn reports_a_parent_that_stopped_accepting_requests() {
 
     let error = timeout(
         Duration::from_secs(1),
-        bridge.request("run-1", "worker", sample_request(), &cancellation),
+        bridge.request(asker(), sample_request(), &cancellation),
     )
     .await
     .expect("request timeout")
@@ -91,7 +95,7 @@ async fn reports_a_queued_request_the_parent_dropped() {
         let bridge = bridge.clone();
         async move {
             bridge
-                .request("run-1", "worker", sample_request(), &cancellation)
+                .request(asker(), sample_request(), &cancellation)
                 .await
         }
     });
@@ -127,11 +131,7 @@ async fn forwards_the_child_identity_to_the_parent() {
 
     let child = tokio::spawn({
         let bridge = bridge.clone();
-        async move {
-            bridge
-                .request("run-1", "worker", request, &cancellation)
-                .await
-        }
+        async move { bridge.request(asker(), request, &cancellation).await }
     });
 
     let pending = timeout(Duration::from_secs(1), receiver.recv())
@@ -139,12 +139,8 @@ async fn forwards_the_child_identity_to_the_parent() {
         .expect("bridge delivery")
         .expect("pending request");
     assert_eq!(
-        (
-            pending.run_id.as_str(),
-            pending.agent_id.as_str(),
-            pending.request.id(),
-        ),
-        ("run-1", "worker", &request_id)
+        (&pending.asker, pending.request.id()),
+        (&asker(), &request_id)
     );
     pending
         .response

@@ -40,6 +40,11 @@ const SUBAGENT_MANAGER: &str = "subagents";
 const AGENT_TOOL: &str = "agent";
 const AGENTS_TOOL: &str = "agents";
 
+/// Whether a call to tool `name` starts a subagent.
+pub(crate) fn starts_subagent(name: &str) -> bool {
+    name == AGENT_TOOL
+}
+
 pub use crate::app::subagent_manager::{SubagentManager, SubagentNotification, SubagentSnapshot};
 
 pub(crate) use super::agent_output::notification_prompt;
@@ -95,6 +100,7 @@ impl AgentTool {
 
     async fn execute(
         &self,
+        call: &rho_sdk::ToolCallId,
         args: AgentArgs,
         context: &rho_sdk::tool::AuthorizedToolContext,
     ) -> Result<ToolOutput, ToolError> {
@@ -140,6 +146,8 @@ impl AgentTool {
             }
         };
 
+        // Before the call finishes, so its result names the run.
+        self.manager.record_starter(&run_id, call.as_str());
         // Registration is the start receipt; instant failures still reach
         // the parent through automatic completion delivery.
         let snapshot = self
@@ -181,6 +189,7 @@ impl Tool for AgentTool {
         invocation: ToolInvocation,
         _context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
+        let call = invocation.id().clone();
         let args = parse_agent_args(invocation.into_arguments());
         Box::pin(async move {
             let args = args?;
@@ -192,7 +201,7 @@ impl Tool for AgentTool {
                 ))],
                 [],
                 agent_metadata(),
-                move |context| Box::pin(async move { self.execute(args, &context).await }),
+                move |context| Box::pin(async move { self.execute(&call, args, &context).await }),
             ))
         })
     }
