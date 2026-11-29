@@ -335,7 +335,7 @@ A turn that ends sends one `turn_ended` event; the `state` that records the job'
 
 | Outcome | Job state | What it carries |
 | --- | --- | --- |
-| `answered` | `completed` | The model's answer whole as `text`, and why it stopped: `end_turn`, `max_tokens` (the provider cut it off), `refusal`, or `command` (no model ran: a host command such as `/compact` or `/workflow:` answered with its result). Show `text` rather than the chunks you gathered when they differ, as after a provider retry restarted the reply, unless `stop` is `command`: the turn showed that text as an agent message already, and a replay of the session may not hold it. |
+| `answered` | `completed` | The turn's answer whole as `text`, and why it stopped: `end_turn`, `max_tokens` (the provider cut it off), `refusal`, or `command` (no model ran: a host command such as `/compact` or `/workflow:` answered with its result, or a T3 wake turn relayed what woke it). Show `text` rather than the chunks you gathered when they differ, as after a provider retry restarted the reply, unless `stop` is `command`: the turn showed that text as an agent message already, and a replay of the session may not hold it. |
 | `max_steps` | `completed` | The turn used its model-step limit before the model answered; `text` is its last step's reply, possibly empty. |
 | `cancelled` | `cancelled` | A client cancelled the turn. |
 | `timed_out` | `timed_out` | The daemon cancelled the turn at its prompt's `timeout_ms`, which it repeats. |
