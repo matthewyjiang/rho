@@ -149,9 +149,9 @@ async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
             hidden,
             refused,
             steered.map(|steered| steered["id"].is_string()),
-            cancelled,
+            cancelled.map(|cancelled| cancelled["session"].clone()),
             settled["state"].clone(),
-            prompted,
+            prompted.map(|prompted| prompted["session"].clone()),
             again["state"].clone(),
             // The fixture answers with the tool's output.
             again["outcome"]["text"]
@@ -167,9 +167,9 @@ async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
                 sandbox.resolved_workspace().display()
             )),
             Ok(true),
-            Ok(json!({})),
+            Ok(json!(session)),
             json!("cancelled"),
-            Ok(json!({"session": session})),
+            Ok(json!(session)),
             json!("completed"),
             Some(true),
         ),

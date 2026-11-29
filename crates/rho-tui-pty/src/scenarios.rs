@@ -110,6 +110,7 @@ mod run_events;
 mod runtime_info;
 #[cfg(unix)]
 mod send_confirm;
+mod sessions_control;
 mod sessions_hub;
 mod sessions_tool;
 mod shell_completion;
@@ -594,6 +595,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     )
     .with_setup(setup_sessions_hub),
     sessions_tool::SESSIONS_TOOL_SCENARIO,
+    sessions_control::SESSIONS_CONTROL_SCENARIO,
     Scenario::new(
         "open_model_picker",
         "Open and dismiss the model picker",

@@ -462,7 +462,8 @@ pub(super) fn finished_card(
         }
         ToolKind::WriteFile | ToolKind::Edit(_) => file_diff_card(view, content, ok, cwd),
         // Output becomes the body; a failure surfaces its reason as an error fact.
-        ToolKind::Skill | ToolKind::Sessions => {
+        ToolKind::Sessions => sessions_format::finished_card(&view.arguments, content, ok),
+        ToolKind::Skill => {
             let mut card = preview_card(&view.kind, &view.name, Some(&view.arguments), cwd, status);
             if ok {
                 card.body = ToolBody::Lines(split_body_lines(content));

@@ -240,18 +240,14 @@ async fn a_host_drives_a_session_in_another_workspace_over_mcp() {
     );
     assert_eq!(
         (
-            prompted,
+            prompted.map(|prompted| prompted["session"].clone()),
             again["state"].clone(),
             // The fixture answers with the tool's output.
             again["outcome"]["text"]
                 .as_str()
                 .map(|text| text.contains("again")),
         ),
-        (
-            Ok(json!({"session": session})),
-            json!("completed"),
-            Some(true)
-        ),
+        (Ok(json!(session)), json!("completed"), Some(true)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -523,7 +519,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
             too_deep,
             too_many,
             steered.map(|steered| steered["id"].is_string()),
-            cancelled,
+            cancelled.map(|cancelled| cancelled["session"].clone()),
             settled["state"].clone(),
             freed.map(|_| ()),
         ),
@@ -531,7 +527,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
             Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start or prompt another".into()),
             Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
             Ok(true),
-            Ok(json!({})),
+            Ok(json!(session)),
             json!("cancelled"),
             Ok(()),
         ),

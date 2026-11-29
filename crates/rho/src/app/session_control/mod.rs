@@ -63,6 +63,7 @@ use rho_protocol::{
     ModelRef, SessionCancelParams, SessionChange, SessionConfigureParams, SessionId,
     SessionNewParams, SessionPromptParams, SessionSetup, SessionSteerParams,
 };
+use serde::Serialize;
 use serde_json::Value;
 
 use super::{
@@ -90,11 +91,13 @@ use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
 use params::{
-    AnswerParams, AnswerResult, CancelParams, CancelResult, ListParams, ListResult, NewParams,
-    NewResult, PromptParams, PromptResult, ReadParams, ReadResult, SessionEntry, SteerParams,
-    SteerResult, WaitParams,
+    AnswerParams, CancelParams, ListParams, NewParams, PromptParams, ReadParams, SessionEntry,
+    SteerParams, WaitParams,
 };
-pub(crate) use params::{WaitResult, MAX_WAIT_SECS};
+pub(crate) use params::{
+    AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult, SteerResult,
+    Titled, WaitResult, MAX_WAIT_SECS,
+};
 pub(crate) use policy::{
     Action, Caller, Grant, Holder, Limits, MaxSessions, Refusal, DEFAULT_MAX_SESSIONS,
 };
@@ -197,21 +200,86 @@ impl SessionControl {
     ) -> Result<Value, ControlError> {
         match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
-            CheckedCall::Read(params) => json(self.read(params).await?),
+            CheckedCall::Read(params) => {
+                let session = params.session.clone();
+                let read = self.read(params).await?;
+                self.titled(caller, &session, read).await
+            }
             CheckedCall::New { params, workspace } => {
                 json(self.new_session(caller, params, workspace).await?)
             }
-            CheckedCall::Prompt(params) => json(self.prompt(caller, params).await?),
-            CheckedCall::Steer(params) => json(self.steer(params).await?),
-            CheckedCall::Cancel(params) => json(self.cancel(params).await?),
-            CheckedCall::Wait(params) => json(self.wait(caller, params).await?),
+            CheckedCall::Prompt(params) => {
+                let session = params.session.clone();
+                let prompted = self.prompt(caller, params).await?;
+                self.titled(caller, &session, prompted).await
+            }
+            CheckedCall::Steer(params) => {
+                let session = params.session.clone();
+                let steered = self.steer(params).await?;
+                self.titled(caller, &session, steered).await
+            }
+            CheckedCall::Cancel(params) => {
+                let session = params.session.clone();
+                let cancelled = self.cancel(params).await?;
+                self.titled(caller, &session, cancelled).await
+            }
+            CheckedCall::Wait(params) => {
+                let session = params.session.clone();
+                let waited = self.wait(caller, params).await?;
+                self.titled(caller, &session, waited).await
+            }
             CheckedCall::Answer {
                 session,
                 request,
                 answer,
                 by,
-            } => json(self.answer(session, request, answer, by).await?),
+            } => {
+                let answered = self.answer(session.clone(), request, answer, by).await?;
+                self.titled(caller, &session, answered).await
+            }
         }
+    }
+
+    /// `result` of an action on `session`, as JSON, with the session's
+    /// title as it is now.
+    async fn titled(
+        &self,
+        caller: &Caller,
+        session: &SessionId,
+        result: impl Serialize,
+    ) -> Result<Value, ControlError> {
+        let title = self.title_now(caller, session).await;
+        json(Titled { result, title })
+    }
+
+    /// `session`'s title now: the one the daemon follows while it has the
+    /// session loaded, else the saved one, as `list` gives it; `None` before
+    /// its first title. A lookup that fails costs the title, not the call.
+    async fn title_now(&self, caller: &Caller, session: &SessionId) -> Option<String> {
+        let daemon = self.daemon_for(caller.daemon);
+        let looked_up = async {
+            let jobs = jobs_of(daemon).await?;
+            let job = jobs
+                .into_iter()
+                .find(|job| job.session.as_ref() == Some(session));
+            Ok::<_, ControlError>(match job {
+                Some(JobSummary {
+                    live: Some(live), ..
+                }) => live.title,
+                Some(job) => catalog::titles(daemon, [(session, job.workspace.as_path())])
+                    .await?
+                    .remove(session),
+                None => catalog::scan(daemon, /*cwd*/ None, |saved| {
+                    (&saved.session == session).then_some(saved.title)
+                })
+                .await?
+                .flatten(),
+            })
+        };
+        looked_up.await.unwrap_or_else(|error| {
+            tracing::warn!(%error, %session, "could not look up the session's title; answering without it");
+            None
+        })
     }
 
     /// The daemon's sessions the grant reaches, the most recently changed
@@ -349,21 +417,26 @@ impl SessionControl {
                 DaemonError::Request(ClientError::Rpc { error: rpc, .. })
                     if rpc.code == rho_protocol::ErrorCode::NotSteerable.code() =>
                 {
-                    ControlError::NotSteerable(session)
+                    ControlError::NotSteerable(session.clone())
                 }
                 _ => error.into(),
             })?;
-        Ok(SteerResult { id: steered.id })
+        Ok(SteerResult {
+            id: steered.id,
+            session,
+        })
     }
 
     /// Cancels the session's turn in progress, if any.
     async fn cancel(&self, params: CancelParams) -> Result<CancelResult, ControlError> {
         self.daemon
             .request::<SessionCancel>(&SessionCancelParams {
-                session: params.session,
+                session: params.session.clone(),
             })
             .await?;
-        Ok(CancelResult {})
+        Ok(CancelResult {
+            session: params.session,
+        })
     }
 
     /// Waits up to the call's timeout for the session to settle or ask for

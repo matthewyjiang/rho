@@ -235,14 +235,14 @@ async fn an_agent_cancels_a_session_it_started() {
         (
             // Queued for the shared budget, or already running.
             ["queued", "running"].contains(&underway["state"].as_str().unwrap_or_default()),
-            cancelled,
+            cancelled.map(|cancelled| cancelled["session"].clone()),
             waited["state"].clone(),
             waited["done"].clone(),
             waited["outcome"].clone(),
         ),
         (
             true,
-            Ok(json!({})),
+            Ok(json!(child)),
             json!("cancelled"),
             json!(true),
             json!({"type": "cancelled"}),
@@ -471,7 +471,7 @@ async fn the_session_that_started_another_answers_its_question() {
             asks,
             outsiders.map_err(drop),
             declared,
-            answered,
+            answered.map(|answered| answered["session"].clone()),
             closed,
             again,
             result
@@ -481,7 +481,7 @@ async fn the_session_that_started_another_answers_its_question() {
             // The tool hands the model the daemon's refusal.
             Err(()),
             Err(Some(ErrorCode::InvalidParams)),
-            Ok(json!({})),
+            Ok(json!(worker)),
             Some(SessionEvent::InputResolved {
                 id: request,
                 resolution: Resolution::AnsweredBySession,

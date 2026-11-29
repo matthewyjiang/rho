@@ -306,21 +306,25 @@ fn title_response(request: &ModelRequest<'_>) -> Option<Result<ModelResponse, Pr
 const FORK_CONTEXT_START: &str = "You are in a side chat: a fork of the conversation above";
 
 fn last_user_text(request: &ModelRequest<'_>) -> Option<String> {
-    request.messages.iter().rev().find_map(|message| {
-        let (Message::User(content) | Message::BoundaryInput(content)) = message else {
-            return None;
-        };
-        let text = content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text(text) if !text.starts_with(FORK_CONTEXT_START) => {
-                    Some(text.as_str())
-                }
-                ContentBlock::Text(_) | ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
-            })
-            .collect::<String>();
-        (!text.is_empty()).then_some(text)
-    })
+    request.messages.iter().rev().find_map(user_text)
+}
+
+/// The text a person's message gives, less the context a fork's first turn
+/// puts before it; none for any other message, or one with no text.
+fn user_text(message: &Message) -> Option<String> {
+    let (Message::User(content) | Message::BoundaryInput(content)) = message else {
+        return None;
+    };
+    let text = content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) if !text.starts_with(FORK_CONTEXT_START) => {
+                Some(text.as_str())
+            }
+            ContentBlock::Text(_) | ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
+        })
+        .collect::<String>();
+    (!text.is_empty()).then_some(text)
 }
 
 /// Entries that end the current fixture turn when walking history backwards.

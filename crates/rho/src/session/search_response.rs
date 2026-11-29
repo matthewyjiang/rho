@@ -198,7 +198,10 @@ impl<L: Listing> Page<L> {
 pub(super) struct ReadResponse {
     #[serde(flatten)]
     pub context: Context,
+    /// The handle reads take, as search gave it.
     pub session: String,
+    /// The session's id, as search groups and `rho --resume` name it.
+    pub id: String,
     pub anchor: String,
     pub role: String,
     pub text: String,

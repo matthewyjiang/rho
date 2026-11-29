@@ -1293,6 +1293,13 @@ fn sessions_tool_cards_show_real_evidence() {
     assert_pass("sessions_tool_cards");
 }
 
+// Covers: session-control calls draw cards that name the session and what
+// happened, live and on replay. Owner: interactive TUI
+#[test]
+fn sessions_control_cards_name_the_session() {
+    assert_pass("sessions_control_cards");
+}
+
 // Covers: reasoning levels survive compatible pinned-model cycles and normalize
 // for incompatible ones, idle or queued during a turn. Owner: interactive TUI
 #[test]

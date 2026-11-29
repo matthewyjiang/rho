@@ -116,7 +116,7 @@ impl Opener {
 }
 
 /// Result of `list`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ListResult {
     pub(crate) sessions: Vec<SessionEntry>,
     /// Whether more sessions matched than `limit` let through.
@@ -124,7 +124,7 @@ pub(crate) struct ListResult {
 }
 
 /// One session, as `list` reports it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SessionEntry {
     pub(crate) session: SessionId,
     pub(crate) workspace: PathBuf,
@@ -214,7 +214,7 @@ impl ReadParams {
 
 /// Result of `read`: characters `start..end` of the transcript's
 /// `total_chars`.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ReadResult {
     pub(crate) session: SessionId,
     pub(crate) text: String,
@@ -273,7 +273,7 @@ pub(crate) struct NewParams {
 }
 
 /// Result of `new`: the session runs its first turn.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct NewResult {
     pub(crate) session: SessionId,
     /// The workspace the call named.
@@ -297,7 +297,7 @@ pub(crate) struct PromptParams {
 }
 
 /// Result of `prompt`: the turn began.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PromptResult {
     pub(crate) session: SessionId,
 }
@@ -314,9 +314,10 @@ pub(crate) struct SteerParams {
 }
 
 /// Result of `steer`: the running turn took the input.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SteerResult {
     pub(crate) id: SteerId,
+    pub(crate) session: SessionId,
 }
 
 /// Params of `cancel`.
@@ -327,8 +328,10 @@ pub(crate) struct CancelParams {
 }
 
 /// Result of `cancel`: the turn in progress, if any, was asked to stop.
-#[derive(Debug, Serialize)]
-pub(crate) struct CancelResult {}
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct CancelResult {
+    pub(crate) session: SessionId,
+}
 
 /// Params of `answer`: answers to a question that a session the caller
 /// started asks, or `decline`. Never an approval's answer: those wait for a
@@ -366,8 +369,22 @@ impl AnswerParams {
 }
 
 /// Result of `answer`: the question's asker has the answer.
-#[derive(Debug, Serialize)]
-pub(crate) struct AnswerResult {}
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct AnswerResult {
+    pub(crate) session: SessionId,
+}
+
+/// The result of an action on one session, with the session's title as it
+/// is once the action ran, so whoever reads the result, a model or a card,
+/// can name the session without a `list`. Absent before the session's first
+/// title, and when looking it up failed.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Titled<T> {
+    #[serde(flatten)]
+    pub(crate) result: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+}
 
 /// Params of `wait`.
 #[derive(Debug, Deserialize, JsonSchema)]
