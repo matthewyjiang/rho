@@ -1,5 +1,21 @@
 # Changelog
 
+## [6.3.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.2.0...rho-sdk-v6.3.0) (2026-11-29)
+
+
+### Features
+
+* **protocol:** say when a questionnaire timeout has no assumption ([#2094](https://github.com/matthewyjiang/rho/issues/2094)) ([b8aa8d3](https://github.com/matthewyjiang/rho/commit/b8aa8d321ea062f5ff80475e9a6b31a6da3dd6e8))
+* **sdk:** add ToolResult::interrupted and ToolResult::is_interrupted ([13f94ea](https://github.com/matthewyjiang/rho/commit/13f94eafb427db32c8934bdf1ffb3900e8366c36))
+
+
+### Bug Fixes
+
+* **acp:** report ACP v2 tool calls, plans, diffs and elicitations in their Preview shapes ([#2080](https://github.com/matthewyjiang/rho/issues/2080)) ([8429455](https://github.com/matthewyjiang/rho/commit/8429455eeb246e0efbd6396449081bf643deca72))
+* **sdk:** report a call whose approval a cancel withdrew as cancelled ([#2082](https://github.com/matthewyjiang/rho/issues/2082)) ([84055be](https://github.com/matthewyjiang/rho/commit/84055be967554c12cf71dbc6971d784eb1c3dd31))
+* **sdk:** see a cancel on a parked wait after the scheduling budget runs out ([#2066](https://github.com/matthewyjiang/rho/issues/2066)) ([72999b8](https://github.com/matthewyjiang/rho/commit/72999b833a4955c6f6504dc1318618ecd456d8ba))
+* **session:** replay a call a cancelled turn interrupted as cancelled ([13f94ea](https://github.com/matthewyjiang/rho/commit/13f94eafb427db32c8934bdf1ffb3900e8366c36))
+
 ## [6.2.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.1.0...rho-sdk-v6.2.0) (2026-11-27)
 
 

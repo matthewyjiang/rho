@@ -1,5 +1,49 @@
 # Changelog
 
+## [3.7.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.6.0...rho-coding-agent-v3.7.0) (2026-11-29)
+
+
+### Features
+
+* **acp:** end ACP v2 replays with replay_complete and resync state on resume ([#2074](https://github.com/matthewyjiang/rho/issues/2074)) ([d1cb432](https://github.com/matthewyjiang/rho/commit/d1cb432258928a5012d024eaab5a9f6a8decc781))
+* **acp:** expose delegated agents as ACP v2 child sessions ([#2084](https://github.com/matthewyjiang/rho/issues/2084)) ([5803126](https://github.com/matthewyjiang/rho/commit/5803126a2e39591c3ed31f2d0e49cf6252724085))
+* **acp:** hold ACP v2 prompts that arrive while a turn runs ([#2072](https://github.com/matthewyjiang/rho/issues/2072)) ([9f5ecf5](https://github.com/matthewyjiang/rho/commit/9f5ecf55df9d640c70dd094d62e404adc04b7bc2))
+* **acp:** show background processes as ACP v2 terminals with live output ([#2081](https://github.com/matthewyjiang/rho/issues/2081)) ([60c951f](https://github.com/matthewyjiang/rho/commit/60c951f5f395069ab6af7620ac68dacd6bb5dcad))
+* **acp:** stop an ACP v2 session's work when the host closes or deletes it ([#2077](https://github.com/matthewyjiang/rho/issues/2077)) ([9bf38c5](https://github.com/matthewyjiang/rho/commit/9bf38c54caac0490af6ad3a67bb149757a93b2da))
+* **commands:** keep orchestration-only /agent commands out of TUI and rho-ui suggestions ([#2089](https://github.com/matthewyjiang/rho/issues/2089)) ([ffb5fe9](https://github.com/matthewyjiang/rho/commit/ffb5fe960ed013dde89db865d1d467a31c2f0853))
+* **config:** mark settings that belong to one machine or that only another method changes ([#2061](https://github.com/matthewyjiang/rho/issues/2061)) ([5f68b84](https://github.com/matthewyjiang/rho/commit/5f68b8486c40f6ba1f1569a84cab8bf2f0b5a57f))
+* **daemon:** apply a host's system prompt to ACP v2 sessions ([#2076](https://github.com/matthewyjiang/rho/issues/2076)) ([72e6a51](https://github.com/matthewyjiang/rho/commit/72e6a51ea2106277ed0ef96b69574cf013605a76))
+* **daemon:** name the child behind a subagent's question and agent call ([#2083](https://github.com/matthewyjiang/rho/issues/2083)) ([4d3eeb8](https://github.com/matthewyjiang/rho/commit/4d3eeb83bbbde75a9a4867e803fd2e881d489253))
+* **daemon:** recognize retried prompts by idempotency key ([#2079](https://github.com/matthewyjiang/rho/issues/2079)) ([e2cf841](https://github.com/matthewyjiang/rho/commit/e2cf84123a76a6a25001ac6a5a588437d14d99aa))
+* **protocol:** copy MCP servers between daemons with sealed secrets ([#2067](https://github.com/matthewyjiang/rho/issues/2067)) ([9650b2a](https://github.com/matthewyjiang/rho/commit/9650b2aec4d2491c0540754692be26f499a10add))
+* **protocol:** import sealed API keys and revert them ([#2065](https://github.com/matthewyjiang/rho/issues/2065)) ([19ce4a0](https://github.com/matthewyjiang/rho/commit/19ce4a0da45714a896c43c34d89aafc63654fbe3))
+* **protocol:** read and write provider profiles, model aliases and favorites ([#2064](https://github.com/matthewyjiang/rho/issues/2064)) ([b4ab852](https://github.com/matthewyjiang/rho/commit/b4ab85206cdedff4faeb6e31210262d93e289c59))
+* **protocol:** read and write the user's hooks file ([#2062](https://github.com/matthewyjiang/rho/issues/2062)) ([24c068c](https://github.com/matthewyjiang/rho/commit/24c068cdc8611fffe7927dee6c69da85168d7927))
+* **protocol:** say when a questionnaire timeout has no assumption ([#2094](https://github.com/matthewyjiang/rho/issues/2094)) ([b8aa8d3](https://github.com/matthewyjiang/rho/commit/b8aa8d321ea062f5ff80475e9a6b31a6da3dd6e8))
+* **protocol:** seal saved API keys to another daemon ([#2063](https://github.com/matthewyjiang/rho/issues/2063)) ([44775ef](https://github.com/matthewyjiang/rho/commit/44775ef15cfd7175e0b98581327b642dc0296883))
+* **questionnaire:** let the model choose forms that expire with its own fallback answers ([#2086](https://github.com/matthewyjiang/rho/issues/2086)) ([40c3ab6](https://github.com/matthewyjiang/rho/commit/40c3ab6e1d1bf67a9772520deac1d63c7f3dceae))
+* **sdk:** add ToolResult::interrupted and ToolResult::is_interrupted ([13f94ea](https://github.com/matthewyjiang/rho/commit/13f94eafb427db32c8934bdf1ffb3900e8366c36))
+* **tui:** give sessions tool calls their own cards ([#2091](https://github.com/matthewyjiang/rho/issues/2091)) ([c8dee75](https://github.com/matthewyjiang/rho/commit/c8dee7533d3276b0d03e5f73bcc23226a74b629e))
+
+
+### Bug Fixes
+
+* **acp:** follow the ACP v2 Preview error and validation rules ([#2073](https://github.com/matthewyjiang/rho/issues/2073)) ([2128acc](https://github.com/matthewyjiang/rho/commit/2128acc71aed7fd627d36c1895407ec1eb93f155))
+* **acp:** report ACP v2 tool calls, plans, diffs and elicitations in their Preview shapes ([#2080](https://github.com/matthewyjiang/rho/issues/2080)) ([8429455](https://github.com/matthewyjiang/rho/commit/8429455eeb246e0efbd6396449081bf643deca72))
+* **acp:** send a reply that only arrives at turn end ([#2092](https://github.com/matthewyjiang/rho/issues/2092)) ([a65ccf3](https://github.com/matthewyjiang/rho/commit/a65ccf38d7681efbffae2cd6b1cdc1f95488b5d6))
+* **acp:** send a resumed child's current state before the resume answers ([#2090](https://github.com/matthewyjiang/rho/issues/2090)) ([82bed90](https://github.com/matthewyjiang/rho/commit/82bed904d2e73cb0f5f176870acf063285c231ee))
+* **daemon:** don't replay a compaction summary as a reply ([#2093](https://github.com/matthewyjiang/rho/issues/2093)) ([66c0846](https://github.com/matthewyjiang/rho/commit/66c08462538675d2f67692d6ac0f6259054226d8))
+* **sdk:** report a call whose approval a cancel withdrew as cancelled ([#2082](https://github.com/matthewyjiang/rho/issues/2082)) ([84055be](https://github.com/matthewyjiang/rho/commit/84055be967554c12cf71dbc6971d784eb1c3dd31))
+* **session:** replay a call a cancelled turn interrupted as cancelled ([13f94ea](https://github.com/matthewyjiang/rho/commit/13f94eafb427db32c8934bdf1ffb3900e8366c36))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.2.0 to 6.3.0
+    * rho-providers bumped from 3.3.1 to 3.4.0
+
 ## [3.6.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.5.0...rho-coding-agent-v3.6.0) (2026-11-27)
 
 
