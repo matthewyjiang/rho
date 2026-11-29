@@ -76,7 +76,7 @@ const PLANNER_STDERR_BYTES: usize = 64 * 1024;
 const PLANNER_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const WORKFLOW_WIRE_VERSION: u32 = 2;
 // The workflow freeze-policy test keeps this identity aligned with Cargo.toml.
-const STARLARK_VERSION: &str = "0.14.2";
+const STARLARK_VERSION: &str = "0.14.3";
 
 pub(super) fn planner_worker_requested(cli: &Cli) -> bool {
     matches!(
