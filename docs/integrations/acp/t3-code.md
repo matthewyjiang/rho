@@ -8,9 +8,9 @@ Parent: [Agent Client Protocol](/integrations/acp).
 rho acp --t3code
 ```
 
-With `--t3code`, Rho subagents run as [T3 threads](#subagents-run-as-t3-threads), background results [wake an idle thread](#wake-on-background-results), and [T3's prompt context](#t3s-prompt-context) stays out of your messages. Without the flag, Rho still works in T3 Code as a plain ACP agent: its subagents run in the daemon, and background work holds the prompt open, as described in [Background work](/integrations/acp#background-work).
+With `--t3code`, Rho subagents run as [T3 threads](#subagents-run-as-t3-threads), background results [wake an idle thread](#wake-on-background-results), and [T3's prompt context](#t3s-prompt-context) stays out of your messages. Without the flag, Rho still works in T3 Code as a plain ACP agent: its subagents run in the daemon as ACP child sessions, and their results, like those of other background work, arrive in a turn Rho starts once the work finishes, as described in [Background work](/integrations/acp#background-work).
 
-Rho negotiates ACP v2 when T3 Code requests it; v1 remains available when a host requests v1. Use an up-to-date T3 Code build: versions predating the October 30, 2026 prompt-echo fix can show the injected `<t3_code_instructions>` as a duplicate user message on v2. Upgrade T3 Code rather than downgrading Rho. Notices use native notice rows instead of assistant reply text.
+Rho negotiates the ACP v2 Preview when T3 Code requests it; v1 remains available when a host requests v1. Use an up-to-date T3 Code build: versions predating the October 30, 2026 prompt-echo fix can show the injected `<t3_code_instructions>` as a duplicate user message on v2. Upgrade T3 Code rather than downgrading Rho. Notices use native notice rows instead of assistant reply text.
 
 ## Sign in
 
