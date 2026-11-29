@@ -642,10 +642,16 @@ impl Relay {
     /// `replay_complete`, then its current options and state, and then
     /// the resume hears it is through. What follows shows live.
     fn history_over(&mut self) {
-        if let Show::History { .. } = self.show {
-            std::mem::replace(&mut self.show, Show::Live).over(self.port.cx(), &self.child);
-            self.current();
-        }
+        let show = std::mem::replace(&mut self.show, Show::Live);
+        let Show::History { caught_up, .. } = show else {
+            self.show = show;
+            return;
+        };
+        send(self.port.cx(), &self.child, replay_complete());
+        // The resume answers as soon as it hears, so the current options
+        // and state go out first.
+        self.current();
+        let _ = caught_up.send(());
     }
 
     /// Relays `event` as it happens.
