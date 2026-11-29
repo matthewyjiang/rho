@@ -124,7 +124,8 @@ fn questions(
         });
     // A fallback the form rejects only goes unshown; the daemon still
     // answers with it at the deadline.
-    let timed = match assumption {
+    // A blank assumption says nothing, and must not hide the answers.
+    let timed = match assumption.as_deref().filter(|line| !line.trim().is_empty()) {
         Some(assumption) => form.clone().with_timeout_fallback(fallback, assumption),
         None => form.clone().with_timeout_fallback_without_reason(fallback),
     };

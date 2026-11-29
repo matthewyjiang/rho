@@ -2313,13 +2313,14 @@ fn sandbox_with_question_timeout(seconds: u64) -> Sandbox {
 }
 
 /// Prompts `session` to ask which color, with `Blue` as its fallback
-/// answer, through the `tool-call` fixture; with `size`, also which size,
-/// with no fallback.
+/// answer and `assumption` as the form's, if any, through the `tool-call`
+/// fixture; with `size`, also which size, with no fallback.
 async fn ask_color_with_fallback(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
     size: AskSize,
+    assumption: Option<&str>,
 ) {
     let mut questions = vec![serde_json::json!({
         "id": "color",
@@ -2334,11 +2335,11 @@ async fn ask_color_with_fallback(
             "choices": ["S", "L"],
         }));
     }
-    let call = serde_json::json!({
-        "id": "ask",
-        "name": "questionnaire",
-        "arguments": {"questions": questions, "assumption": "either works"},
-    });
+    let mut arguments = serde_json::json!({"questions": questions});
+    if let Some(assumption) = assumption {
+        arguments["assumption"] = assumption.into();
+    }
+    let call = serde_json::json!({"id": "ask", "name": "questionnaire", "arguments": arguments});
     sandbox.prompt_tool_call(client, session, &call).await;
 }
 
@@ -2404,45 +2405,48 @@ fn resolutions(events: &[(Seq, SessionEvent)]) -> Vec<Resolution> {
 }
 
 // Covers: a question whose agent offered fallback answers for every
-// question tells clients with what it will be answered and the agent's
-// assumption, and, with nobody answering, the daemon answers it with the
-// fallback when the timeout passes: clients see it time out, and the turn
-// carries on with a tool result that tells the model the user did not
-// answer (#1660).
+// question tells clients with what it will be answered, and the agent's
+// assumption only when the model gave one (the reason line older clients
+// show falls back to the answers), and, with nobody answering, the daemon
+// answers it with the fallback when the timeout passes: clients see it time
+// out, and the turn carries on with a tool result that tells the model the
+// user did not answer (#1660).
 // Owner: daemon input requests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_nobody_answers_times_out_with_its_fallback() {
-    // The shortest timeout the config takes.
-    let sandbox = sandbox_with_question_timeout(1);
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
-    let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Not).await;
+    for (assumption, reason) in [(Some("either works"), "either works"), (None, "Blue")] {
+        // The shortest timeout the config takes.
+        let sandbox = sandbox_with_question_timeout(1);
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = sandbox.new_session(&client).await;
+        let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        ask_color_with_fallback(&sandbox, &client, &session, AskSize::Not, assumption).await;
 
-    let result = color_result(&mut watcher).await;
-    let job = settled(&sandbox, &client, |job| {
-        job.session.as_ref() == Some(&session)
-    })
-    .await;
-    let timeout = first_request(&watcher.events)
-        .timeout
-        .map(|timeout| (timeout.answer, timeout.reason));
+        let result = color_result(&mut watcher).await;
+        let job = settled(&sandbox, &client, |job| {
+            job.session.as_ref() == Some(&session)
+        })
+        .await;
+        let timeout = first_request(&watcher.events)
+            .timeout
+            .map(|timeout| (timeout.answer, timeout.reason, timeout.assumption));
 
-    assert_eq!(
-        (timeout, resolutions(&watcher.events), result, job.state),
-        (
-            Some((blue(), "either works".to_owned())),
-            vec![Resolution::TimedOut],
-            serde_json::json!({
-                "answers": [{"id": "color", "answer": "Blue"}],
-                "source": "timeout_fallback",
-                "note": "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it.",
-            }),
-            JobState::Completed,
-        ),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
+        assert_eq!(
+            (timeout, resolutions(&watcher.events), result, job.state),
+            (
+                Some((blue(), reason.to_owned(), assumption.map(str::to_owned))),
+                vec![Resolution::TimedOut],
+                serde_json::json!({
+                    "answers": [{"id": "color", "answer": "Blue"}],
+                    "source": "timeout_fallback",
+                    "note": "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it.",
+                }),
+                JobState::Completed,
+            ),
+            "assumption {assumption:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }
 
 // Covers: `rho/session/hold` stops a question's timeout: attached clients
@@ -2457,7 +2461,14 @@ async fn a_held_question_waits_for_the_users_answer() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Not).await;
+    ask_color_with_fallback(
+        &sandbox,
+        &client,
+        &session,
+        AskSize::Not,
+        Some("either works"),
+    )
+    .await;
     watcher
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;
@@ -2512,7 +2523,14 @@ async fn a_question_without_a_fallback_for_every_question_waits() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut watcher, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    ask_color_with_fallback(&sandbox, &client, &session, AskSize::Too).await;
+    ask_color_with_fallback(
+        &sandbox,
+        &client,
+        &session,
+        AskSize::Too,
+        Some("either works"),
+    )
+    .await;
     watcher
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;

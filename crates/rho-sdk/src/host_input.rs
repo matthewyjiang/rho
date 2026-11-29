@@ -322,6 +322,7 @@ impl HostInputRequest {
     }
 
     /// Validated answers a host may submit after its own inactivity deadline.
+    /// The fallback stands on its own: [`Self::timeout_reason`] may be `None`.
     pub fn timeout_fallback(&self) -> Option<&HostInputResponse> {
         self.timeout_fallback.as_ref().map(|(response, _)| response)
     }

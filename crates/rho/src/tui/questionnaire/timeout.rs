@@ -15,7 +15,7 @@ pub(super) enum QuestionnaireTimer {
         duration: Duration,
         /// What the form continues with: its fallback answers by label.
         continuing: String,
-        /// The agent's assumption, when it gave one.
+        /// The agent's assumption, when the daemon reports one.
         assumption: Option<String>,
     },
     Paused,
