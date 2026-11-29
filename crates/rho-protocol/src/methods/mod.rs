@@ -234,9 +234,10 @@ pub use models::{
     MODEL_CHANGED, MODEL_LIST, MODEL_REFRESH,
 };
 pub use options::{
-    CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef, PermissionModeOptions,
-    ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand, SessionConfigureParams,
-    SessionConfigureResponse, SessionOptions, StartedSessionDefaults, SESSION_CONFIGURE,
+    CommandAudience, CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef,
+    PermissionModeOptions, ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand,
+    SessionConfigureParams, SessionConfigureResponse, SessionOptions, StartedSessionDefaults,
+    SESSION_CONFIGURE,
 };
 pub use outcome::{AnswerStop, TurnError, TurnErrorKind, TurnOutcome};
 pub use plugins::{

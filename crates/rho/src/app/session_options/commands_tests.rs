@@ -49,6 +49,47 @@ fn a_menu_leaves_out_built_ins_and_kinds_its_host_does_not_run() {
     );
 }
 
+// Covers: a host that runs agents lists one `/agent:<id>` command per Rho
+// agent definition for orchestration tools alone, so the TUI and rho-ui keep
+// it out of their suggestions, while every other command stays everyone's.
+// Owner: session options
+#[test]
+fn agent_commands_are_listed_for_orchestration_tools_alone() {
+    let fixture = Fixture::new();
+    let commands = CommandSet {
+        built_ins: &[BuiltInCommand::Init],
+        workflows: Hosting::Runs,
+        agents: Hosting::Runs,
+        sessions_label: "test sessions",
+    };
+
+    let listed = available_commands(&fixture.scope(), commands)
+        .into_iter()
+        .map(|command| (command.name, command.audience))
+        .collect::<Vec<_>>();
+
+    // The built-in agents and skills come along, so the oracle is the rule
+    // itself: an agent definition's command is orchestration-only, and
+    // every other command is everyone's.
+    let expected = listed
+        .iter()
+        .map(|(name, _)| {
+            let audience = if name.starts_with("agent:") {
+                wire::CommandAudience::Orchestration
+            } else {
+                wire::CommandAudience::Everyone
+            };
+            (name.clone(), audience)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(listed, expected);
+    assert!(
+        listed.iter().any(|(name, _)| name == "agent:child-rho")
+            && listed.iter().any(|(name, _)| name == "init"),
+        "{listed:?}"
+    );
+}
+
 fn skill(name: &str) -> Skill {
     Skill {
         name: name.into(),

@@ -759,6 +759,14 @@ fn tab_completion_keeps_enter_on_the_bare_command() {
     assert_pass("tab_complete_enter_bare_command");
 }
 
+// Covers: the palette leaves the orchestration-only `/agent:<id>` out of its
+// suggestions and Tab completion, and the command still runs when typed.
+// Owner: interactive TUI
+#[test]
+fn agent_commands_run_when_typed_but_are_not_suggested() {
+    assert_pass("agent_command_unsuggested");
+}
+
 // Covers: a saved advisor mode with no model warns instead of claiming to run.
 // Owner: interactive TUI
 #[test]

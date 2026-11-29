@@ -2,7 +2,8 @@
 //! command menu: the built-ins the host runs, prompt templates, MCP
 //! prompts, workflows, `$skill` mentions, and Rho agent definitions.
 //! [`crate::app::session_commands`] resolves a picked one when the prompt
-//! arrives; this module only lists them.
+//! arrives; this module only lists them, and says which hosts' menus show
+//! each one.
 
 use rho_protocol as wire;
 
@@ -27,6 +28,8 @@ use crate::{
 /// Rho agent definitions. A skill is `$<name>` anywhere in a prompt, which
 /// the shared resolver loads before the first model request;
 /// [`crate::skills::mention`] owns the mention rule shared with the TUI.
+/// Agent definitions are for orchestration tools only
+/// ([`wire::CommandAudience::Orchestration`]).
 pub(crate) fn available_commands(
     scope: &CommandScope<'_>,
     commands: CommandSet,
@@ -113,11 +116,18 @@ fn listed(
                 listed.extend(catalog.iter().filter_map(|entry| {
                     let definition = &entry.definition;
                     match &definition.runtime {
-                        AgentRuntimeSpec::Rho { .. } => Some(slash(
-                            format!("agent:{}", definition.id),
-                            &definition.description,
-                            &format!("/agent:{} <task>", definition.id),
-                        )),
+                        // `/agent:<id> <task>` is how orchestration tools
+                        // such as T3 Code turn a fresh session into a child
+                        // agent. A person's composer does not offer it,
+                        // though it still runs when typed.
+                        AgentRuntimeSpec::Rho { .. } => Some(wire::SessionCommand {
+                            audience: wire::CommandAudience::Orchestration,
+                            ..slash(
+                                format!("agent:{}", definition.id),
+                                &definition.description,
+                                &format!("/agent:{} <task>", definition.id),
+                            )
+                        }),
                         AgentRuntimeSpec::ClaudeCli(_)
                         | AgentRuntimeSpec::Cursor(_)
                         | AgentRuntimeSpec::Antigravity(_) => None,
@@ -141,6 +151,7 @@ fn skill_commands(skills: &[Skill]) -> Vec<wire::SessionCommand> {
             kind: wire::CommandKind::Skill,
             description: skill.description.clone(),
             input_hint: None,
+            audience: wire::CommandAudience::Everyone,
         })
         .collect()
 }
@@ -153,6 +164,7 @@ fn slash(name: String, description: &str, usage: &str) -> wire::SessionCommand {
         kind: wire::CommandKind::Slash,
         description: description.to_owned(),
         input_hint: (!hint.is_empty()).then(|| hint.to_owned()),
+        audience: wire::CommandAudience::Everyone,
     }
 }
 

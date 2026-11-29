@@ -126,6 +126,61 @@ pub(super) const TAB_COMPLETE_ENTER_BARE_COMMAND_SCENARIO: Scenario = Scenario::
     /* smoke */ false,
 );
 
+// Covers: `/agent:<id>` is for orchestration tools, so the palette neither
+// suggests nor Tab-completes it, yet typed in full it still starts the agent.
+// Owner: interactive TUI
+const AGENT_COMMAND_UNSUGGESTED_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("not_suggested"),
+    Step::TypeText("/ag"),
+    // The `/agents` row and an `/agent:<id>` row would draw in one frame.
+    Step::WaitText {
+        text: "/agents [create]",
+        timeout: SETTLE,
+    },
+    Step::Custom(|harness| {
+        anyhow::ensure!(
+            !harness.screen().contains_text("read-only-fixture"),
+            "the palette suggested the orchestration-only agent command:\n{}",
+            harness.screen().debug_dump()
+        );
+        Ok(())
+    }),
+    Step::Phase("not_completed"),
+    Step::TypeText("ent:"),
+    Step::Key(Key::Tab),
+    // Had Tab completed `/agent:read-only-fixture `, the composer would
+    // read the agent id twice.
+    Step::TypeText("read-only-fixture inspect the notes"),
+    Step::Custom(|harness| {
+        super::assert_helpers::wait_for_composer(
+            harness,
+            "/agent:read-only-fixture inspect the notes",
+        )
+    }),
+    Step::Phase("typed_command_runs"),
+    Step::Key(Key::Enter),
+    // The daemon rebinds the session to the agent and runs only the task.
+    Step::WaitText {
+        text: "fixture response: inspect the notes",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const AGENT_COMMAND_UNSUGGESTED_SCENARIO: Scenario = Scenario::new(
+    "agent_command_unsuggested",
+    "Keep /agent:<id> out of the palette and Tab, and run it when typed",
+    SIZE,
+    AGENT_COMMAND_UNSUGGESTED_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_read_only_agent);
+
 // Covers: a template file written after startup expands on submit without a
 // restart, with positional arguments (one double-quoted) in its placeholders.
 // Owner: interactive TUI

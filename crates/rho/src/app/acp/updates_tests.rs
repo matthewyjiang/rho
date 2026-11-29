@@ -470,6 +470,7 @@ fn options_changes_send_only_what_moved() {
         kind: wire::CommandKind::Slash,
         description: "Write AGENTS.md".into(),
         input_hint: None,
+        audience: wire::CommandAudience::Everyone,
     });
     let config = |options: &wire::SessionOptions| {
         SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(options::config_options(

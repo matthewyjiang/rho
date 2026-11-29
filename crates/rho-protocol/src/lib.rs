@@ -195,9 +195,10 @@ pub use methods::{
     ModelRefreshOutcome, ModelRefreshParams, ModelRefreshResponse, ModelRefreshTarget,
 };
 pub use methods::{
-    CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef, PermissionModeOptions,
-    ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand, SessionConfigureParams,
-    SessionConfigureResponse, SessionOptions, StartedSessionDefaults, SESSION_CONFIGURE,
+    CommandAudience, CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef,
+    PermissionModeOptions, ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand,
+    SessionConfigureParams, SessionConfigureResponse, SessionOptions, StartedSessionDefaults,
+    SESSION_CONFIGURE,
 };
 pub use methods::{
     CompactionCheck, CompactionContextSize, CompactionExtent, CompactionReread, CompactionRun,

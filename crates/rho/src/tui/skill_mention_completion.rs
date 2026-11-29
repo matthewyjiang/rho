@@ -56,14 +56,10 @@ impl App {
         &mut self,
         cursor: &SkillMentionCursor,
     ) -> Vec<CommandChoice> {
-        if let Some(options) = &self.daemon_options {
-            return options
-                .commands
-                .iter()
-                .filter(|command| {
-                    command.kind == rho_protocol::CommandKind::Skill
-                        && command.name.starts_with(&cursor.typed)
-                })
+        if self.daemon_options.is_some() {
+            return self
+                .suggested_commands(rho_protocol::CommandKind::Skill)
+                .filter(|command| command.name.starts_with(&cursor.typed))
                 .map(|command| CommandChoice {
                     name: command.name.clone(),
                     usage: format!("${}", command.name),

@@ -1017,6 +1017,26 @@
       ],
       "description": "Which end of a [`ToolBody::Code`] stays visible when its card is\ncollapsed. The full body remains available on expansion."
     },
+    "CommandAudience": {
+      "anyOf": [
+        {
+          "const": "everyone",
+          "description": "Every host: a person's composer, such as the TUI's or rho-ui's, and\nan orchestration tool, such as an ACP host.",
+          "type": "string"
+        },
+        {
+          "const": "orchestration",
+          "description": "Orchestration tools that drive sessions, such as ACP hosts like T3\nCode, which start child sessions with `/agent:<id> <task>`. A\nperson's composer leaves it out of its suggestions and completion.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which hosts list a [`SessionCommand`] in their menus. A host lists only\nthe audiences it knows it belongs to, so it leaves out\n[`Self::Unknown`]. Protocol minors may add values."
+    },
     "CommandKind": {
       "anyOf": [
         {
@@ -9067,6 +9087,10 @@
     "SessionCommand": {
       "description": "One command a prompt may run.",
       "properties": {
+        "audience": {
+          "$ref": "#/$defs/CommandAudience",
+          "description": "Which hosts list the command in their menus. Absent means\n[`CommandAudience::Everyone`], as from a daemon older than this field.\nLeaving a command out of a menu never stops it from running when\ntyped in full."
+        },
         "description": {
           "type": "string"
         },

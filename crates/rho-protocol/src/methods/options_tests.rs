@@ -92,7 +92,8 @@ fn every_session_change_round_trips_through_its_wire_form() {
 
 // Covers: a session's options travel whole in `options_changed`, with the
 // per-model reasoning and fast mode left out when the model has neither,
-// and a command's hint left out when it takes nothing.
+// a command's hint left out when it takes nothing, and its audience left
+// out when everyone lists it.
 // Owner: protocol wire contract.
 #[test]
 fn options_changed_leaves_out_what_the_model_lacks() {
@@ -122,12 +123,21 @@ fn options_changed_leaves_out_what_the_model_lacks() {
                     kind: CommandKind::Slash,
                     description: "Set up AGENTS.md".into(),
                     input_hint: None,
+                    audience: CommandAudience::Everyone,
                 },
                 SessionCommand {
                     name: "mcp:docs:search".into(),
                     kind: CommandKind::Slash,
                     description: "Search the docs".into(),
                     input_hint: Some("<query>".into()),
+                    audience: CommandAudience::Everyone,
+                },
+                SessionCommand {
+                    name: "agent:worker".into(),
+                    kind: CommandKind::Slash,
+                    description: "Implements a task".into(),
+                    input_hint: Some("<task>".into()),
+                    audience: CommandAudience::Orchestration,
                 },
             ],
             added_dirs: Vec::new(),
@@ -145,6 +155,7 @@ fn options_changed_leaves_out_what_the_model_lacks() {
             "commands": [
                 {"name": "init", "kind": "slash", "description": "Set up AGENTS.md"},
                 {"name": "mcp:docs:search", "kind": "slash", "description": "Search the docs", "input_hint": "<query>"},
+                {"name": "agent:worker", "kind": "slash", "description": "Implements a task", "input_hint": "<task>", "audience": "orchestration"},
             ],
         },
     });
