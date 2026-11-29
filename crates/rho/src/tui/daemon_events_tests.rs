@@ -873,6 +873,7 @@ fn timed_question(id: u64) -> InputRequest {
         tool_call: None,
         timeout: Some(InputTimeout {
             deadline_ms: 1,
+            queued: false,
             answer: InputAnswer::Answers {
                 answers: BTreeMap::from([("colour".to_owned(), vec!["red".to_owned()])]),
             },
@@ -906,13 +907,26 @@ fn opened(request: InputRequest) -> DaemonView {
 // and never when the replay opened and closed it; one another client
 // answered, the turn withdrew, or the daemon answered at its timeout closes
 // with a notice, one the TUI answered closes silently, and a refused answer
-// shows the request again only while it is still open.
+// shows the request again only while it is still open. A queued timeout
+// whose clock starts reaches the TUI with its deadline.
 // Owner: tui daemon event mapping
 #[test]
 fn input_requests_show_once_and_close_as_resolved() {
     let held = InputRequest {
         timeout: None,
         ..timed_question(3)
+    };
+    let clocked = |id: u64, queued: bool, deadline_ms: u64| {
+        let mut request = timed_question(id);
+        if let Some(timeout) = request.timeout.as_mut() {
+            timeout.queued = queued;
+            timeout.deadline_ms = deadline_ms;
+        }
+        request
+    };
+    let started = |id: u64, deadline_ms: u64| SessionEvent::InputTimeoutStarted {
+        id: InputRequestId(id),
+        deadline_ms,
     };
     let cases = [
         (
@@ -970,6 +984,25 @@ fn input_requests_show_once_and_close_as_resolved() {
                 Step::ReplayEnded,
             ],
             vec![DaemonView::Turn(TurnState::WaitingForInput), opened(held)],
+        ),
+        (
+            "a queued clock started during the replay shows its deadline; one started live is told",
+            vec![
+                Step::Attached(vec![clocked(3, true, 1)], JobState::WaitingForInput),
+                Step::Event(started(3, 9)),
+                Step::ReplayEnded,
+                requested(clocked(4, true, 1)),
+                Step::Event(started(4, 10)),
+            ],
+            vec![
+                DaemonView::Turn(TurnState::WaitingForInput),
+                opened(clocked(3, false, 9)),
+                opened(clocked(4, true, 1)),
+                DaemonView::InputTimeoutStarted {
+                    id: InputRequestId(4),
+                    deadline_ms: 10,
+                },
+            ],
         ),
         (
             "live requests close as resolved elsewhere",

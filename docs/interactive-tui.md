@@ -272,7 +272,10 @@ plus a transcript notice, not a user message. A daemon session's question that t
 answers through the `sessions` tool returns its answers with `source: "session"`. Neither fallback answers nor silence grant authorization. Fallbacks are for safe, reversible decisions, never permissions, purchases, destructive actions, or other authorization.
 
 The daemon answers an expired form, not the TUI, so a form expires on time even
-with no client attached.
+with no client attached. Requests show one at a time, oldest first, and a form's
+countdown starts only once it reaches the front: one queued behind another
+question or an approval reads `Waiting on an earlier request` and gets its
+whole timeout once the requests before it close.
 
 ## Activity rail
 

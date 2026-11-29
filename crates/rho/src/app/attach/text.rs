@@ -81,6 +81,7 @@ impl<O: Write, E: Write> TextView<O, E> {
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::InputHeld { .. }
+            | SessionEvent::InputTimeoutStarted { .. }
             | SessionEvent::OptionsChanged { .. }
             | SessionEvent::ProviderRequest
             // A retry shows only as the response it discarded, if any.

@@ -451,6 +451,7 @@ fn only_a_question_with_fallback_answers_times_out() {
         (
             Some(wire::InputTimeout {
                 deadline_ms: 60_000,
+                queued: false,
                 answer: answers(&[("answer", &["yes"])]),
                 reason: reason.into(),
                 assumption: assumption.map(str::to_owned),
@@ -653,5 +654,141 @@ fn holding_tells_clients_only_when_it_stops_a_timeout() {
     for (case, event, steps, refused, events) in cases {
         let played = play(event, steps);
         assert_eq!((played.refused, played.events), (refused, events), "{case}");
+    }
+}
+
+/// `seconds` past `UNIX_EPOCH`, the tests' clock.
+fn at(seconds: u64) -> std::time::SystemTime {
+    UNIX_EPOCH + Duration::from_secs(seconds)
+}
+
+fn started(id: u64, deadline_ms: u64) -> wire::SessionEvent {
+    wire::SessionEvent::InputTimeoutStarted {
+        id: InputRequestId(id),
+        deadline_ms,
+    }
+}
+
+// Covers: a question with a timeout opened behind an older open request is
+// queued, with no timer and its earliest deadline, until the requests
+// before it close; then it gets its whole timeout from that moment, and a
+// question queued behind it waits for it in turn.
+// Owner: daemon input requests.
+#[test]
+fn a_queued_questions_clock_starts_when_it_reaches_the_front() {
+    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+    let (approval_id, _approval_turn) = open(&mut inputs, &approval(0));
+    let (control, _turn) = mpsc::unbounded_channel();
+    let mut queued = Vec::new();
+    for asked in ["first", "second"] {
+        inputs.note(
+            Asker::Turn,
+            &control,
+            &question_with_fallback(asked, Some("safe")),
+            at(0),
+        );
+        let request = opened(&mut inputs);
+        queued.push(
+            request
+                .timeout
+                .map(|timeout| (timeout.queued, timeout.deadline_ms)),
+        );
+    }
+    assert_eq!(
+        (queued, inputs.take_timeouts()),
+        (vec![Some((true, 60_000)), Some((true, 60_000))], Vec::new()),
+    );
+    // A stray timer for a queued question answers nothing.
+    inputs.time_out(InputRequestId(1));
+    inputs.start_front_clock(at(5));
+    assert_eq!(inputs.take_events(), Vec::new());
+
+    inputs.answer(approval_id, InputAnswer::AllowOnce).unwrap();
+    inputs.start_front_clock(at(10));
+    assert_eq!(
+        (inputs.take_events(), inputs.take_timeouts()),
+        (
+            vec![
+                resolved(approval_id, Resolution::Answered),
+                started(1, 70_000)
+            ],
+            vec![(InputRequestId(1), QUESTION_TIMEOUT)],
+        ),
+    );
+
+    inputs.time_out(InputRequestId(1));
+    inputs.start_front_clock(at(70));
+    assert_eq!(
+        (inputs.take_events(), inputs.take_timeouts()),
+        (
+            vec![
+                resolved(InputRequestId(1), Resolution::TimedOut),
+                started(2, 130_000)
+            ],
+            vec![(InputRequestId(2), QUESTION_TIMEOUT)],
+        ),
+    );
+}
+
+// Covers: however the request in front of a queued question closes, its
+// clock starts then, unless the question closed with it or was held while
+// queued, when it never starts.
+// Owner: daemon input requests.
+#[test]
+fn a_queued_questions_clock_starts_however_the_front_closes() {
+    let front = InputRequestId(0);
+    let queued = InputRequestId(1);
+    type Close = fn(&mut Inputs, &mpsc::UnboundedSender<TurnControl>);
+    let cases: [(&str, Close, Vec<wire::SessionEvent>); 4] = [
+        (
+            "answered",
+            |inputs, _| {
+                inputs
+                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
+                    .unwrap()
+            },
+            vec![resolved(front, Resolution::Answered), started(1, 70_000)],
+        ),
+        (
+            "withdrawn",
+            |inputs, control| inputs.note(Asker::Turn, control, &approval_withdrawn(0), at(10)),
+            vec![resolved(front, Resolution::Withdrawn), started(1, 70_000)],
+        ),
+        (
+            "turn ended",
+            |inputs, _| inputs.withdraw_turn(),
+            vec![
+                resolved(front, Resolution::Withdrawn),
+                resolved(queued, Resolution::Withdrawn),
+            ],
+        ),
+        (
+            "held while queued",
+            |inputs, _| {
+                inputs.hold(InputRequestId(1)).unwrap();
+                inputs
+                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
+                    .unwrap();
+            },
+            vec![
+                wire::SessionEvent::InputHeld { id: queued },
+                resolved(front, Resolution::Answered),
+            ],
+        ),
+    ];
+    for (case, close, expected) in cases {
+        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+        let (control, _turn) = mpsc::unbounded_channel();
+        inputs.note(Asker::Turn, &control, &approval(0), at(0));
+        inputs.note(
+            Asker::Turn,
+            &control,
+            &question_with_fallback("q", Some("safe")),
+            at(0),
+        );
+        inputs.take_events();
+        close(&mut inputs, &control);
+        inputs.start_front_clock(at(10));
+        assert_eq!(inputs.take_events(), expected, "{case}");
     }
 }

@@ -3981,7 +3981,7 @@
       "type": "integer"
     },
     "InputTimeout": {
-      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer, and the agent's assumption when\nit gave one, with a countdown.",
+      "description": "An answer the daemon gives an input request at a deadline, unless a\nclient answers the request or holds it first. Only a question whose\nagent offered fallback answers for every required question has one, and\nnone does in a session whose user set `[questionnaire] timeout_seconds`\nto 0 (#1660). Show the user the answer, and the agent's assumption when\nit gave one, with a countdown.\n\nThe clock starts once the request is the session's oldest open one, the\none clients show: a request queued behind another is [`Self::queued`]\nuntil [`super::SessionEvent::InputTimeoutStarted`] gives its deadline.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
@@ -3995,10 +3995,14 @@
           ]
         },
         "deadline_ms": {
-          "description": "Unix time, in milliseconds, when the daemon answers.",
+          "description": "Unix time, in milliseconds, when the daemon answers; while\n[`Self::queued`], only the earliest it could.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "queued": {
+          "description": "Whether the clock waits to start, as it does while an older request\nof the session is open: count no time down until\n[`super::SessionEvent::InputTimeoutStarted`]. Absent once started,\nand from a daemon that predates it, whose clock always runs.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make InputTimeout.deadline_ms an Option, absent while queued; drop queued\n\nClients that predate `queued` count down to `deadline_ms`, so it\nstays filled with the earliest deadline, which under-reports the\nuser's time rather than over-reporting it.",
+          "type": "boolean"
         },
         "reason": {
           "description": "One short line for the user: the agent's `assumption` when it\ngave one, and otherwise the daemon's summary of `answer`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop InputTimeout.reason; clients read assumption\n\nClients that predate `assumption` show this line, so it stays filled\nuntil a major. Clients that read `assumption` describe the answer\nthemselves when it is absent, and need not compare the two.",
@@ -9775,6 +9779,29 @@
           "required": [
             "type",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Input request `id`'s [`super::InputTimeout::queued`] clock started,\nas the older requests before it closed: the daemon answers it at\n`deadline_ms`, Unix time in milliseconds, unless a client answers or\nholds it first. At most once per request, and never once held.",
+          "properties": {
+            "deadline_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "$ref": "#/$defs/InputRequestId"
+            },
+            "type": {
+              "const": "input_timeout_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "deadline_ms"
           ],
           "type": "object"
         },

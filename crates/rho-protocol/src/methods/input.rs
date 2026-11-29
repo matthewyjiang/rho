@@ -114,10 +114,29 @@ impl InputAsker {
 /// none does in a session whose user set `[questionnaire] timeout_seconds`
 /// to 0 (#1660). Show the user the answer, and the agent's assumption when
 /// it gave one, with a countdown.
+///
+/// The clock starts once the request is the session's oldest open one, the
+/// one clients show: a request queued behind another is [`Self::queued`]
+/// until [`super::SessionEvent::InputTimeoutStarted`] gives its deadline.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputTimeout {
-    /// Unix time, in milliseconds, when the daemon answers.
+    /// Unix time, in milliseconds, when the daemon answers; while
+    /// [`Self::queued`], only the earliest it could.
     pub deadline_ms: u64,
+    /// Whether the clock waits to start, as it does while an older request
+    /// of the session is open: count no time down until
+    /// [`super::SessionEvent::InputTimeoutStarted`]. Absent once started,
+    /// and from a daemon that predates it, whose clock always runs.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make InputTimeout.deadline_ms an Option, absent while queued; drop queued
+    ///
+    /// Clients that predate `queued` count down to `deadline_ms`, so it
+    /// stays filled with the earliest deadline, which under-reports the
+    /// user's time rather than over-reporting it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     /// What the daemon answers with.
     pub answer: InputAnswer,
     /// One short line for the user: the agent's `assumption` when it

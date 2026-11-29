@@ -62,7 +62,7 @@ The daemon tracks each piece of work as a job: a session's turns, a subagent run
 | `timed_out` | The last turn hit its time limit, such as `rho run --detach --timeout`. |
 | `interrupted` | The daemon stopped before the last turn ended. After `rho daemon restart`, a TUI session's turn continues once the TUI attaches again ([Updates](#upgrading-in-place)). |
 
-A turn that waits for an approval or an answer waits until someone answers or cancels it. Rho never denies it because no client is attached. Any connected client can answer, and the first answer wins. The exception is a question whose model gave a fallback answer for every required question, unless you set [`[questionnaire] timeout_seconds`](/configuration#questionnaire-timeout) to `0`. Rho answers it with the fallback once the timeout passes (5 minutes by default).
+A turn that waits for an approval or an answer waits until someone answers or cancels it. Rho never denies it because no client is attached. Any connected client can answer, and the first answer wins. The exception is a question whose model gave a fallback answer for every required question, unless you set [`[questionnaire] timeout_seconds`](/configuration#questionnaire-timeout) to `0`. Rho answers it with the fallback once the timeout passes (5 minutes by default), counted from when it becomes the oldest open request, the one clients show.
 
 To follow a session from a terminal, use [`rho run --detach`](/automation-cli#running-in-the-daemon) and [`rho attach`](/automation-cli#attaching-to-a-daemon-session). Editors connect through [`rho acp`](/integrations/acp). Closing an editor thread leaves its session in the daemon.
 

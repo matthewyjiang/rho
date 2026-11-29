@@ -101,6 +101,20 @@ impl OpenInputs {
         (!self.replaying).then_some(DaemonView::InputHeld(id))
     }
 
+    /// Request `id`'s queued clock started: the daemon answers it at
+    /// `deadline_ms`.
+    pub(super) fn timeout_started(
+        &mut self,
+        id: InputRequestId,
+        deadline_ms: u64,
+    ) -> Option<DaemonView> {
+        let request = self.open.iter_mut().find(|open| open.id == id)?;
+        let timeout = request.timeout.as_mut()?;
+        timeout.deadline_ms = deadline_ms;
+        timeout.queued = false;
+        (!self.replaying).then_some(DaemonView::InputTimeoutStarted { id, deadline_ms })
+    }
+
     /// The TUI sent an answer to request `id`: its resolution closes it
     /// silently.
     pub(super) fn answering(&mut self, id: InputRequestId) {

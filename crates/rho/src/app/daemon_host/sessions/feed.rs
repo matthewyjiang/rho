@@ -600,6 +600,12 @@ impl FeedState {
                     request.timeout = None;
                 }
             }
+            wire::SessionEvent::InputTimeoutStarted { id, deadline_ms } => {
+                if let Some(timeout) = self.inputs.get_mut(id).and_then(|r| r.timeout.as_mut()) {
+                    timeout.deadline_ms = *deadline_ms;
+                    timeout.queued = false;
+                }
+            }
             wire::SessionEvent::TitleChanged { title } => self.title = Some(title.clone()),
             wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),

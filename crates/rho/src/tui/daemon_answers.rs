@@ -14,10 +14,12 @@
 //! the job's `waiting_for_input` state keeps the TUI following it, whoever
 //! started the turn.
 //!
-//! A question with a timeout counts down to the daemon's own answer. Once
-//! the person touches its form, which pauses the countdown, the TUI holds
-//! the request (`rho/session/hold`) so the daemon waits for them, as the
-//! protocol asks of a client.
+//! A question with a timeout counts down to the daemon's own answer, from
+//! when the daemon starts its clock: one queued behind an older request
+//! waits for `input_timeout_started`. Once the person touches its form,
+//! which pauses the countdown, the TUI holds the request
+//! (`rho/session/hold`) so the daemon waits for them, as the protocol asks
+//! of a client.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -141,6 +143,26 @@ impl App {
         }
     }
 
+    /// Request `id`'s queued clock started: the daemon answers it at
+    /// `deadline_ms`, so its form, when open, counts down to then.
+    pub(super) fn daemon_input_timeout_started(&mut self, id: InputRequestId, deadline_ms: u64) {
+        let waiting = self.daemon_answers.waiting.iter_mut();
+        if let Some(timeout) = waiting
+            .filter(|request| request.id == id)
+            .find_map(|request| request.timeout.as_mut())
+        {
+            timeout.deadline_ms = deadline_ms;
+            timeout.queued = false;
+        }
+        let shown = self.daemon_answers.shown.as_ref();
+        if !shown.is_some_and(|shown| shown.id == id && shown.times_out) {
+            return;
+        }
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+            questionnaire.start_countdown(remaining_until(deadline_ms), Instant::now());
+        }
+    }
+
     /// Closes every daemon request's prompt unanswered, as once the TUI
     /// stops following the session's turn: those still open are left to
     /// other clients.
@@ -226,7 +248,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let touched = !self.questionnaire_timeout_running();
+        let touched = self.questionnaire_timeout_paused();
         let Some(id) = self
             .daemon_answers
             .shown
@@ -351,8 +373,12 @@ impl App {
         if let (Some(timeout), ComposerMode::Questionnaire(questionnaire)) =
             (timeout, self.input_ui.composer_mut())
         {
-            let remaining = Duration::from_millis(timeout.deadline_ms.saturating_sub(now_ms()));
-            questionnaire.count_down_to_fallback(remaining, Instant::now());
+            if timeout.queued {
+                questionnaire.wait_for_countdown();
+            } else {
+                questionnaire
+                    .count_down_to_fallback(remaining_until(timeout.deadline_ms), Instant::now());
+            }
         }
         Ok(reply)
     }
@@ -385,11 +411,13 @@ fn questionnaire_reaction(
     }
 }
 
-/// Unix time now, in milliseconds, as input request deadlines count it.
-fn now_ms() -> u64 {
-    SystemTime::now()
+/// The time left until `deadline_ms`, Unix time in milliseconds, as input
+/// request deadlines count it.
+fn remaining_until(deadline_ms: u64) -> Duration {
+    let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
+        });
+    Duration::from_millis(deadline_ms.saturating_sub(now_ms))
 }
