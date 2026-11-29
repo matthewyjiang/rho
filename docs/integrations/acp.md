@@ -46,11 +46,11 @@ Start a Rho thread from the Agent Panel's new-thread menu. Zed lists saved Rho s
 
 ### T3 Code
 
-Add Rho as an ACP agent with the command `rho` and the arguments `acp --t3code`. The connection negotiates ACP v2 when T3 Code asks for it, with v1 still available to older hosts. Rho subagents run as T3 child threads, and background results wake an idle thread. See [T3 Code](/integrations/acp/t3-code).
+Add Rho as an ACP agent with the command `rho` and the arguments `acp --t3code`. The connection negotiates the ACP v2 Preview when T3 Code asks for it, with v1 still available to older hosts. Rho subagents run as T3 child threads, and background results wake an idle thread. See [T3 Code](/integrations/acp/t3-code).
 
 ### Other hosts
 
-Point the host at `rho acp`. Rho speaks ACP protocol version 1, and the version 2 draft for hosts that ask for it, over stdio. Rho never asks the host to read files or run commands: tools run in the daemon, on the files on disk. stdout carries only protocol messages and logs go to stderr, so do not wrap the command in anything that prints to stdout.
+Point the host at `rho acp`. Rho speaks ACP protocol version 1, and the version 2 Preview for hosts that ask for it, over stdio. Rho never asks the host to read files or run commands: tools run in the daemon, on the files on disk. stdout carries only protocol messages and logs go to stderr, so do not wrap the command in anything that prints to stdout.
 
 ## Sign in
 
@@ -85,7 +85,7 @@ Changes you make in host pickers apply to that session, for every client followi
 
 The host owns approvals. `rho acp` can ask you to approve a tool. Headless `rho run` cannot. An approval or question waits in the daemon until a client answers it, even after the host disconnects.
 
-Closing a thread, or quitting the host, cancels the prompt that host is running and detaches. The session stays in the daemon, and loading it again picks it up. If `rho acp` is killed outright (`SIGKILL`) or crashes, nothing cancels the prompt: its turn keeps running in the daemon.
+Closing a thread, or quitting the host, cancels the prompt that host is running and detaches. On an ACP v2 host, closing a thread also cancels a turn another client runs and stops the session's background work; quitting leaves both running. Either way the session stays in the daemon, and loading it again picks it up. If `rho acp` is killed outright (`SIGKILL`) or crashes, nothing cancels the prompt: its turn keeps running in the daemon.
 
 ## Commands
 
@@ -110,7 +110,9 @@ When the active agent has the `skill` tool, the menu also lists one `$<name>` en
 
 Background processes, workflows, and subagents run in the daemon and report back as they do in the TUI, and each result shows up in the host as a finished tool card.
 
-Rho keeps the current prompt open while work it is waiting on is still running, and the model continues once it finishes:
+On an ACP v2 host, a prompt ends when the model is done, and the work it started keeps running. The host lists that work: processes as terminals with their output, workflow runs as tool calls, and subagents as child sessions you can follow, each of which you can stop on its own. When a result arrives, Rho starts a turn of its own to give it to the model. Closing the session stops its work. See [Background work on v2](/integrations/acp/reference#background-work-on-v2).
+
+On an ACP v1 host, Rho keeps the current prompt open while work it is waiting on is still running, and the model continues once it finishes:
 
 - Subagents hold the prompt open until they finish, whichever prompt started them.
 - Workflows and background processes started during the prompt hold it open too. Older processes, such as a dev server, do not; their results arrive with your next message.
