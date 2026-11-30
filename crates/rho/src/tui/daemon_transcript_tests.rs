@@ -200,7 +200,7 @@ async fn a_turn_end_leaves_no_rewind_confirmation_from_before_it() {
             open_before,
             app.open_rewind_confirmation(),
             app.status()
-                .starts_with("a turn ended; the rewind can no longer be previewed")
+                .starts_with("the session moved on; the rewind can no longer be previewed")
         ),
         (Some(stale), None, true)
     );

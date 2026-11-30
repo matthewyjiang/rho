@@ -54,31 +54,42 @@ impl RewindConfirmation {
 }
 
 impl App {
-    /// The rewind confirmation on screen, if one is.
+    /// The rewind confirmation on screen, if one is, whatever its filter
+    /// hides.
     pub(super) fn open_rewind_confirmation(&self) -> Option<RewindConfirmation> {
         match self.input_ui.composer() {
             ComposerMode::Picker(picker) if picker.is_confirm_rewind() => picker
-                .selected_item()
+                .items
+                .first()
                 .and_then(|item| RewindConfirmation::parse(&item.value).ok()),
             _ => None,
         }
     }
 
-    /// Plans the rewind confirmation on screen again, so it never confirms
-    /// a preview from before a turn that since ended.
+    /// Plans the rewind confirmation on screen again once the session came
+    /// to rest, so it never confirms a preview from before a turn that since
+    /// ended, or a conversation a reattach replayed moved.
     pub(super) fn refresh_rewind_confirmation(&mut self) {
         if let Some(open) = self.open_rewind_confirmation() {
-            self.preview_rewind_again(open.checkpoint.as_str(), "a turn ended");
+            self.preview_rewind_again(open.checkpoint.as_str(), "the session moved on");
         }
     }
 
     /// Previews the rewind of `checkpoint` again, as `why` asks, or closes
     /// the confirmation on screen, and says why, when it can no longer be
-    /// previewed, as when the checkpoint left the branch. A confirmation
-    /// the person closed for another picker stays closed.
+    /// previewed, as when the checkpoint left the branch. It reopens only
+    /// over that checkpoint's confirmation or an empty composer: never over
+    /// a draft, where the next Enter would confirm a rewind unseen, nor
+    /// over another picker.
     pub(super) fn preview_rewind_again(&mut self, checkpoint: &str, why: &str) {
-        let showing = self.open_rewind_confirmation().is_some()
-            || matches!(self.input_ui.composer(), ComposerMode::Input);
+        let showing = match self.open_rewind_confirmation() {
+            Some(open) => open.checkpoint.as_str() == checkpoint,
+            None => {
+                matches!(self.input_ui.composer(), ComposerMode::Input)
+                    && self.input_ui.text().is_empty()
+                    && self.input_ui.attachments().is_empty()
+            }
+        };
         if !showing {
             self.set_status(format!("{why}; run /rewind again"));
             return;
