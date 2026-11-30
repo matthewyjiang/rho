@@ -18,7 +18,10 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
-use super::{awaited::AwaitedWork, LoadedSession, Sessions};
+use super::{
+    awaited::{self, AwaitedWork},
+    LoadedSession, Sessions,
+};
 use crate::{
     app::{
         peer_sessions::PeerInbox,
@@ -213,17 +216,6 @@ impl SessionBackground {
         }
     }
 
-    /// Whether the session waits on `item`: all of its work but a process
-    /// started as a service (see `awaited`).
-    fn awaits(&self, item: &wire::BackgroundItem) -> bool {
-        match item {
-            wire::BackgroundItem::Process { id } => !self
-                .processes()
-                .is_some_and(|processes| processes.is_service(id)),
-            _ => true,
-        }
-    }
-
     /// Asks `item` to stop. Fails with invalid params for work the session
     /// does not know or that already ended.
     async fn stop(&self, item: &wire::BackgroundItem) -> Result<(), String> {
@@ -306,9 +298,10 @@ impl Sessions {
         let mut sessions: Vec<_> = loaded
             .into_iter()
             .map(|(session, loaded)| {
+                let awaited = loaded.background.awaited();
                 let work = loaded.feed.background().into_iter().map(|work| {
-                    let awaited = loaded.background.awaits(&work.item);
-                    wire::ListedBackgroundWork::new(work, Some(awaited))
+                    let awaits = awaited::awaits(awaited.as_ref(), &work.item);
+                    wire::ListedBackgroundWork::new(work, awaits)
                 });
                 let session = wire::SessionId::new(session.to_string());
                 wire::ListedSessionBackground::new(session, work.collect())

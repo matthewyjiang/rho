@@ -92,6 +92,8 @@ pub struct SessionBackgroundListAnswer {
 }
 
 impl SessionBackgroundListAnswer {
+    /// The answer listing `sessions`: the way to build it until the next
+    /// major.
     pub fn new(sessions: Vec<ListedSessionBackground>) -> Self {
         Self { sessions }
     }
@@ -124,6 +126,7 @@ pub struct ListedSessionBackground {
 }
 
 impl ListedSessionBackground {
+    /// `session`'s `work`: the way to build it until the next major.
     pub fn new(session: SessionId, work: Vec<ListedBackgroundWork>) -> Self {
         Self { session, work }
     }
@@ -140,16 +143,19 @@ impl ListedSessionBackground {
 pub struct ListedBackgroundWork {
     #[serde(flatten)]
     pub work: BackgroundWork,
-    /// Whether the session waits on it: while it runs, the session does
-    /// not settle ([`super::SessionActivity`]), and its result reaches the
-    /// model in a turn of the session's, one the daemon or the session's
-    /// host starts for it, or the prompt's turn that it holds open (see
-    /// [`super::IdleWake`]). A process started as a service is not
-    /// awaited: it neither wakes the session nor holds a turn open. Tasks,
-    /// workflow runs and subagents are. So a client that shows sessions
-    /// from the job list tells one whose work it waits on from one that
-    /// only keeps a server running. Absent from a daemon that predates it,
-    /// which a client reads as not knowing.
+    /// Whether the session waits on it between turns: once it finishes,
+    /// the daemon or the session's host starts a turn that gives the model
+    /// its result, so while it runs the session does not settle
+    /// ([`super::SessionActivity`]), unless its results are held
+    /// ([`SESSION_BACKGROUND_HOLD`]). A process started as a service is
+    /// never awaited: it neither wakes the session nor holds a turn open.
+    /// Nor is the work of a session whose prompts hold until their work
+    /// finishes ([`super::IdleWake::Never`]), which waits on nothing
+    /// between turns. Tasks and workflow runs are, and subagents the
+    /// daemon's turns deliver. So a client that shows sessions from the
+    /// job list tells one whose work it waits on from one that only keeps
+    /// a server running. Absent when the daemon can't tell, as one that
+    /// predates it, which a client reads as not knowing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaited: Option<bool>,
 }

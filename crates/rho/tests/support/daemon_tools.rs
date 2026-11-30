@@ -104,11 +104,12 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
             },
         )
         .await;
-    // The service's fifo is never opened: it runs until the daemon stops.
+    // Never opened: the service runs until the sandbox's daemon ends.
     fifo(sandbox.workspace.join("service.fifo"));
     let service = "read _ < service.fifo";
     let gate = fifo(sandbox.workspace.join("background.fifo"));
     let task = "read _ < background.fifo";
+    let mut completed = None;
     for (id, command, kind) in [("service", service, "service"), ("task", task, "task")] {
         let process = json!({
             "id": id,
@@ -116,7 +117,7 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
             "arguments": {"action": "start", "command": command, "kind": kind},
         });
         sandbox.prompt_tool_call(&client, &session, &process).await;
-        settled_job(&sandbox, &client, &session).await;
+        completed = Some(settled_job(&sandbox, &client, &session).await.state);
     }
     let listed = async || {
         let list = client
@@ -130,7 +131,6 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
             .map(|listed| (listed.work.title, listed.work.status, listed.awaited))
             .collect::<Vec<_>>()
     };
-    let completed = settled_job(&sandbox, &client, &session).await.state;
     let outlived = listed().await;
 
     let running = BackgroundStatus::Running;
@@ -138,7 +138,7 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
     assert_eq!(
         (completed, outlived),
         (
-            JobState::Completed,
+            Some(JobState::Completed),
             vec![service_runs.clone(), (task.to_owned(), running, Some(true))],
         ),
         "log:\n{}",
