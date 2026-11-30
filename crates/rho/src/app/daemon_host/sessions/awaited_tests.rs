@@ -58,6 +58,27 @@ async fn started(
     work: Work,
     root: &Path,
 ) -> (AwaitedWork, ProcessManager, Option<watch::Sender<bool>>) {
+    let started = started_waiting(BackgroundWait::HostTurns, work, root).await;
+    let awaited = started
+        .awaited
+        .expect("a session the daemon wakes awaits work");
+    (awaited, started.processes, started.running)
+}
+
+/// What [`started_waiting`] started.
+struct Started {
+    /// What the session waits on; `None` for one that waits on nothing.
+    awaited: Option<AwaitedWork>,
+    processes: ProcessManager,
+    /// What keeps a running subagent running.
+    running: Option<watch::Sender<bool>>,
+    /// The work as the session's clients see it, for one live process or
+    /// running subagent.
+    item: Option<wire::BackgroundItem>,
+}
+
+/// A session that waits for its work as `wait` and started `work`.
+async fn started_waiting(wait: BackgroundWait, work: Work, root: &Path) -> Started {
     let processes = ProcessManager::new(ProcessLimits::default());
     let subagents = SubagentManager::new(
         crate::config::Config::default(),
@@ -66,6 +87,7 @@ async fn started(
         SubagentPool::Own,
     );
     let mut running = None;
+    let mut item = None;
     let forge = ScriptedForge::new();
     let pull_requests = PullRequestWake::open(root, forge.clone());
     let inbox = pull_requests.inbox(&rho_sdk::SessionId::from_string(SESSION).unwrap(), root);
@@ -79,10 +101,12 @@ async fn started(
                 .await;
         }
         Work::LiveTask => {
-            start(&processes, root, TASK).await;
+            let id = start(&processes, root, TASK).await;
+            item = Some(wire::BackgroundItem::Process { id });
         }
         Work::LiveService => {
-            start(&processes, root, ProcessRole::Service).await;
+            let id = start(&processes, root, ProcessRole::Service).await;
+            item = Some(wire::BackgroundItem::Process { id });
         }
         Work::ExitedTask => exit(&processes, &start(&processes, root, TASK).await).await,
         Work::ExitedService => {
@@ -105,6 +129,10 @@ async fn started(
                 ),
             );
             running = Some(completion);
+            item = Some(wire::BackgroundItem::Subagent {
+                run: "abc123".into(),
+                session: None,
+            });
         }
         Work::FinishedSubagent => subagents.insert_completed_status_for_test(
             "abc123",
@@ -116,7 +144,7 @@ async fn started(
         ),
     }
     let awaited = AwaitedWork::new(
-        BackgroundWait::HostTurns,
+        wait,
         SESSION.into(),
         WorkflowRunTracker::new(),
         Sources {
@@ -125,9 +153,13 @@ async fn started(
             pull_requests: Some(inbox),
             ..Sources::default()
         },
-    )
-    .unwrap();
-    (awaited, processes, running)
+    );
+    Started {
+        awaited,
+        processes,
+        running,
+        item,
+    }
 }
 
 /// Starts a long-running process as `role` in `root`; returns its id.
@@ -184,5 +216,38 @@ async fn tasks_and_subagents_are_awaited_and_services_are_not() {
             "{work:?}"
         );
         processes.shutdown().await;
+    }
+}
+
+// Covers: the background list says a session waits on a task and a
+// subagent its daemon turns deliver, never on a service, and on nothing of
+// a session whose prompts hold until their work finishes or, for a
+// subagent, whose host runs its children; so a client that shows the
+// session as waiting agrees with when it settles. Owner: daemon awaited
+// work.
+#[tokio::test]
+async fn each_listed_item_is_awaited_as_its_session_waits() {
+    let cases = [
+        (BackgroundWait::HostTurns, Work::LiveTask, Some(true)),
+        (BackgroundWait::HostTurns, Work::LiveService, Some(false)),
+        (BackgroundWait::HostTurns, Work::RunningSubagent, Some(true)),
+        (BackgroundWait::HostWakes, Work::LiveTask, Some(true)),
+        (
+            BackgroundWait::HostWakes,
+            Work::RunningSubagent,
+            Some(false),
+        ),
+        (BackgroundWait::HoldPrompt, Work::LiveTask, Some(false)),
+    ];
+    for (wait, work, expected) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let started = started_waiting(wait, work, root.path()).await;
+        let item = started.item.expect("the work has an item");
+        assert_eq!(
+            awaits(started.awaited.as_ref(), &item),
+            expected,
+            "{work:?} in a session waiting as {wait:?}"
+        );
+        started.processes.shutdown().await;
     }
 }

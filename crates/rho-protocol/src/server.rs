@@ -10,7 +10,7 @@ use tokio::{
     task::JoinSet,
 };
 
-use crate::methods::{ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
+use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
 use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
@@ -26,21 +26,21 @@ use crate::{
         DaemonStoppingNotification, DaemonStoppingParams, JobListResponse, SessionAnswerParams,
         SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
         SessionAttachParams, SessionAttachResponse, SessionBackgroundHoldParams,
-        SessionBackgroundHoldResponse, SessionBackgroundListResponse, SessionBackgroundStopParams,
-        SessionBackgroundStopResponse, SessionCancelParams, SessionCancelResponse,
-        SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
-        SessionDeleteResponse, SessionDetach, SessionDetachParams, SessionDetachResponse,
-        SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
-        SessionHooksReloadParams, SessionHooksReloadResponse, SessionInspectParams,
-        SessionInspectResponse, SessionListDetailedResponse, SessionListParams,
-        SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionMcpCatalog,
-        SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpCompleteResponse,
-        SessionMcpInventory, SessionMcpParams, SessionMcpResourceParams,
-        SessionMcpResourceResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
-        SessionProcessesParams, SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams,
-        SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-        SessionPullRequestLinkParams, SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListResponse,
+        SessionBackgroundStopParams, SessionBackgroundStopResponse, SessionCancelParams,
+        SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse,
+        SessionDeleteParams, SessionDeleteResponse, SessionDetach, SessionDetachParams,
+        SessionDetachResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
+        SessionHoldResponse, SessionHooksReloadParams, SessionHooksReloadResponse,
+        SessionInspectParams, SessionInspectResponse, SessionListDetailedResponse,
+        SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
+        SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
+        SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams,
+        SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
+        SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
+        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
+        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
+        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionSearchParams, SessionSearchResponse,
@@ -143,8 +143,25 @@ pub trait Service: SettingsService + Send + Sync {
         None
     }
 
-    /// Answers `rho/daemon/status`.
+    /// Answers `rho/daemon/status` unless [`Self::answer_status`] is
+    /// overridden.
     fn status(&self) -> impl Future<Output = DaemonStatus> + Send;
+
+    /// Answers `rho/daemon/status` as [`Self::status`] does, also counting
+    /// the other connected clients ([`DaemonStatusAnswer`]). By default, the
+    /// answer of [`Self::status`], which counts none. It is called after
+    /// [`Self::hello`] for the asking connection, which a service counting
+    /// with [`Self::hello`] and [`Self::left`] has counted, so it leaves that
+    /// one out of `clients`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
+        async move {
+            DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
+        }
+    }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
     /// resolving the `shutdown` future passed to [`serve_connection`]. The
@@ -367,12 +384,27 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles `rho/session/background/list`: list the background work of
-    /// every loaded session that has some.
+    /// Handles `rho/session/background/list` unless
+    /// [`Self::answer_session_background_list`] is overridden: list the
+    /// background work of every loaded session that has some.
     fn list_session_background(
         &self,
     ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
         unsupported(SESSION_BACKGROUND_LIST)
+    }
+
+    /// Handles `rho/session/background/list` as
+    /// [`Self::list_session_background`] does, also saying which work each
+    /// session waits on ([`SessionBackgroundListAnswer`]). By default, the
+    /// answer of [`Self::list_session_background`], which says of none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+    fn answer_session_background_list(
+        &self,
+    ) -> impl Future<Output = Result<SessionBackgroundListAnswer, RpcError>> + Send {
+        async move { Ok(self.list_session_background().await?.into()) }
     }
 
     /// Handles `rho/session/background/stop`: stop one piece of the loaded

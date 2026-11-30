@@ -126,6 +126,7 @@ pub use jsonrpc::{
 #[cfg(not(target_family = "wasm"))]
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
+pub use methods::DaemonStatusAnswer;
 pub use methods::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, AuthKeyParams, AuthKeyResponse, AuthLogoutParams,
     AuthLogoutResponse, Budget, CacheWarmProgress, CardTone, Choice, ClientCapability,
@@ -169,8 +170,9 @@ pub use methods::{
     AuthSummary, LoginFlow, LoginId, LoginOutcome, LoginPrompt,
 };
 pub use methods::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
-    SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
+    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
+    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
+    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
     SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };

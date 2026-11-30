@@ -44,7 +44,14 @@ pub enum DaemonCommand {
     ///
     /// Exits 0 once a daemon runs, including one that already did. Waits
     /// for a daemon that is stopping to exit before starting a new one.
-    Start,
+    Start {
+        /// Print one JSON document instead of text: the daemon's pid and
+        /// version, or, for a daemon that refused this rho over its
+        /// protocol version, the refusal, which says which side to change
+        /// and what restarting the daemon would cost.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the running daemon's pid, version, uptime, socket, and any
     /// upgrade it waits to run.
     ///

@@ -8,8 +8,8 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
-        SessionCancel, SessionDelete, SessionMcp,
+        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
+        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretSetParams,
     SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
@@ -82,11 +82,13 @@ impl Drop for Sleepers {
     }
 }
 
-// Covers: a session whose turn completed while a background process it
-// started runs on, as a TUI session's turns do, lists that process in
-// `rho/session/background/list`, so a client that never attached shows the
-// session busy rather than done; once the process exits and the daemon's
-// turn gives the model its result, the session leaves the list.
+// Covers: a session whose turns completed while background processes they
+// started run on, as a TUI session's turns do, lists those processes in
+// `rho/session/background/list`, each saying whether the session waits on
+// it: a task it does, a service it doesn't. So a client that never attached
+// shows the session busy rather than done, but not for a server it keeps
+// running. Once the task exits and the daemon's turn gives the model its
+// result, only the service is left.
 // Owner: daemon session background.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_background_list_shows_work_that_outlives_the_turn() {
@@ -102,44 +104,52 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
             },
         )
         .await;
+    // Never opened: the service runs until the sandbox's daemon ends.
+    fifo(sandbox.workspace.join("service.fifo"));
+    let service = "read _ < service.fifo";
     let gate = fifo(sandbox.workspace.join("background.fifo"));
-    let command = "read _ < background.fifo";
-    let process = json!({
-        "id": "background",
-        "name": "process",
-        "arguments": {"action": "start", "command": command},
-    });
-    sandbox.prompt_tool_call(&client, &session, &process).await;
+    let task = "read _ < background.fifo";
+    let mut completed = None;
+    for (id, command, kind) in [("service", service, "service"), ("task", task, "task")] {
+        let process = json!({
+            "id": id,
+            "name": "process",
+            "arguments": {"action": "start", "command": command, "kind": kind},
+        });
+        sandbox.prompt_tool_call(&client, &session, &process).await;
+        completed = Some(settled_job(&sandbox, &client, &session).await.state);
+    }
     let listed = async || {
         let list = client
-            .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
+            .request::<SessionBackgroundListAnswered>(&SessionBackgroundListParams {})
             .await
             .unwrap();
         list.sessions
             .into_iter()
             .filter(|listed| listed.session == session)
             .flat_map(|listed| listed.work)
-            .map(|work| (work.title, work.status))
+            .map(|listed| (listed.work.title, listed.work.status, listed.awaited))
             .collect::<Vec<_>>()
     };
-    let completed = settled_job(&sandbox, &client, &session).await.state;
     let outlived = listed().await;
 
+    let running = BackgroundStatus::Running;
+    let service_runs = (service.to_owned(), running, Some(false));
     assert_eq!(
         (completed, outlived),
         (
-            JobState::Completed,
-            vec![(command.to_owned(), BackgroundStatus::Running)],
+            Some(JobState::Completed),
+            vec![service_runs.clone(), (task.to_owned(), running, Some(true))],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
     open_gate(&sandbox, &gate).await;
-    // The poll is the check: it times out unless the session leaves the
-    // list once its delivery turn gave the model the process's result.
+    // The poll is the check: it times out unless the task leaves the list
+    // once its delivery turn gave the model the process's result.
     sandbox
-        .poll_until("the session to leave the background list", async || {
-            listed().await.is_empty().then_some(())
+        .poll_until("the task to leave the background list", async || {
+            (listed().await == [service_runs.clone()]).then_some(())
         })
         .await;
     settled_job(&sandbox, &client, &session).await;

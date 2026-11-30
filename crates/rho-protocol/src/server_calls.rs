@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::methods::{Replace, ReplaceParams, DAEMON_REPLACE};
+use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
 use crate::{
     methods::{
         AuthChooseStore, AuthChooseStoreParams, AuthKey, AuthKeyParams, AuthList, AuthListParams,
@@ -18,11 +18,11 @@ use crate::{
         ModelRefresh, ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
         SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionParams,
         SessionBackgroundHold, SessionBackgroundHoldParams, SessionBackgroundList,
-        SessionBackgroundListParams, SessionBackgroundStop, SessionBackgroundStopParams,
-        SessionCancel, SessionCancelParams, SessionConfigure, SessionConfigureParams,
-        SessionDelete, SessionDeleteParams, SessionFork, SessionForkParams, SessionHold,
-        SessionHoldParams, SessionHooksReload, SessionHooksReloadParams, SessionId, SessionInspect,
-        SessionInspectParams, SessionList, SessionListDetailed, SessionListParams,
+        SessionBackgroundListAnswered, SessionBackgroundListParams, SessionBackgroundStop,
+        SessionBackgroundStopParams, SessionCancel, SessionCancelParams, SessionConfigure,
+        SessionConfigureParams, SessionDelete, SessionDeleteParams, SessionFork, SessionForkParams,
+        SessionHold, SessionHoldParams, SessionHooksReload, SessionHooksReloadParams, SessionId,
+        SessionInspect, SessionInspectParams, SessionList, SessionListDetailed, SessionListParams,
         SessionMarkMethod, SessionMarkParams, SessionMcp, SessionMcpCatalogParams,
         SessionMcpCatalogRead, SessionMcpComplete, SessionMcpCompleteParams, SessionMcpParams,
         SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionNewParams,
@@ -318,7 +318,7 @@ impl ServiceCall {
     /// Runs the call, returning its answer.
     pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
         match self {
-            Self::Status => encode_result::<Status>(&service.status().await),
+            Self::Status => encode_result::<StatusAnswered>(&service.answer_status().await),
             Self::Stop => {
                 service.stop().await;
                 encode_result::<Stop>(&StopResponse {})
@@ -379,9 +379,9 @@ impl ServiceCall {
             Self::SessionProcesses(params) => {
                 encode_result::<SessionProcesses>(&service.session_processes(params).await?)
             }
-            Self::ListSessionBackground => {
-                encode_result::<SessionBackgroundList>(&service.list_session_background().await?)
-            }
+            Self::ListSessionBackground => encode_result::<SessionBackgroundListAnswered>(
+                &service.answer_session_background_list().await?,
+            ),
             Self::SessionBackgroundStop(params) => encode_result::<SessionBackgroundStop>(
                 &service.session_background_stop(params).await?,
             ),

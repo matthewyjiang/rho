@@ -143,8 +143,9 @@ pub use auth::{
     UncheckedReason, AUTH_KEY, AUTH_LIST, AUTH_LOGOUT,
 };
 pub use background::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
-    SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
+    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
+    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
+    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
     SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };
@@ -169,10 +170,10 @@ pub use config_table::{
 };
 pub use daemon::{
     ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonEnding, DaemonFeature, DaemonInfo,
-    DaemonStatus, DaemonStoppingParams, HelloAnswer, HelloParams, HelloResponse, PendingUpgrade,
-    ReplaceParams, ReplaceResponse, RestartParams, RestartResponse, StatusParams, StopParams,
-    StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, DAEMON_STOPPING,
-    HELLO,
+    DaemonStatus, DaemonStatusAnswer, DaemonStoppingParams, HelloAnswer, HelloParams,
+    HelloResponse, PendingUpgrade, ReplaceParams, ReplaceResponse, RestartParams, RestartResponse,
+    StatusParams, StopParams, StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS,
+    DAEMON_STOP, DAEMON_STOPPING, HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -338,6 +339,18 @@ impl Method for HelloAnswered {
     type Result = HelloAnswer;
 }
 
+/// [`DAEMON_STATUS`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`DaemonStatusAnswer`], where
+/// [`Status`] reads its [`DaemonStatus`] alone. The schema publishes the
+/// method once, under [`Status`].
+pub struct StatusAnswered;
+
+impl Method for StatusAnswered {
+    const NAME: &'static str = DAEMON_STATUS;
+    type Params = StatusParams;
+    type Result = DaemonStatusAnswer;
+}
+
 /// [`SESSION_PROMPT`] as the daemon answers it, which
 /// [`crate::Client::request`] decodes whole: [`SessionPromptAnswer`], where
 /// [`SessionPrompt`] reads its [`SessionPromptResponse`] alone. The schema
@@ -348,6 +361,19 @@ impl Method for SessionPromptAnswered {
     const NAME: &'static str = SESSION_PROMPT;
     type Params = SessionPromptParams;
     type Result = SessionPromptAnswer;
+}
+
+/// [`SESSION_BACKGROUND_LIST`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole:
+/// [`SessionBackgroundListAnswer`], where [`SessionBackgroundList`] reads
+/// its [`SessionBackgroundListResponse`] alone. The schema publishes the
+/// method once, under [`SessionBackgroundList`].
+pub struct SessionBackgroundListAnswered;
+
+impl Method for SessionBackgroundListAnswered {
+    const NAME: &'static str = SESSION_BACKGROUND_LIST;
+    type Params = SessionBackgroundListParams;
+    type Result = SessionBackgroundListAnswer;
 }
 
 /// A notification the daemon sends, typed like [`Method`].
@@ -420,7 +446,8 @@ protocol! {
     methods {
         // NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
         Hello = HELLO: HelloParams => HelloResponse as HelloAnswer,
-        Status = DAEMON_STATUS: StatusParams => DaemonStatus,
+        // NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
@@ -445,7 +472,8 @@ protocol! {
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,
         SessionMcpComplete = SESSION_MCP_COMPLETE: SessionMcpCompleteParams => SessionMcpCompleteResponse,
         SessionProcesses = SESSION_PROCESSES: SessionProcessesParams => SessionProcessesResponse,
-        SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse,
+        // NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+        SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse as SessionBackgroundListAnswer,
         SessionBackgroundStop = SESSION_BACKGROUND_STOP: SessionBackgroundStopParams => SessionBackgroundStopResponse,
         SessionBackgroundHold = SESSION_BACKGROUND_HOLD: SessionBackgroundHoldParams => SessionBackgroundHoldResponse,
         SessionPullRequestList = SESSION_PULL_REQUEST_LIST: SessionPullRequestListParams => SessionPullRequestListResponse,
