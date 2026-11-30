@@ -292,7 +292,7 @@ The daemon buffers up to 16 MiB of a session's recent events for clients that re
 
 The daemon detaches a client with `rho/session/detached`, after which no event of that session arrives:
 
-- `lagged`: the client fell 4096 events behind, the daemon unloaded the session, as a delete that fails after it unloaded the session does, or the session's conversation moved to another node of its tree (`select_node`, `rewind_workspace`). A turn never waits for a client; attach again with the cursor to catch up.
+- `lagged`: the client fell 4096 events behind, the daemon unloaded the session, as a delete that fails after it unloaded the session does, or the session's conversation moved to another node of its tree (`select_node`, `rewind_workspace`, `rewind_workspace_at`). A turn never waits for a client; attach again with the cursor to catch up.
 - `daemon_stopping`: the daemon is stopping.
 - `restarting`: the daemon is re-executing in place, for an upgrade or `rho/daemon/restart`, and closes the connection next. Connect again and attach with the cursor; the restarted daemon answers with a `reset` replay. When the restart cut short a turn with no `timeout_ms` of a session opened with `idle_wake: turn`, and the attach reopens the session with `idle_wake: turn` too, the daemon first starts a turn of its own that continues it, which the replay ends in. That turn begins with a `notice`, not a `user_message`; its model input is saved as the turn's user message, which a later `reset` replay of the saved conversation includes. A session reopened otherwise, or first by a prompt, keeps the turn `interrupted`, as does a turn with a `timeout_ms` or of a session opened with `idle_wake: never`.
 - `deleted`: `rho/session/delete` deleted the session.
@@ -450,7 +450,7 @@ A session's `options` are what a frontend shows as its settings and command menu
 | `add_directory` | `path` | Lets the session's tools reach the directory at the absolute `path`, and tells the model so from its next turn on, with a saved row; clients get a `notice`. A path that is not a directory, or one the session already reaches, is `InvalidParams`. |
 | `select_node` | `node` | Continues the conversation from `node`, the id of a node in the session's saved tree, such as a row [`rho/session/tree`](#the-conversation-tree-and-workspace-rewind) lists: later turns branch from it, and the nodes after it stay in the tree. The daemon detaches every attached client as `lagged`; attaching again replays the conversation up to `node`. A node the tree does not hold, or a session with nothing saved, is `InvalidParams`. |
 | `rewind_workspace` | `checkpoint` | Puts back the files the turn of workspace checkpoint `checkpoint` (the id of the node its turn ended on, a turn's `checkpoint.id` in [`rho/session/tree`](#the-conversation-tree-and-workspace-rewind), which `rho/session/rewind/preview` previews) and every later turn on the conversation's current branch changed, as one plan, where they still hold what the last of those turns left, and, when every one was put back, continues the conversation from before that turn as `select_node` does. Before rho 3.9 it undid that turn alone. Clients get what became of each file as a `notice`, which also says so when the files were put back but the conversation could not be moved. A checkpoint the session does not have, one off the current branch, a session in plan mode, or one with nothing saved is `InvalidParams`. It takes the turns on the branch when it applies, so a turn that ended after a client's preview is undone too; send `rewind_workspace_at` to undo only what the preview showed. |
-| `rewind_workspace_at` | `checkpoint`, `tip` | As `rewind_workspace`, only while the conversation's current node is still `tip`, the `tip` its [preview](#the-conversation-tree-and-workspace-rewind) reported. Once the conversation moved on, as when a turn ended, a node was selected, or a change saved a row, it is `ConversationMoved` and changes nothing: preview again and send the new `tip`. A daemon before rho 3.9 refuses the change as unknown. |
+| `rewind_workspace_at` | `checkpoint`, `tip` | As `rewind_workspace`, only while the conversation's current node is still `tip`, the `tip` its [preview](#the-conversation-tree-and-workspace-rewind) reported. Once the conversation moved on, as when a turn ended, a node was selected, or a change saved a row, it is `ConversationMoved` and changes nothing, whatever became of the checkpoint: preview again and send the new `tip`. Refusals that do not depend on the conversation, such as plan mode or a session with nothing saved, come first. A daemon before rho 3.9 refuses the change as unknown. |
 | `model_catalog` | | Reads the model lists again, after a client refreshed the lists the daemon shares on disk; every loaded session's options follow. A client that wants the lists fetched sends `rho/model/refresh` instead, which needs no session. |
 | `context` | `text`, `display` | Adds `text` to what the model reads from its next turn on, with no turn of its own, and saves it as a user row reading `display`. Attached clients get no event for it; a later reset replays the row. Empty `text` is `InvalidParams`. |
 
@@ -460,7 +460,7 @@ Settings persist with the session: from its first change on, the session keeps i
 
 ### The conversation tree and workspace rewind
 
-`select_node` and `rewind_workspace` take ids that only the session's files hold, so a client reads them from the daemon. `rho/session/tree` and `rho/session/rewind/preview` read a loaded session between its turns and change nothing: a session in a turn is `SessionBusy`, an unloaded one `SessionNotLoaded`. Read the tree again after a turn ends, after a `reset` replay, which follows any client's `select_node`, and after a change of your own.
+`select_node`, `rewind_workspace` and `rewind_workspace_at` take ids that only the session's files hold, so a client reads them from the daemon. `rho/session/tree` and `rho/session/rewind/preview` read a loaded session between its turns and change nothing: a session in a turn is `SessionBusy`, an unloaded one `SessionNotLoaded`. Read the tree again after a turn ends, after a `reset` replay, which follows any client's `select_node`, and after a change of your own.
 
 `rho/session/tree` answers with `rows`, depth first, each row before the rows that follow it and rows that follow the same one oldest first, and `current`, the row the conversation continues from; both are empty for a session that has saved nothing. A row is a prompt and everything its turn saved, as rho's `/tree` lists it: a turn that saves a node at each step, and a save with no new message after it such as a settings change, join one row while nothing branches between them. Each row has:
 
@@ -476,7 +476,7 @@ The tree is sent whole, not in pages.
 
 `rho/session/rewind/preview` plans `rewind_workspace` of `checkpoint` against the files as they are now and answers with:
 
-- `turns`: the checkpoints the rewind undoes, oldest first: `checkpoint`, then every later one on the conversation's current branch. A daemon before rho 3.9 sends none.
+- `turns`: the checkpoints the rewind undoes, oldest first: `checkpoint`, then every later one on the conversation's current branch.
 - `tip`: the conversation's current node, which the plan was made against; send it with `rewind_workspace_at` so the rewind undoes only what this preview shows.
 - `uncaptured_turns`: how many later turns on the branch took no checkpoint, as when capture paused at the session's checkpoint budget. What they wrote stays, though the conversation moves back past them.
 - `files`: each file those checkpoints captured, once, in path order, with its absolute `path`, its `action`, and `over_budget`, the per-file capture budget's `limit` and the bytes it `asked`, for a file too large to capture. `action` is `restore` (to what it held before the first of the turns changed it), `recreate` (the turns deleted it), `delete` (the turns created it), or, for a file the rewind leaves, `conflict` (it changed since the last turn that changed it, or between two of the turns, outside them), `unsupported` (a checkpoint could not capture it), or `unchanged` (it already holds what it held before the turns).
@@ -485,7 +485,9 @@ The tree is sent whole, not in pages.
 
 The rewind plans again when it runs, over the turns then on the branch, and checks each file again before it writes it: a turn that ends after the preview is undone by `rewind_workspace`, and refused by `rewind_workspace_at`, and a file that changes otherwise is left as a `conflict`. A checkpoint the session does not have, one off the current branch, a session in plan mode, or one with nothing saved is `InvalidParams`, as the rewind is.
 
-`NEXT_MAJOR(rho-protocol): type SelectNode's node and RewindWorkspace's checkpoint as TreeNodeId.` Until then send a row's `id` or a checkpoint's `id` as the string it is.
+`NEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.` Until then send a row's `id` as the string it is.
+
+`NEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.` Until then send `rewind_workspace_at`, whose ids are typed, to rewind what a preview showed.
 
 ### What started sessions run with
 

@@ -89,7 +89,7 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     let preview = planned(runtime.preview_rewind(&turn).unwrap());
 
     let rewind = runtime
-        .rewind_workspace(&turn, None, &config)
+        .rewind_workspace(&turn, /*tip*/ None, &config)
         .await
         .unwrap();
     let read = |path: &std::path::Path| fs::read_to_string(path).ok();
@@ -152,14 +152,14 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
     runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
 
     let mode = std::mem::replace(&mut runtime.permission.mode, PermissionMode::Plan);
-    let planning = runtime.rewind_workspace(&turn, None, &config).await;
+    let planning = runtime.rewind_workspace(&turn, /*tip*/ None, &config).await;
     let previewed_planning = runtime.preview_rewind(&turn);
     let after_refusal = fs::read_to_string(&file).unwrap();
     runtime.permission.mode = mode;
     fs::write(&file, "a later edit").unwrap();
     let preview = planned(runtime.preview_rewind(&turn).unwrap());
     let conflicted = runtime
-        .rewind_workspace(&turn, None, &config)
+        .rewind_workspace(&turn, /*tip*/ None, &config)
         .await
         .unwrap();
 
@@ -233,7 +233,7 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
     let preview = runtime.preview_rewind(&first).unwrap();
     let turns = preview.turns.clone();
     let rewind = runtime
-        .rewind_workspace(&first, None, &config)
+        .rewind_workspace(&first, /*tip*/ None, &config)
         .await
         .unwrap();
     let after_rewind = (
@@ -242,7 +242,9 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
         leaf(&runtime),
     );
     fs::write(&edited, "a later edit").unwrap();
-    let off_branch = runtime.rewind_workspace(&second, None, &config).await;
+    let off_branch = runtime
+        .rewind_workspace(&second, /*tip*/ None, &config)
+        .await;
 
     let RewoundConversation::Restored = rewind.conversation else {
         panic!("the conversation stayed: {:?}", rewind.conversation);

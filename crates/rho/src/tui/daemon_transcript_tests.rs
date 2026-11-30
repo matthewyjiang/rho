@@ -1,10 +1,14 @@
 use pretty_assertions::assert_eq;
 
 use super::DaemonCompactTurn;
-use crate::tui::{
-    daemon_events::{Rest, TurnState},
-    tests::test_app,
-    Entry, QueuedPrompt, StreamKind,
+use crate::{
+    session::tree::NodeId,
+    tui::{
+        daemon_events::{Rest, TurnState},
+        rewind_actions::RewindConfirmation,
+        tests::test_app,
+        ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
+    },
 };
 
 // Covers: a replayed chunk that continues the message a running turn
@@ -164,4 +168,40 @@ async fn every_turn_end_rechecks_paths_found_missing() {
 
         assert_eq!(linked_paths_after_checks(&mut app), 1, "{name}: after");
     }
+}
+
+// Covers: a rewind confirmation on screen when a turn ends is planned
+// again, or closed when it can no longer be, never left to confirm a
+// preview from before the turn (the rewind would undo what the turn did
+// unseen, or be refused).
+// Owner: daemon transcript (turn end vs rewind confirmation)
+#[tokio::test]
+async fn a_turn_end_leaves_no_rewind_confirmation_from_before_it() {
+    let mut app = test_app();
+    let stale = RewindConfirmation {
+        checkpoint: NodeId::from_string("checkpoint").unwrap(),
+        tip: NodeId::from_string("tip").unwrap(),
+    };
+    app.input_ui
+        .set_composer(ComposerMode::Picker(UiPicker::confirm_rewind(
+            "Confirm workspace rewind",
+            vec![PickerItem::new(
+                "Confirm workspace rewind".into(),
+                stale.value(),
+            )],
+        )));
+    let open_before = app.open_rewind_confirmation();
+
+    app.show_daemon_turn(TurnState::Resting(Rest::Ready)).await;
+
+    // The test app follows no saved session, so the preview can't be planned again.
+    assert_eq!(
+        (
+            open_before,
+            app.open_rewind_confirmation(),
+            app.status()
+                .starts_with("a turn ended; the rewind can no longer be previewed")
+        ),
+        (Some(stale), None, true)
+    );
 }

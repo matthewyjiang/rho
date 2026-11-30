@@ -199,7 +199,7 @@ impl SessionRuntime {
     pub(crate) fn preview_rewind(&self, target: &NodeId) -> Result<RewindPreview, RewindError> {
         let PlannedWorkspaceRewind {
             planned, before, ..
-        } = self.plan_rewind(target)?;
+        } = self.plan_rewind(target, /*tip*/ None)?;
         let tip = planned.tip.clone();
         let returns_to = plans_full_restore(&planned.plan)
             .then(|| self.tree_row_of(&before))
@@ -221,7 +221,8 @@ impl SessionRuntime {
     /// moving the conversation can still fail after, which
     /// [`RewoundConversation::Failed`] says. With `tip`, the node a preview
     /// was planned at, a conversation that moved on since is
-    /// [`RewindError::Moved`], before a file is written.
+    /// [`RewindError::Moved`], before the checkpoint is looked at.
+    // NEXT_MAJOR(rho-protocol): make tip required once RewindWorkspaceAt folds into RewindWorkspace.
     pub(crate) async fn rewind_workspace(
         &mut self,
         target: &NodeId,
@@ -233,13 +234,7 @@ impl SessionRuntime {
             workspace,
             planned,
             before,
-        } = self.plan_rewind(target)?;
-        if let Some(expected) = tip.filter(|&expected| *expected != planned.tip) {
-            return Err(RewindError::Moved {
-                expected: expected.clone(),
-                now: planned.tip,
-            });
-        }
+        } = self.plan_rewind(target, tip)?;
         let audit = planned
             .restore(&store, &workspace)
             .map_err(RewindError::Failed)?;
@@ -258,9 +253,14 @@ impl SessionRuntime {
     }
 
     /// Plans the rewind of checkpoint `target` against the workspace as it
-    /// is, refusing a session or checkpoint that cannot rewind.
-    fn plan_rewind(&self, target: &NodeId) -> Result<PlannedWorkspaceRewind, RewindError> {
-        use RewindError::{Failed, Refused};
+    /// is, refusing a session or checkpoint that cannot rewind, and, with
+    /// `tip`, a conversation whose current node is no longer `tip`.
+    fn plan_rewind(
+        &self,
+        target: &NodeId,
+        tip: Option<&NodeId>,
+    ) -> Result<PlannedWorkspaceRewind, RewindError> {
+        use RewindError::{Failed, Moved, Refused};
         if self.permission.mode == PermissionMode::Plan {
             return Err(Refused(anyhow::anyhow!(
                 "workspace rewind is unavailable in plan permission mode"
@@ -285,16 +285,31 @@ impl SessionRuntime {
         .map_err(|error| Failed(error.into()))?;
         // A journal or tree that cannot be read is a failure, not a
         // checkpoint the session does not have.
+        // The tip is compared in the same read as the plan, and before it: a
+        // checkpoint another rewind or a selected node left off the branch
+        // is the conversation having moved, not a bad checkpoint.
         let planned = stored
-            .with_session_tree(|tree| Ok(PlannedRewind::new(&store, &workspace, target, tree)))
-            .map_err(Failed)?
-            .map_err(|error| {
-                if error.refused() {
-                    Refused(error.into())
-                } else {
-                    Failed(error.into())
+            .with_session_tree(|tree| {
+                let now = tree.active_leaf_id();
+                if let (Some(expected), Some(now)) = (tip, now) {
+                    if expected != now {
+                        return Ok(Err(Moved {
+                            expected: expected.clone(),
+                            now: now.clone(),
+                        }));
+                    }
                 }
-            })?;
+                Ok(
+                    PlannedRewind::new(&store, &workspace, target, tree).map_err(|error| {
+                        if error.refused() {
+                            Refused(error.into())
+                        } else {
+                            Failed(error.into())
+                        }
+                    }),
+                )
+            })
+            .map_err(Failed)??;
         let before = planned.turns.before().clone();
         // The node must still be there to return to once files changed.
         stored.history_for_node(&before).map_err(Refused)?;

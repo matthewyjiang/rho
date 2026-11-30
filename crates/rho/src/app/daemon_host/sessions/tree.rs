@@ -2,7 +2,7 @@
 //! rewinding one of its workspace checkpoints would do
 //! (`rho/session/rewind/preview`), so a client can offer
 //! [`rho_protocol::SessionChange::SelectNode`] and
-//! [`rho_protocol::SessionChange::RewindWorkspace`] without reading the
+//! [`rho_protocol::SessionChange::RewindWorkspaceAt`] without reading the
 //! session's files. Both read between the session's turns and change
 //! nothing.
 
@@ -73,22 +73,10 @@ impl Sessions {
             returns_to,
         } = runtime
             .preview_rewind(&target)
-            .map_err(|error| match error {
-                RewindError::Refused(error) => {
-                    RpcError::new(ErrorCode::InvalidParams, format!("{error:#}"))
-                }
-                RewindError::Failed(error) => RpcError::new(
-                    ErrorCode::InternalError,
-                    format!("could not plan the workspace rewind: {error:#}"),
-                ),
-                // A preview holds the rewind to no node.
-                moved @ RewindError::Moved { .. } => {
-                    RpcError::new(ErrorCode::InternalError, moved.to_string())
-                }
-            })?;
+            .map_err(|error| rewind_error(error, "plan the workspace rewind"))?;
         Ok(SessionRewindPreviewResponse::new(
             turns.iter().map(node_to_wire).collect(),
-            Some(node_to_wire(&tip)),
+            node_to_wire(&tip),
             u32::try_from(plan.uncaptured_turns).unwrap_or(u32::MAX),
             plan.entries.into_iter().map(file_to_wire).collect(),
             plan.limitations.iter().map(untracked_to_wire).collect(),
@@ -99,6 +87,23 @@ impl Sessions {
                 None => wire::RewindConversation::Stays,
             },
         ))
+    }
+}
+
+/// The wire error for a rewind, or its preview, that changed nothing:
+/// `doing` names what failed, as "rewind the workspace".
+pub(super) fn rewind_error(error: RewindError, doing: &str) -> RpcError {
+    match error {
+        RewindError::Refused(error) => {
+            RpcError::new(ErrorCode::InvalidParams, format!("{error:#}"))
+        }
+        RewindError::Failed(error) => RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not {doing}: {error:#}"),
+        ),
+        moved @ RewindError::Moved { .. } => {
+            RpcError::new(ErrorCode::ConversationMoved, moved.to_string())
+        }
     }
 }
 

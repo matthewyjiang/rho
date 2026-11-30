@@ -42,8 +42,8 @@ use crate::{
     app::{
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
-            AddDirError, RewindError, RewoundConversation, SelectNodeError, SessionRuntime,
-            SettingChangeError, StartedModel,
+            AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
+            StartedModel,
         },
         workspace_rewind::rewind_audit_text,
     },
@@ -80,6 +80,7 @@ enum Change {
         checkpoint: NodeId,
         /// The node the requester's preview was planned at, which the
         /// conversation must still be at.
+        // NEXT_MAJOR(rho-protocol): make tip required once RewindWorkspaceAt folds into RewindWorkspace.
         tip: Option<NodeId>,
     },
 }
@@ -377,16 +378,7 @@ impl Change {
                 let rewind = runtime
                     .rewind_workspace(&checkpoint, tip.as_ref(), config)
                     .await
-                    .map_err(|error| match error {
-                        RewindError::Refused(error) => invalid(format!("{error:#}")),
-                        RewindError::Failed(error) => RpcError::new(
-                            ErrorCode::InternalError,
-                            format!("could not rewind the workspace: {error:#}"),
-                        ),
-                        moved @ RewindError::Moved { .. } => {
-                            RpcError::new(ErrorCode::ConversationMoved, moved.to_string())
-                        }
-                    })?;
+                    .map_err(|error| super::tree::rewind_error(error, "rewind the workspace"))?;
                 let audit = |restored| rewind_audit_text(&rewind.audit, runtime.cwd(), restored);
                 return Ok(match rewind.conversation {
                     RewoundConversation::Restored => Applied::Restarted {

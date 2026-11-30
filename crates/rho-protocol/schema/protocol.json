@@ -9347,7 +9347,7 @@
           "type": "object"
         },
         {
-          "description": "Continue the conversation from `node`, a node of the session's saved\ntree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]\nlists), as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): type SelectNode's node and RewindWorkspace's checkpoint as TreeNodeId.\n\nBoth shipped as strings before [`super::TreeNodeId`], and a field of\na variant cannot be retyped in a minor; send `id.as_str()` until then.",
+          "description": "Continue the conversation from `node`, a node of the session's saved\ntree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]\nlists), as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.\n\nIt shipped as a string before [`super::TreeNodeId`], and a field of\na variant cannot be retyped in a minor; send `id.as_str()` until then.",
           "properties": {
             "kind": {
               "const": "select_node",
@@ -9364,7 +9364,7 @@
           "type": "object"
         },
         {
-          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].\n\nIt takes the turns on the branch when it applies, so a turn that\nended after a client's preview is undone too: send\n[`Self::RewindWorkspaceAt`] to undo only what the preview showed.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.\n\nA field cannot be added to a shipped variant in a minor, so the\nguarded rewind is a variant of its own until then.",
+          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].\n\nIt takes the turns on the branch when it applies, so a turn that\nended after a client's preview is undone too: send\n[`Self::RewindWorkspaceAt`] to undo only what the preview showed.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.\n\nA field cannot be added to a shipped variant in a minor, so the\nguarded rewind is a variant of its own until then, and this one's\ncheckpoint stays a string.",
           "properties": {
             "checkpoint": {
               "type": "string"
@@ -9381,7 +9381,7 @@
           "type": "object"
         },
         {
-          "description": "[`Self::RewindWorkspace`] of `checkpoint`, only while the\nconversation's current node is still `tip`, the\n[`super::SessionRewindPreviewResponse::tip`] its preview reported.\nOnce the conversation moved on, as when a turn ended, it is\n[`crate::ErrorCode::ConversationMoved`] and changes nothing.",
+          "description": "[`Self::RewindWorkspace`] of `checkpoint`, only while the\nconversation's current node is still `tip`, the\n[`super::SessionRewindPreviewResponse::tip`] its preview reported.\nOnce the conversation moved on, as when a turn ended, a node was\nselected, or a change saved a row, it is\n[`crate::ErrorCode::ConversationMoved`] and changes nothing, whatever\nbecame of the checkpoint; refusals that do not depend on the\nconversation, such as plan mode, come first.",
           "properties": {
             "checkpoint": {
               "$ref": "#/$defs/TreeNodeId"
@@ -12050,25 +12050,18 @@
           "type": "array"
         },
         "tip": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TreeNodeId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The conversation's current node, which the plan was made against:\nwhat [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so\nthe rewind undoes only what this preview shows. A daemon before it\nsends none."
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "The conversation's current node, which the plan was made against:\nwhat [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so\nthe rewind undoes only what this preview shows."
         },
         "turns": {
-          "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. The rewind takes them again when it runs, so a turn\nthat ends in between is undone too. A daemon before rewinds undid\nlater turns sends none, and undoes the one asked about alone.",
+          "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. A turn that ends after the preview is undone too by\n[`super::SessionChange::RewindWorkspace`], which takes the turns\nagain when it runs, and refused by\n[`super::SessionChange::RewindWorkspaceAt`] held to [`Self::tip`].",
           "items": {
             "$ref": "#/$defs/TreeNodeId"
           },
           "type": "array"
         },
         "uncaptured_turns": {
-          "description": "How many later turns on the branch took no checkpoint, as when\ncapture paused at the session's checkpoint budget: what they wrote\nstays, though the conversation moves back past them. A daemon before\nit sends none.",
+          "description": "How many later turns on the branch took no checkpoint, as when\ncapture paused at the session's checkpoint budget: what they wrote\nstays, though the conversation moves back past them. Left out when\nnone.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -12082,6 +12075,8 @@
         }
       },
       "required": [
+        "turns",
+        "tip",
         "files",
         "untracked",
         "conversation"
@@ -14176,7 +14171,7 @@
       "description": "Where a tool call is."
     },
     "TreeNodeId": {
-      "description": "One node of a session's saved tree: what\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take, as strings until the\nnext major (see [`super::SessionChange::SelectNode`]).",
+      "description": "One node of a session's saved tree: what\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspaceAt`] take; `SelectNode` and\n[`super::SessionChange::RewindWorkspace`] take it as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
       "type": "string"
     },
     "TreePrompt": {

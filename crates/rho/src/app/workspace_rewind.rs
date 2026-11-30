@@ -126,10 +126,11 @@ impl PlannedRewind {
         let plan = plan_restore(&turns, &current)?;
         Ok(Self {
             turns,
-            // The target is on the path, so it has a tip.
-            tip: path
-                .last()
-                .map_or_else(|| target.clone(), |tip| tip.id().clone()),
+            // The target is on the active path, which ends at the leaf.
+            tip: tree
+                .active_leaf_id()
+                .cloned()
+                .ok_or_else(|| PlanRewindError::NotFound(target.clone()))?,
             current,
             plan,
         })

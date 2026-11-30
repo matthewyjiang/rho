@@ -163,9 +163,9 @@ pub enum SessionChange {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): type SelectNode's node and RewindWorkspace's checkpoint as TreeNodeId.
+    /// NEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.
     ///
-    /// Both shipped as strings before [`super::TreeNodeId`], and a field of
+    /// It shipped as a string before [`super::TreeNodeId`], and a field of
     /// a variant cannot be retyped in a minor; send `id.as_str()` until then.
     SelectNode { node: String },
     /// Put back the files that the turn of workspace checkpoint
@@ -190,13 +190,17 @@ pub enum SessionChange {
     /// NEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.
     ///
     /// A field cannot be added to a shipped variant in a minor, so the
-    /// guarded rewind is a variant of its own until then.
+    /// guarded rewind is a variant of its own until then, and this one's
+    /// checkpoint stays a string.
     RewindWorkspace { checkpoint: String },
     /// [`Self::RewindWorkspace`] of `checkpoint`, only while the
     /// conversation's current node is still `tip`, the
     /// [`super::SessionRewindPreviewResponse::tip`] its preview reported.
-    /// Once the conversation moved on, as when a turn ended, it is
-    /// [`crate::ErrorCode::ConversationMoved`] and changes nothing.
+    /// Once the conversation moved on, as when a turn ended, a node was
+    /// selected, or a change saved a row, it is
+    /// [`crate::ErrorCode::ConversationMoved`] and changes nothing, whatever
+    /// became of the checkpoint; refusals that do not depend on the
+    /// conversation, such as plan mode, come first.
     RewindWorkspaceAt {
         checkpoint: super::TreeNodeId,
         tip: super::TreeNodeId,

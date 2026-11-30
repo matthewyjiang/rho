@@ -1,6 +1,6 @@
 //! A session's conversation tree and workspace checkpoints, for a frontend
 //! to offer [`super::SessionChange::SelectNode`] and
-//! [`super::SessionChange::RewindWorkspace`], whose ids only the session's
+//! [`super::SessionChange::RewindWorkspaceAt`], whose ids only the session's
 //! files hold.
 //!
 //! [`SESSION_TREE`] lists the tree as rho's `/tree` does, one row for each
@@ -22,7 +22,7 @@ use super::{CompactionCounts, MessageId, SessionId};
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_TREE: &str = "rho/session/tree";
 
-/// Say what [`super::SessionChange::RewindWorkspace`] of a checkpoint would
+/// Say what [`super::SessionChange::RewindWorkspaceAt`] of a checkpoint would
 /// do to the files as they are now, writing nothing. It is refused as
 /// [`SESSION_TREE`] is, and as that change would be: a checkpoint the
 /// session does not have, one off the conversation's current branch, a
@@ -33,7 +33,8 @@ pub const SESSION_REWIND_PREVIEW: &str = "rho/session/rewind/preview";
 
 /// One node of a session's saved tree: what
 /// [`super::SessionChange::SelectNode`] and
-/// [`super::SessionChange::RewindWorkspace`] take, as strings until the
+/// [`super::SessionChange::RewindWorkspaceAt`] take; `SelectNode` and
+/// [`super::SessionChange::RewindWorkspace`] take it as a string until the
 /// next major (see [`super::SessionChange::SelectNode`]).
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -303,21 +304,19 @@ impl SessionRewindPreviewParams {
 pub struct SessionRewindPreviewResponse {
     /// The checkpoints the rewind would undo, oldest first: the one asked
     /// about, then every later one on the conversation's current branch, as
-    /// they are now. The rewind takes them again when it runs, so a turn
-    /// that ends in between is undone too. A daemon before rewinds undid
-    /// later turns sends none, and undoes the one asked about alone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// they are now. A turn that ends after the preview is undone too by
+    /// [`super::SessionChange::RewindWorkspace`], which takes the turns
+    /// again when it runs, and refused by
+    /// [`super::SessionChange::RewindWorkspaceAt`] held to [`Self::tip`].
     pub turns: Vec<TreeNodeId>,
     /// The conversation's current node, which the plan was made against:
     /// what [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so
-    /// the rewind undoes only what this preview shows. A daemon before it
-    /// sends none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tip: Option<TreeNodeId>,
+    /// the rewind undoes only what this preview shows.
+    pub tip: TreeNodeId,
     /// How many later turns on the branch took no checkpoint, as when
     /// capture paused at the session's checkpoint budget: what they wrote
-    /// stays, though the conversation moves back past them. A daemon before
-    /// it sends none.
+    /// stays, though the conversation moves back past them. Left out when
+    /// none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub uncaptured_turns: u32,
     /// Each file those turns' checkpoints captured, in path order, once.
@@ -331,7 +330,7 @@ impl SessionRewindPreviewResponse {
     /// Builds it from each of its fields.
     pub fn new(
         turns: Vec<TreeNodeId>,
-        tip: Option<TreeNodeId>,
+        tip: TreeNodeId,
         uncaptured_turns: u32,
         files: Vec<RewindFile>,
         untracked: Vec<UntrackedEffect>,
