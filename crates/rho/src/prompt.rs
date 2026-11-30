@@ -170,6 +170,8 @@ For display math, use closed `$$ ... $$` blocks. The TUI renders a limited TeX s
 Inline `$...$` math renders only when it fits one text row: simple superscripts or subscripts (`x^2`, `a_i`), Greek letters, and symbols. Taller inline formulas (`\frac`, summation limits, mixed `x_i^2` scripts) stay raw source text, so put those in `$$` blocks instead.
 
 To show the user an image file, put `![alt](path)` on its own line with a workspace-relative or absolute path. Images inside prose and remote URLs show only the alt text. Never embed base64 or `data:` URLs.
+
+When you mention a file, name it by its path relative to your working directory, in inline code outside fenced code blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it. Some clients link these paths to the file.
 "#,
     );
     let grep_available = tools.iter().any(|tool| tool.name == "grep");
