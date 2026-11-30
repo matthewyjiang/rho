@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rho_protocol::DaemonStatusAnswer;
 use rho_protocol::{
     AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse, AuthListParams,
     AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginParams,
@@ -384,6 +385,12 @@ impl Service for DaemonHost {
         }
     }
 
+    async fn answer_status(&self) -> DaemonStatusAnswer {
+        // The asking connection is one of them.
+        let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
+        DaemonStatusAnswer::new(self.status().await, Some(others))
+    }
+
     fn hello(&self, client: &ClientInfo) {
         self.clients.fetch_add(1, Ordering::Relaxed);
         self.upgrades.heard(client);
@@ -541,9 +548,9 @@ impl Service for DaemonHost {
         self.sessions.processes(params).await
     }
 
-    async fn list_session_background(
+    async fn answer_session_background_list(
         &self,
-    ) -> Result<rho_protocol::SessionBackgroundListResponse, RpcError> {
+    ) -> Result<rho_protocol::SessionBackgroundListAnswer, RpcError> {
         Ok(self.sessions.background_list())
     }
 

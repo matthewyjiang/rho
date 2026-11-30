@@ -70,6 +70,109 @@ pub struct SessionBackground {
     pub work: Vec<BackgroundWork>,
 }
 
+/// What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded
+/// session's background work, and whether the session waits on each item.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+///
+/// `BackgroundWork`, `SessionBackground` and
+/// `SessionBackgroundListResponse` have only public fields and are not
+/// `#[non_exhaustive]`, so a field is a major change. Until then this type
+/// is `SessionBackgroundListResponse` with what `BackgroundWork` cannot
+/// take beside each item, and the schema publishes
+/// [`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only
+/// `SessionBackgroundListResponse` ignores the rest; one that reads this
+/// type asks with [`super::SessionBackgroundListAnswered`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionBackgroundListAnswer {
+    /// Each loaded session with background work, by session id. A session
+    /// absent here has none, or is not loaded. A subagent's session lists
+    /// none while its run is under way; the run is a
+    /// [`BackgroundItem::Subagent`] of its parent's.
+    pub sessions: Vec<ListedSessionBackground>,
+}
+
+impl SessionBackgroundListAnswer {
+    /// The answer listing `sessions`: the way to build it until the next
+    /// major.
+    pub fn new(sessions: Vec<ListedSessionBackground>) -> Self {
+        Self { sessions }
+    }
+}
+
+/// The answer of a daemon that does not say which work is awaited.
+impl From<SessionBackgroundListResponse> for SessionBackgroundListAnswer {
+    fn from(response: SessionBackgroundListResponse) -> Self {
+        let sessions = response.sessions.into_iter().map(|listed| {
+            let work = listed.work.into_iter();
+            let work = work.map(|work| ListedBackgroundWork::new(work, /*awaited*/ None));
+            ListedSessionBackground::new(listed.session, work.collect())
+        });
+        Self::new(sessions.collect())
+    }
+}
+
+/// One loaded session's background work, in a
+/// [`SessionBackgroundListAnswer`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ListedSessionBackground {
+    pub session: SessionId,
+    /// What still runs, and what ended whose result the session's model has
+    /// not been given, as [`super::SessionEvent::Background`] lists it;
+    /// never empty. [`BackgroundStatus::is_running`] tells which runs.
+    pub work: Vec<ListedBackgroundWork>,
+}
+
+impl ListedSessionBackground {
+    /// `session`'s `work`: the way to build it until the next major.
+    pub fn new(session: SessionId, work: Vec<ListedBackgroundWork>) -> Self {
+        Self { session, work }
+    }
+}
+
+/// One piece of a session's background work, [`BackgroundWork`] flat, and
+/// whether the session waits on it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ListedBackgroundWork {
+    #[serde(flatten)]
+    pub work: BackgroundWork,
+    /// Whether the session waits on it between turns: once it finishes,
+    /// the daemon or the session's host starts a turn that gives the model
+    /// its result, so while it runs the session does not settle
+    /// ([`super::SessionActivity`]), unless its results are held
+    /// ([`SESSION_BACKGROUND_HOLD`]). A process started as a service is
+    /// never awaited: it neither wakes the session nor holds a turn open.
+    /// Nor is the work of a session whose prompts hold until their work
+    /// finishes ([`super::IdleWake::Never`]), which waits on nothing
+    /// between turns. Tasks and workflow runs are, and subagents the
+    /// daemon's turns deliver. So a client that shows sessions from the
+    /// job list tells one whose work it waits on from one that only keeps
+    /// a server running. Absent when the daemon can't tell, as one that
+    /// predates it, which a client reads as not knowing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaited: Option<bool>,
+}
+
+impl ListedBackgroundWork {
+    /// `work`, awaited as `awaited` says when the daemon knows.
+    pub fn new(work: BackgroundWork, awaited: Option<bool>) -> Self {
+        Self { work, awaited }
+    }
+}
+
 /// Params of [`SESSION_BACKGROUND_STOP`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionBackgroundStopParams {

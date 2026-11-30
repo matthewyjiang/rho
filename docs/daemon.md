@@ -8,8 +8,8 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 | Command | What it does |
 | --- | --- |
-| `rho daemon status` | Show whether the daemon runs, its version, its jobs, and a pending update. Add `--json` for JSON. |
-| `rho daemon start` | Start the daemon if none runs. Safe to run again. |
+| `rho daemon status` | Show whether the daemon runs, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
+| `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
@@ -244,6 +244,8 @@ If your `rho` and the daemon are different versions, here is what happens:
 | Newer daemon | `rho` fails and tells you to update. A TUI left open across an update hits this. Reopen the session with `rho --resume <id>`. |
 
 `rho daemon stop` and `rho daemon restart` work with any daemon version.
+
+A program that starts the daemon, such as a desktop client over SSH, can run `rho daemon start --json`. It prints one JSON object: `{"outcome": "running", "pid", "version"}` once a daemon answers, or, when the daemon's protocol and this `rho`'s are incompatible and the daemon was left running, `{"outcome": "refused", "mismatch"}` and exits with status 1. `mismatch` is the refusal's data from the [protocol's handshake](/protocol#connection), as this `rho` reads it: which side to change and, for an older daemon, what restarting it would cost. Any other failure prints no JSON, only the error.
 
 ## Checking the daemon
 

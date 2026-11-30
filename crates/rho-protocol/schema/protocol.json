@@ -2606,9 +2606,18 @@
       ],
       "type": "object"
     },
-    "DaemonStatus": {
-      "description": "Result of [`DAEMON_STATUS`].",
+    "DaemonStatusAnswer": {
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
+        "clients": {
+          "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "credential_store": {
           "$ref": "#/$defs/CredentialStoreStatus",
           "description": "The credential store the daemon keeps provider credentials in, what\nchose it, and whether the daemon can reach it."
@@ -4547,6 +4556,62 @@
         "origin",
         "linked_at",
         "watched"
+      ],
+      "type": "object"
+    },
+    "ListedBackgroundWork": {
+      "description": "One piece of a session's background work, [`BackgroundWork`] flat, and\nwhether the session waits on it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "properties": {
+        "awaited": {
+          "description": "Whether the session waits on it between turns: once it finishes,\nthe daemon or the session's host starts a turn that gives the model\nits result, so while it runs the session does not settle\n([`super::SessionActivity`]), unless its results are held\n([`SESSION_BACKGROUND_HOLD`]). A process started as a service is\nnever awaited: it neither wakes the session nor holds a turn open.\nNor is the work of a session whose prompts hold until their work\nfinishes ([`super::IdleWake::Never`]), which waits on nothing\nbetween turns. Tasks and workflow runs are, and subagents the\ndaemon's turns deliver. So a client that shows sessions from the\njob list tells one whose work it waits on from one that only keeps\na server running. Absent when the daemon can't tell, as one that\npredates it, which a client reads as not knowing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "description": "A process's exit code, once it exited with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "item": {
+          "$ref": "#/$defs/BackgroundItem"
+        },
+        "status": {
+          "$ref": "#/$defs/BackgroundStatus"
+        },
+        "title": {
+          "description": "What it shows as: a process's command line, a workflow's name, a\nsubagent's title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ListedSessionBackground": {
+      "description": "One loaded session's background work, in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "work": {
+          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
+          "items": {
+            "$ref": "#/$defs/ListedBackgroundWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session",
+        "work"
       ],
       "type": "object"
     },
@@ -9054,26 +9119,6 @@
       ],
       "type": "object"
     },
-    "SessionBackground": {
-      "description": "One loaded session's background work.",
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "work": {
-          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
-          "items": {
-            "$ref": "#/$defs/BackgroundWork"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "session",
-        "work"
-      ],
-      "type": "object"
-    },
     "SessionBackgroundHoldParams": {
       "description": "Params of [`SESSION_BACKGROUND_HOLD`].",
       "properties": {
@@ -9090,17 +9135,13 @@
       "description": "Result of [`SESSION_BACKGROUND_HOLD`]: the session's results wait for\nits next turn.",
       "type": "object"
     },
-    "SessionBackgroundListParams": {
-      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
-      "type": "object"
-    },
-    "SessionBackgroundListResponse": {
-      "description": "Result of [`SESSION_BACKGROUND_LIST`]: a point-in-time read, not a\nsubscription.",
+    "SessionBackgroundListAnswer": {
+      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded\nsession's background work, and whether the session waits on each item.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then this type\nis `SessionBackgroundListResponse` with what `BackgroundWork` cannot\ntake beside each item, and the schema publishes\n[`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only\n`SessionBackgroundListResponse` ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].",
       "properties": {
         "sessions": {
           "description": "Each loaded session with background work, by session id. A session\nabsent here has none, or is not loaded. A subagent's session lists\nnone while its run is under way; the run is a\n[`BackgroundItem::Subagent`] of its parent's.",
           "items": {
-            "$ref": "#/$defs/SessionBackground"
+            "$ref": "#/$defs/ListedSessionBackground"
           },
           "type": "array"
         }
@@ -9108,6 +9149,10 @@
       "required": [
         "sessions"
       ],
+      "type": "object"
+    },
+    "SessionBackgroundListParams": {
+      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
       "type": "object"
     },
     "SessionBackgroundStopParams": {
@@ -14876,7 +14921,7 @@
         "$ref": "#/$defs/StatusParams"
       },
       "result": {
-        "$ref": "#/$defs/DaemonStatus"
+        "$ref": "#/$defs/DaemonStatusAnswer"
       }
     },
     "rho/daemon/stop": {
@@ -15060,7 +15105,7 @@
         "$ref": "#/$defs/SessionBackgroundListParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionBackgroundListResponse"
+        "$ref": "#/$defs/SessionBackgroundListAnswer"
       }
     },
     "rho/session/background/stop": {

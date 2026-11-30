@@ -18,7 +18,10 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
-use super::{awaited::AwaitedWork, LoadedSession, Sessions};
+use super::{
+    awaited::{self, AwaitedWork},
+    LoadedSession, Sessions,
+};
 use crate::{
     app::{
         peer_sessions::PeerInbox,
@@ -282,10 +285,9 @@ impl Sessions {
     }
 
     /// `rho/session/background/list`: each loaded session with background
-    /// work, by session id.
-    pub(in crate::app::daemon_host) fn background_list(
-        &self,
-    ) -> wire::SessionBackgroundListResponse {
+    /// work, by session id, each item saying whether the session waits on
+    /// it.
+    pub(in crate::app::daemon_host) fn background_list(&self) -> wire::SessionBackgroundListAnswer {
         // Copied out first, so the daemon-wide map is not held while each
         // feed's list is cloned.
         let loaded: Vec<_> = self
@@ -295,14 +297,19 @@ impl Sessions {
             .collect();
         let mut sessions: Vec<_> = loaded
             .into_iter()
-            .map(|(session, loaded)| wire::SessionBackground {
-                session: wire::SessionId::new(session.to_string()),
-                work: loaded.feed.background(),
+            .map(|(session, loaded)| {
+                let awaited = loaded.background.awaited();
+                let work = loaded.feed.background().into_iter().map(|work| {
+                    let awaits = awaited::awaits(awaited.as_ref(), &work.item);
+                    wire::ListedBackgroundWork::new(work, awaits)
+                });
+                let session = wire::SessionId::new(session.to_string());
+                wire::ListedSessionBackground::new(session, work.collect())
             })
             .filter(|listed| !listed.work.is_empty())
             .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
-        wire::SessionBackgroundListResponse { sessions }
+        wire::SessionBackgroundListAnswer::new(sessions)
     }
 
     /// `rho/session/background/stop`.
