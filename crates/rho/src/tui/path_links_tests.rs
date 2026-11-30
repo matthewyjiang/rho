@@ -82,3 +82,32 @@ fn checks_of_another_workspace_change_nothing() {
     assert!(moved.apply(check.run()).is_empty());
     assert!(PathLinker::new(&moved).whole("a.rs", STYLE).is_none());
 }
+
+/// A check follows symlinks before `..`, so the link opens the file the
+/// path leads to on disk, and a symlink out of the workspace links nothing.
+#[cfg(unix)]
+#[test]
+fn checks_resolve_symlinks_and_stay_in_the_workspace() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    let outside = tempfile::tempdir().expect("tempdir");
+    let root = workspace.path();
+    for dir in ["src", "other/deep"] {
+        fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    for file in ["src/a.rs", "other/a.rs"] {
+        fs::write(root.join(file), "").expect("write");
+    }
+    fs::write(outside.path().join("secret.rs"), "").expect("write");
+    std::os::unix::fs::symlink(root.join("other/deep"), root.join("src/link")).expect("symlink");
+    std::os::unix::fs::symlink(outside.path(), root.join("src/out")).expect("symlink");
+
+    let mut index = PathIndex::new(root.to_path_buf());
+    index.want(["src/link/../a.rs", "src/out/secret.rs"]);
+    assert_eq!(check_queued(&mut index), ["src/link/../a.rs"]);
+    let mut linker = PathLinker::new(&index);
+    let runs = linker
+        .whole("src/link/../a.rs", STYLE)
+        .expect("the path links");
+    let url = runs[0].link.clone().expect("linked");
+    assert!(url.ends_with("/other/a.rs"), "{url}");
+}

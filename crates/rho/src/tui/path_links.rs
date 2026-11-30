@@ -13,7 +13,7 @@
 mod target;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -81,13 +81,16 @@ impl PathIndex {
     /// Queues every path a check found missing, or that a running check may
     /// have looked up too early: the turn that just ended may have written it.
     pub(super) fn recheck_missing(&mut self) {
+        let queued: HashSet<&str> = self.queued.iter().map(String::as_str).collect();
+        let mut recheck = Vec::new();
         for (path, known) in &mut self.known {
-            let in_flight = *known == Known::Checking && !self.queued.contains(path);
+            let in_flight = *known == Known::Checking && !queued.contains(path.as_str());
             if *known == Known::Missing || in_flight {
                 *known = Known::Checking;
-                self.queued.push(path.clone());
+                recheck.push(path.clone());
             }
         }
+        self.queued.extend(recheck);
     }
 
     /// Takes every queued path as one check, if any are queued.
@@ -134,18 +137,22 @@ pub(super) struct CheckedPaths {
 }
 
 impl PathCheck {
-    /// Looks up every path. Blocks; run it off the UI thread.
+    /// Looks up every path. Blocks; run it off the UI thread. A path links
+    /// when it resolves, symlinks and `..` followed, to a file inside the
+    /// workspace; the URL names that file.
     pub(super) fn run(self) -> CheckedPaths {
         let host = file_url_host();
+        let root = self.workspace.canonicalize().ok();
         let paths = self
             .paths
             .into_iter()
             .map(|path| {
-                let full = self.workspace.join(&path);
-                let url = full
-                    .is_file()
-                    .then(|| file_url(&full, host.as_deref()))
-                    .flatten();
+                let url = root.as_deref().and_then(|root| {
+                    let file = self.workspace.join(&path).canonicalize().ok()?;
+                    (file.starts_with(root) && file.is_file())
+                        .then(|| file_url(&file, host.as_deref()))
+                        .flatten()
+                });
                 (path, url)
             })
             .collect();

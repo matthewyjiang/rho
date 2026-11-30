@@ -388,6 +388,8 @@ impl App {
         }
         self.turn.clear_tool_calls();
         self.settle_surfaces();
+        // However the turn ended, it may have written files its messages named.
+        self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
         if !self.turn.is_provider_turn() {
             return;

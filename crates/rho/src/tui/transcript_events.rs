@@ -507,8 +507,6 @@ impl App {
     /// backward from the turn tail. Missing `current_turn_start` never scans
     /// earlier history.
     pub(super) fn attach_turn_worked(&mut self, elapsed: Duration) {
-        // The turn may have written files its messages named.
-        self.history.lines_mut().recheck_missing_paths();
         let Some(start) = self.turn.current_turn_start() else {
             self.insert_entry(&Entry::Assistant(AssistantEntry::summary_only(elapsed)));
             return;

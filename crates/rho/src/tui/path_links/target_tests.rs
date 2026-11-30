@@ -19,7 +19,11 @@ fn whole_mentions_follow_rho_ui_rules() {
         (".gitignore", Some((".gitignore", 10))),
         ("src/main.rs.", Some(("src/main.rs.", 12))),
         ("src/main", Some(("src/main", 8))),
-        ("./src/../lib.rs", Some(("lib.rs", 15))),
+        // `..` stays for the check to resolve on disk, past any symlink.
+        ("./src/../lib.rs", Some(("src/../lib.rs", 15))),
+        ("src/..", None),
+        // Only Windows has drives.
+        ("C:/work/repo/a.rs", None),
         ("/work/repo/src/lib.rs:3", Some(("src/lib.rs", 21))),
         ("/etc/hosts", None),
         ("/work/repository/a.rs", None),
@@ -32,6 +36,31 @@ fn whole_mentions_follow_rho_ui_rules() {
     ];
     for &(written, expected) in cases {
         let mention = whole_mention(written, Path::new(WORKSPACE));
+        let actual = mention.map(|mention| (mention.path, mention.path_len));
+        let expected = expected.map(|(path, len)| (path.to_owned(), len));
+        assert_eq!(actual, expected, "{written}");
+    }
+}
+
+/// On Windows a mention may start with a drive, in either case, and use
+/// `\` between names; the drive's colon is not a position.
+#[cfg(windows)]
+#[test]
+fn windows_mentions_take_drives_and_backslashes() {
+    let workspace = Path::new(r"C:\Users\me");
+    let cases: &[(&str, Option<(&str, usize)>)] = &[
+        (
+            r"C:\Users\me\.rho\config.toml:3",
+            Some((".rho/config.toml", 28)),
+        ),
+        ("C:/Users/me/src/a.rs", Some(("src/a.rs", 20))),
+        ("c:/Users/me/src/a.rs:4", Some(("src/a.rs", 20))),
+        (r"src\a.rs:4", Some(("src/a.rs", 8))),
+        (r"D:\Users\me\a.rs", None),
+        (r"C:\Users\other\a.rs", None),
+    ];
+    for &(written, expected) in cases {
+        let mention = whole_mention(written, workspace);
         let actual = mention.map(|mention| (mention.path, mention.path_len));
         let expected = expected.map(|(path, len)| (path.to_owned(), len));
         assert_eq!(actual, expected, "{written}");

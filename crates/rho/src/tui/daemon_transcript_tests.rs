@@ -102,3 +102,65 @@ async fn a_failed_compaction_sends_the_follow_up_that_waited_for_it() {
         assert_eq!(app.start_follow_ups, sends, "{name}");
     }
 }
+
+/// Renders the transcript, runs every path check it queues, and returns how
+/// many links its rows then carry.
+fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
+    let settings = crate::tui::history_cache::HistoryRenderSettings {
+        width: 80,
+        max_tool_output_lines: 10,
+        zen_mode: false,
+        show_reasoning_output: true,
+        theme_generation: 0,
+        max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
+    };
+    let all = crate::tui::history_cache::HistoryLineSlice {
+        start: 0,
+        count: usize::MAX,
+    };
+    app.history.with_lines_and_images_mut(|cache, entries, _| {
+        let mut links = cache.visible_links(entries, settings, all, &|_, _| Vec::new());
+        while let Some(check) = cache.take_path_check() {
+            cache.apply_path_check(check.run());
+            links = cache.visible_links(entries, settings, all, &|_, _| Vec::new());
+        }
+        links.len()
+    })
+}
+
+// Covers: a path a reply named before the file existed links once the turn
+// that wrote the file ends, whether it completed, was interrupted, failed,
+// or was a `/compact` turn.
+// Owner: daemon transcript (turn end)
+#[tokio::test]
+async fn every_turn_end_rechecks_paths_found_missing() {
+    let cases = [
+        ("completed", false, Rest::Ready),
+        ("compact", true, Rest::Ready),
+        ("interrupted", false, Rest::Interrupted),
+        (
+            "failed",
+            false,
+            Rest::Failed {
+                error: "boom".into(),
+            },
+        ),
+    ];
+    for (name, compact, rest) in cases {
+        let workspace = tempfile::tempdir().expect("tempdir");
+        let mut app = test_app();
+        app.history.lines_mut().set_path_workspace(workspace.path());
+        app.show_daemon_turn(TurnState::Running).await;
+        if compact {
+            app.daemon_compact_turn = Some(DaemonCompactTurn::default());
+        }
+        app.insert_entry(&Entry::Assistant("I will write src/new.rs next.".into()));
+        assert_eq!(linked_paths_after_checks(&mut app), 0, "{name}: before");
+
+        std::fs::create_dir_all(workspace.path().join("src")).expect("mkdir");
+        std::fs::write(workspace.path().join("src/new.rs"), "").expect("write");
+        app.show_daemon_turn(TurnState::Resting(rest)).await;
+
+        assert_eq!(linked_paths_after_checks(&mut app), 1, "{name}: after");
+    }
+}

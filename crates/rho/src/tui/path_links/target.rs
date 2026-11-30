@@ -4,7 +4,11 @@
 //! that is relative or absolute inside the workspace and names a file by an
 //! extension (`main.rs`) or a folder (`src/main`).
 
-use std::{ops::Range, path::Path, sync::LazyLock};
+use std::{
+    ops::Range,
+    path::{Component, Path},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -13,9 +17,15 @@ use regex::Regex;
 mod tests;
 
 /// A word that may be a path, with an optional position after it. It holds
-/// no spaces, quotes, brackets, parentheses, or backslashes.
+/// no spaces, quotes, brackets, or parentheses. On Windows it may start with
+/// a drive (`C:\` or `C:/`) and use `\` between names.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\w.\-/+@~]+(?::\d+(?:[:-]\d+)?)?").expect("the path pattern compiles")
+    let pattern = if cfg!(windows) {
+        r"(?:[A-Za-z]:[\\/])?[\w.\-/\\+@~]+(?::\d+(?:[:-]\d+)?)?"
+    } else {
+        r"[\w.\-/+@~]+(?::\d+(?:[:-]\d+)?)?"
+    };
+    Regex::new(pattern).expect("the path pattern compiles")
 });
 
 /// A path mention found in a text.
@@ -25,7 +35,9 @@ pub(super) struct Mention {
     pub(super) range: Range<usize>,
     /// Bytes of the mention that are the path; the rest is its position.
     pub(super) path_len: usize,
-    /// The file, from the workspace: `/` between names, no `.` or `..`.
+    /// The file, from the workspace: `/` between names, no `.`. A `..`
+    /// stays, since a symlink before it decides where it leads; the check
+    /// resolves it on disk.
     pub(super) path: String,
 }
 
@@ -64,27 +76,38 @@ pub(super) fn whole_mention(text: &str, workspace: &Path) -> Option<Mention> {
 /// The workspace-relative file `written` names, and how many of its bytes
 /// are the path before its position.
 fn mention(written: &str, workspace: &Path) -> Option<(String, usize)> {
-    let path_len = written.find(':').unwrap_or(written.len());
+    // A drive's colon is part of the path, not the start of its position.
+    let drive = drive_len(written);
+    let path_len = written[drive..]
+        .find(':')
+        .map_or(written.len(), |colon| drive + colon);
     let path = &written[..path_len];
     if path.starts_with('~') {
         return None;
     }
-    let relative = if path.starts_with('/') {
-        Path::new(path).strip_prefix(workspace).ok()?.to_str()?
+    let relative = if drive > 0 || path.starts_with('/') {
+        Path::new(path).strip_prefix(workspace).ok()?
     } else {
-        path
+        Path::new(path)
     };
     let mut names: Vec<&str> = Vec::new();
-    for name in relative.split('/') {
-        match name {
-            "" | "." => {}
-            ".." => {
-                names.pop()?;
+    // Names below the workspace root; a `..` past it leaves the workspace.
+    let mut depth = 0usize;
+    for component in relative.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                depth = depth.checked_sub(1)?;
+                names.push("..");
             }
-            name => names.push(name),
+            Component::Normal(name) => {
+                depth += 1;
+                names.push(name.to_str()?);
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    let name = *names.last()?;
+    let name = *names.last().filter(|name| **name != "..")?;
     let has_extension = name
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.chars().any(char::is_alphabetic));
@@ -92,4 +115,13 @@ fn mention(written: &str, workspace: &Path) -> Option<(String, usize)> {
         return None;
     }
     Some((names.join("/"), path.len()))
+}
+
+/// The length of the drive `written` starts with (`C:\` or `C:/`), when it
+/// is on Windows, which alone has drives.
+fn drive_len(written: &str) -> usize {
+    match written.as_bytes() {
+        [letter, b':', b'/' | b'\\', ..] if cfg!(windows) && letter.is_ascii_alphabetic() => 2,
+        _ => 0,
+    }
 }

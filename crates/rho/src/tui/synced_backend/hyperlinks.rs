@@ -78,8 +78,11 @@ where
                 // (and a reader of the stream) sees where it starts.
                 queue!(inner, MoveTo(first.0, first.1))?;
                 write!(inner, "\x1b]8;;{}\x1b\\", links[index].url)?;
-                inner.draw(run.into_iter())?;
-                write!(inner, "\x1b]8;;\x1b\\")?;
+                let drawn = inner.draw(run.into_iter());
+                // Close the link even when the draw failed, so it cannot
+                // swallow later output; the draw's error wins.
+                let closed = write!(inner, "\x1b]8;;\x1b\\");
+                drawn.and(closed)?;
             }
             None => inner.draw(run.into_iter())?,
         }

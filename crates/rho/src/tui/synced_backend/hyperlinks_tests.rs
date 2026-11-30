@@ -49,3 +49,51 @@ fn linked_runs_are_wrapped_in_osc8() {
     let hostile = [link(0, 1..3, "file://h/\x1b]8;;evil")];
     assert_eq!(written(&cells, &hostile), "xabyc");
 }
+
+/// Takes every write, except one holding `poison`, which fails.
+struct FailsOn {
+    poison: &'static [u8],
+    bytes: Vec<u8>,
+}
+
+impl std::io::Write for FailsOn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf
+            .windows(self.poison.len())
+            .any(|window| window == self.poison)
+        {
+            return Err(std::io::Error::other("write failed"));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A linked run whose draw fails still closes its link, so the open link
+/// cannot swallow later output, and the draw's error is what returns.
+#[test]
+fn a_failed_draw_still_closes_its_link() {
+    let cell = Cell::new("Z");
+    let link = ScreenLink {
+        y: 0,
+        x: 0..1,
+        url: "file://h/w/a.rs".into(),
+    };
+    let mut writer = FailsOn {
+        poison: b"Z",
+        bytes: Vec::new(),
+    };
+    let error = draw_linked(
+        &mut CrosstermBackend::new(&mut writer),
+        vec![(0, 0, &cell)],
+        &[link],
+    )
+    .expect_err("the draw fails");
+    assert_eq!(error.to_string(), "write failed");
+    let bytes = String::from_utf8(writer.bytes).expect("utf8");
+    assert!(bytes.ends_with("\x1b]8;;\x1b\\"), "{bytes:?}");
+}

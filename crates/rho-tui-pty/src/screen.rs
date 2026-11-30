@@ -22,8 +22,12 @@ struct TerminalReplies {
     /// A real terminal keeps showing it until the frame ends, so every reader
     /// sees whole frames rather than a half-written one.
     presented: Option<vt100::Screen>,
-    /// Every OSC 8 hyperlink written so far, oldest first.
+    /// OSC 8 hyperlinks written since the open synchronized update began,
+    /// or, outside one, since the last ended.
     hyperlinks: Vec<HyperlinkWrite>,
+    /// The hyperlinks the last completed synchronized update wrote; `None`
+    /// before one completes.
+    presented_hyperlinks: Option<Vec<HyperlinkWrite>>,
     /// The hyperlink opened and not closed yet: its URL and where it opened.
     open_hyperlink: Option<(String, (u16, u16))>,
 }
@@ -77,9 +81,12 @@ impl vt100::Callbacks for TerminalReplies {
             // first begin; Rho's synced backend sends one for a queued clear
             // and another for the draw that follows.
             if command == 'l' {
-                self.presented = None;
+                if self.presented.take().is_some() {
+                    self.presented_hyperlinks = Some(std::mem::take(&mut self.hyperlinks));
+                }
             } else if self.presented.is_none() {
                 self.presented = Some(screen.clone());
+                self.hyperlinks.clear();
             }
         }
         // DSR 6 requests the current cursor in one-based terminal coordinates.
@@ -154,9 +161,17 @@ impl ScreenModel {
             .unwrap_or_else(|| self.parser.screen())
     }
 
-    /// Every OSC 8 hyperlink written so far, oldest first.
+    /// The OSC 8 hyperlinks on the presented screen, oldest first: those the
+    /// last completed synchronized update wrote, or every one written when
+    /// none has completed. Rho rewrites each linked cell in every frame, so
+    /// a frame's writes are the links shown, and a path redrawn plain loses
+    /// its link here too.
     pub fn hyperlinks(&self) -> &[HyperlinkWrite] {
-        &self.parser.callbacks().hyperlinks
+        let replies = self.parser.callbacks();
+        replies
+            .presented_hyperlinks
+            .as_deref()
+            .unwrap_or(&replies.hyperlinks)
     }
 
     pub(crate) fn take_terminal_replies(&mut self) -> Vec<u8> {
