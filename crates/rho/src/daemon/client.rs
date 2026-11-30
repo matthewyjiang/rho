@@ -6,7 +6,9 @@ use super::{
     paths::DaemonPaths,
     platform::{self, Stream},
 };
-use rho_protocol::{Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications};
+use rho_protocol::{
+    Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications, VersionMismatch,
+};
 
 /// How long a client waits, once the daemon began restarting in place, for
 /// the restarted daemon to answer: `rho daemon restart`, and a client
@@ -30,6 +32,17 @@ pub(crate) enum ConnectError {
     Io { socket: PathBuf, source: io::Error },
     #[error(transparent)]
     Handshake(#[from] ClientError),
+}
+
+impl ConnectError {
+    /// The version mismatch that ended the handshake, as this client read
+    /// the daemon's refusal.
+    pub(crate) fn version_mismatch(&self) -> Option<VersionMismatch> {
+        match self {
+            Self::Handshake(ClientError::VersionMismatch(mismatch)) => Some(*mismatch),
+            _ => None,
+        }
+    }
 }
 
 /// What a `rho` process connects to the daemon as, which decides what its
