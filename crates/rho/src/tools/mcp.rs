@@ -29,6 +29,7 @@ mod reload_tool;
 pub(crate) mod report;
 pub(crate) mod result;
 pub(crate) mod roots;
+pub(crate) mod secret_tool;
 pub(crate) mod secrets;
 pub(crate) mod session;
 mod tool;
@@ -53,6 +54,7 @@ pub(crate) use validate::{
 pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
 pub(crate) use reload_tool::McpReloadBundle;
+pub(crate) use secret_tool::McpSecretBundle;
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

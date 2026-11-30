@@ -414,7 +414,9 @@ impl LiveEvents {
             | SessionEvent::PlanApprovalRequested { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::QuestionAsked { .. }
-            | SessionEvent::QuestionWithdrawn { .. } => Vec::new(),
+            | SessionEvent::QuestionWithdrawn { .. }
+            | SessionEvent::SecretRequested { .. }
+            | SessionEvent::SecretWithdrawn { .. } => Vec::new(),
         }
     }
 

@@ -228,6 +228,9 @@ pub(super) enum ComposerMode {
     Input,
     Picker(UiPicker),
     SecretInput(SecretInput),
+    /// A daemon's secret ask: a masked field whose value goes only to the
+    /// daemon.
+    SecretAsk(super::secret_ask::SecretAskComposer),
     TextInput(super::text_input::TextInput),
     InteractivePending(PendingLoginComposer),
     InlineChoice(InlineChoiceModal),
@@ -265,6 +268,7 @@ impl ComposerMode {
             Self::Input => false,
             Self::Picker(_)
             | Self::SecretInput(_)
+            | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
@@ -282,6 +286,7 @@ impl ComposerMode {
         match self {
             Self::Input | Self::Picker(_) => true,
             Self::SecretInput(_)
+            | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
@@ -627,6 +632,8 @@ pub(super) enum StreamControl {
 pub(super) enum UserWait {
     Approval,
     Questionnaire,
+    /// A daemon's secret ask.
+    Secret,
 }
 
 impl UserWait {
@@ -634,6 +641,7 @@ impl UserWait {
         match self {
             Self::Approval => "waiting for approval",
             Self::Questionnaire => "waiting for your answers",
+            Self::Secret => "waiting for a secret",
         }
     }
 }

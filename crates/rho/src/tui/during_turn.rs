@@ -72,6 +72,9 @@ impl App {
             ApprovalKeyOutcome::Ignored => {}
             ApprovalKeyOutcome::Handled => return Ok(()),
         }
+        if self.handle_secret_ask_key(key) {
+            return Ok(());
+        }
 
         if self.handle_history_key(key, terminal)? {
             return Ok(());

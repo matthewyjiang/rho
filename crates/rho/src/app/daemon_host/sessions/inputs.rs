@@ -1,5 +1,5 @@
 //! A session's open input requests (#1660): the approvals, plan approvals,
-//! and questions its turn waits on a person for, and the questions its
+//! secret asks, and questions its turn waits on a person for, and the questions its
 //! subagents ask (see `child_questions`), in the daemon rather than in any
 //! client.
 //!
@@ -38,9 +38,9 @@ use rho_sdk::{
 use tokio::sync::mpsc;
 
 use crate::{
-    app::session_runtime::{ApprovalId, PlanApprovalId, SessionEvent, TurnControl},
+    app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     permission::{PermissionMode, DENIED_BY_USER},
-    tools::plan_exit::PlanExitDecision,
+    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
 };
 
 use super::{super::jobs::JobEvent, LoadedSession};
@@ -117,6 +117,37 @@ enum Waiting {
         id: HostInputId,
         request: HostInputRequest,
     },
+    /// An MCP server's secret: the daemon stores the answer itself, so
+    /// only whether it did reaches the turn ([`Inputs::take_secret`]).
+    Secret(AskedSecret),
+}
+
+/// Which secret a secret ask names.
+#[derive(Clone)]
+struct AskedSecret {
+    id: SecretAskId,
+    server: String,
+    name: String,
+}
+
+/// A secret ask taken out for the value a person gave, which the daemon
+/// stores before it tells the turn how that went ([`Self::settle`]).
+pub(super) struct TakenSecret {
+    pub(super) server: String,
+    pub(super) name: String,
+    id: SecretAskId,
+    control: mpsc::UnboundedSender<TurnControl>,
+}
+
+impl TakenSecret {
+    /// Tells the turn how storing the value went.
+    pub(super) fn settle(self, outcome: SecretOutcome) {
+        // A turn that ended since takes no answer.
+        let _ = self.control.send(TurnControl::AnswerSecret {
+            id: self.id,
+            outcome,
+        });
+    }
 }
 
 impl Inputs {
@@ -201,6 +232,21 @@ impl Inputs {
                 asks::question(request),
                 call_id.as_ref(),
             ),
+            SessionEvent::SecretRequested { id, request } => (
+                Waiting::Secret(AskedSecret {
+                    id: *id,
+                    server: request.server.clone(),
+                    name: request.name.clone(),
+                }),
+                asks::secret(request),
+                Some(&request.call_id),
+            ),
+            SessionEvent::SecretWithdrawn { id } => {
+                return self.withdraw(
+                    control,
+                    |waiting| matches!(waiting, Waiting::Secret(open) if open.id == *id),
+                );
+            }
             SessionEvent::ApprovalWithdrawn { id } => {
                 return self.withdraw(
                     control,
@@ -248,9 +294,8 @@ impl Inputs {
                     };
                     (wire_timeout, Timeout { answer, clock })
                 }),
-            (Waiting::Question { .. }, None) | (Waiting::Approval(_) | Waiting::Plan { .. }, _) => {
-                None
-            }
+            (Waiting::Question { .. }, None)
+            | (Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_), _) => None,
         }
         .unzip();
         let (wire_asker, subagent) = match &asker {
@@ -416,13 +461,42 @@ impl Inputs {
             Waiting::Question { .. } => {
                 control_for(&open.waiting, answer.into(), HostInputSource::Session)?
             }
-            Waiting::Approval(_) | Waiting::Plan { .. } => {
+            Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_) => {
                 return Err(invalid(format!(
-                    "input request {id} is not a question: only a person answers an approval or a plan approval"
+                    "input request {id} is not a question: only a person answers an approval, a plan approval, or a secret ask"
                 )))
             }
         };
         self.hand_over(id, answer, Resolution::AnsweredBySession)
+    }
+
+    /// Takes secret ask `id` out, answered, for a person's value, which the
+    /// caller stores and then [`TakenSecret::settle`]s. Any other request
+    /// is refused and left open.
+    pub(super) fn take_secret(&mut self, id: InputRequestId) -> Result<TakenSecret, RpcError> {
+        let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
+        let Waiting::Secret(asked) = &open.waiting else {
+            return Err(invalid(format!(
+                "input request {id} is not a secret ask: only a secret ask takes a secret"
+            )));
+        };
+        let AskedSecret {
+            id: asked,
+            server,
+            name,
+        } = asked.clone();
+        let Open { control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
+        if control.is_closed() {
+            self.events.push(resolved(id, Resolution::Withdrawn));
+            return Err(not_open(id));
+        }
+        self.events.push(resolved(id, Resolution::Answered));
+        Ok(TakenSecret {
+            server,
+            name,
+            id: asked,
+            control,
+        })
     }
 
     /// Takes open request `id` out, resolved as `resolution`, for
@@ -563,6 +637,16 @@ fn control_for(
             };
             Ok(TurnControl::AnswerPlan { id: *id, answer })
         }
+        Waiting::Secret(asked) => match answer {
+            InputAnswer::Decline | InputAnswer::Dismiss => Ok(TurnControl::AnswerSecret {
+                id: asked.id,
+                outcome: SecretOutcome::Declined,
+            }),
+            // A value goes through `Inputs::take_secret`, which stores it.
+            // Another kind of request's answer, or a kind a newer protocol
+            // adds.
+            _ => Err(invalid("a secret ask takes secret or decline")),
+        },
         Waiting::Question { id, request } => {
             let answer = match answer {
                 InputAnswer::Answers { answers } => Ok(answered(request, answers, source)?),

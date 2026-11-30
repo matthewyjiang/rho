@@ -250,6 +250,9 @@ pub struct AppToolSet {
     /// The connected MCP servers, apart from `bundles`, shared with the
     /// `mcp_reload` tool so a reload can reconcile them during a turn.
     mcp: super::mcp::McpHost,
+    /// Asks of the `mcp_request_secret` tool for the host to answer, while
+    /// no turn holds them; `None` when the tool is not installed.
+    secret_requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
     /// Present only when the `sessions` tool is installed, since recall is
@@ -293,6 +296,7 @@ impl AppToolSet {
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
+            secret_requests: None,
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
             recall: None,
@@ -479,6 +483,31 @@ impl AppToolSet {
     pub(crate) fn allow_mcp_reload(&mut self, options: super::mcp::McpSessionOptions) {
         self.mcp.allow_reload(options);
         self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
+    }
+
+    /// Installs the `mcp_request_secret` tool, for a host that shows its
+    /// asks masked and stores the answer itself.
+    pub(crate) fn allow_mcp_secret_asks(&mut self) {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        self.secret_requests = Some(receiver);
+        self.add_bundle(super::mcp::McpSecretBundle::new(self.mcp.clone(), sender));
+    }
+
+    /// Takes the secret asks the host answers, for one prompt;
+    /// [`Self::restore_secret_requests`] hands them back.
+    pub(crate) fn take_secret_requests(
+        &mut self,
+    ) -> Option<super::mcp::secret_tool::SecretRequestReceiver> {
+        self.secret_requests.take()
+    }
+
+    pub(crate) fn restore_secret_requests(
+        &mut self,
+        requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
+    ) {
+        if requests.is_some() {
+            self.secret_requests = requests;
+        }
     }
 
     /// The session's MCP servers, which a reload reconciles.

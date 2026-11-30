@@ -73,6 +73,9 @@ pub(crate) struct SessionLaunch {
 pub(crate) struct HostCapabilities {
     /// Whether the host can put questions to a person.
     pub(crate) questions: QuestionSupport,
+    /// Whether the host can ask a person for an MCP server's secret and
+    /// store it, which gives the session `mcp_request_secret`.
+    pub(crate) secret_asks: SecretAskSupport,
     /// The session's A2UI surfaces, for a host whose clients draw them;
     /// `None` leaves the session without the `ui` tool. One host serves
     /// every tool set the session builds.
@@ -134,6 +137,7 @@ impl HostCapabilities {
     pub(crate) fn unattended(approvals: UnattendedApprovals) -> Self {
         Self {
             questions: QuestionSupport::Unavailable,
+            secret_asks: SecretAskSupport::Unavailable,
             surfaces: None,
             pull_requests: None,
             peer_sessions: None,
@@ -314,6 +318,15 @@ pub(crate) enum QuestionSupport {
     Unavailable,
 }
 
+/// Whether a host can show a person a masked prompt for an MCP server's
+/// secret and store what they type in its own credential store, as the
+/// daemon does; the secret never passes through the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SecretAskSupport {
+    Available,
+    Unavailable,
+}
+
 /// Who runs the children the `agent` tool starts. Like its MCP servers,
 /// the client that opens the session chooses it; nothing is saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,7 +459,14 @@ pub(super) async fn build_session(
                     build.host.environment.project_trust(),
                 ),
             }
-            with_plan_exit(tools, build, agent, config)
+            let mut tools = with_plan_exit(tools, build, agent, config);
+            match build.host.secret_asks {
+                SecretAskSupport::Available if agent.rho_capabilities().is_some() => {
+                    tools.allow_mcp_secret_asks();
+                }
+                SecretAskSupport::Available | SecretAskSupport::Unavailable => {}
+            }
+            tools
         },
         system_prompt_suffix: build.launch.prompt_suffix,
         host_prompt: build.launch.host_prompt.as_ref(),

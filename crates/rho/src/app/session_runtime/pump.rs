@@ -1,12 +1,12 @@
 //! The event pump for one turn: SDK run events, approval requests, plan
-//! approvals, questions for the user, the session's subagents' questions
-//! among them, and applied background results,
+//! approvals, secret asks, questions for the user, the session's
+//! subagents' questions among them, and applied background results,
 //! reported to the host in arrival order as [`SessionEvent`]s, with the
 //! host's [`TurnControl`] answers routed back to whatever asked.
 //!
 //! The pump never waits on the host. Requests stay pending until the host
 //! answers or the turn withdraws them: a cancel answers open approvals as
-//! cancelled and withdraws plan approvals and questions, and the end of the
+//! cancelled and withdraws plan approvals, secret asks, and questions, and the end of the
 //! run withdraws its questions, which wait on the user rather than the run.
 //!
 //! Every run event also feeds the session's compaction follow-up (see
@@ -28,8 +28,8 @@ use tokio::sync::{mpsc, oneshot};
 use super::{
     delegation::OfferedDisplays,
     events::{
-        cancelled_approval, ApprovalId, PlanApprovalId, PlanApprovalRequest, SessionEvent,
-        TurnControl,
+        cancelled_approval, ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId,
+        SessionEvent, TurnControl,
     },
     persist::TurnCheckpoint,
     turn::TurnIo,
@@ -39,7 +39,10 @@ use crate::{
     app::subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
     diagnostics::RuntimeDiagnostics,
     display_transcript::DisplayTranscript,
-    tools::plan_exit::{PlanExitDecision, PlanPermissionReceiver, PlanPermissionRequest},
+    tools::{
+        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequestReceiver},
+        plan_exit::{PlanExitDecision, PlanPermissionReceiver, PlanPermissionRequest},
+    },
 };
 
 pub(super) enum EventSource<'a> {
@@ -113,6 +116,9 @@ pub(super) struct PumpSources<'a> {
     /// Plan approvals from `exit_plan_mode`; `None` when the session has no
     /// plan handoff.
     pub(super) plan_approvals: Option<&'a mut PlanPermissionReceiver>,
+    /// Secret asks from `mcp_request_secret`; `None` when the session's
+    /// host cannot take them.
+    pub(super) secret_asks: Option<&'a mut SecretRequestReceiver>,
     /// Background results offered to the run; tests of the event and
     /// approval plumbing pass `None`.
     pub(super) displays: Option<AppliedDisplays<'a>>,
@@ -148,13 +154,14 @@ impl AppliedDisplays<'_> {
     }
 }
 
-/// A plan approval the host may still answer. It ends with the answer
-/// passed on, or withdrawn when the tool stops waiting first.
-type PlanWait = Pin<Box<dyn Future<Output = PlanSettled> + Send>>;
+/// A plan approval or secret ask the host may still answer. It ends with
+/// the answer passed on, or withdrawn when the tool stops waiting first.
+type ToolWait = Pin<Box<dyn Future<Output = Settled> + Send>>;
 
-enum PlanSettled {
+enum Settled {
     Answered,
-    Withdrawn(PlanApprovalId),
+    PlanWithdrawn(PlanApprovalId),
+    SecretWithdrawn(SecretAskId),
 }
 
 /// Requests the host has not answered yet.
@@ -162,10 +169,12 @@ enum PlanSettled {
 struct Pending {
     approvals: BTreeMap<ApprovalId, PendingApproval>,
     plans: BTreeMap<PlanApprovalId, oneshot::Sender<PlanExitDecision>>,
+    secrets: BTreeMap<SecretAskId, oneshot::Sender<SecretOutcome>>,
     questions: BTreeSet<HostInputId>,
     child_questions: OpenChildQuestions,
     next_approval: u64,
     next_plan: u64,
+    next_secret: u64,
 }
 
 /// Runs the turn's sources until the run's events end and no approval waits
@@ -178,6 +187,7 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
         mut events,
         mut approvals,
         mut plan_approvals,
+        mut secret_asks,
         mut displays,
         hooks,
         session,
@@ -188,9 +198,9 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
     let mut events_open = true;
     let mut approvals_open = true;
     let mut pending = Pending::default();
-    let mut plan_waits: FuturesUnordered<PlanWait> = FuturesUnordered::new();
+    let mut tool_waits: FuturesUnordered<ToolWait> = FuturesUnordered::new();
     loop {
-        if !events_open && pending.approvals.is_empty() && plan_waits.is_empty() {
+        if !events_open && pending.approvals.is_empty() && tool_waits.is_empty() {
             return Ok(());
         }
         tokio::select! {
@@ -203,10 +213,14 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     let _ = approval.respond(cancelled_approval());
                     io.emit(SessionEvent::ApprovalWithdrawn { id });
                 }
-                // Dropping a plan's reply reports its call as cancelled.
-                plan_waits.clear();
+                // Dropping a plan's or secret's reply reports its call as
+                // cancelled.
+                tool_waits.clear();
                 for id in std::mem::take(&mut pending.plans).into_keys() {
                     io.emit(SessionEvent::PlanApprovalWithdrawn { id });
+                }
+                for id in std::mem::take(&mut pending.secrets).into_keys() {
+                    io.emit(SessionEvent::SecretWithdrawn { id });
                 }
                 // The run's cancellation ends the questions themselves.
                 withdraw_questions(&mut pending, io);
@@ -301,7 +315,7 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 io.emit(SessionEvent::QuestionWithdrawn { id });
             }
 
-            request = next_plan_approval(plan_approvals.as_deref_mut()), if events_open => {
+            request = next_request(plan_approvals.as_deref_mut()), if events_open => {
                 let Some(request) = request else {
                     plan_approvals = None;
                     continue;
@@ -323,7 +337,24 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 });
                 hooks.plan_approval_requested(session, &request.plan);
                 pending.plans.insert(id, answer);
-                plan_waits.push(Box::pin(wait_for_plan(id, request, answered)));
+                tool_waits.push(Box::pin(wait_for_plan(id, request, answered)));
+            }
+
+            asked = next_request(secret_asks.as_deref_mut()), if events_open => {
+                let Some(PendingSecret { request, reply }) = asked else {
+                    secret_asks = None;
+                    continue;
+                };
+                if cancelled {
+                    // Dropping the reply reports the call as cancelled.
+                    continue;
+                }
+                let id = SecretAskId(pending.next_secret);
+                pending.next_secret += 1;
+                let (answer, answered) = oneshot::channel();
+                io.emit(SessionEvent::SecretRequested { id, request });
+                pending.secrets.insert(id, answer);
+                tool_waits.push(Box::pin(wait_for_secret(id, reply, answered)));
             }
 
             control = io.control.recv() => match control {
@@ -335,6 +366,11 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 Some(TurnControl::AnswerPlan { id, answer }) => {
                     if let Some(reply) = pending.plans.remove(&id) {
                         let _ = reply.send(answer);
+                    }
+                }
+                Some(TurnControl::AnswerSecret { id, outcome }) => {
+                    if let Some(reply) = pending.secrets.remove(&id) {
+                        let _ = reply.send(outcome);
                     }
                 }
                 Some(TurnControl::AnswerQuestion { id, answer }) => {
@@ -350,11 +386,16 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 None => anyhow::bail!("the host stopped answering the turn"),
             },
 
-            Some(settled) = plan_waits.next(), if !plan_waits.is_empty() => match settled {
-                PlanSettled::Answered => {}
-                PlanSettled::Withdrawn(id) => {
+            Some(settled) = tool_waits.next(), if !tool_waits.is_empty() => match settled {
+                Settled::Answered => {}
+                Settled::PlanWithdrawn(id) => {
                     if pending.plans.remove(&id).is_some() {
                         io.emit(SessionEvent::PlanApprovalWithdrawn { id });
+                    }
+                }
+                Settled::SecretWithdrawn(id) => {
+                    if pending.secrets.remove(&id).is_some() {
+                        io.emit(SessionEvent::SecretWithdrawn { id });
                     }
                 }
             },
@@ -382,11 +423,10 @@ async fn next_child_question(
     }
 }
 
-async fn next_plan_approval(
-    approvals: Option<&mut PlanPermissionReceiver>,
-) -> Option<PlanPermissionRequest> {
-    match approvals {
-        Some(approvals) => approvals.recv().await,
+/// The next request a tool puts to the host, or never without a channel.
+async fn next_request<T>(requests: Option<&mut mpsc::UnboundedReceiver<T>>) -> Option<T> {
+    match requests {
+        Some(requests) => requests.recv().await,
         None => std::future::pending().await,
     }
 }
@@ -397,16 +437,36 @@ async fn wait_for_plan(
     id: PlanApprovalId,
     mut request: PlanPermissionRequest,
     answered: oneshot::Receiver<PlanExitDecision>,
-) -> PlanSettled {
+) -> Settled {
     tokio::select! {
         biased;
-        () = request.reply.closed() => PlanSettled::Withdrawn(id),
+        () = request.reply.closed() => Settled::PlanWithdrawn(id),
         answer = answered => match answer {
             Ok(answer) => {
                 let _ = request.reply.send(answer);
-                PlanSettled::Answered
+                Settled::Answered
             }
-            Err(_) => PlanSettled::Withdrawn(id),
+            Err(_) => Settled::PlanWithdrawn(id),
+        },
+    }
+}
+
+/// Passes how the host settled a secret ask to the waiting tool, unless the
+/// tool stops waiting first.
+async fn wait_for_secret(
+    id: SecretAskId,
+    mut reply: oneshot::Sender<SecretOutcome>,
+    answered: oneshot::Receiver<SecretOutcome>,
+) -> Settled {
+    tokio::select! {
+        biased;
+        () = reply.closed() => Settled::SecretWithdrawn(id),
+        outcome = answered => match outcome {
+            Ok(outcome) => {
+                let _ = reply.send(outcome);
+                Settled::Answered
+            }
+            Err(_) => Settled::SecretWithdrawn(id),
         },
     }
 }

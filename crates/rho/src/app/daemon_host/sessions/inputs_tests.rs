@@ -5,7 +5,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution,
+    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution, SecretAsk,
+    SecretValue,
 };
 use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputResponse, HostInputSource};
 use tokio::sync::mpsc;
@@ -15,12 +16,12 @@ use crate::{
     app::{
         daemon_host::sessions::test_events::{
             approval, approval_withdrawn, elicitation, plan, question, question_id,
-            question_with_fallback, question_withdrawn,
+            question_with_fallback, question_withdrawn, secret,
         },
-        session_runtime::{ApprovalId, PlanApprovalId, SessionEvent, TurnControl},
+        session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
     permission::PermissionMode,
-    tools::plan_exit::PlanExitDecision,
+    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
 };
 
 /// Opens the request `event` asks in `inputs`, returning its id and the
@@ -166,6 +167,34 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
             InputAnswer::AllowOnce,
             Outcome::Refused(ErrorCode::InvalidParams),
         ),
+        (
+            question("q"),
+            InputAnswer::Secret {
+                value: SecretValue::new("tok"),
+            },
+            Outcome::Refused(ErrorCode::InvalidParams),
+        ),
+        (
+            secret(0),
+            InputAnswer::Decline,
+            Outcome::Turn(TurnControl::AnswerSecret {
+                id: SecretAskId::nth_for_tests(0),
+                outcome: SecretOutcome::Declined,
+            }),
+        ),
+        // A value is stored through `take_secret`, never handed over here.
+        (
+            secret(0),
+            InputAnswer::Secret {
+                value: SecretValue::new("tok"),
+            },
+            Outcome::Refused(ErrorCode::InvalidParams),
+        ),
+        (
+            secret(0),
+            InputAnswer::AllowOnce,
+            Outcome::Refused(ErrorCode::InvalidParams),
+        ),
     ];
     for (index, (event, answer, expected)) in cases.into_iter().enumerate() {
         let mut inputs = Inputs::new(/*question_timeout*/ None);
@@ -241,6 +270,13 @@ fn only_a_question_takes_a_sessions_answer() {
             asker: Asker::Turn,
             event: plan(0),
             answer: yes(),
+            expected: Err(ErrorCode::InvalidParams),
+        },
+        SessionAnswerRow {
+            case: "secret ask",
+            asker: Asker::Turn,
+            event: secret(0),
+            answer: QuestionAnswer::Decline,
             expected: Err(ErrorCode::InvalidParams),
         },
         SessionAnswerRow {
@@ -851,5 +887,53 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
     assert_eq!(
         (before, started, queued(&session)),
         (Some(true), Some(false), None)
+    );
+}
+
+// Covers: a person's secret takes its ask out, answered, naming the secret
+// for the daemon to store, and only what storing did reaches the turn; any
+// other request refuses a secret and stays open; and clients see the ask as
+// the server and name, never a value.
+// Owner: daemon input requests.
+#[test]
+fn a_secret_ask_is_taken_out_only_for_its_value() {
+    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let (asked, mut asked_turn) = mpsc::unbounded_channel();
+    inputs.note(Asker::Turn, &asked, &secret(0), UNIX_EPOCH);
+    let ask = opened(&mut inputs);
+    let (question_id, _question_turn) = open(&mut inputs, &question("q"));
+
+    let refused = inputs
+        .take_secret(question_id)
+        .map(drop)
+        .map_err(|error| error.error_code());
+    let taken = inputs.take_secret(ask.id).unwrap();
+    let named = (taken.server.clone(), taken.name.clone());
+    taken.settle(SecretOutcome::Stored);
+
+    assert_eq!(
+        (
+            ask.ask,
+            refused,
+            named,
+            inputs.take_events(),
+            inputs.open.keys().copied().collect::<Vec<_>>(),
+            asked_turn.try_recv().ok(),
+        ),
+        (
+            wire::Ask::Secret(SecretAsk {
+                server: "probe".into(),
+                name: "TOKEN".into(),
+                reason: None,
+            }),
+            Err(Some(ErrorCode::InvalidParams)),
+            ("probe".to_owned(), "TOKEN".to_owned()),
+            vec![resolved(ask.id, Resolution::Answered)],
+            vec![question_id],
+            Some(TurnControl::AnswerSecret {
+                id: SecretAskId::nth_for_tests(0),
+                outcome: SecretOutcome::Stored,
+            }),
+        )
     );
 }

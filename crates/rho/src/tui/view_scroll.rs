@@ -221,7 +221,9 @@ impl App {
         }
         match self.input_ui.composer() {
             ComposerMode::Approval(_) => activity::JumpChipState::ApprovalNeeded,
-            ComposerMode::Questionnaire(_) => activity::JumpChipState::InputNeeded,
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                activity::JumpChipState::InputNeeded
+            }
             _ if self.turn_finished_attention => activity::JumpChipState::ResponseReady,
             _ => activity::JumpChipState::Neutral,
         }

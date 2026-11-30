@@ -91,7 +91,7 @@ pub(crate) use approval_policy::{
 pub(in crate::app) use build::session_config;
 pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
-    SessionBuild, SessionLaunch, SessionRole, SessionUse,
+    SecretAskSupport, SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
@@ -99,7 +99,7 @@ pub(crate) use delegation::BackgroundWait;
 use delegation::HeldNotices;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
-    SessionEvent, TurnControl, TurnKeys,
+    SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use host_prompt::saved as saved_host_prompt;

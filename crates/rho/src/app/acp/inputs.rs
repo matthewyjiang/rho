@@ -276,6 +276,11 @@ async fn host_answer(
             let response = port.create_elicitation(form).await?;
             Ok(Some(elicitation::host_answer(ask, response, dialect)))
         }
+        // ACP has no masked field, and a form would hand the value to the
+        // client's agent UI: decline, so the turn need not wait for a client
+        // that may never come. The tool tells the agent to have the user run
+        // `rho mcp secret set`.
+        Ask::Secret(_) => Ok(Some(InputAnswer::Decline)),
         // `Unknown`, or an ask a newer daemon sends: the host cannot answer
         // it, and another client may.
         _ => Ok(None),

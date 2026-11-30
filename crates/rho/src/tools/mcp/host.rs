@@ -207,19 +207,33 @@ impl McpHost {
     pub(crate) async fn reload_from_config(
         &self,
     ) -> Result<(McpReloadChanges, McpSessionReport), McpReloadError> {
+        let config = self.config_file()?;
+        self.reload(&config.mcp).await
+    }
+
+    /// The servers a reload would find in the session's config file as it
+    /// is now, the host's and plugins' among them.
+    pub(crate) fn configured_servers(&self) -> Result<McpConfig, McpReloadError> {
+        let config = self.config_file()?;
+        let discovery = self
+            .state()
+            .discovery
+            .clone()
+            .ok_or(McpReloadError::NotConnecting)?;
+        Ok((discovery.servers)(&config.mcp))
+    }
+
+    fn config_file(&self) -> Result<crate::config::Config, McpReloadError> {
         let path = self
             .state()
             .discovery
             .as_ref()
             .map(|discovery| discovery.config_path.clone())
             .ok_or(McpReloadError::NotConnecting)?;
-        let config = crate::config::Config::load(Some(path.clone())).map_err(|error| {
-            McpReloadError::Config {
-                path: path.display().to_string(),
-                error,
-            }
-        })?;
-        self.reload(&config.mcp).await
+        crate::config::Config::load(Some(path.clone())).map_err(|error| McpReloadError::Config {
+            path: path.display().to_string(),
+            error,
+        })
     }
 
     /// What reloads changed since the last call, if any reloaded.

@@ -135,6 +135,7 @@ async fn take_questions(
                     Some(
                         TurnControl::RespondApproval { .. }
                         | TurnControl::AnswerPlan { .. }
+                        | TurnControl::AnswerSecret { .. }
                         | TurnControl::HostFailed { .. },
                     )
                     | None => {}

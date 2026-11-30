@@ -193,6 +193,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/SecretAsk",
+          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -3967,7 +3981,24 @@
           "type": "object"
         },
         {
-          "description": "The user declined to answer the questions.",
+          "description": "The value the user typed for a [`Ask::Secret`]. Must not be empty.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/SecretValue"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The user declined to answer the questions, or to give the secret.",
           "properties": {
             "kind": {
               "const": "decline",
@@ -8590,6 +8621,31 @@
       ],
       "description": "The replayed event that shows a message."
     },
+    "SecretAsk": {
+      "description": "The agent asks the user for the secret `name` that MCP server `server`\nreads, as its `env_from_secret` or `headers_from_secret` names it.",
+      "properties": {
+        "name": {
+          "description": "The variable or header the server reads it as.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the agent asks, in its words; absent when it gave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "The server's identity in config.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "name"
+      ],
+      "type": "object"
+    },
     "SecretComparison": {
       "description": "How one sealed item compares with this daemon's.",
       "properties": {
@@ -8704,6 +8760,10 @@
           "type": "string"
         }
       ]
+    },
+    "SecretValue": {
+      "description": "A secret's value in an answer. `Debug` shows `[redacted]` in its place,\nso logging an answer never logs a secret.",
+      "type": "string"
     },
     "Selection": {
       "anyOf": [

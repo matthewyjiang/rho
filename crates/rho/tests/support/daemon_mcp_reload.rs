@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{McpSecretSet, SessionMcp, SessionMcpReload},
-    Client, McpSecretSetParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
+    methods::{JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload},
+    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretSetParams, SecretAsk, SecretValue,
+    SessionAnswerParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
     SessionMcpReloadParams, SessionMcpStatus,
 };
 use serde_json::json;
@@ -167,6 +168,103 @@ async fn the_mcp_reload_tool_starts_a_server_added_mid_session() {
         (
             vec![("probe", SessionMcpStatus::Connected, 1)],
             "unset\n".to_owned(),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Every file under `root` that holds `needle`, relative to `root`.
+fn files_holding(root: &Path, needle: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if std::fs::read(&path).is_ok_and(|bytes| {
+                bytes
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_bytes())
+            }) {
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+// Covers: the agent's `mcp_request_secret` opens a secret ask clients see
+// as the server and name; a person's answer is stored where `rho mcp
+// secret set` stores it, so a reload starts the server with it; and the
+// value lands nowhere else the daemon writes: not the transcript, the
+// tool result, nor the log.
+// Owner: daemon secret asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
+    const VALUE: &str = "tok-asked-7f3e";
+    let sandbox = Sandbox::new();
+    let probe = Probe::new(&sandbox);
+    sandbox.set_config("bypass", &probe.table("env_from_secret = [\"TOKEN\"]"));
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let search = json!({"id": "search", "name": "tool_search", "arguments": {"query": "mcp_request_secret"}});
+    run(&sandbox, &client, &session, search).await;
+
+    let ask = json!({"id": "ask", "name": "mcp_request_secret", "arguments": {"server": "probe", "name": "TOKEN", "reason": "the probe reads it"}});
+    sandbox.prompt_tool_call(&client, &session, &ask).await;
+    let request = sandbox
+        .poll_until("the turn to ask for the secret", async || {
+            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let job = jobs.jobs.into_iter().find(|job| {
+                job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
+            })?;
+            job.live?.inputs.into_iter().next()
+        })
+        .await;
+    client
+        .request::<SessionAnswer>(&SessionAnswerParams {
+            session: session.clone(),
+            request: request.id,
+            answer: InputAnswer::Secret {
+                value: SecretValue::new(VALUE),
+            },
+        })
+        .await
+        .unwrap();
+    settled_job(&sandbox, &client, &session).await;
+    let reloaded = client
+        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
+        .await
+        .unwrap();
+
+    let root = sandbox.workspace.parent().unwrap();
+    assert_eq!(
+        (
+            request.ask,
+            reloaded.outcome,
+            probe.starts(),
+            files_holding(root, VALUE),
+        ),
+        (
+            Ask::Secret(SecretAsk {
+                server: "probe".into(),
+                name: "TOKEN".into(),
+                reason: Some("the probe reads it".into()),
+            }),
+            SessionMcpReloadOutcome::Reloaded {
+                kept: Vec::new(),
+                started: vec!["probe".to_owned()],
+                stopped: Vec::new(),
+            },
+            format!("{VALUE}\n"),
+            // The daemon's credential store, and what the probe logged.
+            vec![
+                "home/.rho/credentials/secrets.json".to_owned(),
+                "mcp.txt".to_owned(),
+            ],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

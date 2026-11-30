@@ -21,13 +21,18 @@ use tokio::{
 use super::{pump, ApprovalSource, EventSource, PumpSources};
 use crate::{
     app::session_runtime::{
-        events::{cancelled_approval, ApprovalId, PlanApprovalId, SessionEvent, TurnControl},
+        events::{
+            cancelled_approval, ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl,
+        },
         turn::TurnIo,
         QuestionSupport,
     },
     app::subagent_host_input::{ChildAsker, SubagentHostInputRequest},
     permission::PermissionMode,
-    tools::plan_exit::{PlanExitDecision, PlanPermissionRequest},
+    tools::{
+        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequest},
+        plan_exit::{PlanExitDecision, PlanPermissionRequest},
+    },
 };
 
 /// What a host sees of one event, comparable as a whole.
@@ -40,6 +45,8 @@ enum Seen {
     ApprovalWithdrawn(ApprovalId),
     PlanRequested(PlanApprovalId),
     PlanWithdrawn(PlanApprovalId),
+    SecretRequested(SecretAskId),
+    SecretWithdrawn(SecretAskId),
     QuestionAsked(HostInputId),
     QuestionWithdrawn(HostInputId),
     Notice,
@@ -59,6 +66,8 @@ fn seen(event: SessionEvent) -> Seen {
         SessionEvent::ApprovalWithdrawn { id } => Seen::ApprovalWithdrawn(id),
         SessionEvent::PlanApprovalRequested { id, .. } => Seen::PlanRequested(id),
         SessionEvent::PlanApprovalWithdrawn { id } => Seen::PlanWithdrawn(id),
+        SessionEvent::SecretRequested { id, .. } => Seen::SecretRequested(id),
+        SessionEvent::SecretWithdrawn { id } => Seen::SecretWithdrawn(id),
         SessionEvent::QuestionAsked { id, .. } => Seen::QuestionAsked(id),
         SessionEvent::QuestionWithdrawn { id } => Seen::QuestionWithdrawn(id),
         SessionEvent::Notice { .. } => Seen::Notice,
@@ -76,6 +85,7 @@ struct Harness {
     run_events: Option<UnboundedSender<RunEvent>>,
     approvals: UnboundedSender<PendingApproval>,
     plans: UnboundedSender<PlanPermissionRequest>,
+    secrets: UnboundedSender<PendingSecret>,
     /// Where the session's subagents put their questions.
     child_questions: tokio::sync::mpsc::Sender<SubagentHostInputRequest>,
     cancel: CancellationToken,
@@ -89,6 +99,7 @@ impl Harness {
         let (run_events, mut run_rx) = unbounded_channel();
         let (approvals, mut approval_rx) = unbounded_channel();
         let (plans, mut plan_rx) = unbounded_channel();
+        let (secrets, mut secret_rx) = unbounded_channel();
         let (child_questions, mut child_rx) = tokio::sync::mpsc::channel(4);
         let (events_tx, events) = unbounded_channel();
         let (control, control_rx) = unbounded_channel();
@@ -109,6 +120,7 @@ impl Harness {
                     events: EventSource::Channel(&mut run_rx),
                     approvals: ApprovalSource::Channel(&mut approval_rx),
                     plan_approvals: Some(&mut plan_rx),
+                    secret_asks: Some(&mut secret_rx),
                     displays: None,
                     hooks: dispatcher,
                     session: &session,
@@ -125,6 +137,7 @@ impl Harness {
             run_events: Some(run_events),
             approvals,
             plans,
+            secrets,
             child_questions,
             cancel,
             hooks,
@@ -190,6 +203,22 @@ fn plan() -> (PlanPermissionRequest, oneshot::Receiver<PlanExitDecision>) {
     )
 }
 
+fn secret() -> (PendingSecret, oneshot::Receiver<SecretOutcome>) {
+    let (reply, outcome) = oneshot::channel();
+    (
+        PendingSecret {
+            request: SecretRequest {
+                call_id: ToolCallId::new(),
+                server: "probe".into(),
+                name: "TOKEN".into(),
+                reason: None,
+            },
+            reply,
+        },
+        outcome,
+    )
+}
+
 fn question() -> HostInputRequest {
     let question = HostQuestion::new(
         "go",
@@ -202,7 +231,7 @@ fn question() -> HostInputRequest {
 }
 
 // Covers: a cancelled turn must answer every approval still waiting on the
-// host as cancelled, drop plan approvals so their calls report cancelled,
+// host as cancelled, drop plan approvals and secret asks so their calls report cancelled,
 // withdraw open questions, and never put a later approval to the host. A
 // pending approval must not hold back the run's events either.
 // Owner: session runtime event pump
@@ -215,6 +244,9 @@ async fn cancel_settles_every_request_waiting_on_the_host() {
     let (plan, plan_answer) = plan();
     harness.plans.send(plan).unwrap();
     assert_eq!(harness.next().await, Seen::PlanRequested(PlanApprovalId(0)));
+    let (asked, secret_outcome) = secret();
+    harness.secrets.send(asked).unwrap();
+    assert_eq!(harness.next().await, Seen::SecretRequested(SecretAskId(0)));
     let request = question();
     let question_id = request.id().clone();
     harness.emit(RunEvent::HostInputRequested { request });
@@ -228,11 +260,13 @@ async fn cancel_settles_every_request_waiting_on_the_host() {
         [
             harness.next().await,
             harness.next().await,
+            harness.next().await,
             harness.next().await
         ],
         [
             Seen::ApprovalWithdrawn(ApprovalId(0)),
             Seen::PlanWithdrawn(PlanApprovalId(0)),
+            Seen::SecretWithdrawn(SecretAskId(0)),
             Seen::QuestionWithdrawn(question_id),
         ]
     );
@@ -240,6 +274,10 @@ async fn cancel_settles_every_request_waiting_on_the_host() {
     assert!(
         plan_answer.await.is_err(),
         "a cancelled plan approval must drop its reply"
+    );
+    assert!(
+        secret_outcome.await.is_err(),
+        "a cancelled secret ask must drop its reply"
     );
     let (late, late_decision) = approval();
     harness.approvals.send(late).unwrap();
@@ -255,8 +293,8 @@ async fn cancel_settles_every_request_waiting_on_the_host() {
 }
 
 // Covers: host answers must reach the request they name, in any order, with
-// unknown ids ignored; a plan approval whose tool stopped waiting is
-// withdrawn; and a host that could not deliver fails the turn.
+// unknown ids ignored; a plan approval or secret ask whose tool stopped
+// waiting is withdrawn; and a host that could not deliver fails the turn.
 // Owner: session runtime event pump
 #[tokio::test]
 async fn answers_reach_the_request_they_name() {
@@ -269,8 +307,12 @@ async fn answers_reach_the_request_they_name() {
     let (abandoned, abandoned_answer) = plan();
     harness.plans.send(kept).unwrap();
     harness.plans.send(abandoned).unwrap();
+    let (stored, stored_outcome) = secret();
+    let (left, left_outcome) = secret();
+    harness.secrets.send(stored).unwrap();
+    harness.secrets.send(left).unwrap();
     let mut requested = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         requested.push(harness.next().await);
     }
     assert_eq!(
@@ -280,6 +322,8 @@ async fn answers_reach_the_request_they_name() {
             Seen::ApprovalRequested(ApprovalId(1)),
             Seen::PlanRequested(PlanApprovalId(0)),
             Seen::PlanRequested(PlanApprovalId(1)),
+            Seen::SecretRequested(SecretAskId(0)),
+            Seen::SecretRequested(SecretAskId(1)),
         ]
     );
 
@@ -301,13 +345,20 @@ async fn answers_reach_the_request_they_name() {
         id: PlanApprovalId(0),
         answer: PlanExitDecision::approve(PermissionMode::AllowEdits),
     });
+    harness.answer(TurnControl::AnswerSecret {
+        id: SecretAskId(0),
+        outcome: SecretOutcome::Stored,
+    });
     drop(abandoned_answer);
     assert_eq!(harness.next().await, Seen::PlanWithdrawn(PlanApprovalId(1)));
+    drop(left_outcome);
+    assert_eq!(harness.next().await, Seen::SecretWithdrawn(SecretAskId(1)));
     assert_eq!(
         (
             first_decision.await.unwrap(),
             second_decision.await.unwrap(),
             kept_answer.await.unwrap(),
+            stored_outcome.await.unwrap(),
         ),
         (
             ApprovalDecision::Deny {
@@ -315,6 +366,7 @@ async fn answers_reach_the_request_they_name() {
             },
             ApprovalDecision::AllowForSession,
             PlanExitDecision::approve(PermissionMode::AllowEdits),
+            SecretOutcome::Stored,
         )
     );
 

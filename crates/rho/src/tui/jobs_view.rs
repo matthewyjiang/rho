@@ -643,6 +643,10 @@ impl JobsView {
             Ask::Question(question) => {
                 vec![format!("{} Enter attach to answer", question.title)]
             }
+            Ask::Secret(secret) => vec![format!(
+                "Secret {} for {}. Enter attach to answer",
+                secret.name, secret.server
+            )],
             // `Ask` is non-exhaustive.
             _ => vec!["A request this rho cannot show. Enter attach".into()],
         };

@@ -197,6 +197,12 @@ pub enum Ask {
     /// Questions for the user. Answer [`InputAnswer::Answers`],
     /// [`InputAnswer::Decline`], or [`InputAnswer::Dismiss`].
     Question(QuestionAsk),
+    /// A secret an MCP server reads, for the user to type. Answer
+    /// [`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon
+    /// stores the value in its credential store, as `rho/mcp/secret/set`
+    /// does; it never reaches the agent, the transcript, or other clients.
+    /// Show the input masked. Only a person answers it.
+    Secret(SecretAsk),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -338,6 +344,42 @@ pub enum PathScope {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// The agent asks the user for the secret `name` that MCP server `server`
+/// reads, as its `env_from_secret` or `headers_from_secret` names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SecretAsk {
+    /// The server's identity in config.
+    pub server: String,
+    /// The variable or header the server reads it as.
+    pub name: String,
+    /// Why the agent asks, in its words; absent when it gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A secret's value in an answer. `Debug` shows `[redacted]` in its place,
+/// so logging an answer never logs a secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself, for the daemon to store.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("[redacted]")
+    }
 }
 
 /// The session, in plan mode, asks to carry out its plan.
@@ -517,7 +559,9 @@ pub enum InputAnswer {
     Answers {
         answers: BTreeMap<String, Vec<String>>,
     },
-    /// The user declined to answer the questions.
+    /// The value the user typed for a [`Ask::Secret`]. Must not be empty.
+    Secret { value: SecretValue },
+    /// The user declined to answer the questions, or to give the secret.
     Decline,
     /// The user dismissed the questions without choosing.
     Dismiss,

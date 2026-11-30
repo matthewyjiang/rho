@@ -101,6 +101,18 @@ fn reloaded_text(changes: &McpReloadChanges, report: &McpSessionReport) -> Strin
                 .to_owned(),
         );
     }
+    if started.iter().any(|identity| {
+        report
+            .find(identity)
+            .is_some_and(|server| server.status() == McpServerStatus::NeedsSecret)
+    }) {
+        lines.push(
+            "A server that needs a secret starts once it is stored: ask the user for it with \
+             mcp_request_secret (find it with tool_search), or have them run `rho mcp secret \
+             set <server> <NAME>`, then call mcp_reload again."
+                .to_owned(),
+        );
+    }
     lines.join("\n")
 }
 
