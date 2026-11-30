@@ -105,6 +105,8 @@ pub(crate) enum McpReloadError {
     NotConnecting,
     #[error("could not read {path}: {error:#}")]
     Config { path: String, error: anyhow::Error },
+    #[error("the reload stopped as rho shut down")]
+    Interrupted,
 }
 
 impl McpHost {
@@ -139,7 +141,24 @@ impl McpHost {
     /// Reconciles the servers with `servers`, a config's `[mcp]` table, as
     /// [`McpBundle::reload`] does: a server that would start the same way
     /// keeps running, the rest start, restart, or stop.
+    ///
+    /// The reconcile runs on its own task, so a caller that stops waiting,
+    /// as a cancelled turn's `mcp_reload` does, never drops the servers it
+    /// took out: the task still puts them back and records the changes.
     pub(crate) async fn reload(
+        &self,
+        servers: &McpConfig,
+    ) -> Result<(McpReloadChanges, McpSessionReport), McpReloadError> {
+        let host = self.clone();
+        let servers = servers.clone();
+        match tokio::spawn(async move { host.reconcile(&servers).await }).await {
+            Ok(reloaded) => reloaded,
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(_) => Err(McpReloadError::Interrupted),
+        }
+    }
+
+    async fn reconcile(
         &self,
         servers: &McpConfig,
     ) -> Result<(McpReloadChanges, McpSessionReport), McpReloadError> {
