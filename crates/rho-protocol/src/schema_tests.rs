@@ -41,7 +41,8 @@ use crate::methods::{
     PluginStatus, PluginUpdateOutcome,
 };
 use crate::methods::{
-    RewindAction, RewindConversation, TreeRowContent, TreeTurnEnd, UntrackedEffectKind,
+    RewindAction, RewindConversation, RewoundConversation, RewoundFileResult, TreeRowContent,
+    TreeTurnEnd, UntrackedEffectKind,
 };
 
 // Covers: the committed schema/protocol.json is what the wire types
@@ -81,7 +82,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 125] = [
+    let cases: [(&str, bool); 127] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -407,6 +408,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "RewindConversation",
             reads_as(unseen_kind(), RewindConversation::Unknown),
+        ),
+        (
+            "RewoundFileResult",
+            reads_as(unseen_kind(), RewoundFileResult::Unknown),
+        ),
+        (
+            "RewoundConversation",
+            reads_as(unseen_kind(), RewoundConversation::Unknown),
         ),
     ];
 

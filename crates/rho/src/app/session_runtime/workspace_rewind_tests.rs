@@ -86,16 +86,21 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     tracker.after_mutation(&paths).await.unwrap();
     let turn = add(&mut runtime, "the turn");
     let told = runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
-    let preview = planned(runtime.preview_rewind(&turn).unwrap());
+    let previewed = runtime.preview_rewind(&turn).unwrap();
+    let promised = (previewed.returns_to.clone(), previewed.turns.clone());
+    let preview = planned(previewed);
 
     let rewind = runtime
         .rewind_workspace(&turn, /*tip*/ None, &config)
         .await
         .unwrap();
     let read = |path: &std::path::Path| fs::read_to_string(path).ok();
-    let RewoundConversation::Restored = rewind.conversation else {
+    let RewoundConversation::Moved { row } = &rewind.conversation else {
         panic!("the conversation stayed: {:?}", rewind.conversation);
     };
+    // The answer says what the preview promised: the row it returns to and
+    // the turns it undoes.
+    assert_eq!((Some(row.clone()), rewind.turns.clone()), promised);
     assert_eq!(
         (
             (begun, told),
@@ -171,7 +176,7 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
         "{planning:?} {previewed_planning:?}"
     );
     assert_eq!(preview, (vec![RestoreClassification::Conflict], None));
-    let RewoundConversation::Kept = conflicted.conversation else {
+    let RewoundConversation::Stayed = conflicted.conversation else {
         panic!("the conversation moved: {:?}", conflicted.conversation);
     };
     assert_eq!(
@@ -246,7 +251,7 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
         .rewind_workspace(&second, /*tip*/ None, &config)
         .await;
 
-    let RewoundConversation::Restored = rewind.conversation else {
+    let RewoundConversation::Moved { .. } = rewind.conversation else {
         panic!("the conversation stayed: {:?}", rewind.conversation);
     };
     assert!(

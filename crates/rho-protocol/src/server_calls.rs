@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
 use crate::methods::{
-    SessionRewindPreview, SessionRewindPreviewParams, SessionTree, SessionTreeParams,
-    SESSION_REWIND_PREVIEW, SESSION_TREE,
+    SessionRewind, SessionRewindParams, SessionRewindPreview, SessionRewindPreviewParams,
+    SessionTree, SessionTreeParams, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
 };
 use crate::{
     methods::{
@@ -95,6 +95,7 @@ pub(crate) enum ServiceCall {
     ReportSession(SessionReportParams),
     SessionTree(SessionTreeParams),
     PreviewSessionRewind(SessionRewindPreviewParams),
+    RewindSession(SessionRewindParams),
     ReloadSessionHooks(SessionHooksReloadParams),
     ListSessions(SessionListParams),
     ListSessionsDetailed(SessionListParams),
@@ -199,6 +200,7 @@ impl ServiceCall {
             SESSION_REWIND_PREVIEW => {
                 decode_params::<SessionRewindPreview>(params).map(Self::PreviewSessionRewind)
             }
+            SESSION_REWIND => decode_params::<SessionRewind>(params).map(Self::RewindSession),
             SESSION_HOOKS_RELOAD => {
                 decode_params::<SessionHooksReload>(params).map(Self::ReloadSessionHooks)
             }
@@ -271,6 +273,7 @@ impl ServiceCall {
             | Self::ReportSession(SessionReportParams { session, .. })
             | Self::SessionTree(SessionTreeParams { session, .. })
             | Self::PreviewSessionRewind(SessionRewindPreviewParams { session, .. })
+            | Self::RewindSession(SessionRewindParams { session, .. })
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::RenameSession(SessionRenameParams { session, .. })
@@ -414,6 +417,9 @@ impl ServiceCall {
             Self::PreviewSessionRewind(params) => encode_result::<SessionRewindPreview>(
                 &service.preview_session_rewind(params).await?,
             ),
+            Self::RewindSession(params) => {
+                encode_result::<SessionRewind>(&service.rewind_session(params).await?)
+            }
             Self::ReloadSessionHooks(params) => {
                 encode_result::<SessionHooksReload>(&service.reload_session_hooks(params).await?)
             }

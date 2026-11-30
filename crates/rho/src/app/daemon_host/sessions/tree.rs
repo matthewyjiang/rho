@@ -2,7 +2,7 @@
 //! rewinding one of its workspace checkpoints would do
 //! (`rho/session/rewind/preview`), so a client can offer
 //! [`rho_protocol::SessionChange::SelectNode`] and
-//! [`rho_protocol::SessionChange::RewindWorkspaceAt`] without reading the
+//! [`rho_protocol::SESSION_REWIND`] without reading the
 //! session's files. Both read between the session's turns and change
 //! nothing.
 
@@ -15,13 +15,15 @@ use super::Sessions;
 use crate::{
     app::{
         session_events::row_user_message_id,
-        session_runtime::{RewindError, RewindPreview, TreeRow},
+        session_runtime::{
+            RewindError, RewindPreview, RewoundConversation, TreeRow, WorkspaceRewind,
+        },
     },
     session::{
         tree::{NodeId, RowPrompt, SessionTreeItemContent, TurnEnd},
         workspace_checkpoint::{
-            CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry, UntrackedEffect,
-            UntrackedEffectKind, WorkspaceCheckpointSummary,
+            AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
+            UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
         },
     },
 };
@@ -61,8 +63,7 @@ impl Sessions {
         &self,
         params: SessionRewindPreviewParams,
     ) -> Result<SessionRewindPreviewResponse, RpcError> {
-        let target = NodeId::from_string(params.checkpoint.as_str())
-            .map_err(|error| RpcError::new(ErrorCode::InvalidParams, format!("{error:#}")))?;
+        let target = node_from_wire(&params.checkpoint)?;
         let session = self.between_turns(&params.session).await?;
         let runtime = session.runtime.lock().await;
         let runtime = runtime.as_ref().ok_or_else(super::inspect::not_loaded)?;
@@ -105,6 +106,51 @@ pub(super) fn rewind_error(error: RewindError, doing: &str) -> RpcError {
             RpcError::new(ErrorCode::ConversationMoved, moved.to_string())
         }
     }
+}
+
+/// What a rewind did, as `rho/session/rewind` answers it.
+pub(super) fn rewind_to_wire(rewind: WorkspaceRewind) -> wire::SessionRewindResponse {
+    let WorkspaceRewind {
+        turns,
+        audit,
+        conversation,
+    } = rewind;
+    let files = audit
+        .entries
+        .into_iter()
+        .map(|entry| {
+            let result = match entry.result() {
+                AuditResult::Written => wire::RewoundFileResult::Written,
+                AuditResult::Left => wire::RewoundFileResult::Left,
+                AuditResult::Failed(error) => wire::RewoundFileResult::Failed {
+                    error: error.to_owned(),
+                },
+            };
+            wire::RewoundFile::new(entry.path, action_to_wire(entry.classification), result)
+        })
+        .collect();
+    let conversation = match conversation {
+        RewoundConversation::Moved { row } => wire::RewoundConversation::Moved {
+            to: node_to_wire(&row),
+        },
+        RewoundConversation::Stayed => wire::RewoundConversation::Stayed,
+        RewoundConversation::MoveFailed(error) => wire::RewoundConversation::MoveFailed {
+            error: error.to_string(),
+        },
+    };
+    wire::SessionRewindResponse::new(
+        turns.iter().map(node_to_wire).collect(),
+        files,
+        audit.limitations.iter().map(untracked_to_wire).collect(),
+        u32::try_from(audit.uncaptured_turns).unwrap_or(u32::MAX),
+        conversation,
+    )
+}
+
+/// The node a client names, or `InvalidParams` for an id no node can have.
+pub(super) fn node_from_wire(id: &TreeNodeId) -> Result<NodeId, RpcError> {
+    NodeId::from_string(id.as_str())
+        .map_err(|error| RpcError::new(ErrorCode::InvalidParams, format!("{error:#}")))
 }
 
 fn node_to_wire(node: &NodeId) -> TreeNodeId {

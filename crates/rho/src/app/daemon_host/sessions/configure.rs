@@ -16,6 +16,9 @@
 //! the mode is dropped: the approval, at the end of the turn the change was
 //! sent during, sets the mode the session ends in.
 //!
+//! `rho/session/rewind` takes the same queue, through [`Sessions::apply_change`],
+//! so a rewind keeps that order too and answers with what it did.
+//!
 //! Only a loaded session takes a change: a client attaches first, which
 //! loads it. A change that applies is kept with the session's file, so a
 //! session the daemon unloads while idle reopens with it.
@@ -32,7 +35,7 @@
 use std::path::PathBuf;
 
 use rho_protocol::{
-    self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse, TreeNodeId,
+    self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse,
 };
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
@@ -80,7 +83,7 @@ enum Change {
         checkpoint: NodeId,
         /// The node the requester's preview was planned at, which the
         /// conversation must still be at.
-        // NEXT_MAJOR(rho-protocol): make tip required once RewindWorkspaceAt folds into RewindWorkspace.
+        // NEXT_MAJOR(rho-protocol): make tip required once SessionChange::RewindWorkspace is removed.
         tip: Option<NodeId>,
     },
 }
@@ -101,16 +104,53 @@ impl Sessions {
             wire::SessionChange::ModelAfterCompaction { .. }
         );
         let change = Change::parse(params.change)?;
+        let (options, _) = self
+            .apply_change(&params.session, change, after_compaction)
+            .await?;
+        Ok(SessionConfigureResponse { options })
+    }
+
+    /// Rewinds `params`' loaded session's workspace as its preview showed,
+    /// held to the preview's tip, once the turn under way and the changes
+    /// queued before it are done, as a change is (`rho/session/rewind`).
+    pub(in crate::app::daemon_host) async fn rewind(
+        &self,
+        params: wire::SessionRewindParams,
+    ) -> Result<wire::SessionRewindResponse, RpcError> {
+        self.refuse_when_stopping()?;
+        let change = Change::RewindWorkspace {
+            checkpoint: super::tree::node_from_wire(&params.checkpoint)?,
+            tip: Some(super::tree::node_from_wire(&params.tip)?),
+        };
+        match self
+            .apply_change(&params.session, change, /*after_compaction*/ false)
+            .await?
+        {
+            (_, Some(rewound)) => Ok(rewound),
+            // Only a mode change or one after a compaction is superseded.
+            (_, None) => Err(RpcError::new(
+                ErrorCode::InternalError,
+                "the rewind was applied but said nothing",
+            )),
+        }
+    }
+
+    /// Applies `change` to session `id`, once the turn under way and the
+    /// changes queued before it are done, and answers with the session's
+    /// options and, for a rewind, what it did.
+    async fn apply_change(
+        &self,
+        id: &wire::SessionId,
+        change: Change,
+        after_compaction: bool,
+    ) -> Result<(wire::SessionOptions, Option<wire::SessionRewindResponse>), RpcError> {
         let not_loaded = || {
             RpcError::new(
                 ErrorCode::SessionNotLoaded,
                 "the daemon has not loaded the session; attach to it first",
             )
         };
-        let session = self
-            .loaded_session(&params.session)
-            .await?
-            .ok_or_else(not_loaded)?;
+        let session = self.loaded_session(id).await?.ok_or_else(not_loaded)?;
         let (held, queued, plan_switches, prompt) = {
             // `None` once the idle unload took the session after the lookup.
             let mut turn = session.enter().ok_or_else(not_loaded)?;
@@ -175,6 +215,7 @@ impl Sessions {
                 _ => change.apply(runtime, &session.config(), &auths).await,
             }
         };
+        let mut rewound = None;
         let applied = match applied {
             // The session keeps a setting with its file from its first
             // change on.
@@ -201,12 +242,29 @@ impl Sessions {
                 Ok(())
             }
             // Every client replays the conversation as it now stands.
-            Ok(Applied::Restarted { notice }) => {
+            Ok(Applied::Restarted) => {
                 super::turn::restart_transcript(&session, runtime).await;
-                // After the restart, so the clients it detached replay it.
+                Ok(())
+            }
+            // A rewind that moved the conversation restarts the transcript
+            // as a node selection does, before the notice, so the clients
+            // it detached replay it; one that kept it saved rows, which
+            // join the transcript after the notice is told live.
+            Ok(Applied::Rewound {
+                moved,
+                notice,
+                response,
+            }) => {
+                if moved {
+                    super::turn::restart_transcript(&session, runtime).await;
+                }
                 session
                     .feed
-                    .publish(notice.map(|text| wire::SessionEvent::Notice { text }));
+                    .publish(Some(wire::SessionEvent::Notice { text: notice }));
+                if !moved {
+                    super::turn::save_transcript(&session, runtime);
+                }
+                rewound = Some(*response);
                 Ok(())
             }
             Ok(Applied::SharedOptions) => {
@@ -223,7 +281,7 @@ impl Sessions {
         // changed what the session reports.
         let options = session.refresh_options(runtime, &auths);
         drop(held);
-        applied.map(|()| SessionConfigureResponse { options })
+        applied.map(|()| (options, rewound))
     }
 }
 
@@ -235,9 +293,16 @@ enum Applied {
     /// Rows may have been saved, which the transcript takes, with a notice
     /// to tell the session's clients now.
     Rows { notice: Option<String> },
-    /// The conversation moved to another node of the session's tree, with
-    /// a notice to tell the session's clients once they replay it.
-    Restarted { notice: Option<String> },
+    /// The conversation moved to another node of the session's tree.
+    Restarted,
+    /// A rewind put back files, and `moved` the conversation or saved rows,
+    /// as `response` says, with a notice telling the session's clients
+    /// what became of each file.
+    Rewound {
+        moved: bool,
+        notice: String,
+        response: Box<wire::SessionRewindResponse>,
+    },
     /// What every loaded session's options show was read again.
     SharedOptions,
     /// What the sessions this one starts open with changed, and the
@@ -295,15 +360,6 @@ impl Change {
                     tip: None,
                 })
                 .map_err(|error| invalid(format!("{error:#}"))),
-            wire::SessionChange::RewindWorkspaceAt { checkpoint, tip } => {
-                let node = |id: TreeNodeId| {
-                    NodeId::from_string(id.as_str()).map_err(|error| invalid(format!("{error:#}")))
-                };
-                Ok(Self::RewindWorkspace {
-                    checkpoint: node(checkpoint)?,
-                    tip: Some(node(tip)?),
-                })
-            }
             // A change of a later protocol minor fails to decode before it
             // gets here; the arm keeps the match open to new variants.
             _ => Err(invalid("unknown change")),
@@ -367,7 +423,7 @@ impl Change {
             }
             Self::SelectNode(node) => {
                 return match runtime.select_node(&node, config).await {
-                    Ok(()) => Ok(Applied::Restarted { notice: None }),
+                    Ok(()) => Ok(Applied::Restarted),
                     Err(SelectNodeError::Change(error)) => Err(setting_error(error)),
                     Err(error @ (SelectNodeError::Unsaved | SelectNodeError::UnknownNode(_))) => {
                         Err(invalid(error.to_string()))
@@ -380,21 +436,21 @@ impl Change {
                     .await
                     .map_err(|error| super::tree::rewind_error(error, "rewind the workspace"))?;
                 let audit = |restored| rewind_audit_text(&rewind.audit, runtime.cwd(), restored);
-                return Ok(match rewind.conversation {
-                    RewoundConversation::Restored => Applied::Restarted {
-                        notice: Some(audit(true)),
-                    },
-                    RewoundConversation::Kept => Applied::Rows {
-                        notice: Some(audit(false)),
-                    },
+                let moved = matches!(rewind.conversation, RewoundConversation::Moved { .. });
+                let notice = match &rewind.conversation {
+                    RewoundConversation::Moved { .. } => audit(true),
+                    RewoundConversation::Stayed => audit(false),
                     // The files changed all the same, which every client
                     // must learn, then why the conversation stayed.
-                    RewoundConversation::Failed(error) => Applied::Rows {
-                        notice: Some(format!(
-                            "{}\ncould not restore the conversation: {error}",
-                            audit(false)
-                        )),
-                    },
+                    RewoundConversation::MoveFailed(error) => format!(
+                        "{}\ncould not restore the conversation: {error}",
+                        audit(false)
+                    ),
+                };
+                return Ok(Applied::Rewound {
+                    moved,
+                    notice,
+                    response: Box::new(super::tree::rewind_to_wire(rewind)),
                 });
             }
             Self::Model { model, auth, setup } => {

@@ -27,7 +27,9 @@ use crate::{
 /// What [`SessionRuntime::rewind_workspace`] did.
 #[derive(Debug)]
 pub(crate) struct WorkspaceRewind {
-    /// What became of each path the checkpoint covers.
+    /// The checkpoints it undid, oldest first.
+    pub(crate) turns: Vec<NodeId>,
+    /// What became of each path the checkpoints cover.
     pub(crate) audit: RestoreAudit,
     pub(crate) conversation: RewoundConversation,
 }
@@ -35,12 +37,12 @@ pub(crate) struct WorkspaceRewind {
 /// Where the conversation stands after a rewind's files were restored.
 #[derive(Debug)]
 pub(crate) enum RewoundConversation {
-    /// It continues from before the rewound turn.
-    Restored,
+    /// It continues from before the rewound turn, in this row of the tree.
+    Moved { row: NodeId },
     /// Some path was not restored, so it stays where it was.
-    Kept,
+    Stayed,
     /// Every path was restored, but the conversation could not be moved.
-    Failed(SelectNodeError),
+    MoveFailed(SelectNodeError),
 }
 
 /// What [`SessionRuntime::rewind_workspace`] would do now, as
@@ -219,10 +221,10 @@ impl SessionRuntime {
     /// `target`'s turn. A session or checkpoint that cannot rewind, one off
     /// the current path included, is refused before a file is written;
     /// moving the conversation can still fail after, which
-    /// [`RewoundConversation::Failed`] says. With `tip`, the node a preview
+    /// [`RewoundConversation::MoveFailed`] says. With `tip`, the node a preview
     /// was planned at, a conversation that moved on since is
     /// [`RewindError::Moved`], before the checkpoint is looked at.
-    // NEXT_MAJOR(rho-protocol): make tip required once RewindWorkspaceAt folds into RewindWorkspace.
+    // NEXT_MAJOR(rho-protocol): make tip required once SessionChange::RewindWorkspace is removed.
     pub(crate) async fn rewind_workspace(
         &mut self,
         target: &NodeId,
@@ -235,18 +237,25 @@ impl SessionRuntime {
             planned,
             before,
         } = self.plan_rewind(target, tip)?;
+        // The row the preview said it returns to, read as the preview reads
+        // it: before the conversation moves, and, failing, before a write.
+        // A plan that keeps a path cannot restore fully, so needs none.
+        let row = plans_full_restore(&planned.plan)
+            .then(|| self.tree_row_of(&before))
+            .transpose()
+            .map_err(RewindError::Failed)?;
         let audit = planned
             .restore(&store, &workspace)
             .map_err(RewindError::Failed)?;
-        let conversation = if restored_fully(&audit) {
-            match self.select_node(&before, process_config).await {
-                Ok(()) => RewoundConversation::Restored,
-                Err(error) => RewoundConversation::Failed(error),
-            }
-        } else {
-            RewoundConversation::Kept
+        let conversation = match row.filter(|_| restored_fully(&audit)) {
+            Some(row) => match self.select_node(&before, process_config).await {
+                Ok(()) => RewoundConversation::Moved { row },
+                Err(error) => RewoundConversation::MoveFailed(error),
+            },
+            None => RewoundConversation::Stayed,
         };
         Ok(WorkspaceRewind {
+            turns: planned.turns.turns().to_vec(),
             audit,
             conversation,
         })

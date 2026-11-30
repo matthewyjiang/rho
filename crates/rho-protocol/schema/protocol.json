@@ -8562,6 +8562,154 @@
       ],
       "type": "object"
     },
+    "RewoundConversation": {
+      "anyOf": [
+        {
+          "description": "Every file went back, so the conversation continues from before the\nfirst rewound turn, in row `to`, as\n[`RewindConversation::Moves`] said; its clients were detached and\nreplay it.",
+          "properties": {
+            "kind": {
+              "const": "moved",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/TreeNodeId"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Some file was left or failed to be written, so the conversation\nstayed where it was, though the other files went back.",
+          "properties": {
+            "kind": {
+              "const": "stayed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file went back, but the conversation could not be moved;\n`error` says why. It stayed where it was.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "move_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a rewind left the conversation, tagged by `kind`."
+    },
+    "RewoundFile": {
+      "description": "A file a rewind put back, or left.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/RewindAction",
+          "description": "What the rewind found when it came to the file, checked again before\nits write, so `conflict` where the preview may have said otherwise."
+        },
+        "path": {
+          "description": "The file's absolute path on the daemon's machine.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/RewoundFileResult"
+        }
+      },
+      "required": [
+        "path",
+        "action",
+        "result"
+      ],
+      "type": "object"
+    },
+    "RewoundFileResult": {
+      "anyOf": [
+        {
+          "description": "Its action was carried out: restored, recreated, or deleted.",
+          "properties": {
+            "kind": {
+              "const": "written",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was left as it is, as its action, `conflict` among them, says.",
+          "properties": {
+            "kind": {
+              "const": "left",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Writing it failed; `error` says why. It may hold what it held.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What became of a [`RewoundFile`], tagged by `kind`."
+    },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
       "properties": {
@@ -9364,7 +9512,7 @@
           "type": "object"
         },
         {
-          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].\n\nIt takes the turns on the branch when it applies, so a turn that\nended after a client's preview is undone too: send\n[`Self::RewindWorkspaceAt`] to undo only what the preview showed.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.\n\nA field cannot be added to a shipped variant in a minor, so the\nguarded rewind is a variant of its own until then, and this one's\ncheckpoint stays a string.",
+          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].\n\nIt takes the turns on the branch when it applies, so a turn that\nended after a client's preview is undone too, and it answers with the\nsession's options alone: rewind with [`super::SESSION_REWIND`], which\nundoes only what the preview showed and says what became of each file\nand of the conversation.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove SessionChange::RewindWorkspace; clients rewind with rho/session/rewind.\n\nA rewind is no setting, and a shipped variant can neither take the\npreview's tip nor answer with what the rewind did in a minor, so it\nstays for clients that predate [`super::SESSION_REWIND`].",
           "properties": {
             "checkpoint": {
               "type": "string"
@@ -9377,27 +9525,6 @@
           "required": [
             "kind",
             "checkpoint"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "[`Self::RewindWorkspace`] of `checkpoint`, only while the\nconversation's current node is still `tip`, the\n[`super::SessionRewindPreviewResponse::tip`] its preview reported.\nOnce the conversation moved on, as when a turn ended, a node was\nselected, or a change saved a row, it is\n[`crate::ErrorCode::ConversationMoved`] and changes nothing, whatever\nbecame of the checkpoint; refusals that do not depend on the\nconversation, such as plan mode, come first.",
-          "properties": {
-            "checkpoint": {
-              "$ref": "#/$defs/TreeNodeId"
-            },
-            "kind": {
-              "const": "rewind_workspace_at",
-              "type": "string"
-            },
-            "tip": {
-              "$ref": "#/$defs/TreeNodeId"
-            }
-          },
-          "required": [
-            "kind",
-            "checkpoint",
-            "tip"
           ],
           "type": "object"
         }
@@ -12019,6 +12146,28 @@
       ],
       "type": "object"
     },
+    "SessionRewindParams": {
+      "description": "Params of [`SESSION_REWIND`].",
+      "properties": {
+        "checkpoint": {
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "A [`TurnCheckpoint::id`], as the preview was asked about."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "tip": {
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "The preview's [`SessionRewindPreviewResponse::tip`]."
+        }
+      },
+      "required": [
+        "session",
+        "checkpoint",
+        "tip"
+      ],
+      "type": "object"
+    },
     "SessionRewindPreviewParams": {
       "description": "Params of [`SESSION_REWIND_PREVIEW`].",
       "properties": {
@@ -12051,10 +12200,10 @@
         },
         "tip": {
           "$ref": "#/$defs/TreeNodeId",
-          "description": "The conversation's current node, which the plan was made against:\nwhat [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so\nthe rewind undoes only what this preview shows."
+          "description": "The conversation's current node, which the plan was made against:\nwhat [`SESSION_REWIND`] takes as `tip`, so the rewind undoes only\nwhat this preview shows."
         },
         "turns": {
-          "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. A turn that ends after the preview is undone too by\n[`super::SessionChange::RewindWorkspace`], which takes the turns\nagain when it runs, and refused by\n[`super::SessionChange::RewindWorkspaceAt`] held to [`Self::tip`].",
+          "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. A turn that ends after the preview is refused by\n[`SESSION_REWIND`], held to [`Self::tip`], and undone too by\n[`super::SessionChange::RewindWorkspace`], which takes the turns\nagain when it runs.",
           "items": {
             "$ref": "#/$defs/TreeNodeId"
           },
@@ -12077,6 +12226,48 @@
       "required": [
         "turns",
         "tip",
+        "files",
+        "untracked",
+        "conversation"
+      ],
+      "type": "object"
+    },
+    "SessionRewindResponse": {
+      "description": "Result of [`SESSION_REWIND`]: what became of the files the rewound turns\nchanged, and of the conversation.",
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/RewoundConversation"
+        },
+        "files": {
+          "description": "Each file those turns' checkpoints captured, in path order, once.",
+          "items": {
+            "$ref": "#/$defs/RewoundFile"
+          },
+          "type": "array"
+        },
+        "turns": {
+          "description": "The checkpoints it undid, oldest first, as the preview listed them.",
+          "items": {
+            "$ref": "#/$defs/TreeNodeId"
+          },
+          "type": "array"
+        },
+        "uncaptured_turns": {
+          "description": "How many later turns on the branch took no checkpoint: what they\nwrote stayed. Left out when none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untracked": {
+          "description": "What those turns ran that the rewind did not undo.",
+          "items": {
+            "$ref": "#/$defs/UntrackedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "turns",
         "files",
         "untracked",
         "conversation"
@@ -14171,7 +14362,7 @@
       "description": "Where a tool call is."
     },
     "TreeNodeId": {
-      "description": "One node of a session's saved tree: what\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspaceAt`] take; `SelectNode` and\n[`super::SessionChange::RewindWorkspace`] take it as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
+      "description": "One node of a session's saved tree: what [`SESSION_REWIND`] takes, and\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
       "type": "string"
     },
     "TreePrompt": {
@@ -15497,6 +15688,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionReportResponse"
+      }
+    },
+    "rho/session/rewind": {
+      "params": {
+        "$ref": "#/$defs/SessionRewindParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionRewindResponse"
       }
     },
     "rho/session/rewind/preview": {

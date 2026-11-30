@@ -649,6 +649,13 @@ impl Service for DaemonHost {
         self.sessions.rewind_preview(params).await
     }
 
+    async fn rewind_session(
+        &self,
+        params: rho_protocol::SessionRewindParams,
+    ) -> Result<rho_protocol::SessionRewindResponse, RpcError> {
+        self.sessions.rewind(params).await
+    }
+
     async fn reload_session_hooks(
         &self,
         params: rho_protocol::SessionHooksReloadParams,

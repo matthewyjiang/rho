@@ -12,6 +12,7 @@ use super::super::{
     test_sessions::{load, Load},
     LoadedSession, Sessions,
 };
+use super::rewind_to_wire;
 use crate::{
     app::{
         daemon_host::{
@@ -158,14 +159,12 @@ async fn a_rewind_held_to_a_tip_the_conversation_left_is_conversation_moved() {
     prompt(&session, "unseen", None).await;
     let now = tree().await.unwrap().current.unwrap();
     let rewind = |tip: &wire::TreeNodeId| {
-        sessions.configure(SessionConfigureParams {
-            session: session_to_wire(session.id.clone()),
-            change: SessionChange::RewindWorkspaceAt {
-                // No turn of this session took a checkpoint.
-                checkpoint: previewed.clone(),
-                tip: tip.clone(),
-            },
-        })
+        sessions.rewind(wire::SessionRewindParams::new(
+            session_to_wire(session.id.clone()),
+            // No turn of this session took a checkpoint.
+            previewed.clone(),
+            tip.clone(),
+        ))
     };
 
     let stale = rewind(&previewed).await.unwrap_err();
@@ -176,6 +175,96 @@ async fn a_rewind_held_to_a_tip_the_conversation_left_is_conversation_moved() {
         (
             ErrorCode::ConversationMoved.code(),
             ErrorCode::InvalidParams.code()
+        )
+    );
+}
+
+// Covers: what a rewind answers says, per file, whether it was written,
+// left, or failed, and whether the conversation moved to the row before the
+// turn, stayed, or could not move, so a client reads the outcome rather than
+// the notice or a detach.
+// Owner: daemon session tree (rewind outcome on the wire).
+#[test]
+fn a_rewind_answers_what_became_of_each_file_and_the_conversation() {
+    use std::path::PathBuf;
+
+    use crate::{
+        app::session_runtime::{RewoundConversation, SelectNodeError, WorkspaceRewind},
+        session::{
+            tree::NodeId,
+            workspace_checkpoint::{RestoreAudit, RestoreAuditEntry, RestoreClassification},
+        },
+    };
+
+    let node = |id: &str| NodeId::from_string(id).unwrap();
+    let entry = |path: &str, classification, changed, error: Option<&str>| RestoreAuditEntry {
+        path: PathBuf::from(path),
+        classification,
+        changed,
+        error: error.map(str::to_owned),
+    };
+    let rewind = |conversation| WorkspaceRewind {
+        turns: vec![node("first"), node("second")],
+        audit: RestoreAudit {
+            entries: vec![
+                entry("/w/a", RestoreClassification::Modify, true, None),
+                entry("/w/b", RestoreClassification::Conflict, false, None),
+                entry("/w/c", RestoreClassification::Delete, false, Some("denied")),
+            ],
+            limitations: Vec::new(),
+            uncaptured_turns: 1,
+        },
+        conversation,
+    };
+
+    let moved = rewind_to_wire(rewind(RewoundConversation::Moved { row: node("row") }));
+    let outcomes = [
+        RewoundConversation::Stayed,
+        RewoundConversation::MoveFailed(SelectNodeError::Unsaved),
+    ]
+    .map(|conversation| rewind_to_wire(rewind(conversation)).conversation);
+
+    let file =
+        |path: &str, action, result| wire::RewoundFile::new(PathBuf::from(path), action, result);
+    assert_eq!(
+        (moved, outcomes),
+        (
+            wire::SessionRewindResponse::new(
+                vec![
+                    wire::TreeNodeId::new("first"),
+                    wire::TreeNodeId::new("second")
+                ],
+                vec![
+                    file(
+                        "/w/a",
+                        wire::RewindAction::Restore,
+                        wire::RewoundFileResult::Written
+                    ),
+                    file(
+                        "/w/b",
+                        wire::RewindAction::Conflict,
+                        wire::RewoundFileResult::Left
+                    ),
+                    file(
+                        "/w/c",
+                        wire::RewindAction::Delete,
+                        wire::RewoundFileResult::Failed {
+                            error: "denied".to_owned()
+                        }
+                    ),
+                ],
+                Vec::new(),
+                1,
+                wire::RewoundConversation::Moved {
+                    to: wire::TreeNodeId::new("row")
+                },
+            ),
+            [
+                wire::RewoundConversation::Stayed,
+                wire::RewoundConversation::MoveFailed {
+                    error: "the session has no saved conversation yet".to_owned()
+                },
+            ]
         )
     );
 }
