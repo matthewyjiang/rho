@@ -119,6 +119,7 @@ mod test_events;
 #[cfg(test)]
 mod test_sessions;
 mod tool_sources;
+mod tree;
 mod turn;
 mod unload;
 mod workflows;

@@ -6,6 +6,10 @@
 use serde_json::Value;
 
 use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
+use crate::methods::{
+    SessionRewindPreview, SessionRewindPreviewParams, SessionTree, SessionTreeParams,
+    SESSION_REWIND_PREVIEW, SESSION_TREE,
+};
 use crate::{
     methods::{
         AuthChooseStore, AuthChooseStoreParams, AuthKey, AuthKeyParams, AuthList, AuthListParams,
@@ -89,6 +93,8 @@ pub(crate) enum ServiceCall {
     UnlinkSessionPullRequest(SessionPullRequestUnlinkParams),
     InspectSession(SessionInspectParams),
     ReportSession(SessionReportParams),
+    SessionTree(SessionTreeParams),
+    PreviewSessionRewind(SessionRewindPreviewParams),
     ReloadSessionHooks(SessionHooksReloadParams),
     ListSessions(SessionListParams),
     ListSessionsDetailed(SessionListParams),
@@ -189,6 +195,10 @@ impl ServiceCall {
                 .map(Self::UnlinkSessionPullRequest),
             SESSION_INSPECT => decode_params::<SessionInspect>(params).map(Self::InspectSession),
             SESSION_REPORT => decode_params::<SessionReportRead>(params).map(Self::ReportSession),
+            SESSION_TREE => decode_params::<SessionTree>(params).map(Self::SessionTree),
+            SESSION_REWIND_PREVIEW => {
+                decode_params::<SessionRewindPreview>(params).map(Self::PreviewSessionRewind)
+            }
             SESSION_HOOKS_RELOAD => {
                 decode_params::<SessionHooksReload>(params).map(Self::ReloadSessionHooks)
             }
@@ -259,6 +269,8 @@ impl ServiceCall {
             | Self::UnlinkSessionPullRequest(SessionPullRequestUnlinkParams { session, .. })
             | Self::InspectSession(SessionInspectParams { session, .. })
             | Self::ReportSession(SessionReportParams { session, .. })
+            | Self::SessionTree(SessionTreeParams { session, .. })
+            | Self::PreviewSessionRewind(SessionRewindPreviewParams { session, .. })
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::RenameSession(SessionRenameParams { session, .. })
@@ -396,6 +408,12 @@ impl ServiceCall {
             Self::ReportSession(params) => {
                 encode_result::<SessionReportRead>(&service.report_session(params).await?)
             }
+            Self::SessionTree(params) => {
+                encode_result::<SessionTree>(&service.session_tree(params).await?)
+            }
+            Self::PreviewSessionRewind(params) => encode_result::<SessionRewindPreview>(
+                &service.preview_session_rewind(params).await?,
+            ),
             Self::ReloadSessionHooks(params) => {
                 encode_result::<SessionHooksReload>(&service.reload_session_hooks(params).await?)
             }

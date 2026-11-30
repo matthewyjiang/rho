@@ -866,6 +866,26 @@
       ],
       "type": "object"
     },
+    "CaptureBudget": {
+      "description": "The per-file capture budget a file exceeded: `limit` bytes, and the\n`asked` bytes the file held.",
+      "properties": {
+        "asked": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "asked",
+        "limit"
+      ],
+      "type": "object"
+    },
     "CardTone": {
       "anyOf": [
         {
@@ -8426,6 +8446,122 @@
       ],
       "type": "object"
     },
+    "RewindAction": {
+      "anyOf": [
+        {
+          "const": "restore",
+          "description": "Put back what it held before the turn changed it.",
+          "type": "string"
+        },
+        {
+          "const": "recreate",
+          "description": "Make it again, as the turn deleted it.",
+          "type": "string"
+        },
+        {
+          "const": "delete",
+          "description": "Delete it, as the turn created it.",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "Leave it: it changed since the turn.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported",
+          "description": "Leave it: the checkpoint could not capture it, such as a symlink or\na file over the capture budget.",
+          "type": "string"
+        },
+        {
+          "const": "unchanged",
+          "description": "Leave it: it already holds what it held before the turn.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a rewind would do to a [`RewindFile`]."
+    },
+    "RewindConversation": {
+      "anyOf": [
+        {
+          "description": "Every file would go back, so the conversation would continue from\nbefore the turn, in row `to`: the row before the turn's row, or,\nfor a checkpoint of a turn that carried a row on without a prompt,\nthat row, part way along it.",
+          "properties": {
+            "kind": {
+              "const": "moves",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/TreeNodeId"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Some file would stay as it is ([`RewindAction::Conflict`] or\n[`RewindAction::Unsupported`]), so the conversation would stay where\nit is, though the other files go back.",
+          "properties": {
+            "kind": {
+              "const": "stays",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a rewind would leave the conversation, tagged by `kind`."
+    },
+    "RewindFile": {
+      "description": "A file a rewind would put back, or leave.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/RewindAction"
+        },
+        "over_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the file was larger than the checkpoint's per-file\ncapture budget, so it was not captured and the rewind leaves it\n([`RewindAction::Unsupported`])."
+        },
+        "path": {
+          "description": "The file's absolute path on the daemon's machine.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "action"
+      ],
+      "type": "object"
+    },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
       "properties": {
@@ -9211,7 +9347,7 @@
           "type": "object"
         },
         {
-          "description": "Continue the conversation from `node`, a node of the session's saved\ntree, as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Continue the conversation from `node`, a node of the session's saved\ntree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]\nlists), as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): type SelectNode's node and RewindWorkspace's checkpoint as TreeNodeId.\n\nBoth shipped as strings before [`super::TreeNodeId`], and a field of\na variant cannot be retyped in a minor; send `id.as_str()` until then.",
           "properties": {
             "kind": {
               "const": "select_node",
@@ -9228,7 +9364,7 @@
           "type": "object"
         },
         {
-          "description": "Put back the files the turn of workspace checkpoint `checkpoint`\nchanged, as far as they still hold what that turn left, and, when\nevery one was put back, continue the conversation from before that\nturn, as [`Self::SelectNode`] does. Clients see what became of each\nfile as a [`super::SessionEvent::Notice`]. A checkpoint the session\ndoes not have, a session in plan mode, or one with nothing saved is\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Put back the files the turn of workspace checkpoint `checkpoint`\n([`super::TurnCheckpoint::id`], which [`super::SESSION_TREE`] lists,\nand [`super::SESSION_REWIND_PREVIEW`] previews) changed, as far as\nthey still hold what that turn left, and, when\nevery one was put back, continue the conversation from before that\nturn, as [`Self::SelectNode`] does. Clients see what became of each\nfile as a [`super::SessionEvent::Notice`]. A checkpoint the session\ndoes not have, a session in plan mode, or one with nothing saved is\n[`crate::ErrorCode::InvalidParams`].",
           "properties": {
             "checkpoint": {
               "type": "string"
@@ -11862,6 +11998,51 @@
       ],
       "type": "object"
     },
+    "SessionRewindPreviewParams": {
+      "description": "Params of [`SESSION_REWIND_PREVIEW`].",
+      "properties": {
+        "checkpoint": {
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "A [`TurnCheckpoint::id`]."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "checkpoint"
+      ],
+      "type": "object"
+    },
+    "SessionRewindPreviewResponse": {
+      "description": "Result of [`SESSION_REWIND_PREVIEW`]: what the rewind would do were it\nsent now. The daemon plans it again when it rewinds, and checks each\nfile again before it writes it.",
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/RewindConversation"
+        },
+        "files": {
+          "description": "Each file the checkpoint captured, in path order.",
+          "items": {
+            "$ref": "#/$defs/RewindFile"
+          },
+          "type": "array"
+        },
+        "untracked": {
+          "description": "What the turn ran that the rewind would not undo.",
+          "items": {
+            "$ref": "#/$defs/UntrackedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files",
+        "untracked",
+        "conversation"
+      ],
+      "type": "object"
+    },
     "SessionSearchHit": {
       "description": "One session [`SESSION_SEARCH`] found.",
       "properties": {
@@ -12122,6 +12303,88 @@
     },
     "SessionSurfaceActionResponse": {
       "description": "Result of [`SESSION_SURFACE_ACTION`]: the session has the action. A\n`ui` call waiting on the surface returns it; otherwise the model reads\nit at its turn's next boundary, in a turn the daemon starts for it when\nthe session is idle and was opened with `idle_wake: turn`, or with the\nnext prompt. A surface the session does not have, an `action` that is\nnot A2UI's message for that surface, and a component with no such\naction are [`crate::ErrorCode::InvalidParams`].",
+      "type": "object"
+    },
+    "SessionTreeParams": {
+      "description": "Params of [`SESSION_TREE`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionTreeResponse": {
+      "description": "Result of [`SESSION_TREE`].",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row the conversation continues from; absent for a session that\nhas saved nothing."
+        },
+        "rows": {
+          "description": "Depth first: each row before the rows that follow it, and rows that\nfollow the same one oldest first. Empty for a session that has saved\nnothing.",
+          "items": {
+            "$ref": "#/$defs/SessionTreeRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "SessionTreeRow": {
+      "description": "One row of a session's tree: a prompt and all its turn saved, a\ncompaction, or where the session started.\n\nA turn may save several nodes, one for each step, and a save that shows\nno new message, such as a settings change, joins the row before it while\nnothing branches between them. The row is named after its last node, the\nconversation as it then stood, so selecting it continues after that\nturn's reply.",
+      "properties": {
+        "checkpoints": {
+          "description": "The workspace checkpoints of the turns that started on this row,\noldest first, which [`super::SessionChange::RewindWorkspace`]\nrewinds: a prompt's turn, then any turn that carried it on without\na prompt of its own, such as one delivering background results.\nEmpty when they took none, or only ones too old to rewind.",
+          "items": {
+            "$ref": "#/$defs/TurnCheckpoint"
+          },
+          "type": "array"
+        },
+        "content": {
+          "$ref": "#/$defs/TreeRowContent"
+        },
+        "id": {
+          "$ref": "#/$defs/TreeNodeId"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row this one follows; absent for a root."
+        },
+        "saved_at": {
+          "description": "When the row's last node was saved, in Unix milliseconds, to the\nsecond; absent when its time does not read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "content"
+      ],
       "type": "object"
     },
     "SessionUnsteerParams": {
@@ -13867,6 +14130,161 @@
       ],
       "description": "Where a tool call is."
     },
+    "TreeNodeId": {
+      "description": "One node of a session's saved tree: what\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take, as strings until the\nnext major (see [`super::SessionChange::SelectNode`]).",
+      "type": "string"
+    },
+    "TreePrompt": {
+      "description": "The prompt of a [`TreeTurn`].",
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/MessageId",
+          "description": "The id the prompt's [`super::SessionEvent::UserMessage`] carries,\nlive and replayed alike, so a client finds it in its transcript."
+        },
+        "text": {
+          "description": "The prompt's text, cut to its first 200 characters with a trailing\n`…` when longer; empty for a prompt with no text, such as an image\nalone.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TreeRowContent": {
+      "anyOf": [
+        {
+          "description": "The session as it was before its first prompt.",
+          "properties": {
+            "kind": {
+              "const": "session_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/TreeTurn",
+          "description": "A prompt and the turn it started.",
+          "properties": {
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CompactionCounts",
+          "description": "A compaction of the conversation.",
+          "properties": {
+            "kind": {
+              "const": "compaction",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`SessionTreeRow`] holds, tagged by `kind`."
+    },
+    "TreeTurn": {
+      "description": "A [`TreeRowContent::Turn`].",
+      "properties": {
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeTurnEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the turn ended, or the last turn that carried it on; absent\nwhile it has not, and for turns saved before rho recorded it. A turn\nthat compacted part way ends on the compaction's row, and still\ntells its end here."
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreePrompt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The prompt that started the turn; absent for a turn saved without\none."
+        }
+      },
+      "type": "object"
+    },
+    "TreeTurnEnd": {
+      "anyOf": [
+        {
+          "enum": [
+            "completed",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a [`TreeTurn`] ended."
+    },
+    "TurnCheckpoint": {
+      "description": "The workspace checkpoint a turn took: the files its native file tools\nchanged, captured before their first change.",
+      "properties": {
+        "files": {
+          "description": "How many files it captured.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/TreeNodeId",
+          "description": "What [`super::SessionChange::RewindWorkspace`] and\n[`SESSION_REWIND_PREVIEW`] take: the node the turn ended on. It may\nbe an earlier node of the row than [`SessionTreeRow::id`], or, for a\nturn that compacted part way, a node of the compaction's row."
+        },
+        "untracked": {
+          "description": "The tools the turn ran whose effects it did not capture, each once.",
+          "items": {
+            "$ref": "#/$defs/UntrackedEffect"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "files",
+        "untracked"
+      ],
+      "type": "object"
+    },
     "TurnError": {
       "description": "Why a turn failed.",
       "properties": {
@@ -14100,6 +14518,43 @@
         }
       ],
       "description": "What [`SESSION_UNSTEER`] did with the steer."
+    },
+    "UntrackedEffect": {
+      "description": "A tool a turn ran whose effects its checkpoint does not capture, so a\nrewind does not undo them.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/UntrackedEffectKind"
+        },
+        "tool": {
+          "description": "The tool's name, such as `bash`; not what it ran.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "UntrackedEffectKind": {
+      "anyOf": [
+        {
+          "const": "shell",
+          "description": "Shell commands.",
+          "type": "string"
+        },
+        {
+          "const": "tool",
+          "description": "Another tool that changes things, such as a process or a subagent.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What kind of effect an [`UntrackedEffect`] is."
     },
     "ValueSource": {
       "anyOf": [
@@ -15001,6 +15456,14 @@
         "$ref": "#/$defs/SessionReportResponse"
       }
     },
+    "rho/session/rewind/preview": {
+      "params": {
+        "$ref": "#/$defs/SessionRewindPreviewParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionRewindPreviewResponse"
+      }
+    },
     "rho/session/search": {
       "params": {
         "$ref": "#/$defs/SessionSearchParams"
@@ -15023,6 +15486,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionSurfaceActionResponse"
+      }
+    },
+    "rho/session/tree": {
+      "params": {
+        "$ref": "#/$defs/SessionTreeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionTreeResponse"
       }
     },
     "rho/session/unsteer": {

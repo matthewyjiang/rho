@@ -2,7 +2,7 @@ use rho_protocol::SessionChange;
 
 use crate::tui::DefaultTerminal;
 
-use crate::session::tree::{NodeId, SessionTreeItem, SessionTreeItemKind};
+use crate::session::tree::{NodeId, SessionTreeItem, SessionTreeItemContent};
 
 use super::{
     picker::OverlayChrome, App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem,
@@ -36,20 +36,15 @@ fn tree_item(item: SessionTreeItem) -> PickerItem {
 }
 
 fn tree_preview(item: &SessionTreeItem) -> String {
-    match item.kind {
-        SessionTreeItemKind::SessionStart => "Session start".into(),
-        SessionTreeItemKind::Turn => item
-            .first_user_text
-            .clone()
+    match &item.content {
+        SessionTreeItemContent::SessionStart => "Session start".into(),
+        SessionTreeItemContent::Turn { prompt, .. } => prompt
+            .as_ref()
+            .and_then(|prompt| prompt.text.clone())
             .unwrap_or_else(|| "turn".into()),
-        SessionTreeItemKind::Compaction => item.compaction_facts.as_ref().map_or_else(
-            || "Compacted context".into(),
-            |facts| {
-                format!(
-                    "Compacted context ({} → {} messages)",
-                    facts.previous_messages, facts.current_messages
-                )
-            },
+        SessionTreeItemContent::Compaction(facts) => format!(
+            "Compacted context ({} → {} messages)",
+            facts.previous_messages, facts.current_messages
         ),
     }
 }

@@ -89,10 +89,25 @@ pub(crate) enum RestoreClassification {
     Skipped,
 }
 
+impl RestoreClassification {
+    /// Whether a restore leaves the path as it is when it should not: one
+    /// that changed since the turn, or that the checkpoint could not
+    /// capture.
+    pub(crate) fn leaves_path(self) -> bool {
+        match self {
+            Self::Conflict | Self::Unsupported => true,
+            Self::Create | Self::Modify | Self::Delete | Self::Skipped => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RestorePlanEntry {
     pub(crate) path: PathBuf,
     pub(crate) classification: RestoreClassification,
+    /// The per-file capture budget the file was over, which left it
+    /// uncaptured.
+    pub(crate) over_budget: Option<CheckpointFileBudgetExceeded>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +243,7 @@ pub(crate) fn plan_restore(
             Ok(RestorePlanEntry {
                 path: file.path.clone(),
                 classification: classify_restore(file, current),
+                over_budget: file.capture_budget_exceeded(),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;

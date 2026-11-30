@@ -635,6 +635,20 @@ impl Service for DaemonHost {
         self.sessions.report(params).await
     }
 
+    async fn session_tree(
+        &self,
+        params: rho_protocol::SessionTreeParams,
+    ) -> Result<rho_protocol::SessionTreeResponse, RpcError> {
+        self.sessions.tree(params).await
+    }
+
+    async fn preview_session_rewind(
+        &self,
+        params: rho_protocol::SessionRewindPreviewParams,
+    ) -> Result<rho_protocol::SessionRewindPreviewResponse, RpcError> {
+        self.sessions.rewind_preview(params).await
+    }
+
     async fn reload_session_hooks(
         &self,
         params: rho_protocol::SessionHooksReloadParams,

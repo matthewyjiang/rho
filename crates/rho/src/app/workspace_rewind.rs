@@ -92,15 +92,22 @@ impl PlannedRewind {
     }
 }
 
+/// Whether `plan` would restore every path it covers or leave it as it
+/// needs: what [`restored_fully`] then finds, unless a path changes, or
+/// fails to write, in between.
+pub(crate) fn plans_full_restore(plan: &RestorePlan) -> bool {
+    !plan
+        .entries
+        .iter()
+        .any(|entry| entry.classification.leaves_path())
+}
+
 /// Whether every path `audit` covers was restored or needed nothing.
 pub(crate) fn restored_fully(audit: &RestoreAudit) -> bool {
-    !audit.entries.iter().any(|entry| {
-        entry.error.is_some()
-            || matches!(
-                entry.classification,
-                RestoreClassification::Conflict | RestoreClassification::Unsupported
-            )
-    })
+    !audit
+        .entries
+        .iter()
+        .any(|entry| entry.error.is_some() || entry.classification.leaves_path())
 }
 
 /// Fails unless `workspace` lets a tool write `path` as it is spelled.

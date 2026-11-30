@@ -7,8 +7,8 @@ use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::persistence::active_display_from_tree;
 use super::super::tree::{
-    DisplayKeys, MessageKey, SessionNodeKind, SessionTree, SessionTreeItemKind,
-    StoredStateTransition, TurnEnd,
+    DisplayKeys, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind, SessionTree,
+    SessionTreeItemContent, StoredStateTransition, TurnEnd,
 };
 use super::super::Session;
 
@@ -63,12 +63,21 @@ fn empty_root_is_session_start_and_remains_restorable() -> anyhow::Result<()> {
 
     let tree = SessionTree::load(session.path())?;
     let items = tree.turn_items()?;
-    assert_eq!(
-        items.iter().map(|item| item.kind).collect::<Vec<_>>(),
-        vec![SessionTreeItemKind::SessionStart, SessionTreeItemKind::Turn]
+    assert!(
+        matches!(
+            items
+                .iter()
+                .map(|item| &item.content)
+                .collect::<Vec<_>>()
+                .as_slice(),
+            [
+                SessionTreeItemContent::SessionStart,
+                SessionTreeItemContent::Turn { .. }
+            ]
+        ),
+        "{items:?}"
     );
     assert_eq!(items[0].id, baseline_id);
-    assert_eq!(items[0].first_user_text, None);
     session.set_leaf(&baseline_id)?;
     assert_eq!(
         session.snapshot_for_resume(baseline.provider().clone(), "unused".into())?,
@@ -80,9 +89,11 @@ fn empty_root_is_session_start_and_remains_restorable() -> anyhow::Result<()> {
 
 // Covers: `/tree` lists one row for each prompt however many nodes its turn
 // saved: the row names the turn's last node, so restoring it gives the
-// conversation once the turn ended, a branch from that node starts a row of
-// its own, and the row holding the active leaf is the active one; a node
-// names the prompt of the turn that saved it.
+// conversation once the turn ended, follows the row its first node follows,
+// and keeps where its prompt was saved, which names the message a replay
+// shows; a branch from that node starts a row of its own, and the row
+// holding the active leaf is the active one; a node names the prompt of the
+// turn that saved it.
 // Owner: session tree projection.
 #[test]
 fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
@@ -96,10 +107,10 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let user = Message::user_text;
     let reply = Message::assistant_text;
     // A host that saves before the first prompt, then at each step.
-    saved(1, vec![system()], 0)?;
-    saved(2, vec![system(), user("first")], 1)?;
+    let start = saved(1, vec![system()], 0)?;
+    let first = saved(2, vec![system(), user("first")], 1)?;
     let first_end = saved(3, vec![system(), user("first"), reply("one")], 1)?;
-    saved(
+    let second_start = saved(
         4,
         vec![system(), user("first"), reply("one"), user("second")],
         1,
@@ -120,11 +131,9 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
         .into_iter()
         .map(|item| {
             (
-                item.kind,
-                item.first_user_text,
-                item.id,
-                item.depth,
-                item.active,
+                item.content,
+                (item.id, item.parent, item.run),
+                (item.depth, item.active),
             )
         })
         .collect::<Vec<_>>();
@@ -133,22 +142,142 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
         [&first_end, &second_end, &branch].map(|node| tree.turn_prompt(node)),
         ["first", "second", "other"].map(|prompt| Some(prompt.to_owned()))
     );
-    let turn = |text: &str| (SessionTreeItemKind::Turn, Some(text.to_owned()));
-    let row = |(kind, text): (SessionTreeItemKind, Option<String>),
-               id: &crate::session::tree::NodeId,
-               depth,
-               active| { (kind, text, id.clone(), depth, active) };
+    let row = |text: &str, run: &[&NodeId], parent: &NodeId, depth, active| {
+        let run = run.iter().map(|&node| node.clone()).collect::<Vec<_>>();
+        let id = run.last().unwrap().clone();
+        let prompt = RowPrompt {
+            origin: DisplayRowOrigin {
+                node: run[0].clone(),
+                row: 0,
+            },
+            key: None,
+            text: Some(text.to_owned()),
+        };
+        (
+            SessionTreeItemContent::Turn {
+                prompt: Some(prompt),
+                end: None,
+            },
+            (id, Some(parent.clone()), run),
+            (depth, active),
+        )
+    };
     assert_eq!(
-        rows[1..],
+        rows,
         [
-            row(turn("first"), &first_end, 1, false),
-            row(turn("second"), &second_end, 2, false),
-            row(turn("other"), &branch, 2, true),
+            (
+                SessionTreeItemContent::SessionStart,
+                (start.clone(), None, vec![start.clone()]),
+                (0, false)
+            ),
+            row("first", &[&first, &first_end], &start, 1, false),
+            row(
+                "second",
+                &[&second_start, &second_end],
+                &first_end,
+                2,
+                false
+            ),
+            row("other", &[&branch], &first_end, 2, true),
         ]
     );
+    Ok(())
+}
+
+// Covers: a turn that compacts part way saves its later steps on the
+// compaction's row, yet its prompt's row says how the turn ended, also once
+// a prompt branches from that row's node, which ends on a row of its own;
+// the turn's first node is found from the node it began at, past the
+// compaction.
+// Owner: session tree projection.
+#[test]
+fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()> {
+    let (_root, _cwd, session) = create_session();
+    let leaf = || {
+        session
+            .active_checkpoint_target()
+            .map(|target| target.unwrap().0)
+    };
+    let (user, reply) = (Message::user_text, Message::assistant_text);
+    session.save_snapshot(&snapshot(&session, 1, Vec::new()), &[])?;
+    let start = leaf()?;
+    session.save_snapshot(
+        &snapshot(&session, 2, vec![user("prompt")]),
+        &[user("prompt")],
+    )?;
+    let prompt = leaf()?;
+    let compacted = CompactionState::from_parts(1, 1, Some(Revision::from_u64(3)));
+    let summary = vec![user("summary")];
+    session.save_snapshot(
+        &compacted_snapshot(&session, 3, summary.clone(), compacted.clone()),
+        &[],
+    )?;
+    let compaction = leaf()?;
+    let settled = [summary, vec![reply("done")]].concat();
+    session.save_settled_turn(
+        &compacted_snapshot(&session, 4, settled, compacted),
+        &[reply("done")],
+        &[],
+        TurnEnd::Completed,
+    )?;
+    let last = leaf()?;
+    session.set_leaf(&prompt)?;
+    let branched = [user("prompt"), user("branch"), reply("stopped")];
+    session.save_settled_turn(
+        &snapshot(&session, 5, branched.to_vec()),
+        &branched[1..],
+        &[],
+        TurnEnd::Cancelled,
+    )?;
+    let branch = leaf()?;
+
+    let tree = SessionTree::load(session.path())?;
+    let rows = tree
+        .turn_items()?
+        .into_iter()
+        .map(|item| match item.content {
+            SessionTreeItemContent::Compaction(_) => (None, item.run),
+            content => (Some(content), item.run),
+        })
+        .collect::<Vec<_>>();
+    let turn = SessionTreeItemContent::Turn {
+        prompt: Some(RowPrompt {
+            origin: DisplayRowOrigin {
+                node: prompt.clone(),
+                row: 0,
+            },
+            key: None,
+            text: Some("prompt".into()),
+        }),
+        end: Some(TurnEnd::Completed),
+    };
     assert_eq!(
-        (rows.len(), rows[0].0, rows[0].3),
-        (4, SessionTreeItemKind::SessionStart, 0)
+        (rows, tree.turn_start(&start, &last)),
+        (
+            vec![
+                (
+                    Some(SessionTreeItemContent::SessionStart),
+                    vec![start.clone()]
+                ),
+                (Some(turn), vec![prompt.clone()]),
+                (None, vec![compaction, last.clone()]),
+                (
+                    Some(SessionTreeItemContent::Turn {
+                        prompt: Some(RowPrompt {
+                            origin: DisplayRowOrigin {
+                                node: branch.clone(),
+                                row: 0,
+                            },
+                            key: None,
+                            text: Some("branch".into()),
+                        }),
+                        end: Some(TurnEnd::Cancelled),
+                    }),
+                    vec![branch.clone()]
+                ),
+            ],
+            Some(&prompt)
+        )
     );
     Ok(())
 }

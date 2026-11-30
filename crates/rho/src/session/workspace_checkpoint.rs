@@ -13,9 +13,11 @@ use sha2::{Digest as _, Sha256};
 
 #[path = "workspace_checkpoint_restore.rs"]
 mod restore;
-pub(crate) use restore::{plan_restore, RestoreAudit, RestoreClassification, RestorePlan};
 #[cfg(test)]
-pub(crate) use restore::{RestoreAuditEntry, RestorePlanEntry};
+pub(crate) use restore::RestoreAuditEntry;
+pub(crate) use restore::{
+    plan_restore, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry,
+};
 
 use super::{
     layout::{set_private_dir_permissions, set_private_file_permissions, SessionUnit},

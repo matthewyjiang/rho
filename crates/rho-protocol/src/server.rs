@@ -11,6 +11,10 @@ use tokio::{
 };
 
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
+use crate::methods::{
+    SessionRewindPreviewParams, SessionRewindPreviewResponse, SessionTreeParams,
+    SessionTreeResponse, SESSION_REWIND_PREVIEW, SESSION_TREE,
+};
 use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
@@ -481,6 +485,28 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionReportResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_REPORT)
+    }
+
+    /// Handles `rho/session/tree`: list the loaded session's conversation
+    /// tree and its turns' workspace checkpoints, between its turns,
+    /// refusing while one runs.
+    fn session_tree(
+        &self,
+        params: SessionTreeParams,
+    ) -> impl Future<Output = Result<SessionTreeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_TREE)
+    }
+
+    /// Handles `rho/session/rewind/preview`: say what rewinding a workspace
+    /// checkpoint of the loaded session would do now, writing nothing,
+    /// between its turns, refusing while one runs.
+    fn preview_session_rewind(
+        &self,
+        params: SessionRewindPreviewParams,
+    ) -> impl Future<Output = Result<SessionRewindPreviewResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_REWIND_PREVIEW)
     }
 
     /// Handles `rho/session/hooks/reload`: reload the loaded session's

@@ -14,7 +14,7 @@ mod items;
 #[path = "tree_restore.rs"]
 mod restore;
 
-pub(crate) use items::{SessionTreeItem, SessionTreeItemKind};
+pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
@@ -285,7 +285,6 @@ impl RestoredNode {
         self.record.kind
     }
 
-    #[cfg(test)]
     pub(crate) fn timestamp(&self) -> &str {
         &self.record.timestamp
     }

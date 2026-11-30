@@ -5,7 +5,10 @@ use super::SelectNodeError;
 use crate::{
     app::session_runtime::{test_support::idle_runtime, SessionRuntime},
     config::Config,
-    session::tree::NodeId,
+    session::{
+        tree::{NodeId, SessionTreeItemContent},
+        workspace_checkpoint::CheckpointOutcome,
+    },
 };
 
 /// The text of each user message the model would read.
@@ -98,6 +101,88 @@ async fn selecting_a_node_moves_the_model_conversation_and_the_leaf_to_it() {
             vec!["first".to_owned()],
             Some(first),
         )
+    );
+    runtime.shutdown().await;
+}
+
+// Covers: the tree lists each turn's workspace checkpoint on the row its
+// turn started on: a prompt's, and after it that of a turn that carried the
+// row on without a prompt, as one delivering background results does; a
+// turn that compacted part way, and so ended on the compaction's row, on
+// its prompt's row still.
+// Owner: session runtime tree rows
+#[tokio::test]
+async fn each_checkpoint_lists_on_the_row_its_turn_started_on() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config {
+        provider: "test".into(),
+        model: "model".into(),
+        ..Config::default()
+    };
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    runtime.built.tools.take_checkpoints_for_tests();
+    let save = |runtime: &mut SessionRuntime, display: Message| {
+        runtime
+            .append_context("context".into(), display, /*display_key*/ None, [])
+            .unwrap();
+        leaf(runtime).expect("the row saved a node")
+    };
+    // Each turn opens its checkpoint, saves, and closes it on its last node.
+    let turn = |runtime: &mut SessionRuntime, saves: &dyn Fn(&mut SessionRuntime) -> NodeId| {
+        runtime.begin_workspace_checkpoint().unwrap();
+        let last = saves(runtime);
+        runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+        last
+    };
+    save(&mut runtime, Message::user_text("before"));
+    let prompted = turn(&mut runtime, &|runtime| {
+        save(runtime, Message::user_text("first"))
+    });
+    let delivered = turn(&mut runtime, &|runtime| {
+        save(runtime, Message::assistant_text("delivered"))
+    });
+    let compacted = turn(&mut runtime, &|runtime| {
+        save(runtime, Message::user_text("second"));
+        // A step that compacted, saved as the SDK saves it.
+        let stored = runtime.storage.file().unwrap().clone();
+        let live = runtime.built.session.snapshot();
+        let compacted = rho_sdk::SessionSnapshot::new(
+            live.session_id().clone(),
+            rho_sdk::Revision::from_u64(live.revision().get() + 1),
+            live.history().to_vec(),
+            live.provider().clone(),
+            rho_sdk::CompactionState::from_parts(1, 1, None),
+        );
+        stored.save_snapshot(&compacted, &[]).unwrap();
+        leaf(runtime).unwrap()
+    });
+
+    let rows = runtime
+        .tree_rows()
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            let shown = match row.item.content {
+                SessionTreeItemContent::Turn { prompt, .. } => {
+                    prompt.and_then(|prompt| prompt.text)
+                }
+                _ => None,
+            };
+            let checkpoints = row
+                .checkpoints
+                .into_iter()
+                .map(|checkpoint| checkpoint.node_id);
+            (shown, checkpoints.collect::<Vec<_>>())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            (Some("before".to_owned()), vec![]),
+            (Some("first".to_owned()), vec![prompted, delivered]),
+            (Some("second".to_owned()), vec![compacted]),
+            (None, vec![]),
+        ]
     );
     runtime.shutdown().await;
 }

@@ -153,15 +153,25 @@ pub enum SessionChange {
     /// reaches the daemon.
     ModelCatalog,
     /// Continue the conversation from `node`, a node of the session's saved
-    /// tree, as it stood there: later turns branch from it, and the nodes
+    /// tree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]
+    /// lists), as it stood there: later turns branch from it, and the nodes
     /// after it stay in the tree. The daemon then detaches every attached
     /// client as [`super::DetachReason::Lagged`]; attaching again replays
     /// the conversation up to `node`. A node the tree does not hold, or a
     /// session that has saved nothing, is
     /// [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): type SelectNode's node and RewindWorkspace's checkpoint as TreeNodeId.
+    ///
+    /// Both shipped as strings before [`super::TreeNodeId`], and a field of
+    /// a variant cannot be retyped in a minor; send `id.as_str()` until then.
     SelectNode { node: String },
     /// Put back the files the turn of workspace checkpoint `checkpoint`
-    /// changed, as far as they still hold what that turn left, and, when
+    /// ([`super::TurnCheckpoint::id`], which [`super::SESSION_TREE`] lists,
+    /// and [`super::SESSION_REWIND_PREVIEW`] previews) changed, as far as
+    /// they still hold what that turn left, and, when
     /// every one was put back, continue the conversation from before that
     /// turn, as [`Self::SelectNode`] does. Clients see what became of each
     /// file as a [`super::SessionEvent::Notice`]. A checkpoint the session
