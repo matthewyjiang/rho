@@ -584,6 +584,13 @@ impl ProcessManager {
         started.next().is_none().then_some(process)
     }
 
+    /// Whether process `process` was started as a service, which the
+    /// session neither waits on nor is woken by.
+    pub(crate) fn is_service(&self, process: &str) -> bool {
+        self.get(process)
+            .is_ok_and(|record| !record.lock().unwrap().role.is_task())
+    }
+
     /// Whether process `process` still runs.
     pub(crate) fn is_live(&self, process: &str) -> bool {
         self.get(process)

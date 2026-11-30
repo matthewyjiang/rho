@@ -170,8 +170,9 @@ pub use methods::{
     AuthSummary, LoginFlow, LoginId, LoginOutcome, LoginPrompt,
 };
 pub use methods::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
-    SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
+    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
+    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
+    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
     SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };

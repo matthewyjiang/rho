@@ -213,6 +213,17 @@ impl SessionBackground {
         }
     }
 
+    /// Whether the session waits on `item`: all of its work but a process
+    /// started as a service (see `awaited`).
+    fn awaits(&self, item: &wire::BackgroundItem) -> bool {
+        match item {
+            wire::BackgroundItem::Process { id } => !self
+                .processes()
+                .is_some_and(|processes| processes.is_service(id)),
+            _ => true,
+        }
+    }
+
     /// Asks `item` to stop. Fails with invalid params for work the session
     /// does not know or that already ended.
     async fn stop(&self, item: &wire::BackgroundItem) -> Result<(), String> {
@@ -282,10 +293,9 @@ impl Sessions {
     }
 
     /// `rho/session/background/list`: each loaded session with background
-    /// work, by session id.
-    pub(in crate::app::daemon_host) fn background_list(
-        &self,
-    ) -> wire::SessionBackgroundListResponse {
+    /// work, by session id, each item saying whether the session waits on
+    /// it.
+    pub(in crate::app::daemon_host) fn background_list(&self) -> wire::SessionBackgroundListAnswer {
         // Copied out first, so the daemon-wide map is not held while each
         // feed's list is cloned.
         let loaded: Vec<_> = self
@@ -295,14 +305,18 @@ impl Sessions {
             .collect();
         let mut sessions: Vec<_> = loaded
             .into_iter()
-            .map(|(session, loaded)| wire::SessionBackground {
-                session: wire::SessionId::new(session.to_string()),
-                work: loaded.feed.background(),
+            .map(|(session, loaded)| {
+                let work = loaded.feed.background().into_iter().map(|work| {
+                    let awaited = loaded.background.awaits(&work.item);
+                    wire::ListedBackgroundWork::new(work, Some(awaited))
+                });
+                let session = wire::SessionId::new(session.to_string());
+                wire::ListedSessionBackground::new(session, work.collect())
             })
             .filter(|listed| !listed.work.is_empty())
             .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
-        wire::SessionBackgroundListResponse { sessions }
+        wire::SessionBackgroundListAnswer::new(sessions)
     }
 
     /// `rho/session/background/stop`.

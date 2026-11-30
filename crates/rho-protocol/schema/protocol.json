@@ -4528,6 +4528,62 @@
       ],
       "type": "object"
     },
+    "ListedBackgroundWork": {
+      "description": "One piece of a session's background work, [`BackgroundWork`] flat, and\nwhether the session waits on it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "properties": {
+        "awaited": {
+          "description": "Whether the session waits on it: while it runs, the session does\nnot settle ([`super::SessionActivity`]), and its result reaches the\nmodel in a turn of the session's, one the daemon or the session's\nhost starts for it, or the prompt's turn that it holds open (see\n[`super::IdleWake`]). A process started as a service is not\nawaited: it neither wakes the session nor holds a turn open. Tasks,\nworkflow runs and subagents are. So a client that shows sessions\nfrom the job list tells one whose work it waits on from one that\nonly keeps a server running. Absent from a daemon that predates it,\nwhich a client reads as not knowing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "description": "A process's exit code, once it exited with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "item": {
+          "$ref": "#/$defs/BackgroundItem"
+        },
+        "status": {
+          "$ref": "#/$defs/BackgroundStatus"
+        },
+        "title": {
+          "description": "What it shows as: a process's command line, a workflow's name, a\nsubagent's title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ListedSessionBackground": {
+      "description": "One loaded session's background work, as [`SessionBackground`], in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "work": {
+          "description": "As [`SessionBackground::work`]; never empty.",
+          "items": {
+            "$ref": "#/$defs/ListedBackgroundWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session",
+        "work"
+      ],
+      "type": "object"
+    },
     "ListedSessionPullRequests": {
       "description": "One session's pull requests in a [`SessionPullRequestListResponse`].",
       "properties": {
@@ -8866,26 +8922,6 @@
       ],
       "type": "object"
     },
-    "SessionBackground": {
-      "description": "One loaded session's background work.",
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "work": {
-          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
-          "items": {
-            "$ref": "#/$defs/BackgroundWork"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "session",
-        "work"
-      ],
-      "type": "object"
-    },
     "SessionBackgroundHoldParams": {
       "description": "Params of [`SESSION_BACKGROUND_HOLD`].",
       "properties": {
@@ -8902,17 +8938,13 @@
       "description": "Result of [`SESSION_BACKGROUND_HOLD`]: the session's results wait for\nits next turn.",
       "type": "object"
     },
-    "SessionBackgroundListParams": {
-      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
-      "type": "object"
-    },
-    "SessionBackgroundListResponse": {
-      "description": "Result of [`SESSION_BACKGROUND_LIST`]: a point-in-time read, not a\nsubscription.",
+    "SessionBackgroundListAnswer": {
+      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries:\n[`SessionBackgroundListResponse`], with what [`BackgroundWork`] cannot\ntake in a protocol minor beside each item. A client that reads only\n[`SessionBackgroundListResponse`] ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_BACKGROUND_LIST`]'s result as this type.",
       "properties": {
         "sessions": {
-          "description": "Each loaded session with background work, by session id. A session\nabsent here has none, or is not loaded. A subagent's session lists\nnone while its run is under way; the run is a\n[`BackgroundItem::Subagent`] of its parent's.",
+          "description": "As [`SessionBackgroundListResponse::sessions`].",
           "items": {
-            "$ref": "#/$defs/SessionBackground"
+            "$ref": "#/$defs/ListedSessionBackground"
           },
           "type": "array"
         }
@@ -8920,6 +8952,10 @@
       "required": [
         "sessions"
       ],
+      "type": "object"
+    },
+    "SessionBackgroundListParams": {
+      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
       "type": "object"
     },
     "SessionBackgroundStopParams": {
@@ -14746,7 +14782,7 @@
         "$ref": "#/$defs/SessionBackgroundListParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionBackgroundListResponse"
+        "$ref": "#/$defs/SessionBackgroundListAnswer"
       }
     },
     "rho/session/background/stop": {

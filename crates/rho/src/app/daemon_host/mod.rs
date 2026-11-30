@@ -545,9 +545,9 @@ impl Service for DaemonHost {
         self.sessions.processes(params).await
     }
 
-    async fn list_session_background(
+    async fn answer_session_background_list(
         &self,
-    ) -> Result<rho_protocol::SessionBackgroundListResponse, RpcError> {
+    ) -> Result<rho_protocol::SessionBackgroundListAnswer, RpcError> {
         Ok(self.sessions.background_list())
     }
 
