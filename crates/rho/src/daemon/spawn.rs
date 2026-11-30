@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{ClientError, ClientHello};
+use rho_protocol::{ClientHello, VersionMismatch};
 
 use super::{
     client::{connect, ConnectError, Connection},
@@ -219,6 +219,18 @@ pub(crate) enum SpawnError {
     },
 }
 
+impl SpawnError {
+    /// What the daemon said when its protocol version and this client's
+    /// are incompatible: a daemon newer than this client, or an older one
+    /// someone uses. An unused older one is replaced, not reported.
+    pub(crate) fn version_mismatch(&self) -> Option<VersionMismatch> {
+        match self {
+            Self::Connect(error) => error.version_mismatch(),
+            _ => None,
+        }
+    }
+}
+
 /// Connects to the daemon, starting one with `spawner` if none is running.
 ///
 /// A daemon that refuses this client as newer than itself is replaced when
@@ -296,11 +308,9 @@ async fn connect_or_spawn_observing(
 /// Whether the daemon refused this client as newer than itself, and nobody
 /// uses it ([`rho_protocol::VersionMismatch::is_unused_older_daemon`]).
 fn is_unused_older_daemon(refusal: &ConnectError) -> bool {
-    matches!(
-        refusal,
-        ConnectError::Handshake(ClientError::VersionMismatch(mismatch))
-            if mismatch.is_unused_older_daemon()
-    )
+    refusal
+        .version_mismatch()
+        .is_some_and(|mismatch| mismatch.is_unused_older_daemon())
 }
 
 /// Stops the older daemon that refused this client and waits until it lets

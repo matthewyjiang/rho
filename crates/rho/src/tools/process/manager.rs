@@ -584,6 +584,14 @@ impl ProcessManager {
         started.next().is_none().then_some(process)
     }
 
+    /// What process `process` was started as; `None` once the manager
+    /// has no record of it.
+    pub(crate) fn role(&self, process: &str) -> Option<ProcessRole> {
+        self.get(process)
+            .ok()
+            .map(|record| record.lock().unwrap().role)
+    }
+
     /// Whether process `process` still runs.
     pub(crate) fn is_live(&self, process: &str) -> bool {
         self.get(process)

@@ -15,6 +15,7 @@ use {
         config_repository::ConfigRepository,
         daemon_host::{DaemonHost, JobRecords, Startup, UNLOAD_IDLE_AFTER},
         daemon_http,
+        daemon_start_report::StartReport,
     },
     crate::daemon::{
         self, ConnectAs, DaemonPaths, Ending, Executable, Served, Shutdown, StopRequests,
@@ -23,8 +24,9 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonFeature, DaemonStatus, JobListParams, JobSummary,
-        PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
+        methods, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer, JobListParams,
+        JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
+        VersionMismatch,
     },
     std::{ffi::OsString, sync::Arc, time::Duration},
 };
@@ -43,7 +45,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             let unload_idle_after = unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER);
             run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await
         }
-        DaemonCommand::Start => start().await,
+        DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
         DaemonCommand::Stop => stop(&paths, AfterStop::Nothing).await,
         DaemonCommand::Restart => restart(&paths).await,
@@ -61,6 +63,38 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
 #[error("could not reach the rho daemon: {reason}; see https://matthewyjiang.github.io/rho/daemon")]
 pub(crate) struct Unreachable {
     reason: String,
+    /// What the daemon said when it refused the handshake over its
+    /// protocol version.
+    mismatch: Option<VersionMismatch>,
+}
+
+impl Unreachable {
+    fn new(reason: String) -> Self {
+        Self {
+            reason,
+            mismatch: None,
+        }
+    }
+
+    fn of_connect(error: &daemon::ConnectError) -> Self {
+        Self {
+            mismatch: error.version_mismatch(),
+            ..Self::new(error.to_string())
+        }
+    }
+
+    pub(super) fn of_spawn(error: &daemon::SpawnError) -> Self {
+        Self {
+            mismatch: error.version_mismatch(),
+            ..Self::new(error.to_string())
+        }
+    }
+
+    /// What the daemon said when it refused the handshake over its
+    /// protocol version, if that is why it was not reached.
+    pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
+        self.mismatch
+    }
 }
 
 /// Whether connecting may start the daemon.
@@ -104,16 +138,15 @@ pub(super) async fn connect_with(
     reach: Reach,
     connect_as: ConnectAs,
 ) -> Result<daemon::Connection, Unreachable> {
-    let unreachable = |reason: String| Unreachable { reason };
     let paths =
-        DaemonPaths::of_this_process().map_err(|error| unreachable(format!("{error:#}")))?;
+        DaemonPaths::of_this_process().map_err(|error| Unreachable::new(format!("{error:#}")))?;
     if reach == Reach::Running {
         return daemon::connect(&paths, connect_as.hello())
             .await
-            .map_err(|error| unreachable(error.to_string()));
+            .map_err(|error| Unreachable::of_connect(&error));
     }
     let executable = std::env::current_exe()
-        .map_err(|error| unreachable(format!("could not find the rho executable: {error}")))?;
+        .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
     // Scoop will not update an app while a process runs from its directory,
     // so the daemon of a Scoop install runs from a copy outside it.
     let run_from = if crate::installation::scoop_install_scope(&executable).is_some() {
@@ -124,7 +157,7 @@ pub(super) async fn connect_with(
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
     daemon::connect_or_spawn(&paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
-        .map_err(|error| unreachable(error.to_string()))
+        .map_err(|error| Unreachable::of_spawn(&error))
 }
 
 /// Connects to this rho home's daemon once it answers again after a
@@ -133,17 +166,16 @@ pub(super) async fn connect_with(
 pub(super) async fn connect_restarted(
     connect_as: ConnectAs,
 ) -> Result<daemon::Connection, Unreachable> {
-    let unreachable = |reason: String| Unreachable { reason };
     let paths =
-        DaemonPaths::of_this_process().map_err(|error| unreachable(format!("{error:#}")))?;
+        DaemonPaths::of_this_process().map_err(|error| Unreachable::new(format!("{error:#}")))?;
     match tokio::time::timeout(
         DAEMON_RESTART_TIMEOUT,
         daemon::connect_restarting(&paths, connect_as.hello()),
     )
     .await
     {
-        Ok(connected) => connected.map_err(|error| unreachable(error.to_string())),
-        Err(_elapsed) => Err(unreachable(format!(
+        Ok(connected) => connected.map_err(|error| Unreachable::of_connect(&error)),
+        Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
     }
@@ -422,13 +454,21 @@ fn open_credential_store() {
 
 /// `rho daemon start`: connects to the running daemon, or starts one and
 /// waits until it answers. Idempotent, so a daemon that already runs counts
-/// as started.
-async fn start() -> anyhow::Result<()> {
-    let connection = connect().await?;
-    println!(
-        "rho daemon is running (pid {})",
-        connection.hello.daemon.pid
-    );
+/// as started. With `json`, it prints a [`StartReport`] instead of text,
+/// also for a daemon that refused it over its protocol version.
+async fn start(json: bool) -> anyhow::Result<()> {
+    let connected = connect().await;
+    if json {
+        if let Some(report) = StartReport::of(&connected) {
+            println!("{}", serde_json::to_string(&report)?);
+        }
+    } else if let Ok(connection) = &connected {
+        println!(
+            "rho daemon is running (pid {})",
+            connection.hello.daemon.pid
+        );
+    }
+    connected?;
     Ok(())
 }
 
@@ -436,7 +476,9 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
     let client = daemon::connect(paths, ConnectAs::Command.hello())
         .await?
         .client;
-    let status = client.request::<methods::Status>(&StatusParams {}).await?;
+    let status = client
+        .request::<methods::StatusAnswered>(&StatusParams {})
+        .await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
@@ -466,7 +508,7 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
 /// The status text, with the worktrees of `worktree_jobs`, the jobs of the
 /// daemon's sessions whose worktree is still there, flagging stale ones
 /// (#1673).
-fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
+fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> String {
     let DaemonStatus {
         pid,
         version,
@@ -478,8 +520,13 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
         credential_store,
         upgrade,
         started_at: _,
-    } = status;
+    } = &answer.status;
     let uptime = humantime::format_duration(Duration::from_secs(*uptime_secs));
+    // Other than this command's connection.
+    let clients = match answer.clients {
+        None => String::new(),
+        Some(clients) => format!("\n  clients      {clients}"),
+    };
     let upgrade = match upgrade {
         None => String::new(),
         Some(PendingUpgrade {
@@ -509,7 +556,7 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
         })
         .collect();
     format!(
-        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
         socket.display()
     )
 }

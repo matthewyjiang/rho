@@ -34,7 +34,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[path = "support/daemon_sessions.rs"]
 mod sessions;
@@ -237,17 +237,52 @@ async fn daemon_lifecycle_through_the_cli() {
     );
 }
 
+// Covers: `rho/daemon/status` counts the other clients a stop or restart
+// would disconnect, never the one asking (#1998), as `rho daemon status
+// --json` reports them.
+// Owner: CLI process (daemon status).
+#[tokio::test]
+async fn daemon_status_counts_the_other_clients() {
+    let sandbox = Sandbox::new();
+    let _first = sandbox.start_daemon("fixed").await;
+    let clients = || {
+        let output = sandbox
+            .rho("fixed")
+            .args(["daemon", "status", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+        status["clients"].clone()
+    };
+
+    // The daemon notices a connection leave on its own time, as that of
+    // the last `rho daemon status`, so each count is awaited. One that
+    // counts the asker never reaches it.
+    let counts = async |others: u64, what: &str| {
+        sandbox
+            .poll_until(what, async || (clients() == others).then_some(()))
+            .await;
+    };
+    counts(1, "the daemon to count one other client").await;
+    let _second = sandbox.connect().await;
+    counts(2, "the daemon to count two other clients").await;
+}
+
 // Covers: `rho daemon start` starts a daemon when none runs and exits once
 // it answers; run again, it exits 0 and leaves that daemon the only one
-// (#1730).
+// (#1730), and with `--json` it reports that daemon as running (#1997).
 // Owner: CLI process (daemon lifecycle).
 #[test]
 fn daemon_start_is_idempotent() {
     let sandbox = Sandbox::new();
-    let start = || {
+    let start = |args: &[&str]| {
         let output = sandbox
             .rho("fixed")
             .args(["daemon", "start"])
+            .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
@@ -260,16 +295,29 @@ fn daemon_start_is_idempotent() {
         )
     };
 
-    let first = start();
+    let first = start(&[]);
     let pid = first.2.expect("the started daemon's record");
-    let second = start();
+    let second = start(&[]);
+    let (code, json, recorded) = start(&["--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap_or_else(|error| {
+        panic!("{error}: {json:?}\nlog:\n{}", sandbox.isolated.daemon_log())
+    });
 
     let running = format!("rho daemon is running (pid {pid})\n");
     assert_eq!(
-        (first, second),
+        (first, second, (code, json, recorded)),
         (
             (Some(0), running.clone(), Some(pid)),
             (Some(0), running, Some(pid)),
+            (
+                Some(0),
+                json!({
+                    "outcome": "running",
+                    "pid": pid,
+                    "version": env!("CARGO_PKG_VERSION"),
+                }),
+                Some(pid)
+            ),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
