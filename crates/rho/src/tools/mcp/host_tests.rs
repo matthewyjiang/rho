@@ -167,7 +167,12 @@ async fn a_reload_its_caller_stops_waiting_for_still_puts_the_servers_back() {
         (
             again,
             host.take_changes().map(|changes| named(&changes.added)),
-            std::fs::read_to_string(&log).unwrap(),
+            // Lines, since Python writes `\r\n` on Windows.
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
         ),
         (
             McpReloadChanges {
@@ -176,7 +181,7 @@ async fn a_reload_its_caller_stops_waiting_for_still_puts_the_servers_back() {
                 stopped: Vec::new(),
             },
             Some(vec!["mcp__slow__slow_tool".to_owned()]),
-            "running_tool\nslow_tool\n".to_owned(),
+            vec!["running_tool".to_owned(), "slow_tool".to_owned()],
         )
     );
     host.close().await;
