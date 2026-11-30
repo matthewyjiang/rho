@@ -16,15 +16,21 @@ mod code;
 
 #[path = "tool_card_header.rs"]
 mod header;
+
+#[path = "tool_card_wrap.rs"]
+mod wrap;
 use header::push_header_line;
+use wrap::{push_wrapped_prefixed, push_wrapped_prefixed_linked};
 
 use super::{
     feed_image::reserve_optional_image_rows,
+    path_links::PathLinker,
     render::{
         display_width, pad_display_line, pad_spaces, padded_content_width, push_wrapped_text,
         slice_spans_by_bytes, soft_wrap_visible_ranges, spans_display_width, styled_blank_line,
         wrap_line_at_whitespace, wrap_line_at_whitespace_ranges, wrap_line_hard, LineFill,
     },
+    text_links::{place_on_row, RowLink, TextLink},
     theme::Theme,
     tool_code::CodeSyntax,
     tool_diff::{self, DiffSyntax},
@@ -90,7 +96,15 @@ pub(super) fn tool_entry_lines(
 ) -> Vec<Line<'static>> {
     let inner_width = padded_content_width(width);
     let mut lines = Vec::new();
-    push_tool_entry(&mut lines, tool, inner_width, max_tool_output_lines);
+    let off = &mut PathLinker::off();
+    push_tool_entry(
+        &mut lines,
+        &mut Vec::new(),
+        tool,
+        inner_width,
+        max_tool_output_lines,
+        off,
+    );
     reserve_optional_image_rows(
         &mut lines,
         tool.image.as_ref(),
@@ -142,6 +156,7 @@ pub(super) fn paint_entry_sections(
     tool: &ToolEntry,
     width: usize,
     max_tool_output_lines: usize,
+    linker: &mut PathLinker<'_>,
 ) -> CardRender {
     match &tool.presentation {
         rho_protocol::display::Presentation::Notification(message) => CardRender {
@@ -159,6 +174,7 @@ pub(super) fn paint_entry_sections(
             max_tool_output_lines.max(1),
             tool.expanded,
             live_shell_elapsed(tool),
+            linker,
         ),
         rho_protocol::display::Presentation::SummaryCard(card) => {
             let mut rendered = paint_card_sections(
@@ -167,6 +183,7 @@ pub(super) fn paint_entry_sections(
                 summary_card_budget(card, width),
                 tool.expanded,
                 None,
+                linker,
             );
             rendered.toggleable = !card.body.is_empty();
             rendered
@@ -174,13 +191,23 @@ pub(super) fn paint_entry_sections(
     }
 }
 
+/// Pushes `tool`'s card rows, and to `links` the links on them, by row of the card.
 pub(super) fn push_tool_entry(
     lines: &mut Vec<Line<'static>>,
+    links: &mut Vec<RowLink>,
     tool: &ToolEntry,
     width: usize,
     max_tool_output_lines: usize,
+    linker: &mut PathLinker<'_>,
 ) {
-    let sections = paint_entry_sections(tool, width, max_tool_output_lines).sections;
+    let sections = paint_entry_sections(tool, width, max_tool_output_lines, linker).sections;
+    let top = lines.len();
+    links.extend(
+        sections
+            .header_links
+            .iter()
+            .map(|link| link.shifted(top, 0)),
+    );
     lines.extend(sections.header);
     lines.extend(sections.facts);
     lines.extend(sections.body);
@@ -201,6 +228,7 @@ pub(super) fn push_tool_card(
         max_tool_output_lines.max(1),
         expanded,
         live_elapsed,
+        &mut PathLinker::off(),
     )
     .sections;
     lines.extend(sections.header);
@@ -214,6 +242,8 @@ pub(super) fn push_tool_card(
 /// rebuild `facts` when the timeout clock ticks.
 pub(super) struct CardSections {
     pub(super) header: Vec<Line<'static>>,
+    /// Links on `header` rows: a call's argument when it is a linked path.
+    pub(super) header_links: Vec<RowLink>,
     pub(super) facts: Vec<Line<'static>>,
     pub(super) body: Vec<Line<'static>>,
     pub(super) last_fact_is_end: bool,
@@ -231,9 +261,18 @@ pub(super) fn paint_card_sections(
     collapsed_rows: usize,
     expanded: bool,
     live_elapsed: Option<Duration>,
+    linker: &mut PathLinker<'_>,
 ) -> CardRender {
     let mut header = Vec::new();
-    push_header_line(&mut header, card, card.status, width);
+    let mut header_links = Vec::new();
+    push_header_line(
+        &mut header,
+        &mut header_links,
+        card,
+        card.status,
+        width,
+        linker,
+    );
     let mut facts = Vec::new();
 
     let budget = collapsed_rows;
@@ -346,6 +385,7 @@ pub(super) fn paint_card_sections(
     CardRender {
         sections: CardSections {
             header,
+            header_links,
             facts,
             body,
             last_fact_is_end,
@@ -688,68 +728,6 @@ fn apply_trunk_stem(lines: &mut [Line<'static>]) {
         spans.extend(line.spans.iter().skip(1).cloned());
         line.spans = spans;
     }
-}
-
-/// Wrap styled text under a fixed first-line prefix.
-///
-/// Continuations are supplied by `continuation_prefix(hang)`. Headers pad a
-/// `│` stem out to the primary hang; tree facts use a plain `│` trunk
-/// (last-child hang is applied later by [`rewrite_tree_fact`]).
-///
-/// Intentional newlines in the wrappable text (multi-line bash, heredocs) are
-/// hard breaks. Soft width-wrap still applies within each logical line. Without
-/// this, `\n` has zero display width and ratatui drops the control char, so
-/// `check\ngit` renders as `checkgit`.
-fn push_wrapped_prefixed(
-    lines: &mut Vec<Line<'static>>,
-    prefix: Vec<Span<'static>>,
-    wrappable: Vec<Span<'static>>,
-    width: usize,
-    continuation_prefix: impl Fn(usize) -> Vec<Span<'static>>,
-) {
-    let hang = spans_display_width(&prefix);
-    if hang >= width {
-        // Pathological narrow width: fall back to a single padded row.
-        let mut spans = prefix;
-        spans.extend(wrappable);
-        lines.push(pad_spans_line(spans, width));
-        return;
-    }
-    let content_width = (width - hang).max(1);
-    let text: String = wrappable.iter().map(|span| span.content.as_ref()).collect();
-    if text.is_empty() {
-        lines.push(pad_spans_line(prefix, width));
-        return;
-    }
-
-    // Same hard-then-soft pattern as push_wrapped_text_with: str::lines() first.
-    let mut row_index = 0usize;
-    for logical_line in text.lines() {
-        let line_start = subslice_start(&text, logical_line);
-        for range in soft_wrap_visible_ranges(
-            logical_line,
-            wrap_line_at_whitespace_ranges(logical_line, content_width),
-        ) {
-            let chunk_spans =
-                slice_spans_by_bytes(&wrappable, line_start + range.start, line_start + range.end);
-            let mut row = if row_index == 0 {
-                prefix.clone()
-            } else {
-                continuation_prefix(hang)
-            };
-            row.extend(chunk_spans);
-            lines.push(pad_spans_line(row, width));
-            row_index += 1;
-        }
-    }
-}
-
-/// Byte offset of `child` inside `parent`. `child` must be a subslice of `parent`
-/// (as yielded by `str::lines()`).
-fn subslice_start(parent: &str, child: &str) -> usize {
-    let start = child.as_ptr() as usize - parent.as_ptr() as usize;
-    debug_assert!(parent.get(start..start + child.len()) == Some(child));
-    start
 }
 
 /// `  │ ` in the tree column, then spaces out to the primary hang.

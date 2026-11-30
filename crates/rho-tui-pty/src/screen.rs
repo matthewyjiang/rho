@@ -22,9 +22,48 @@ struct TerminalReplies {
     /// A real terminal keeps showing it until the frame ends, so every reader
     /// sees whole frames rather than a half-written one.
     presented: Option<vt100::Screen>,
+    /// OSC 8 hyperlinks written since the open synchronized update began,
+    /// or, outside one, since the last ended.
+    hyperlinks: Vec<HyperlinkWrite>,
+    /// The hyperlinks the last completed synchronized update wrote; `None`
+    /// before one completes.
+    presented_hyperlinks: Option<Vec<HyperlinkWrite>>,
+    /// The hyperlink opened and not closed yet: its URL and where it opened.
+    open_hyperlink: Option<(String, (u16, u16))>,
+}
+
+/// Cells written inside one OSC 8 hyperlink: row `row`, columns `columns`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HyperlinkWrite {
+    pub row: u16,
+    pub columns: std::ops::Range<u16>,
+    pub url: String,
 }
 
 impl vt100::Callbacks for TerminalReplies {
+    /// OSC 8 `8;params;url` opens a hyperlink and an empty URL closes it.
+    /// A link written over one row records the columns between the two.
+    fn unhandled_osc(&mut self, screen: &mut vt100::Screen, params: &[&[u8]]) {
+        let [b"8", _, url @ ..] = params else {
+            return;
+        };
+        // A URL may itself hold `;`, which the parser split on.
+        let url = String::from_utf8_lossy(&url.join(&b';')).into_owned();
+        let cursor = screen.cursor_position();
+        if let Some((open_url, (row, column))) = self.open_hyperlink.take() {
+            if row == cursor.0 && column < cursor.1 {
+                self.hyperlinks.push(HyperlinkWrite {
+                    row,
+                    columns: column..cursor.1,
+                    url: open_url,
+                });
+            }
+        }
+        if !url.is_empty() {
+            self.open_hyperlink = Some((url, cursor));
+        }
+    }
+
     fn unhandled_csi(
         &mut self,
         screen: &mut vt100::Screen,
@@ -42,9 +81,12 @@ impl vt100::Callbacks for TerminalReplies {
             // first begin; Rho's synced backend sends one for a queued clear
             // and another for the draw that follows.
             if command == 'l' {
-                self.presented = None;
+                if self.presented.take().is_some() {
+                    self.presented_hyperlinks = Some(std::mem::take(&mut self.hyperlinks));
+                }
             } else if self.presented.is_none() {
                 self.presented = Some(screen.clone());
+                self.hyperlinks.clear();
             }
         }
         // DSR 6 requests the current cursor in one-based terminal coordinates.
@@ -117,6 +159,19 @@ impl ScreenModel {
             .presented
             .as_ref()
             .unwrap_or_else(|| self.parser.screen())
+    }
+
+    /// The OSC 8 hyperlinks on the presented screen, oldest first: those the
+    /// last completed synchronized update wrote, or every one written when
+    /// none has completed. Rho rewrites each linked cell in every frame, so
+    /// a frame's writes are the links shown, and a path redrawn plain loses
+    /// its link here too.
+    pub fn hyperlinks(&self) -> &[HyperlinkWrite] {
+        let replies = self.parser.callbacks();
+        replies
+            .presented_hyperlinks
+            .as_deref()
+            .unwrap_or(&replies.hyperlinks)
     }
 
     pub(crate) fn take_terminal_replies(&mut self) -> Vec<u8> {

@@ -95,6 +95,7 @@ pub(super) fn notification_card_sections(
     }
     CardSections {
         header: lines,
+        header_links: Vec::new(),
         facts: Vec::new(),
         body,
         last_fact_is_end: false,

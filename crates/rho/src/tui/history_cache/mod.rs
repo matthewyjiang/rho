@@ -3,6 +3,7 @@ use std::{ops::Range, sync::Arc};
 use ratatui::text::Line;
 
 mod incremental;
+mod links;
 
 use incremental::IncrementalEntryCache;
 
@@ -11,8 +12,10 @@ use super::{
     history_soft_settings::SoftSettingsDelta,
     markdown_image::MarkdownImageSource,
     message_render::{render_assistant_content, render_reasoning_content},
+    path_links::{PathIndex, PathLinker},
     render::{apply_markdown_images, pad_display_line, render_entry_with_options, TrailingBlank},
     rendered_entry::RenderedEntry,
+    text_links::RowLink,
     zen_tool_run, Entry,
 };
 
@@ -57,6 +60,11 @@ pub(in crate::tui) struct CachedCodeBlock {
 pub(super) struct CachedEntry {
     pub(super) lines: Vec<Line<'static>>,
     pub(super) code_blocks: Vec<CachedCodeBlock>,
+    /// Linked paths, by row of `lines`.
+    links: Vec<RowLink>,
+    /// Path mentions not linked when rendered; a check finding one of them
+    /// to be a file re-renders the entry.
+    unlinked_paths: Box<[String]>,
     image_placement: Option<RenderedImagePlacements>,
     pub(super) incremental: Option<IncrementalEntryCache>,
     depends_on_image_height: bool,
@@ -136,6 +144,9 @@ pub(super) struct HistoryLineCache {
     projected_code_blocks: Option<Vec<CachedCodeBlock>>,
     /// When set, the last entry is still being streamed and must not own a trailing blank.
     open_stream_tail: bool,
+    /// The workspace files transcript paths link to; `None` until the
+    /// session's workspace is known.
+    paths: Option<PathIndex>,
     /// Bumped whenever measured rows change, except when [`Self::grow_prefix`]
     /// prepends older entries: that shifts row numbers but leaves the text of
     /// existing rows alone. Transcript search reuses its matches while this
@@ -577,6 +588,7 @@ impl HistoryLineCache {
             index,
             settings,
             self.open_stream_tail,
+            self.paths.as_mut(),
             image_resolver,
         );
         self.measured_from = index;
@@ -736,6 +748,7 @@ impl HistoryLineCache {
                 index,
                 settings,
                 self.open_stream_tail,
+                self.paths.as_mut(),
                 image_resolver,
             );
         }
@@ -764,6 +777,7 @@ impl HistoryLineCache {
             entry_index,
             settings,
             self.open_stream_tail,
+            self.paths.as_mut(),
             image_resolver,
         );
         let line_count = cached.lines.len();
@@ -796,7 +810,8 @@ impl HistoryLineCache {
             let Some(cache) = cached.incremental.as_ref() else {
                 return false;
             };
-            if cache.stable_source_len > text.len() {
+            // In-place rows carry no links, so a linked entry renders anew.
+            if cache.stable_source_len > text.len() || cached.rendered_linked() {
                 return false;
             }
             if cached.image_placement.as_ref().is_some_and(|placements| {
@@ -868,12 +883,14 @@ pub(super) fn append_entry_segment_into(
 /// Hidden entries cache no lines, except the first entry of a hidden run, which
 /// paints the run summary. Incremental append state follows the entry actually
 /// painted. Code-block line numbers and image placements are relative to the
-/// entry start.
+/// entry start. Paths link once `paths` knows them to be files, except in a
+/// still-streaming tail; the other mentions are queued for a check.
 fn render_cache_entry(
     entries: &[Entry],
     entry_index: usize,
     settings: HistoryRenderSettings,
     open_stream_tail: bool,
+    paths: Option<&mut PathIndex>,
     image_resolver: EntryImageResolver<'_>,
 ) -> CachedEntry {
     let entry = &entries[entry_index];
@@ -902,13 +919,24 @@ fn render_cache_entry(
     } else {
         TrailingBlank::Omit
     };
+    // Live content links once it ends, when the files it names exist.
+    let live = (open_stream_tail && is_last) || entry.is_running_tool();
+    let mut linker = match paths.as_deref() {
+        Some(paths) if !live => PathLinker::new(paths),
+        Some(_) | None => PathLinker::off(),
+    };
     let mut rendered = render_entry_with_options(
         entry,
         settings.width,
         settings.max_tool_output_lines,
         settings.max_image_height,
         trailing_blank,
+        &mut linker,
     );
+    let unlinked_paths = linker.into_unlinked();
+    if let Some(paths) = paths {
+        paths.want(unlinked_paths.iter().map(String::as_str));
+    }
     if !rendered.image_sources.is_empty() {
         let images = image_resolver(entry_index, &rendered.image_sources);
         apply_markdown_images(
@@ -955,6 +983,8 @@ fn render_cache_entry(
         ),
         lines: rendered.lines,
         code_blocks,
+        links: rendered.links,
+        unlinked_paths: unlinked_paths.into(),
         image_placement: rendered.image_placement,
         depends_on_image_height,
     }

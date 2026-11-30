@@ -3,14 +3,26 @@
 use ratatui::text::{Line, Span};
 use rho_protocol::display::{ToolCard, ToolCardStatus, ToolHeader};
 
-use super::{header_wrap_continuation_prefix, pad_spans_line, push_wrapped_prefixed};
-use crate::tui::{syntax::highlight_source_spans, theme::Theme};
+use super::{
+    header_wrap_continuation_prefix, pad_spans_line, push_wrapped_prefixed,
+    push_wrapped_prefixed_linked,
+};
+use crate::tui::{
+    path_links::{PathLinkStyle, PathLinker},
+    syntax::highlight_source_spans,
+    text_links::{spans_and_links, LinkedRun, RowLink},
+    theme::Theme,
+};
 
+/// Pushes the header rows. A call whose argument is one path `linker` knows
+/// to be a file shows it linked, and records where in `links`.
 pub(super) fn push_header_line(
     lines: &mut Vec<Line<'static>>,
+    links: &mut Vec<RowLink>,
     card: &ToolCard,
     status: ToolCardStatus,
     width: usize,
+    linker: &mut PathLinker<'_>,
 ) {
     // Keep the status marker on the first row and hang wrapped arguments below
     // their prefix so long streamed arguments remain visible.
@@ -24,12 +36,15 @@ pub(super) fn push_header_line(
             match primary.as_ref().filter(|primary| !primary.is_empty()) {
                 Some(primary) => {
                     prefix.push(Span::styled("(", Theme::tool_primary()));
-                    let wrappable = vec![
-                        Span::styled(primary.clone(), Theme::tool_primary()),
-                        Span::styled(")", Theme::tool_primary()),
-                    ];
-                    push_wrapped_prefixed(
+                    let mut runs = linker
+                        .whole(primary, PathLinkStyle::transcript())
+                        .unwrap_or_else(|| vec![LinkedRun::plain(primary, Theme::tool_primary())]);
+                    runs.push(LinkedRun::plain(")", Theme::tool_primary()));
+                    let (wrappable, run_links) = spans_and_links(&runs);
+                    push_wrapped_prefixed_linked(
                         lines,
+                        &run_links,
+                        links,
                         prefix,
                         wrappable,
                         width,

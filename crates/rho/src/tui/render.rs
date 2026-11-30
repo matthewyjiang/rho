@@ -18,8 +18,10 @@ use super::{
     changelog_command::changelog_lines,
     feed_image::{reserve_entry_image_rows, reserve_markdown_image_rows},
     first_run::{HeaderHints, Hint, SetupState},
-    message_render::{render_assistant_content, render_reasoning_content},
+    message_render::{render_assistant_content_linked, render_reasoning_content},
+    path_links::{PathLinkStyle, PathLinker},
     rendered_entry::RenderedEntry,
+    text_links::{place_on_row, spans_and_links, RowLink},
     theme::Theme,
     Entry, FeedImage,
 };
@@ -478,26 +480,29 @@ pub(super) fn tool_entry_lines(
     super::tool_card_render::tool_entry_lines(tool, width, max_tool_output_lines, max_image_height)
 }
 
+/// Pushes a user, tool, notice, or error entry's rows, and to `links` the
+/// links on them.
 fn render_non_assistant_entry(
     lines: &mut Vec<Line<'static>>,
+    links: &mut Vec<RowLink>,
     entry: &Entry,
     width: usize,
     max_tool_output_lines: usize,
+    linker: &mut PathLinker<'_>,
 ) {
     match entry {
-        Entry::User(text) => push_wrapped_text(
-            lines,
-            text,
-            width,
-            Theme::user_message(),
-            LineFill::PadToWidth,
-        ),
+        Entry::User(text) => push_user_message(lines, links, text, width, linker),
         Entry::Assistant(_) | Entry::Reasoning(_) => {
             unreachable!("assistant and reasoning entries are rendered as markdown")
         }
-        Entry::Tool(tool) => {
-            super::tool_card_render::push_tool_entry(lines, tool, width, max_tool_output_lines);
-        }
+        Entry::Tool(tool) => super::tool_card_render::push_tool_entry(
+            lines,
+            links,
+            tool,
+            width,
+            max_tool_output_lines,
+            linker,
+        ),
         Entry::Surface(surface) => lines.extend(
             surface
                 .view
@@ -514,6 +519,41 @@ fn render_non_assistant_entry(
             let marked = format!("{ERROR_ENTRY_MARKER}{text}");
             push_wrapped_text(lines, &marked, width, Theme::error(), LineFill::Natural)
         }
+    }
+}
+
+/// The user message bar: wrapped at whitespace and padded to `width`, with
+/// the paths `linker` knows to be files linked.
+fn push_user_message(
+    lines: &mut Vec<Line<'static>>,
+    links: &mut Vec<RowLink>,
+    text: &str,
+    width: usize,
+    linker: &mut PathLinker<'_>,
+) {
+    let style = Theme::user_message();
+    let width = width.max(1);
+    let first = lines.len();
+    for line in text.lines() {
+        // Link the whole line before wrapping, so a wrapped path still links.
+        let runs = linker.prose(line, style, PathLinkStyle::user_message());
+        let (spans, line_links) = spans_and_links(&runs);
+        for range in soft_wrap_visible_ranges(line, wrap_line_at_whitespace_ranges(line, width)) {
+            let row = lines.len() - first;
+            place_on_row(&line_links, line, range.clone(), row, 0, links);
+            let pad = pad_spaces(width.saturating_sub(display_width(&line[range.clone()])));
+            let mut row_spans = slice_spans_by_bytes(&spans, range.start, range.end);
+            row_spans.push(Span::styled(pad, style));
+            lines.push(Line::from(row_spans));
+        }
+    }
+    if lines.len() == first {
+        lines.push(styled_line(
+            String::new(),
+            width,
+            style,
+            LineFill::PadToWidth,
+        ));
     }
 }
 

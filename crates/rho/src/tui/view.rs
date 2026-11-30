@@ -122,7 +122,10 @@ impl App {
             };
             self.feed_scrollback(terminal, feed_rows)?;
         }
-        terminal.draw(|frame| self.draw(frame))?;
+        self.sync_path_workspace();
+        self.draw_frame(terminal)?;
+        // Rendering queued the path mentions it met; check them off the UI thread.
+        self.start_path_check();
         Ok(())
     }
 
@@ -211,6 +214,7 @@ impl App {
             Paragraph::new(history_visible).style(Style::default()),
             layout.history_content,
         );
+        self.record_history_links(frame.buffer_mut(), layout.history_content, settings, slice);
         // Hover lift derives from the remembered pointer cell against this
         // frame's layout, so scroll, streaming appends, and toggles re-anchor
         // it every draw instead of caching stale absolute lines.

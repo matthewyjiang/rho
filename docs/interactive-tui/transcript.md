@@ -106,6 +106,49 @@ the newest source rows as they arrive, including partial lines; Ctrl+O expands
 the card to inspect the full received source. This preview is not a stream of
 nested-tool execution progress. See [Codemode](/tools-workspace/codemode#in-the-tui).
 
+## File paths
+
+A path that names a file in the session's workspace is drawn with its folders
+and any `:line` dim and its file name in the theme's accent color, and links to
+the file. It shows as written: Rho does not shorten it, so selecting it copies
+the real path. On the user message bar, where the accent color would be hard to
+read, a linked path is underlined and its file name is bold.
+
+Paths link in:
+
+- assistant prose, list items, and table cells
+- inline code that holds exactly one path, such as `` `src/main.rs:42` ``
+- a tool card's primary argument, such as `read_file(crates/api/src/lib.rs)`
+- user messages, which show what you typed, so any path in them can link
+
+In assistant replies they stay plain in fenced code, headings, link labels, and
+emphasis, and on tool cards in shell commands. A leading `@`, as the file
+picker inserts, stays outside the link.
+
+A path links when it is relative to the workspace, or absolute and inside it,
+and has an extension or a folder: `src/main.rs`, `docs/guide.md:12`,
+`scripts/release`. On Windows, `C:\` drives and `\` separators count too.
+`~/` paths, paths that climb out of the workspace, and paths naming no file stay
+plain text. Rho follows symlinks when it checks a path, so the link opens the
+file the path leads to, and a path that leads out of the workspace stays plain.
+A `:line` (or `:line:column`) suffix is styled with the path, but the link
+opens the file, not the line.
+
+Rho checks whether paths exist in the background, never while drawing. A reply
+and a running tool card get their links once they finish. A path that named no
+file is checked again when the next turn ends, so a file the agent creates
+gets linked then.
+
+Links use the OSC 8 terminal hyperlink sequence with a `file://` URL that
+carries the host name. Ctrl+click or Cmd+click opens one in terminals that
+support OSC 8, such as WezTerm, kitty, iTerm2, Ghostty, Windows Terminal, and
+VTE-based terminals like GNOME Terminal. While Rho captures the mouse, many
+terminals need Shift held as well. Terminals without OSC 8 ignore the sequence
+and show the styled path. In [minimal mode](#minimal-mode), rows written to
+scrollback keep the links they had when written. Rho never redraws
+scrollback, so a path that scrolls up before its check finishes, such as one
+near the top of a long reply that is still streaming, stays plain.
+
 ## Copy
 
 - `/copy` opens a tree-style picker of assistant outputs in the current

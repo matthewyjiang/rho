@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::Entry;
+use crate::tui::{path_links::PathLinker, Entry};
 use ratatui::text::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub(in crate::tui) fn render_entry(
         max_tool_output_lines,
         max_image_height,
         TrailingBlank::Include,
+        &mut PathLinker::off(),
     )
 }
 
@@ -45,13 +46,15 @@ pub(in crate::tui) fn render_entry(
 ///
 /// Spacing between transcript blocks comes from each entry's trailing blank.
 /// Open stream tails omit that blank so a live continuation can abut the
-/// committed content without a mid-message gap.
+/// committed content without a mid-message gap. `linker` links the paths it
+/// knows to be files in assistant, user, and tool entries.
 pub(in crate::tui) fn render_entry_with_options(
     entry: &Entry,
     width: usize,
     max_tool_output_lines: usize,
     max_image_height: u16,
     trailing_blank: TrailingBlank,
+    linker: &mut PathLinker<'_>,
 ) -> RenderedEntry {
     let inner_width = padded_content_width(width);
     let RenderedEntry {
@@ -59,13 +62,14 @@ pub(in crate::tui) fn render_entry_with_options(
         code_blocks,
         image_sources,
         image_rows,
+        links,
         ..
     } = match entry {
         Entry::Assistant(assistant) => render_markdown_entry_with_summary(
             &assistant.text,
             width,
             inner_width,
-            render_assistant_content,
+            |text, width| render_assistant_content_linked(text, width, linker),
             assistant
                 .worked_for
                 .map(crate::tui::elapsed::worked_summary),
@@ -81,9 +85,18 @@ pub(in crate::tui) fn render_entry_with_options(
         ),
         _ => {
             let mut lines = Vec::new();
-            render_non_assistant_entry(&mut lines, entry, inner_width, max_tool_output_lines);
+            let mut links = Vec::new();
+            render_non_assistant_entry(
+                &mut lines,
+                &mut links,
+                entry,
+                inner_width,
+                max_tool_output_lines,
+                linker,
+            );
             RenderedEntry {
                 lines,
+                links,
                 ..RenderedEntry::default()
             }
         }
@@ -120,6 +133,11 @@ pub(in crate::tui) fn render_entry_with_options(
         image_placement,
         image_sources,
         image_rows,
+        // `pad_display_line` put the gutter column before every row.
+        links: links
+            .iter()
+            .map(|link| link.shifted(0, TRANSCRIPT_LEADING_GUTTER))
+            .collect(),
     }
 }
 
@@ -127,7 +145,7 @@ fn render_markdown_entry_with_summary(
     text: &str,
     width: usize,
     inner_width: usize,
-    render_content: fn(&str, usize) -> RenderedEntry,
+    render_content: impl FnOnce(&str, usize) -> RenderedEntry,
     summary: Option<String>,
 ) -> RenderedEntry {
     let mut rendered = if text.is_empty() {
@@ -166,23 +184,30 @@ pub(in crate::tui) fn apply_markdown_images(
     }
 
     let image_width = padded_content_width(width);
-    for block in &mut rendered.code_blocks {
-        let original_top_line = block.top_line;
-        let preceding_image_rows = images
+    // Each image grows its one fallback row to its height, moving later rows down.
+    let rows_added_above = |row: usize| -> usize {
+        images
             .iter()
             .filter_map(|(source_index, image)| {
                 rendered
                     .image_rows
                     .get(*source_index)
-                    .filter(|&&row| row < original_top_line)
+                    .filter(|&&image_row| image_row < row)
                     .map(|_| {
                         image
                             .height_for_width(image_width, max_image_height)
                             .saturating_sub(1)
                     })
             })
-            .sum::<usize>();
-        block.top_line = block.top_line.saturating_add(preceding_image_rows);
+            .sum::<usize>()
+    };
+    for block in &mut rendered.code_blocks {
+        block.top_line = block
+            .top_line
+            .saturating_add(rows_added_above(block.top_line));
+    }
+    for link in &mut rendered.links {
+        link.row = link.row.saturating_add(rows_added_above(link.row));
     }
 
     // Content starts at row 0; the trailing spacer sits after content.

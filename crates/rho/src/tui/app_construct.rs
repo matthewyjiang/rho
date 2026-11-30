@@ -129,6 +129,7 @@ impl App {
             attach_disk_candidates: Vec::new(),
             attach_seen_live: std::collections::HashSet::new(),
             last_mouse_position: None,
+            painted_links: Default::default(),
             screen_selection: None,
             mcp_argument_completions:
                 super::mcp_argument_completion::McpArgumentCompletions::default(),

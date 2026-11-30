@@ -11,6 +11,7 @@ use ratatui::text::Line;
 
 use super::super::{
     feed_image::reserve_optional_image_rows,
+    path_links::PathLinker,
     render::{pad_display_line, padded_content_width, styled_blank_line},
     theme::Theme,
     LiveCardRenderCache, ToolEntry,
@@ -77,7 +78,12 @@ impl ToolEntry {
         let CardRender {
             sections,
             toggleable,
-        } = paint_entry_sections(self, inner_width, max_tool_output_lines);
+        } = paint_entry_sections(
+            self,
+            inner_width,
+            max_tool_output_lines,
+            &mut PathLinker::off(),
+        );
         let last_fact_is_end = sections.last_fact_is_end;
         let header = sections.header;
         let mut prefix = header.clone();
