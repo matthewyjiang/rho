@@ -31,7 +31,10 @@ fn no_break_spaces_glue_their_neighbours() {
     let text = "see \u{e7a8}\u{a0}src/main.rs";
     let rows: Vec<_> = wrap_line_at_whitespace(text, 14);
     assert_eq!(rows, ["see ", "\u{e7a8}\u{a0}src/main.rs"]);
-    // A width split of a token wider than the row keeps them together too.
-    let rows: Vec<_> = wrap_line_at_whitespace("--config=\u{e7a8}\u{a0}a.rs", 10);
-    assert_eq!(rows, ["--config=", "\u{e7a8}\u{a0}a.rs"]);
+    // A width split of a token wider than the row keeps them together too,
+    // whether the row would end on the icon or on its gap.
+    for width in [10, 11] {
+        let rows: Vec<_> = wrap_line_at_whitespace("--config=\u{e7a8}\u{a0}a.rs", width);
+        assert_eq!(rows, ["--config=", "\u{e7a8}\u{a0}a.rs"], "width {width}");
+    }
 }

@@ -45,8 +45,9 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
     while start < line.len() {
         let mut count = 0usize;
         let mut last_fitting_split = None;
-        // The last fitting split not right before a no-break space, which
-        // glues to what precedes it too.
+        // The last fitting split not next to a no-break space, which glues
+        // both its neighbours (UAX #14 GL), so an icon, its gap, and its
+        // path stay on one row.
         let mut last_glued_split = None;
         let mut whitespace_break = None;
         let mut saw_non_whitespace = false;
@@ -65,7 +66,7 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
             count += grapheme_width;
             let next = start + relative_index + grapheme.len();
             last_fitting_split = Some(next);
-            if !line[next..].starts_with('\u{a0}') {
+            if grapheme != "\u{a0}" && !line[next..].starts_with('\u{a0}') {
                 last_glued_split = Some(next);
             }
             if is_whitespace {
