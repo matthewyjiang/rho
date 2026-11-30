@@ -4,10 +4,32 @@
 //! mode change rebuilds it around the live one, and the session file's leaf
 //! moves there, so later turns branch from the node and the nodes after it
 //! stay in the tree. The session keeps its model, settings, tools, and
-//! added directories: those belong to the session, not to a node.
+//! added directories: those belong to the session, not to a node. Clients
+//! find the nodes in [`SessionRuntime::tree_rows`].
+
+use std::collections::HashMap;
 
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
-use crate::{config::Config, session::tree::NodeId};
+use crate::{
+    config::Config,
+    session::{
+        tree::{NodeId, SessionTreeItem},
+        workspace_checkpoint::WorkspaceCheckpointSummary,
+    },
+};
+
+/// A row of the session's tree as `/tree` lists it, with the workspace
+/// checkpoints of the turns that started on it.
+#[derive(Debug)]
+pub(crate) struct TreeRow {
+    pub(crate) item: SessionTreeItem,
+    /// Oldest first: the checkpoint of the row's prompt's turn, then of
+    /// turns that carried the row on without a prompt, as one delivering
+    /// background results does. A turn that compacted part way ended on a
+    /// later row, and lists here still. Without the ones too old to
+    /// rewind.
+    pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
+}
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +45,60 @@ pub(crate) enum SelectNodeError {
 }
 
 impl SessionRuntime {
+    /// The session's saved tree, one row for each prompt, each with the
+    /// workspace checkpoints of the turns that started on it; empty when
+    /// nothing is saved.
+    pub(crate) fn tree_rows(&self) -> anyhow::Result<Vec<TreeRow>> {
+        let Some(stored) = self.storage.file() else {
+            return Ok(Vec::new());
+        };
+        let checkpoints = match stored.workspace_checkpoint_store()? {
+            Some(store) => store.list()?,
+            None => Vec::new(),
+        };
+        stored.with_session_tree(|tree| {
+            let items = tree.turn_items()?;
+            let row_of: HashMap<&NodeId, usize> = items
+                .iter()
+                .enumerate()
+                .flat_map(|(row, item)| item.run.iter().map(move |node| (node, row)))
+                .collect();
+            let mut taken = vec![Vec::new(); items.len()];
+            for checkpoint in checkpoints {
+                // One saved before rewind boundaries cannot be rewound.
+                let Some(before) = &checkpoint.before_node_id else {
+                    continue;
+                };
+                let row = tree
+                    .turn_start(before, &checkpoint.node_id)
+                    .and_then(|start| row_of.get(start));
+                if let Some(&row) = row {
+                    taken[row].push(checkpoint);
+                }
+            }
+            Ok(items
+                .into_iter()
+                .zip(taken)
+                .map(|(item, checkpoints)| TreeRow { item, checkpoints })
+                .collect())
+        })
+    }
+
+    /// The row of the session's tree holding `node`.
+    pub(crate) fn tree_row_of(&self, node: &NodeId) -> anyhow::Result<NodeId> {
+        let stored = self
+            .storage
+            .file()
+            .ok_or_else(|| anyhow::anyhow!("the session has no saved conversation yet"))?;
+        stored.with_session_tree(|tree| {
+            tree.turn_items()?
+                .into_iter()
+                .find(|item| item.run.contains(node))
+                .map(|item| item.id)
+                .ok_or_else(|| anyhow::anyhow!("no row of the session's tree holds node '{node}'"))
+        })
+    }
+
     /// How full the session's context is, between turns.
     pub(crate) fn context_estimate(&self) -> rho_sdk::ContextEstimate {
         self.built.session.context_estimate()

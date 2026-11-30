@@ -4,12 +4,15 @@ use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 use rho_tools::WorkspaceMutationObserver as _;
 
-use super::{RewindError, RewoundConversation};
+use super::{RewindError, RewindPreview, RewoundConversation};
 use crate::{
     app::session_runtime::{test_support::idle_runtime, SessionRuntime},
     config::Config,
     permission::PermissionMode,
-    session::{tree::NodeId, workspace_checkpoint::CheckpointOutcome},
+    session::{
+        tree::NodeId,
+        workspace_checkpoint::{CheckpointOutcome, RestoreClassification},
+    },
 };
 
 fn leaf(runtime: &SessionRuntime) -> NodeId {
@@ -33,9 +36,24 @@ fn add(runtime: &mut SessionRuntime, text: &str) -> NodeId {
     leaf(runtime)
 }
 
+/// What `preview` plans for each path, in path order, and the node the
+/// conversation would continue from.
+fn planned(preview: RewindPreview) -> (Vec<RestoreClassification>, Option<NodeId>) {
+    (
+        preview
+            .plan
+            .entries
+            .iter()
+            .map(|entry| entry.classification)
+            .collect(),
+        preview.returns_to,
+    )
+}
+
 // Covers: a turn's checkpoint, opened before the turn saves anything and
 // closed on its last node, lets a rewind put back the files the turn added,
-// changed, and removed, and returns the conversation to before the turn.
+// changed, and removed, and returns the conversation to before the turn's
+// row, as its preview said.
 // Owner: session runtime workspace rewind
 #[tokio::test]
 async fn a_rewind_puts_the_turns_files_and_conversation_back() {
@@ -68,6 +86,7 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     tracker.after_mutation(&paths).await.unwrap();
     let turn = add(&mut runtime, "the turn");
     let told = runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+    let preview = planned(runtime.preview_rewind(&turn).unwrap());
 
     let rewind = runtime.rewind_workspace(&turn, &config).await.unwrap();
     let read = |path: &std::path::Path| fs::read_to_string(path).ok();
@@ -77,11 +96,20 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     assert_eq!(
         (
             (begun, told),
+            preview,
             (read(&added), read(&deleted), read(&modified)),
             leaf(&runtime),
         ),
         (
             (None, Vec::new()),
+            (
+                vec![
+                    RestoreClassification::Delete,
+                    RestoreClassification::Create,
+                    RestoreClassification::Modify
+                ],
+                Some(before.clone())
+            ),
             (
                 None,
                 Some("deleted original".to_owned()),
@@ -95,9 +123,9 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     runtime.shutdown().await;
 }
 
-// Covers: plan mode refuses a rewind before any file is written, and a
-// rewind that finds a file changed since the turn leaves that file and the
-// conversation where they are.
+// Covers: plan mode refuses a rewind, and its preview, before any file is
+// written, and a rewind that finds a file changed since the turn leaves that
+// file and the conversation where they are, as its preview said.
 // Owner: session runtime workspace rewind
 #[tokio::test]
 async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
@@ -122,15 +150,21 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
 
     let mode = std::mem::replace(&mut runtime.permission.mode, PermissionMode::Plan);
     let planning = runtime.rewind_workspace(&turn, &config).await;
+    let previewed_planning = runtime.preview_rewind(&turn);
     let after_refusal = fs::read_to_string(&file).unwrap();
     runtime.permission.mode = mode;
     fs::write(&file, "a later edit").unwrap();
+    let preview = planned(runtime.preview_rewind(&turn).unwrap());
     let conflicted = runtime.rewind_workspace(&turn, &config).await.unwrap();
 
     assert!(
-        matches!(planning, Err(RewindError::Refused(_))),
-        "{planning:?}"
+        matches!(
+            (&planning, &previewed_planning),
+            (Err(RewindError::Refused(_)), Err(RewindError::Refused(_)))
+        ),
+        "{planning:?} {previewed_planning:?}"
     );
+    assert_eq!(preview, (vec![RestoreClassification::Conflict], None));
     let RewoundConversation::Kept = conflicted.conversation else {
         panic!("the conversation moved: {:?}", conflicted.conversation);
     };

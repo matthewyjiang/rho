@@ -292,7 +292,8 @@ fn observed(bytes: &[u8]) -> ObservedFileState {
     }
 }
 
-// Covers: preview must classify each safe restore action and refuse external changes.
+// Covers: preview must classify each safe restore action and refuse external
+// changes, naming the capture budget a file was over.
 // Owner: pure workspace restore policy
 #[test]
 fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> anyhow::Result<()> {
@@ -302,6 +303,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
         expected: ObservedFileState,
         current: ObservedFileState,
         classification: RestoreClassification,
+        over_budget: Option<CheckpointFileBudgetExceeded>,
     }
 
     let cases = [
@@ -311,6 +313,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: ObservedFileState::Absent,
             current: ObservedFileState::Absent,
             classification: RestoreClassification::Create,
+            over_budget: None,
         },
         Case {
             name: "modify binary",
@@ -318,6 +321,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(&[0xfe, 0, 0x81]),
             current: observed(&[0xfe, 0, 0x81]),
             classification: RestoreClassification::Modify,
+            over_budget: None,
         },
         Case {
             name: "delete",
@@ -325,6 +329,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"new"),
             current: observed(b"new"),
             classification: RestoreClassification::Delete,
+            over_budget: None,
         },
         Case {
             name: "conflict",
@@ -332,6 +337,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"agent"),
             current: observed(b"external"),
             classification: RestoreClassification::Conflict,
+            over_budget: None,
         },
         Case {
             name: "unsupported",
@@ -345,6 +351,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
                 reason: UnsupportedPath::Symlink,
             },
             classification: RestoreClassification::Unsupported,
+            over_budget: None,
         },
         Case {
             name: "skipped",
@@ -352,6 +359,17 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"unchanged"),
             current: observed(b"unchanged"),
             classification: RestoreClassification::Skipped,
+            over_budget: None,
+        },
+        Case {
+            name: "too large",
+            original: OriginalFileState::Unsupported {
+                reason: UnsupportedPath::TooLarge { size: 9, limit: 4 },
+            },
+            expected: observed(b"agent"),
+            current: observed(b"agent"),
+            classification: RestoreClassification::Unsupported,
+            over_budget: Some(CheckpointFileBudgetExceeded { asked: 9, limit: 4 }),
         },
     ];
 
@@ -391,6 +409,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             .map(|case| RestorePlanEntry {
                 path: PathBuf::from(case.name),
                 classification: case.classification,
+                over_budget: case.over_budget,
             })
             .collect::<Vec<_>>()
     );

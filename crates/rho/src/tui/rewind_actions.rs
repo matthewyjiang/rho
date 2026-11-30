@@ -7,13 +7,15 @@ use crate::tui::DefaultTerminal;
 use crate::{
     app::{
         sdk_config::WorkspaceOptions,
-        workspace_rewind::{classification_label, limitation_label, PlannedRewind},
+        workspace_rewind::{
+            classification_label, limitation_label, plans_full_restore, PlannedRewind,
+        },
     },
     commands::CommandInvocation,
     session::{
         tree::NodeId,
         workspace_checkpoint::{
-            CheckpointFileBudgetExceeded, RestoreClassification, RestorePlan, WorkspaceCheckpoint,
+            CheckpointFileBudgetExceeded, RestorePlan, WorkspaceCheckpoint,
             WorkspaceCheckpointStore,
         },
     },
@@ -148,12 +150,7 @@ impl App {
             .build_workspace(&self.info.runtime.added_dirs)?;
         let planned = PlannedRewind::new(&store, &workspace, &node_id)?;
         let detail = rewind_preview_text(&planned.checkpoint, &planned.plan, &root);
-        let blocked = planned.plan.entries.iter().any(|entry| {
-            matches!(
-                entry.classification,
-                RestoreClassification::Conflict | RestoreClassification::Unsupported
-            )
-        });
+        let blocked = !plans_full_restore(&planned.plan);
         let item = PickerItem {
             detail: Some(detail.into()),
             badge: blocked.then_some(PickerBadge {
@@ -215,12 +212,11 @@ fn rewind_preview_text(
             rho_tools::compact_display_path(workspace, &entry.path.to_string_lossy())
         ));
     }
-    for file in &checkpoint.files {
-        if let Some(CheckpointFileBudgetExceeded { asked, limit }) = file.capture_budget_exceeded()
-        {
+    for entry in &plan.entries {
+        if let Some(CheckpointFileBudgetExceeded { asked, limit }) = entry.over_budget {
             lines.push(format!(
                 "warning  per-file capture budget: limit {limit} bytes, asked {asked} bytes ({})",
-                rho_tools::compact_display_path(workspace, &file.path.to_string_lossy())
+                rho_tools::compact_display_path(workspace, &entry.path.to_string_lossy())
             ));
         }
     }

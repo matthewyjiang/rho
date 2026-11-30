@@ -11,7 +11,7 @@ use super::{build::SessionRole, SelectNodeError, SessionRuntime};
 use crate::{
     app::{
         sdk_config::WorkspaceOptions,
-        workspace_rewind::{restored_fully, rewind_boundary, PlannedRewind},
+        workspace_rewind::{plans_full_restore, restored_fully, rewind_boundary, PlannedRewind},
     },
     config::Config,
     permission::PermissionMode,
@@ -19,6 +19,7 @@ use crate::{
         tree::NodeId,
         workspace_checkpoint::{
             CheckpointAppendError, CheckpointFileBudgetExceeded, CheckpointOutcome, RestoreAudit,
+            RestorePlan, WorkspaceCheckpointStore,
         },
     },
 };
@@ -40,6 +41,26 @@ pub(crate) enum RewoundConversation {
     Kept,
     /// Every path was restored, but the conversation could not be moved.
     Failed(SelectNodeError),
+}
+
+/// What [`SessionRuntime::rewind_workspace`] would do now, as
+/// [`SessionRuntime::preview_rewind`] planned it.
+#[derive(Debug)]
+pub(crate) struct RewindPreview {
+    pub(crate) plan: RestorePlan,
+    /// The row of the session's tree holding the node the conversation
+    /// would continue from, when every file would go back; `None` when it
+    /// would stay where it is.
+    pub(crate) returns_to: Option<NodeId>,
+}
+
+/// A rewind planned against the workspace as it is, which nothing refused.
+struct PlannedWorkspaceRewind {
+    store: WorkspaceCheckpointStore,
+    workspace: rho_sdk::Workspace,
+    planned: PlannedRewind,
+    /// The node before the checkpoint's turn.
+    before: NodeId,
 }
 
 /// Why [`SessionRuntime::rewind_workspace`] changed nothing.
@@ -159,6 +180,23 @@ impl SessionRuntime {
         }
     }
 
+    /// What rewinding checkpoint `target` would do to the files as they are
+    /// now, and so to the conversation, writing nothing. Refused as
+    /// [`Self::rewind_workspace`] would be.
+    pub(crate) fn preview_rewind(&self, target: &NodeId) -> Result<RewindPreview, RewindError> {
+        let PlannedWorkspaceRewind {
+            planned, before, ..
+        } = self.plan_rewind(target)?;
+        let returns_to = plans_full_restore(&planned.plan)
+            .then(|| self.tree_row_of(&before))
+            .transpose()
+            .map_err(RewindError::Failed)?;
+        Ok(RewindPreview {
+            plan: planned.plan,
+            returns_to,
+        })
+    }
+
     /// Restores the files checkpoint `target`'s turn changed and, when
     /// every one was restored, continues the conversation from before that
     /// turn. A session or checkpoint that cannot rewind is refused before a
@@ -169,16 +207,42 @@ impl SessionRuntime {
         target: &NodeId,
         process_config: &Config,
     ) -> Result<WorkspaceRewind, RewindError> {
+        let PlannedWorkspaceRewind {
+            store,
+            workspace,
+            planned,
+            before,
+        } = self.plan_rewind(target)?;
+        let audit = planned
+            .restore(&store, &workspace)
+            .map_err(RewindError::Failed)?;
+        let conversation = if restored_fully(&audit) {
+            match self.select_node(&before, process_config).await {
+                Ok(()) => RewoundConversation::Restored,
+                Err(error) => RewoundConversation::Failed(error),
+            }
+        } else {
+            RewoundConversation::Kept
+        };
+        Ok(WorkspaceRewind {
+            audit,
+            conversation,
+        })
+    }
+
+    /// Plans the rewind of checkpoint `target` against the workspace as it
+    /// is, refusing a session or checkpoint that cannot rewind.
+    fn plan_rewind(&self, target: &NodeId) -> Result<PlannedWorkspaceRewind, RewindError> {
         use RewindError::{Failed, Refused};
         if self.permission.mode == PermissionMode::Plan {
             return Err(Refused(anyhow::anyhow!(
                 "workspace rewind is unavailable in plan permission mode"
             )));
         }
-        let stored =
-            self.storage.file().cloned().ok_or_else(|| {
-                Refused(anyhow::anyhow!("the session has no saved conversation yet"))
-            })?;
+        let stored = self
+            .storage
+            .file()
+            .ok_or_else(|| Refused(anyhow::anyhow!("the session has no saved conversation yet")))?;
         let store = stored
             .workspace_checkpoint_store()
             .map_err(Failed)?
@@ -205,18 +269,11 @@ impl SessionRuntime {
             .clone();
         // The node must still be there to return to once files changed.
         stored.history_for_node(&before).map_err(Refused)?;
-        let audit = planned.restore(&store, &workspace).map_err(Failed)?;
-        let conversation = if restored_fully(&audit) {
-            match self.select_node(&before, process_config).await {
-                Ok(()) => RewoundConversation::Restored,
-                Err(error) => RewoundConversation::Failed(error),
-            }
-        } else {
-            RewoundConversation::Kept
-        };
-        Ok(WorkspaceRewind {
-            audit,
-            conversation,
+        Ok(PlannedWorkspaceRewind {
+            store,
+            workspace,
+            planned,
+            before,
         })
     }
 }
