@@ -459,7 +459,7 @@ Settings persist with the session: from its first change on, the session keeps i
 
 ### The conversation tree and workspace rewind
 
-`select_node` and `rewind_workspace` take ids that only the session's files hold, so a client reads them from the daemon. Both methods read a loaded session between its turns and change nothing: a session in a turn is `SessionBusy`, an unloaded one `SessionNotLoaded`. Read the tree again after a turn ends, after a `reset` replay, which follows any client's `select_node`, and after a change of your own.
+`select_node` and `rewind_workspace` take ids that only the session's files hold, so a client reads them from the daemon. `rho/session/tree` and `rho/session/rewind/preview` read a loaded session between its turns and change nothing: a session in a turn is `SessionBusy`, an unloaded one `SessionNotLoaded`. Read the tree again after a turn ends, after a `reset` replay, which follows any client's `select_node`, and after a change of your own.
 
 `rho/session/tree` answers with `rows`, depth first, each row before the rows that follow it and rows that follow the same one oldest first, and `current`, the row the conversation continues from; both are empty for a session that has saved nothing. A row is a prompt and everything its turn saved, as rho's `/tree` lists it: a turn that saves a node at each step, and a save with no new message after it such as a settings change, join one row while nothing branches between them. Each row has:
 

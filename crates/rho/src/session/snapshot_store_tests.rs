@@ -185,8 +185,9 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
 }
 
 // Covers: a turn that compacts part way saves its later steps on the
-// compaction's row, yet its prompt's row says how the turn ended, and the
-// turn's first node is found from the node it began at, past the
+// compaction's row, yet its prompt's row says how the turn ended, also once
+// a prompt branches from that row's node, which ends on a row of its own;
+// the turn's first node is found from the node it began at, past the
 // compaction.
 // Owner: session tree projection.
 #[test]
@@ -220,6 +221,15 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
         TurnEnd::Completed,
     )?;
     let last = leaf()?;
+    session.set_leaf(&prompt)?;
+    let branched = [user("prompt"), user("branch"), reply("stopped")];
+    session.save_settled_turn(
+        &snapshot(&session, 5, branched.to_vec()),
+        &branched[1..],
+        &[],
+        TurnEnd::Cancelled,
+    )?;
+    let branch = leaf()?;
 
     let tree = SessionTree::load(session.path())?;
     let rows = tree
@@ -251,6 +261,20 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
                 ),
                 (Some(turn), vec![prompt.clone()]),
                 (None, vec![compaction, last.clone()]),
+                (
+                    Some(SessionTreeItemContent::Turn {
+                        prompt: Some(RowPrompt {
+                            origin: DisplayRowOrigin {
+                                node: branch.clone(),
+                                row: 0,
+                            },
+                            key: None,
+                            text: Some("branch".into()),
+                        }),
+                        end: Some(TurnEnd::Cancelled),
+                    }),
+                    vec![branch.clone()]
+                ),
             ],
             Some(&prompt)
         )

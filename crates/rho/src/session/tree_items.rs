@@ -62,6 +62,22 @@ impl SessionTree {
         }
     }
 
+    /// The node after `node` that carries its turn on: the one child that
+    /// shows no prompt, whatever prompts branch beside it.
+    fn turn_child(&self, node: &RestoredNode) -> Option<&RestoredNode> {
+        let mut carried = self
+            .children
+            .get(node.id())
+            .into_iter()
+            .flatten()
+            .filter_map(|child| self.node(child))
+            .filter(|child| Self::first_prompt(child).is_none());
+        match (carried.next(), carried.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+
     /// The first user message `node` shows, any prompt, an image alone
     /// included, with its row.
     fn first_prompt(node: &RestoredNode) -> Option<(usize, &StoredDisplayMessage)> {
@@ -201,14 +217,14 @@ impl SessionTree {
                         text: super::super::persistence::user_message_text(&stored.message),
                     }),
                     // A turn that compacts part way saves its later steps
-                    // after the compaction's node, on its row.
+                    // after the compaction's node, on its row, which a
+                    // prompt that branched from the row may sit beside.
                     end: run
                         .iter()
                         .copied()
-                        .chain(
-                            std::iter::successors(self.only_child(last), |at| self.only_child(at))
-                                .take_while(|at| Self::first_prompt(at).is_none()),
-                        )
+                        .chain(std::iter::successors(self.turn_child(last), |at| {
+                            self.turn_child(at)
+                        }))
                         .filter_map(RestoredNode::turn_end)
                         .last(),
                 },

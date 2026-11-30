@@ -94,7 +94,10 @@ impl RestoreClassification {
     /// that changed since the turn, or that the checkpoint could not
     /// capture.
     pub(crate) fn leaves_path(self) -> bool {
-        matches!(self, Self::Conflict | Self::Unsupported)
+        match self {
+            Self::Conflict | Self::Unsupported => true,
+            Self::Create | Self::Modify | Self::Delete | Self::Skipped => false,
+        }
     }
 }
 
