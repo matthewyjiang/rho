@@ -12,7 +12,8 @@ use super::{
     exported_name::namespaced_tool_name,
     parse_remote_url, parse_remote_url_with,
     validate::McpHttpSecurity,
-    McpBundle, McpRoots, McpServerStatus, McpSessionOptions, MCP_RUNTIME_CONSTRUCTIONS,
+    McpBundle, McpRoots, McpServerStatus, McpSessionOptions, MCP_CONNECT_TEST_LOCK,
+    MCP_RUNTIME_CONSTRUCTIONS,
 };
 #[cfg(unix)]
 use super::{
@@ -30,8 +31,6 @@ use rho_sdk::{
     tool::{ToolContext, ToolErrorKind},
     CancellationToken,
 };
-
-static MCP_CONNECT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Connect options for tests: a generous output cap and no advertised roots, so
 /// nothing depends on the machine's working directory.
@@ -629,7 +628,7 @@ open(sys.argv[1], "w").close()
             ("failed", McpServerStatus::Failed),
         ]
     );
-    let peer = bundle.sessions.lock().await[0].peer().clone();
+    let peer = bundle.peer("devtools/validator").await;
     let progress = McpProgressRouter::new();
     let budget = CallBudget::new(MCP_TOOL_CALL_BUDGET);
     let echo_call = || McpCall {

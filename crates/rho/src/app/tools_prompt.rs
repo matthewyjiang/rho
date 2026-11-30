@@ -266,6 +266,8 @@ pub(crate) async fn assemble_tools_and_prompt(
         options.environment.clone(),
     )
     .with_elicitation(options.mcp_elicitation);
+    // A session that connects servers can reconcile them again later.
+    let reload_options = attach_tool_sources.then(|| mcp_options.clone());
     let openapi_plans = if attach_tool_sources {
         crate::tools::openapi::config::OpenApiSources::discover(
             &options.config.openapi,
@@ -371,6 +373,9 @@ pub(crate) async fn assemble_tools_and_prompt(
         AppToolSet::new(options.config, options.diagnostics.clone(), tool_options).with_mcp(mcp)
     };
     tools.attach_openapi(openapi);
+    if let Some(reload_options) = reload_options {
+        tools.allow_mcp_reload(reload_options);
+    }
     if let Some(manager) = tools.subagents() {
         manager.update_added_dirs(options.added_dirs.clone());
     }

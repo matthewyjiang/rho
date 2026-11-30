@@ -23,8 +23,8 @@ pub(crate) struct McpLiveServerState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct LiveServerFacts {
-    /// Tools discovered after startup. The tool registry is fixed for the
-    /// session, so these need a restart before the model can call them.
+    /// Tools discovered after startup. They join the session's tools only
+    /// when the server restarts, as `/mcp reload` does for it.
     pub(crate) added_tools: Vec<String>,
     /// Tools the server withdrew. They stay registered and fail when called.
     pub(crate) removed_tools: Vec<String>,
@@ -563,13 +563,14 @@ impl McpServerReport {
     }
 }
 
-/// Inventory lines for changes a server made after startup. The tool registry
-/// is fixed for a session, so an added tool is reported rather than exposed.
+/// Inventory lines for changes a server made after startup. An added tool
+/// joins the session's tools only when the server restarts, so it is
+/// reported rather than exposed.
 fn live_lines(live: &LiveServerFacts) -> Vec<String> {
     let mut lines = Vec::new();
     if !live.added_tools.is_empty() {
         lines.push(format!(
-            "added {} tool(s) after startup; restart the session to use them: {}",
+            "added {} tool(s) after startup; /mcp reload to use them: {}",
             live.added_tools.len(),
             live.added_tools.join(", ")
         ));

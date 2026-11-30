@@ -1,22 +1,37 @@
 //! Tool sources a session loads after it opens (see
 //! [`crate::app::tools_prompt::ToolSourceLoad::Deferred`]): until they
 //! attach, the session's MCP inventory reads `connecting` and its prompts
-//! wait at [`SessionRuntime::begin_prompt`].
+//! wait at [`SessionRuntime::begin_prompt`]. A reload reconciles its MCP
+//! servers with config again later ([`SessionRuntime::reload_mcp`]).
 
 use std::future::Future;
 
 use rho_sdk::SystemPrompt;
 
-use super::{model_scoped_config, SessionRuntime};
+use super::{build::session_config, model_scoped_config, SessionRuntime};
 use crate::{
     app::{
+        configured_mcp::ConfiguredMcp,
         conversation_switch::replace_system_prompt,
         tools_prompt::{DeferredToolSources, PendingToolSources},
     },
     config::Config,
     model_identity::PromptModel,
-    tools::mcp::McpConnectOutcome,
+    tools::mcp::{config::McpConfig, McpConnectOutcome, McpReloadChanges},
 };
+
+/// Why a session's MCP servers were not reloaded.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum McpReloadError {
+    #[error("this session does not connect MCP servers")]
+    NotConnecting,
+    #[error("the session's MCP servers are still connecting; reload once they finish")]
+    StillConnecting,
+    /// The servers were reconciled, but the runtime kept its tool list; the
+    /// next prompt tries the rebuild again.
+    #[error("the MCP servers reloaded, but the session could not take their tools: {0:#}")]
+    Rebuild(anyhow::Error),
+}
 
 impl SessionRuntime {
     /// Resolves once the session's deferred tool sources finished loading;
@@ -69,6 +84,44 @@ impl SessionRuntime {
             return Err(error);
         }
         Ok(true)
+    }
+
+    /// Reconciles the session's MCP servers with `servers`, the config's
+    /// `[mcp]` as it is now, found as at opening: with the host's servers on
+    /// top, and the plugins the session's project trust loads. A server that
+    /// would start the same way keeps running; the rest start, restart, or
+    /// stop (see [`crate::tools::mcp::McpBundle::reload`]). The system
+    /// prompt, which names the servers, is rendered again and the runtime
+    /// rebuilt on `process_config` with the new tool list, so a host calls
+    /// this between turns.
+    pub(crate) async fn reload_mcp(
+        &mut self,
+        servers: &McpConfig,
+        process_config: &Config,
+    ) -> Result<McpReloadChanges, McpReloadError> {
+        if matches!(
+            self.built.tool_sources,
+            Some(PendingToolSources::Loading(_))
+        ) {
+            return Err(McpReloadError::StillConnecting);
+        }
+        let mut config = process_config.clone();
+        config.mcp = servers.clone();
+        let config = session_config(&config, &self.host_mcp);
+        let mcp =
+            ConfiguredMcp::discover(&config.mcp, Some(self.cwd()), self.project_trust()).merged();
+        let changes = self
+            .built
+            .tools
+            .reload_mcp(&mcp)
+            .await
+            .ok_or(McpReloadError::NotConnecting)?;
+        if let Err(error) = self.bind_tool_sources(process_config).await {
+            self.built.tool_sources = Some(PendingToolSources::Unbound);
+            return Err(McpReloadError::Rebuild(error));
+        }
+        self.built.tool_sources = None;
+        Ok(changes)
     }
 
     /// Puts what `sources` loaded into the session's tool set.

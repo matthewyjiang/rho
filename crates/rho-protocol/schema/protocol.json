@@ -10835,6 +10835,107 @@
       ],
       "type": "object"
     },
+    "SessionMcpReloadOutcome": {
+      "anyOf": [
+        {
+          "properties": {
+            "kept": {
+              "description": "Running servers left as they were.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "started": {
+              "description": "Servers it started, restarts included; the inventory says\nwhether each connected.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "stopped": {
+              "description": "Running servers it stopped because config no longer enables\nthem.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "reloaded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "kept",
+            "started",
+            "stopped"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The servers stayed as they were; `reason` says why, as rho words it.",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`SESSION_MCP_RELOAD`] did. Each list holds server identities in\norder."
+    },
+    "SessionMcpReloadParams": {
+      "description": "Params of [`SESSION_MCP_RELOAD`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionMcpReloadResponse": {
+      "description": "Result of [`SESSION_MCP_RELOAD`].",
+      "properties": {
+        "inventory": {
+          "$ref": "#/$defs/SessionMcpInventory",
+          "description": "The session's MCP inventory afterwards, as [`SESSION_MCP`] reads it."
+        },
+        "outcome": {
+          "$ref": "#/$defs/SessionMcpReloadOutcome",
+          "description": "What the reload did, or why it did nothing."
+        }
+      },
+      "required": [
+        "outcome",
+        "inventory"
+      ],
+      "type": "object"
+    },
     "SessionMcpResource": {
       "description": "One resource a server offers: a concrete URI, or a URI template.",
       "properties": {
@@ -14937,6 +15038,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionMcpCompleteResponse"
+      }
+    },
+    "rho/session/mcp/reload": {
+      "params": {
+        "$ref": "#/$defs/SessionMcpReloadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionMcpReloadResponse"
       }
     },
     "rho/session/mcp/resource": {

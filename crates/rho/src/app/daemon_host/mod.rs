@@ -617,6 +617,13 @@ impl Service for DaemonHost {
         self.sessions.mcp_complete(params).await
     }
 
+    async fn session_mcp_reload(
+        &self,
+        params: rho_protocol::SessionMcpReloadParams,
+    ) -> Result<rho_protocol::SessionMcpReloadResponse, RpcError> {
+        self.sessions.reload_mcp(params).await
+    }
+
     async fn inspect_session(
         &self,
         params: rho_protocol::SessionInspectParams,

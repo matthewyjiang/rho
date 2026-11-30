@@ -200,6 +200,11 @@ impl McpCatalog {
         McpCatalogHandle { server }
     }
 
+    /// Forget server `identity`, which a reload closed or restarts.
+    pub(super) fn unregister(&self, identity: &str) {
+        self.write().retain(|server| server.identity != identity);
+    }
+
     /// Every prompt, ordered by server then prompt name so palette results are
     /// stable between keystrokes.
     pub(crate) fn prompts(&self) -> Vec<McpPrompt> {

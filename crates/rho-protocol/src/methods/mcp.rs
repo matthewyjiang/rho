@@ -262,3 +262,75 @@ pub struct SessionMcpCompleteResponse {
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod tests;
+
+/// Reconcile a loaded session's MCP servers with the daemon's config as it is
+/// now, between its turns, as rho's TUI does for `/mcp reload`. A connected
+/// server that would start the same way keeps running, with its state; one
+/// whose config, the variables it reads, or its stored secrets changed, or
+/// whose tool list changed since it started, restarts; one config no longer
+/// enables stops; and every other enabled server starts. The session's next
+/// model request sees the new tools.
+///
+/// A config that does not load, a session that connects no MCP servers, or
+/// one whose servers are still connecting leaves them as they were, which
+/// [`SessionMcpReloadOutcome::Refused`] says. An unloaded session is
+/// [`crate::ErrorCode::SessionNotLoaded`], and one in a turn
+/// [`crate::ErrorCode::SessionBusy`]. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_MCP_RELOAD: &str = "rho/session/mcp/reload";
+
+/// Params of [`SESSION_MCP_RELOAD`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionMcpReloadParams {
+    pub session: SessionId,
+}
+
+impl SessionMcpReloadParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
+    }
+}
+
+/// Result of [`SESSION_MCP_RELOAD`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionMcpReloadResponse {
+    /// What the reload did, or why it did nothing.
+    pub outcome: SessionMcpReloadOutcome,
+    /// The session's MCP inventory afterwards, as [`SESSION_MCP`] reads it.
+    pub inventory: SessionMcpInventory,
+}
+
+impl SessionMcpReloadResponse {
+    /// Builds it from each of its fields.
+    pub fn new(outcome: SessionMcpReloadOutcome, inventory: SessionMcpInventory) -> Self {
+        Self { outcome, inventory }
+    }
+}
+
+/// What a [`SESSION_MCP_RELOAD`] did. Each list holds server identities in
+/// order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionMcpReloadOutcome {
+    Reloaded {
+        /// Running servers left as they were.
+        kept: Vec<String>,
+        /// Servers it started, restarts included; the inventory says
+        /// whether each connected.
+        started: Vec<String>,
+        /// Running servers it stopped because config no longer enables
+        /// them.
+        stopped: Vec<String>,
+    },
+    /// The servers stayed as they were; `reason` says why, as rho words it.
+    Refused { reason: String },
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}

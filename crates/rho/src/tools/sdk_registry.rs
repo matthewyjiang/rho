@@ -247,6 +247,12 @@ pub struct AppToolSet {
     web_search_capable: bool,
     mcp_report: super::mcp::McpSessionReport,
     mcp_catalog: super::mcp::McpCatalog,
+    /// The connected MCP servers, apart from `bundles` so a reload can
+    /// reconcile them.
+    mcp: Option<super::mcp::McpBundle>,
+    /// What a reload connects servers with; `None` for a session that does
+    /// not connect them, which refuses a reload.
+    mcp_reload: Option<super::mcp::McpSessionOptions>,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
     /// Present only when the `sessions` tool is installed, since recall is
@@ -289,6 +295,8 @@ impl AppToolSet {
             web_search_capable: false,
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
+            mcp: None,
+            mcp_reload: None,
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
             recall: None,
@@ -460,9 +468,64 @@ impl AppToolSet {
     pub(crate) fn attach_mcp(&mut self, outcome: super::mcp::McpConnectOutcome) {
         self.mcp_report = outcome.report;
         self.mcp_catalog = outcome.catalog;
-        if let Some(bundle) = outcome.bundle {
-            self.add_bundle(bundle);
+        if let Some(bundle) = &outcome.bundle {
+            self.inventory
+                .extend(bundle.tools(), bundle.context_exposure());
         }
+        self.mcp = outcome.bundle;
+    }
+
+    /// Lets [`Self::reload_mcp`] connect servers with `options`, those the
+    /// session connected its servers with at start.
+    pub(crate) fn allow_mcp_reload(&mut self, options: super::mcp::McpSessionOptions) {
+        self.mcp_reload = Some(options);
+    }
+
+    /// Reconciles the connected MCP servers with `config` (see
+    /// [`super::mcp::McpBundle::reload`]): the tools of servers it closed
+    /// leave the inventory and those of servers it started join it. `None`
+    /// for a session that does not connect MCP servers.
+    pub(crate) async fn reload_mcp(
+        &mut self,
+        config: &super::mcp::config::McpConfig,
+    ) -> Option<super::mcp::McpReloadChanges> {
+        let options = self.mcp_reload.clone()?;
+        let before = self
+            .mcp
+            .as_ref()
+            .map(|bundle| bundle.tools().to_vec())
+            .unwrap_or_default();
+        let (outcome, changes) = super::mcp::McpBundle::reload(
+            self.mcp.take(),
+            self.mcp_catalog.clone(),
+            config,
+            &options,
+        )
+        .await;
+        let after = outcome
+            .bundle
+            .as_ref()
+            .map(|bundle| bundle.tools().to_vec())
+            .unwrap_or_default();
+        let kept = |tool: &Arc<dyn Tool>, among: &[Arc<dyn Tool>]| {
+            among.iter().any(|other| Arc::ptr_eq(other, tool))
+        };
+        let gone = before
+            .iter()
+            .filter(|tool| !kept(tool, &after))
+            .cloned()
+            .collect::<Vec<_>>();
+        let new = after
+            .iter()
+            .filter(|tool| !kept(tool, &before))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.inventory.remove(&gone);
+        self.inventory.extend(&new, ContextExposure::Hidden);
+        self.mcp_report = outcome.report;
+        self.mcp_catalog = outcome.catalog;
+        self.mcp = outcome.bundle;
+        Some(changes)
     }
 
     /// Attach loaded OpenAPI sources onto an already-built tool set.
@@ -738,6 +801,9 @@ impl AppToolSet {
     }
 
     pub async fn shutdown(&self) {
+        if let Some(mcp) = &self.mcp {
+            mcp.close().await;
+        }
         for bundle in &self.bundles {
             bundle.shutdown().await;
         }

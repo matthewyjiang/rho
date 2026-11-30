@@ -142,6 +142,8 @@ pub(super) enum DaemonView {
     Options(Box<rho_protocol::SessionOptions>),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
+    /// What `/mcp reload` did, with the inventory afterwards.
+    McpReloaded(Result<Box<rho_protocol::SessionMcpReloadResponse>, String>),
     /// The session's MCP servers stopped connecting, so a held prompt may
     /// go.
     ToolSourcesLoaded,

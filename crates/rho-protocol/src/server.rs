@@ -35,12 +35,12 @@ use crate::{
         SessionInspectResponse, SessionListDetailedResponse, SessionListParams,
         SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionMcpCatalog,
         SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpCompleteResponse,
-        SessionMcpInventory, SessionMcpParams, SessionMcpResourceParams,
-        SessionMcpResourceResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
-        SessionProcessesParams, SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams,
-        SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-        SessionPullRequestLinkParams, SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams, SessionMcpReloadResponse,
+        SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
+        SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
+        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
+        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
+        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionSearchParams, SessionSearchResponse,
@@ -51,11 +51,11 @@ use crate::{
         SESSION_ATTACH, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
         SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK, SESSION_HOLD,
         SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK,
-        SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
-        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
-        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD,
+        SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT,
+        SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST,
+        SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT,
+        SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
     BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
@@ -355,6 +355,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionMcpCompleteResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP_COMPLETE)
+    }
+
+    /// Handles `rho/session/mcp/reload`: reconcile the loaded session's MCP
+    /// servers with the config as it is now, between its turns.
+    fn session_mcp_reload(
+        &self,
+        params: SessionMcpReloadParams,
+    ) -> impl Future<Output = Result<SessionMcpReloadResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_MCP_RELOAD)
     }
 
     /// Handles `rho/session/processes`: read the loaded session's background

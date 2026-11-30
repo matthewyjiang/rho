@@ -25,6 +25,18 @@ pub(super) const MCP_INVENTORY_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup_mcp);
 
+pub(super) const MCP_RELOAD_SCENARIO: Scenario = Scenario::new(
+    "mcp_reload",
+    "/mcp reload reports what it started and reopens the inventory",
+    PtySize {
+        rows: 30,
+        cols: 120,
+    },
+    MCP_RELOAD_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_mcp);
+
 pub(super) const MCP_CONNECTING_SCENARIO: Scenario = Scenario::new(
     "mcp_connecting",
     "Paint while MCP connects and still open /mcp",
@@ -80,6 +92,29 @@ const MCP_INVENTORY_STEPS: &[Step] = &[
     },
     Step::WaitText {
         text: "broken",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "1 problem",
+        timeout: SETTLE,
+    },
+    Step::ExitCommand,
+];
+
+// Covers: `/mcp reload` reaches the daemon, says which servers it started,
+// and reopens the inventory on where they ended up.
+// Owner: interactive TUI as a daemon client.
+const MCP_RELOAD_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("reload"),
+    Step::SubmitText("/mcp reload"),
+    // The failed server restarts; the disabled one stays off.
+    Step::WaitText {
+        text: "reloaded MCP servers: started broken",
         timeout: SETTLE,
     },
     Step::WaitText {

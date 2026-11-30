@@ -308,7 +308,7 @@ impl App {
             CommandId::Jobs => self.execute_jobs_command(),
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
-            CommandId::Mcp => self.execute_mcp_command(),
+            CommandId::Mcp => self.execute_mcp_command(&invocation.args),
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();

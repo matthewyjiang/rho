@@ -31,13 +31,14 @@ use std::{
 use rho_protocol::{
     methods::{
         ConfigSet, JobList, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
-        SessionMcp, SessionProcesses, SessionPrompt, SessionRename,
+        SessionMcp, SessionMcpReload, SessionProcesses, SessionPrompt, SessionRename,
     },
     ClientEnvironment, ClientError, ConfigSetParams, ConfigWriter, ContentBlock, ErrorCode,
     HooksReloadOutcome, IdempotencyKey, JobListParams, ProcessOutputParams, PromptAuthor,
     SessionChange, SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams,
     SessionId, SessionInspectParams, SessionInspectResponse, SessionMcpParams,
-    SessionProcessesParams, SessionPromptParams, SessionRenameParams, SessionReport,
+    SessionMcpReloadParams, SessionProcessesParams, SessionPromptParams, SessionRenameParams,
+    SessionReport,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -179,6 +180,8 @@ fn report_answer(
 /// A request that must not wait behind a queued change.
 enum Control {
     Mcp,
+    /// Reloads the session's MCP servers, for `/mcp reload`.
+    ReloadMcp,
     Rename(String),
     Jobs,
     /// The session's processes, and the output named, if any.
@@ -262,6 +265,23 @@ impl DaemonRequests {
                             None => Err(LOST.to_owned()),
                         };
                         let _ = control_views.send(DaemonView::McpInventory(result));
+                    }
+                    Control::ReloadMcp => {
+                        let answer =
+                            on_attachment(&mut control_target, |link, session| async move {
+                                link.request::<SessionMcpReload>(&SessionMcpReloadParams::new(
+                                    session,
+                                ))
+                                .await
+                            })
+                            .await;
+                        let result = match answer {
+                            Some((_, answer)) => {
+                                answer.map(Box::new).map_err(|error| error.to_string())
+                            }
+                            None => Err(LOST.to_owned()),
+                        };
+                        let _ = control_views.send(DaemonView::McpReloaded(result));
                     }
                     Control::Jobs => {
                         let answer =
@@ -553,6 +573,12 @@ impl DaemonRequests {
     pub(super) fn request_mcp(&self) -> anyhow::Result<()> {
         self.control
             .send(Control::Mcp)
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn reload_mcp(&self) -> anyhow::Result<()> {
+        self.control
+            .send(Control::ReloadMcp)
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

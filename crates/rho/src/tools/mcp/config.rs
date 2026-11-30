@@ -73,7 +73,7 @@ pub(crate) struct InvalidMcpServer {
 }
 
 /// Filesystem constraints attached to a package-provided MCP server.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct McpFilesystemPolicy {
     /// Canonical directory that owns `directory_relative_to_root`.
     pub(crate) directory_root: PathBuf,
@@ -149,7 +149,7 @@ pub(crate) struct McpOAuthConfig {
     pub(crate) scopes: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct McpServerConfig {
     pub(crate) enabled: bool,
     pub(crate) tools: McpToolFilter,
@@ -313,7 +313,7 @@ const fn enabled_by_default() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "transport", rename_all = "snake_case")]
 pub(crate) enum McpTransport {
     Stdio {
@@ -369,7 +369,7 @@ impl McpTransport {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct McpToolFilter {
     #[serde(default)]

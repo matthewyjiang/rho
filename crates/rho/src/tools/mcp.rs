@@ -4,20 +4,13 @@
 //! start it, discover its tools, and expose them for the session. Everything
 //! below is per-session mechanics on top of that decision.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-};
+use std::sync::Arc;
 
-use rho_sdk::tool::Tool;
-
-use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
 use crate::session_environment::SessionEnvironment;
-use config::{McpConfig, McpServerConfig};
+use config::McpConfig;
 
 pub(crate) mod bearer_client;
+mod bundle;
 pub(crate) mod catalog;
 pub(crate) mod client;
 pub(crate) mod config;
@@ -55,8 +48,7 @@ pub(crate) use validate::{
     validate_secret_name, validate_stdio_environment, McpHttpSecurity,
 };
 
-use session::{ConnectResult, ConnectedServer, McpSession, SessionMaintenance};
-use tool::{McpTool, McpToolSlot};
+pub(crate) use bundle::{McpBundle, McpReloadChanges};
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,274 +159,14 @@ impl McpConnectOutcome {
     }
 }
 
-pub(crate) struct McpBundle {
-    tools: Vec<Arc<dyn Tool>>,
-    /// Taken once during shutdown; tools hold independent peer handles.
-    sessions: tokio::sync::Mutex<Vec<McpSession>>,
-    /// Per-session maintenance tasks, aborted before the sessions close so a
-    /// refresh cannot race teardown.
-    maintenance: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
-}
-
-impl McpBundle {
-    /// Connect enabled servers in parallel and discover their tools. Always
-    /// returns a structured inventory. The no-enabled-server path exits before
-    /// allocating a transport, client, task, or bundle.
-    pub(crate) async fn connect(
-        config: &McpConfig,
-        options: McpSessionOptions,
-    ) -> McpConnectOutcome {
-        let mut servers = Vec::with_capacity(config.servers.len() + config.invalid_servers.len());
-
-        for invalid in &config.invalid_servers {
-            tracing::warn!(
-                server = %invalid.identity,
-                error = %invalid.error,
-                "ignoring invalid MCP server configuration"
-            );
-            servers.push(McpServerReport::invalid(
-                invalid.identity.clone(),
-                invalid.error.clone(),
-            ));
-        }
-
-        for (identity, server) in &config.servers {
-            if !server.enabled {
-                servers.push(McpServerReport::disabled(identity.clone(), server));
-            }
-        }
-
-        if !config.has_enabled_servers() {
-            servers.sort_by(|left, right| left.identity.cmp(&right.identity));
-            return McpConnectOutcome {
-                report: McpSessionReport {
-                    mode: McpLoadMode::Native,
-                    servers,
-                },
-                bundle: None,
-                catalog: McpCatalog::default(),
-            };
-        }
-
-        #[cfg(test)]
-        MCP_RUNTIME_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-        let connect_jobs = config
-            .servers
-            .iter()
-            .filter(|(_, server)| server.enabled)
-            .map(|(identity, server)| {
-                let identity = identity.clone();
-                let server = server.clone();
-                let options = &options;
-                async move {
-                    let transport = McpTransportSummary::from_server(&server);
-                    let result = session::connect_server_bounded(&identity, &server, options).await;
-                    (identity, server, transport, result)
-                }
-            });
-        // BTreeMap iteration order is preserved by join_all input order.
-        let connect_results = futures_util::future::join_all(connect_jobs).await;
-
-        let mut bundle = McpBundleBuilder::new(options.max_output_bytes, &options.environment);
-        for (identity, server, transport, result) in connect_results {
-            let connected = match result {
-                ConnectResult::Ready(connected) => connected,
-                ConnectResult::Failed { error } => {
-                    tracing::warn!(server = %identity, error = %error, "MCP server failed to initialize");
-                    servers.push(McpServerReport::failed(
-                        identity,
-                        transport,
-                        error.to_string(),
-                    ));
-                    continue;
-                }
-                ConnectResult::NeedsSecrets { names } => {
-                    tracing::warn!(server = %identity, missing = ?names, "MCP server needs stored secrets");
-                    servers.push(McpServerReport::needs_secrets(identity, transport, &names));
-                    continue;
-                }
-                ConnectResult::TimedOut => {
-                    tracing::warn!(
-                        server = %identity,
-                        limit_seconds = session::MCP_SERVER_STARTUP_BUDGET.as_secs(),
-                        "MCP server exceeded its startup budget"
-                    );
-                    servers.push(McpServerReport::timed_out(
-                        identity,
-                        transport,
-                        session::MCP_SERVER_STARTUP_BUDGET.as_secs(),
-                    ));
-                    continue;
-                }
-            };
-            servers.push(
-                bundle
-                    .register(identity, server, transport, *connected)
-                    .await,
-            );
-        }
-
-        servers.sort_by(|left, right| left.identity.cmp(&right.identity));
-        let catalog = bundle.catalog.clone();
-        McpConnectOutcome {
-            report: McpSessionReport {
-                mode: McpLoadMode::Native,
-                servers,
-            },
-            bundle: bundle.build(),
-            catalog,
-        }
-    }
-
-    /// Close live MCP sessions. Used by CLI inspect after printing inventory.
-    pub(crate) async fn close(&self) {
-        for task in std::mem::take(&mut *self.maintenance.lock().await) {
-            task.abort();
-        }
-        let sessions = {
-            let mut guard = self.sessions.lock().await;
-            std::mem::take(&mut *guard)
-        };
-        let close_jobs = sessions.into_iter().map(session::close_session);
-        futures_util::future::join_all(close_jobs).await;
-    }
-}
-
-impl ToolBundle for McpBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
-    /// Servers can export hundreds of tools, so none cost context until
-    /// `tool_search` loads them.
-    fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Hidden
-    }
-
-    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.close())
-    }
-}
-
-/// Accumulates exported tools, sessions, and maintenance tasks while servers
-/// finish connecting, so `connect` stays a readable pass over the results.
-struct McpBundleBuilder {
-    max_output_bytes: usize,
-    environment: SessionEnvironment,
-    tools: Vec<Arc<dyn Tool>>,
-    sessions: Vec<McpSession>,
-    maintenance: Vec<tokio::task::JoinHandle<()>>,
-    registered_names: HashSet<String>,
-    catalog: McpCatalog,
-}
-
-impl McpBundleBuilder {
-    fn new(max_output_bytes: usize, environment: &SessionEnvironment) -> Self {
-        Self {
-            max_output_bytes,
-            environment: environment.clone(),
-            tools: Vec::new(),
-            sessions: Vec::new(),
-            maintenance: Vec::new(),
-            registered_names: HashSet::new(),
-            catalog: McpCatalog::default(),
-        }
-    }
-
-    async fn register(
-        &mut self,
-        identity: String,
-        server: McpServerConfig,
-        transport: McpTransportSummary,
-        connected: ConnectedServer,
-    ) -> McpServerReport {
-        let ConnectedServer {
-            session,
-            discovered,
-            instructions,
-            progress,
-            calls,
-            events,
-            offers,
-        } = connected;
-        let mut exported = Vec::new();
-        let mut slots = BTreeMap::new();
-        let filtered_out_count = discovered.filtered_out_count;
-        let mut collision_skipped_count = 0usize;
-        for (remote_name, definition) in discovered.definitions {
-            let name = definition.spec.name.clone();
-            if !self.registered_names.insert(name.clone()) {
-                tracing::warn!(server = %identity, tool = %remote_name, exported = %name, "MCP tool name collision; ignoring tool");
-                collision_skipped_count += 1;
-                continue;
-            }
-            let slot = Arc::new(McpToolSlot::new(definition));
-            slots.insert(remote_name.clone(), Arc::clone(&slot));
-            self.tools.push(Arc::new(McpTool {
-                slot,
-                identity: identity.clone(),
-                remote_name: remote_name.clone(),
-                peer: session.peer().clone(),
-                progress: progress.clone(),
-                calls: calls.clone(),
-                transport: server.transport.clone(),
-                max_output_bytes: self.max_output_bytes,
-                environment: self.environment.clone(),
-            }));
-            exported.push(McpToolReport {
-                remote_name,
-                exported_name: name,
-            });
-        }
-
-        let catalog = self
-            .catalog
-            .register(identity.clone(), session.peer().clone(), offers);
-        // Prompts and resources are listed before the session goes live, so the
-        // first `/` or `@` a user types already matches.
-        session::list_offers(&catalog, offers).await;
-        let live = report::McpLiveServerState::default();
-        self.maintenance
-            .push(tokio::spawn(session::maintain_session(
-                SessionMaintenance {
-                    identity: identity.clone(),
-                    peer: session.peer().clone(),
-                    server,
-                    slots,
-                    live: live.clone(),
-                    events,
-                    catalog,
-                    offers,
-                },
-            )));
-        self.sessions.push(session);
-        McpServerReport::connected(report::ConnectedServerReport {
-            identity,
-            transport,
-            tools: exported,
-            instructions,
-            live,
-            filtered_out_count,
-            collision_skipped_count,
-        })
-    }
-
-    fn build(self) -> Option<McpBundle> {
-        if self.sessions.is_empty() {
-            return None;
-        }
-        Some(McpBundle {
-            tools: self.tools,
-            sessions: tokio::sync::Mutex::new(self.sessions),
-            maintenance: tokio::sync::Mutex::new(self.maintenance),
-        })
-    }
-}
-
 #[cfg(test)]
 static MCP_RUNTIME_CONSTRUCTIONS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+
+/// Held by tests that start servers, so one reading
+/// [`MCP_RUNTIME_CONSTRUCTIONS`] sees no other test's starts.
+#[cfg(test)]
+static MCP_CONNECT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
