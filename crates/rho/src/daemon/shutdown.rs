@@ -13,6 +13,9 @@ pub(crate) enum Ending {
     Stop,
     /// Keep the lock and the listening socket, and re-execute in place.
     Restart,
+    /// Exit as for [`Self::Stop`], for a client that has another daemon
+    /// take this one's place.
+    Replace,
 }
 
 /// Asks the daemon's transport to stop serving, and records how the daemon
@@ -21,7 +24,8 @@ pub(crate) enum Ending {
 /// A stop wins over a restart: a restart asked for once a stop was never
 /// replaces it, while a stop asked for during a restart turns it into a
 /// stop, which leaves clients told the daemon is restarting to start a new
-/// one.
+/// one. A replacement wins over both, since its client starts the daemon
+/// that follows whatever else was asked.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Shutdown {
     requested: CancellationToken,
@@ -36,8 +40,9 @@ impl Shutdown {
         let decided = {
             let mut current = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
             let decided = match (*current, ending) {
+                (_, Ending::Replace) | (Some(Ending::Replace), _) => Ending::Replace,
                 (None | Some(Ending::Restart), ending) => ending,
-                (Some(Ending::Stop), _) => Ending::Stop,
+                (Some(Ending::Stop), Ending::Stop | Ending::Restart) => Ending::Stop,
             };
             *current = Some(decided);
             decided
@@ -65,3 +70,7 @@ impl Shutdown {
             .unwrap_or(Ending::Stop)
     }
 }
+
+#[cfg(test)]
+#[path = "shutdown_tests.rs"]
+mod tests;

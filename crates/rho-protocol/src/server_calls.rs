@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+use crate::methods::{Replace, ReplaceParams, DAEMON_REPLACE};
 use crate::{
     methods::{
         AuthChooseStore, AuthChooseStoreParams, AuthKey, AuthKeyParams, AuthList, AuthListParams,
@@ -61,6 +62,7 @@ pub(crate) enum ServiceCall {
     Status,
     Stop,
     Restart,
+    Replace(ReplaceParams),
     NewSession(SessionNewParams),
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptParams),
@@ -134,6 +136,7 @@ impl ServiceCall {
             DAEMON_RESTART => {
                 decode_params::<Restart>(params).map(|RestartParams {}| Self::Restart)
             }
+            DAEMON_REPLACE => decode_params::<Replace>(params).map(Self::Replace),
             SESSION_NEW => decode_params::<SessionNew>(params).map(Self::NewSession),
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
             SESSION_PROMPT => decode_params::<SessionPrompt>(params).map(Self::PromptSession),
@@ -263,6 +266,7 @@ impl ServiceCall {
             Self::Status
             | Self::Stop
             | Self::Restart
+            | Self::Replace(_)
             | Self::NewSession(_)
             // Names the session it forks, whose events the fork has no use
             // for.
@@ -313,6 +317,7 @@ impl ServiceCall {
                 service.restart().await;
                 encode_result::<Restart>(&RestartResponse {})
             }
+            Self::Replace(params) => encode_result::<Replace>(&service.replace(params).await?),
             Self::NewSession(params) => {
                 encode_result::<SessionNew>(&service.new_session(params).await?)
             }

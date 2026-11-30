@@ -17,11 +17,11 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionCancel, Status},
+    methods::{Replace, SessionAttach, SessionCancel, Status},
     AnswerStop, Client, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
     DaemonNotification, DaemonStoppingParams, DetachReason, IdleWake, JobState, Notifications,
-    PendingUpgrade, Replay, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
-    SessionEvent, SessionId, SessionSetup, StatusParams, TurnId, TurnOutcome,
+    PendingUpgrade, ReplaceParams, Replay, SessionAttachParams, SessionAttachResponse,
+    SessionCancelParams, SessionEvent, SessionId, SessionSetup, StatusParams, TurnId, TurnOutcome,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -475,10 +475,42 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
     );
 }
 
+// Covers: `rho/daemon/replace`, which the commands that start another
+// daemon in this one's place send, stops the daemon as a stop does, but
+// tells even a client that follows no session that another daemon follows,
+// not that it was stopped (#1995).
+// Owner: daemon replace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_daemon_tells_its_clients_and_exits() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let (_watcher, mut notifications) = sandbox.connect_following().await;
+
+    client
+        .request::<Replace>(&ReplaceParams::default())
+        .await
+        .unwrap();
+    let heard = until_closed(&mut notifications).await;
+    let exited = daemon.wait().unwrap();
+
+    assert_eq!(
+        (heard, exited.success()),
+        (
+            vec![DaemonNotification::DaemonStopping(
+                DaemonStoppingParams::new(DaemonEnding::Replace)
+            )],
+            true,
+        ),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: `rho daemon restart` during turns re-executes the daemon as the
 // same process: the client following a session is detached as restarting,
-// then told last that the daemon restarts (#1995), and the job lists the turn interrupted until a client that takes the
-// daemon's turns, as the TUI does, attaches again. That attach finds a new
+// then told last that the daemon restarts (#1995), and the job lists the
+// turn interrupted until a client that takes the daemon's turns, as the TUI
+// does, attaches again. That attach finds a new
 // turn running, which continues the interrupted one, streams to that
 // client, shown as the daemon's notice rather than a message the user
 // sent, and completes with the model's answer. The daemon's continuing

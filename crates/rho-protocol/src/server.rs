@@ -10,6 +10,7 @@ use tokio::{
     task::JoinSet,
 };
 
+use crate::methods::{ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
 use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
@@ -130,14 +131,13 @@ pub trait Service: SettingsService + Send + Sync {
         BTreeSet::new()
     }
 
-    /// How the daemon ends, which every connection whose hello was accepted
+    /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
-    /// `shutdown` future
-    /// passed to [`serve_connection`] resolved; called once per such
-    /// connection then. `None`, the default, tells nothing. A service that
-    /// answers names [`DaemonFeature::StoppingNotice`] in
-    /// [`Self::features`]. It runs in the connection's read loop, so it must
-    /// return without waiting.
+    /// `shutdown` future passed to [`serve_connection`] closed it; called
+    /// once per such connection, after its forwarders ended. `None`, the
+    /// default, tells nothing. A service that returns `Some` names
+    /// [`DaemonFeature::StoppingNotice`] in [`Self::features`], so its
+    /// clients know to expect it. It must return without waiting.
     fn ending(&self) -> Option<DaemonEnding> {
         None
     }
@@ -156,6 +156,19 @@ pub trait Service: SettingsService + Send + Sync {
     /// [`serve_connection`]. The acknowledgement is written once this
     /// resolves, and that shutdown does not cancel it.
     fn restart(&self) -> impl Future<Output = ()> + Send;
+
+    /// Handles `rho/daemon/replace`: begin a graceful shutdown as
+    /// [`Self::stop`] does, for a client that has another daemon take this
+    /// one's place, which [`Self::ending`] then reports as
+    /// [`DaemonEnding::Replace`]. The acknowledgement is written once this
+    /// resolves, and that shutdown does not cancel it.
+    fn replace(
+        &self,
+        params: ReplaceParams,
+    ) -> impl Future<Output = Result<ReplaceResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(DAEMON_REPLACE)
+    }
 
     /// Handles `rho/session/new`: open a session and register its job.
     fn new_session(
@@ -695,7 +708,7 @@ where
             let read = read_requests(
                 MessageReader::new(reader),
                 info,
-                service,
+                Arc::clone(&service),
                 &outbox,
                 shutdown,
                 &mut calls,
@@ -710,8 +723,9 @@ where
             // After every notification the forwarders queued, such as each
             // session's detach reason. A send fails only once the writer
             // gave up; then nobody can hear it.
-            if let Ok(Some(ending)) = &read {
-                let params = DaemonStoppingParams::new(ending.clone());
+            let told = matches!(read, Ok(Stopped::Shutdown { accepted: true }));
+            if let Some(ending) = told.then(|| service.ending()).flatten() {
+                let params = DaemonStoppingParams::new(ending);
                 let notice = notification::<DaemonStoppingNotification>(&params)
                     .expect("a stopping notice holds only JSON data");
                 let _ = outbox.send(Outgoing::Stopping(notice));
@@ -727,11 +741,17 @@ where
     read.and(write)
 }
 
+/// Why a connection stopped reading, when the framing did not break.
+enum Stopped {
+    /// The peer stopped sending, or the writer is gone.
+    Left,
+    /// `shutdown` resolved; `accepted` says whether the connection's hello
+    /// was, so that the client is told how the daemon ends.
+    Shutdown { accepted: bool },
+}
+
 /// Reads requests and routes each one until the peer stops sending,
-/// `shutdown` resolves, the writer is gone, or the framing breaks. Returns
-/// the service's [`Service::ending`] once `shutdown` closed a connection
-/// whose hello was accepted, which the client is then told; `None`
-/// otherwise.
+/// `shutdown` resolves, the writer is gone, or the framing breaks.
 async fn read_requests<R, Svc>(
     mut reader: MessageReader<R>,
     info: &DaemonInfo,
@@ -740,7 +760,7 @@ async fn read_requests<R, Svc>(
     shutdown: impl Future<Output = ()>,
     calls: &mut JoinSet<()>,
     forwarders: &Arc<Forwarders>,
-) -> Result<Option<DaemonEnding>, FrameError>
+) -> Result<Stopped, FrameError>
 where
     R: AsyncRead + Unpin,
     Svc: Service + 'static,
@@ -755,15 +775,17 @@ where
         let line = tokio::select! {
             biased;
             () = &mut shutdown => {
-                return Ok(accepted.as_ref().and_then(|_| service.ending()));
+                return Ok(Stopped::Shutdown {
+                    accepted: accepted.is_some(),
+                });
             }
             // The writer stops early only when a write failed.
-            () = outbox.closed() => return Ok(None),
+            () = outbox.closed() => return Ok(Stopped::Left),
             line = reader.read_line() => line,
         };
         let line = match line {
             Ok(Some(line)) => line,
-            Ok(None) => return Ok(None),
+            Ok(None) => return Ok(Stopped::Left),
             Err(error @ FrameError::LineTooLong { .. }) => {
                 // Best effort: tell the peer why the connection is closing.
                 let _ = outbox.send(Outgoing::Response(Response {

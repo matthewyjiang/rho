@@ -16,6 +16,10 @@ pub const DAEMON_STOP: &str = "rho/daemon/stop";
 /// Acknowledge, then re-execute the daemon in place, interrupting the turns
 /// under way.
 pub const DAEMON_RESTART: &str = "rho/daemon/restart";
+/// Acknowledge, then stop the daemon for a client that has another daemon
+/// take its place, as [`DAEMON_STOP`] does but telling every client
+/// [`DaemonEnding::Replace`].
+pub const DAEMON_REPLACE: &str = "rho/daemon/replace";
 /// Notification: the daemon is closing every connection, and what it does
 /// next ([`DaemonStoppingParams`]). A daemon that names
 /// [`DaemonFeature::StoppingNotice`] sends it on every connection whose
@@ -207,8 +211,11 @@ pub enum DaemonFeature {
     SystemPrompts,
     /// It sends [`DAEMON_STOPPING`] on every connection whose hello it
     /// accepted before it closes them for a stop, a restart, or an upgrade,
-    /// so a connection it closes without one ended some other way, as by a
-    /// crash. An earlier daemon closes them without saying why.
+    /// so a connection it closes while its client still sends and reads,
+    /// without one, ended some other way, as by a crash. It also serves
+    /// [`DAEMON_REPLACE`]. An earlier daemon closes connections without
+    /// saying why, and answers [`DAEMON_REPLACE`] with
+    /// [`crate::ErrorCode::MethodNotFound`].
     StoppingNotice,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
@@ -284,6 +291,17 @@ pub struct RestartParams {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RestartResponse {}
 
+/// Params of [`DAEMON_REPLACE`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ReplaceParams {}
+
+/// Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for
+/// [`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ReplaceResponse {}
+
 /// Params of the [`DAEMON_STOPPING`] notification, the last notification on
 /// a connection the daemon closes: every session's
 /// [`super::SESSION_DETACHED`] comes before it, and only the answers to
@@ -312,10 +330,13 @@ pub enum DaemonEnding {
     /// not start a daemon the user stopped leaves to the user.
     Stop,
     /// It re-executes its executable in place, as for [`DAEMON_RESTART`],
-    /// and answers on the same endpoint again: connect again, which waits
-    /// until the restarted daemon answers. It had not found that executable
-    /// replaced, though one replaced within the last check interval (1 s)
-    /// may run all the same. A restart that cannot re-execute ends as a
+    /// and answers on the same endpoint again: connect again. Where the
+    /// platform keeps the endpoint across a restart, as on Unix, a connect
+    /// waits until the restarted daemon answers; where it does not, as on
+    /// Windows, retry connecting, without starting a daemon, until one
+    /// answers. It had not found that executable
+    /// replaced, though one replaced since the daemon last checked may run
+    /// all the same. A restart that cannot re-execute ends as a
     /// stop, so a client that connects again may find no daemon.
     Restart,
     /// It re-executes in place, as [`Self::Restart`] does, an executable
@@ -325,7 +346,15 @@ pub enum DaemonEnding {
         /// The rho version the replacement reported.
         version: String,
     },
-    /// An ending a newer daemon sends that this crate does not know.
+    /// It exits for a client that has another daemon, possibly of another
+    /// version, take its place ([`DAEMON_REPLACE`]): that client starts it
+    /// at once, or leaves it to the next client that connects, as an update
+    /// that installed the new version at another path does. Connect again
+    /// as after a restart; a client that starts daemons may start one.
+    Replace,
+    /// An ending a newer daemon sends that this crate does not know: treat
+    /// it as [`Self::Stop`] that may be followed by a daemon something else
+    /// starts.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

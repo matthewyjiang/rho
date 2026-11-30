@@ -27,8 +27,8 @@ pub(crate) enum Outgoing {
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`], which a connection queues at
-    /// most once, as it closes, so it takes no queue permit: waiting for
-    /// one could hold the close open, and it cannot grow the queue.
+    /// most once, after its forwarders ended, so it cannot grow the queue
+    /// and needs no permit to bound it.
     Stopping(jsonrpc::Notification),
 }
 

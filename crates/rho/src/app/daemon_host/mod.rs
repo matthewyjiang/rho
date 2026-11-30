@@ -38,15 +38,15 @@ use rho_protocol::{
     HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
     McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams,
     ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion,
-    RestartCost, RpcError, Service, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
-    SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-    SessionMarkResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
-    SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSearchResponse,
-    SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
+    ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service, SessionAnswerParams,
+    SessionAnswerResponse, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
+    SessionDeleteResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
+    SessionHoldResponse, SessionListDetailedResponse, SessionListParams, SessionListResponse,
+    SessionMarkParams, SessionMarkResponse, SessionNewParams, SessionNewResponse,
+    SessionObserveParams, SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams,
+    SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse, SessionSearchParams,
+    SessionSearchResponse, SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
     SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
     Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
 };
@@ -237,7 +237,7 @@ impl DaemonHost {
             // stop interrupts as this ending leaves it.
             self.jobs.stopping_for(ending);
             self.sessions.begin_stop(match ending {
-                Ending::Stop => DetachReason::DaemonStopping,
+                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
                 Ending::Restart => DetachReason::Restarting,
             });
         });
@@ -420,6 +420,14 @@ impl Service for DaemonHost {
         self.begin_restart();
     }
 
+    // As a stop, for a client that starts another daemon in this one's
+    // place, which every client is told.
+    async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {
+        tracing::info!("replacement requested");
+        self.begin(Ending::Replace);
+        Ok(ReplaceResponse::default())
+    }
+
     async fn new_session(&self, params: SessionNewParams) -> Result<SessionNewResponse, RpcError> {
         self.sessions.open_new(params).await
     }
@@ -452,6 +460,7 @@ impl Service for DaemonHost {
     fn ending(&self) -> Option<DaemonEnding> {
         Some(match self.shutdown.ending() {
             Ending::Stop => DaemonEnding::Stop,
+            Ending::Replace => DaemonEnding::Replace,
             Ending::Restart => match self.upgrades.pending() {
                 Some(version) => DaemonEnding::Upgrade { version },
                 None => DaemonEnding::Restart,

@@ -18,7 +18,7 @@ use std::{io::Write, time::Duration};
 
 use rho_protocol::{methods, ClientError, PendingUpgrade, StatusParams};
 
-use super::daemon_cli;
+use super::daemon_cli::{self, AfterStop};
 use crate::daemon::{
     self, ConnectAs, ConnectError, DaemonPaths, Executable, LockHolder, DAEMON_RESTART_TIMEOUT,
 };
@@ -253,7 +253,8 @@ async fn stop_if_idle(paths: &DaemonPaths) -> anyhow::Result<Retired> {
             in_progress,
         });
     }
-    daemon_cli::stop(paths).await?;
+    // The next client starts the daemon of the updated rho.
+    daemon_cli::stop(paths, AfterStop::Replacement).await?;
     Ok(Retired::Stopped)
 }
 
@@ -363,7 +364,7 @@ pub(crate) fn running_daemon() -> Option<RunningDaemon> {
 /// to exit. One that exited meanwhile counts as stopped.
 pub(crate) async fn stop_for_uninstall() -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
-    match daemon_cli::stop(&paths).await {
+    match daemon_cli::stop(&paths, AfterStop::Nothing).await {
         Err(_) if daemon::lock_holder(&paths) == LockHolder::Nobody => Ok(()),
         stopped => stopped,
     }

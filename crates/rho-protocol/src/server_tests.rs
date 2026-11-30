@@ -663,6 +663,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
         ),
         request_with_params(6, MODEL_LIST, serde_json::json!({"environment": {}})),
         request_line(7, DAEMON_STATUS),
+        request_line(8, DAEMON_REPLACE),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -683,6 +684,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(5), not_supported),
             (id(6), not_supported),
             (id(7), Ok(())),
+            (id(8), not_supported),
         ]
     );
 }
@@ -1400,14 +1402,12 @@ async fn shutdown_tells_each_accepted_client_how_the_daemon_ends() {
 
 // Covers: a closing connection whose peer stopped reading, with its socket
 // and notification queue full, ends with `Stalled` once a write has waited
-// CLOSE_GRACE, instead of holding the daemon's stop open forever, also
-// with the stopping notice still to send.
+// CLOSE_GRACE, instead of holding the daemon's stop open forever.
 // Owner: protocol server forwarding.
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_stops_reading_cannot_hold_a_closing_connection_open() {
     let events = 4 * crate::forward::NOTIFICATION_QUEUE as u64;
-    let (service, mut publishers) =
-        AttachService::ending_as(events as usize, 0, Some(DaemonEnding::Stop));
+    let (service, mut publishers) = AttachService::new(events as usize, 0);
     let (client, server) = duplex(1024);
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(async move {
