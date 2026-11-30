@@ -943,8 +943,8 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
             Err(Some(ErrorCode::InvalidParams)),
             ("probe".to_owned(), "TOKEN".to_owned()),
             (
-                Err(Some(ErrorCode::InputNotOpen)),
-                Err(Some(ErrorCode::InputNotOpen)),
+                Err(Some(ErrorCode::InvalidParams)),
+                Err(Some(ErrorCode::InvalidParams)),
             ),
             (Vec::new(), true),
             vec![resolved(ask.id, Resolution::Answered)],

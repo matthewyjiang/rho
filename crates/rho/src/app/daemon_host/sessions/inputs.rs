@@ -595,12 +595,12 @@ pub(super) fn not_open(id: InputRequestId) -> RpcError {
 }
 
 /// A value given for secret ask `id` is being stored: it takes no other
-/// answer meanwhile.
+/// answer meanwhile. Not `InputNotOpen`, which tells a client to forget the
+/// request: it is still open, and stays open if the store fails.
 fn storing(id: InputRequestId) -> RpcError {
-    RpcError::new(
-        ErrorCode::InputNotOpen,
-        format!("input request {id} is being answered: the value given for it is being stored"),
-    )
+    invalid(format!(
+        "input request {id} is busy: the value given for it is being stored; answer it again if that fails"
+    ))
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> RpcError {
