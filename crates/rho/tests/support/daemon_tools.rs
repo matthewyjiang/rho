@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcp, SessionMcpReload,
+        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretSetParams,
     SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
