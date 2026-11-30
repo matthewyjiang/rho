@@ -227,6 +227,8 @@ When you update Rho, the running daemon notices the new executable and switches 
 
 If you install with mise or Homebrew, the new version lands at a different path, and the daemon can't see it. Run `rho daemon restart` from the new version once your work is done.
 
+When the daemon stops, restarts, switches to a new version, or makes way for another daemon, as `rho update` and `rho daemon restart` sometimes have it do, it tells every connected client which, and the new version, before it disconnects them, also clients that follow no session ([protocol](/protocol#when-the-daemon-stops-or-restarts)). So a client can reconnect by itself after a restart or an update, and leave a daemon you stopped stopped.
+
 A [`rho mcp serve --http`](/mcp-server#http-updates) or [`rho daemon serve --http`](#over-http) service switches to the new version by itself too: `rho mcp serve --http` once calls under way finish, and `rho daemon serve --http` once each open WebSocket has received the daemon's answers to the requests it already sent and closed with `1001` (`Away`), so clients reconnect to the replacement on the same listening socket while the daemon's turns keep running.
 
 ## Versions

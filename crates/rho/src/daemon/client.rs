@@ -18,6 +18,7 @@ use rho_protocol::{Client, ClientError, ClientHello, ClientInfo, HelloResponse, 
 // `rho daemon restart` with no sessions, 150 runs each: 22 ms median (25 ms
 // max) idle, and 78 ms median (306 ms max) with all 12 cores saturated.
 // 10 s covers the drain and a cold page cache for the new binary.
+// docs/protocol.md gives it to clients as how long to retry after a restart.
 pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]

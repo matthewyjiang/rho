@@ -33,20 +33,20 @@ use rho_protocol::{
     AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, BuildId, ClientInfo, ConfigGetParams,
     ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema, ConfigSetParams, ConfigSetResponse,
     ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
-    ConfigWatch, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
+    ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
     HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
     McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams,
     ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion,
-    RestartCost, RpcError, Service, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
-    SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-    SessionMarkResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
-    SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSearchResponse,
-    SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
+    ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service, SessionAnswerParams,
+    SessionAnswerResponse, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
+    SessionDeleteResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
+    SessionHoldResponse, SessionListDetailedResponse, SessionListParams, SessionListResponse,
+    SessionMarkParams, SessionMarkResponse, SessionNewParams, SessionNewResponse,
+    SessionObserveParams, SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams,
+    SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse, SessionSearchParams,
+    SessionSearchResponse, SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
     SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
     Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
 };
@@ -179,8 +179,9 @@ impl DaemonHost {
     /// A host for the daemon of `rho_home` listening on `socket` since
     /// `started_at` (Unix seconds), keeping its jobs in `jobs`, with
     /// `store_environment` its parsed `RHO_CREDENTIAL_STORE`.
-    /// `rho/daemon/stop` calls [`Self::begin_stop`], and `rho/daemon/restart`
-    /// [`Self::begin_restart`], which request `shutdown`, the transport's;
+    /// `rho/daemon/stop` calls [`Self::begin_stop`], `rho/daemon/restart`
+    /// [`Self::begin_restart`], and `rho/daemon/replace`
+    /// [`Self::begin_replace`], which request `shutdown`, the transport's;
     /// once the transport stopped serving, call [`Self::stop_sessions`].
     pub(super) fn new(
         JobRecords {
@@ -215,8 +216,9 @@ impl DaemonHost {
 
     /// Starts the daemon's stop: refuses new sessions and prompts, detaches
     /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections. How every stop
-    /// begins, from `rho/daemon/stop` or a signal.
+    /// transport's `shutdown`, which closes the connections, each told how
+    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
+    /// `rho/daemon/stop` or a signal.
     pub(super) fn begin_stop(&self) {
         self.begin(Ending::Stop);
     }
@@ -230,13 +232,19 @@ impl DaemonHost {
         self.begin(Ending::Restart);
     }
 
+    /// Starts the daemon's stop for a client that has another daemon take
+    /// its place, as [`Self::begin_stop`] does but telling clients so.
+    fn begin_replace(&self) {
+        self.begin(Ending::Replace);
+    }
+
     fn begin(&self, ending: Ending) {
         self.shutdown.request(ending, |ending| {
             // Before any turn stops, so the registry records each turn the
             // stop interrupts as this ending leaves it.
             self.jobs.stopping_for(ending);
             self.sessions.begin_stop(match ending {
-                Ending::Stop => DetachReason::DaemonStopping,
+                Ending::Stop | Ending::Replace => DetachReason::DaemonStopping,
                 Ending::Restart => DetachReason::Restarting,
             });
         });
@@ -419,6 +427,14 @@ impl Service for DaemonHost {
         self.begin_restart();
     }
 
+    // As a stop, for a client that starts another daemon in this one's
+    // place, which every client is told.
+    async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {
+        tracing::info!("replacement requested");
+        self.begin_replace();
+        Ok(ReplaceResponse::default())
+    }
+
     async fn new_session(&self, params: SessionNewParams) -> Result<SessionNewResponse, RpcError> {
         self.sessions.open_new(params).await
     }
@@ -438,7 +454,25 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([DaemonFeature::PromptRetries, DaemonFeature::SystemPrompts])
+        BTreeSet::from([
+            DaemonFeature::PromptRetries,
+            DaemonFeature::SystemPrompts,
+            DaemonFeature::StoppingNotice,
+        ])
+    }
+
+    // Asked once per connection as the transport closes them, by when the
+    // ending is decided. A restart re-executes the executable at its path,
+    // so one whose replacement the upgrade watch already probed runs that.
+    fn ending(&self) -> Option<DaemonEnding> {
+        Some(match self.shutdown.ending() {
+            Ending::Stop => DaemonEnding::Stop,
+            Ending::Replace => DaemonEnding::Replace,
+            Ending::Restart => match self.upgrades.pending() {
+                Some(version) => DaemonEnding::upgrade(version),
+                None => DaemonEnding::Restart,
+            },
+        })
     }
 
     async fn prompt_sent(

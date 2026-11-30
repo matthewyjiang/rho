@@ -1,6 +1,7 @@
-//! How the daemon's serving ends: a stop, after which the process exits, or
-//! a restart, after which it re-executes its executable as the same process
-//! (#1713).
+//! How the daemon's serving ends: a stop, after which the process exits; a
+//! restart, after which it re-executes its executable as the same process
+//! (#1713); or a replacement, which exits as a stop does for a client that
+//! has another daemon take its place (#1995).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -13,6 +14,9 @@ pub(crate) enum Ending {
     Stop,
     /// Keep the lock and the listening socket, and re-execute in place.
     Restart,
+    /// Exit as for [`Self::Stop`], for a client that has another daemon
+    /// take this one's place.
+    Replace,
 }
 
 /// Asks the daemon's transport to stop serving, and records how the daemon
@@ -21,7 +25,11 @@ pub(crate) enum Ending {
 /// A stop wins over a restart: a restart asked for once a stop was never
 /// replaces it, while a stop asked for during a restart turns it into a
 /// stop, which leaves clients told the daemon is restarting to start a new
-/// one.
+/// one. A stop wins over a replacement too, since a client that hears
+/// `replace` may start the daemon the user stopped; a replacement wins over
+/// a restart, whose daemon would be the one replaced. Each rule holds for
+/// the connections still open when the later request comes: one already
+/// closed keeps what it was told.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Shutdown {
     requested: CancellationToken,
@@ -37,7 +45,8 @@ impl Shutdown {
             let mut current = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
             let decided = match (*current, ending) {
                 (None | Some(Ending::Restart), ending) => ending,
-                (Some(Ending::Stop), _) => Ending::Stop,
+                (Some(Ending::Stop), _) | (Some(Ending::Replace), Ending::Stop) => Ending::Stop,
+                (Some(Ending::Replace), Ending::Replace | Ending::Restart) => Ending::Replace,
             };
             *current = Some(decided);
             decided
@@ -65,3 +74,7 @@ impl Shutdown {
             .unwrap_or(Ending::Stop)
     }
 }
+
+#[cfg(test)]
+#[path = "shutdown_tests.rs"]
+mod tests;

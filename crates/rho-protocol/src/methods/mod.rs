@@ -10,6 +10,7 @@
 //! | [`DAEMON_STATUS`] | [`StatusParams`] | [`DaemonStatus`] |
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
+//! | [`DAEMON_REPLACE`] | [`ReplaceParams`] | [`ReplaceResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewParams`] | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -89,6 +90,7 @@
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
+//! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //!
 //! [`crate::schema`] publishes every method and notification as JSON Schema.
 //! Enums that read values they do not know as `Unknown`, so a protocol minor
@@ -165,9 +167,11 @@ pub use config_table::{
     ConfigTableSetResponse, TableChange, TableEntry, CONFIG_TABLE_GET, CONFIG_TABLE_SET,
 };
 pub use daemon::{
-    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonFeature, DaemonInfo, DaemonStatus,
-    HelloAnswer, HelloParams, HelloResponse, PendingUpgrade, RestartParams, RestartResponse,
-    StatusParams, StopParams, StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
+    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonEnding, DaemonFeature, DaemonInfo,
+    DaemonStatus, DaemonStoppingParams, HelloAnswer, HelloParams, HelloResponse, PendingUpgrade,
+    ReplaceParams, ReplaceResponse, RestartParams, RestartResponse, StatusParams, StopParams,
+    StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, DAEMON_STOPPING,
+    HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -414,6 +418,7 @@ protocol! {
         Status = DAEMON_STATUS: StatusParams => DaemonStatus,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
+        Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         SessionNew = SESSION_NEW: SessionNewParams => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
@@ -494,5 +499,6 @@ protocol! {
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
+        DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
     }
 }

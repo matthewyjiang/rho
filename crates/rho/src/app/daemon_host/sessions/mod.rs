@@ -158,6 +158,7 @@ pub(super) use worktree::{worktree_stale, Pass, Prune};
 // the rest of the exit (44 ms max measured), so `rho daemon stop` still sees
 // the daemon go. `rho daemon restart` drains the same way; an upgrade waits
 // for the daemon to be idle first, so it has nothing to drain.
+// docs/protocol.md states it, beside `DAEMON_RESTART_TIMEOUT`.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Every session the daemon has loaded, and the job registry that records

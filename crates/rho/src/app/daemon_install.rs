@@ -18,7 +18,7 @@ use std::{io::Write, time::Duration};
 
 use rho_protocol::{methods, ClientError, PendingUpgrade, StatusParams};
 
-use super::daemon_cli;
+use super::daemon_cli::{self, AfterStop};
 use crate::daemon::{
     self, ConnectAs, ConnectError, DaemonPaths, Executable, LockHolder, DAEMON_RESTART_TIMEOUT,
 };
@@ -94,7 +94,9 @@ pub(crate) async fn before_update(output: &mut impl Write) -> anyhow::Result<Wat
 /// Stops an idle daemon so an installer can replace the executable it
 /// holds; says how to stop one that is busy.
 async fn make_way(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<()> {
-    match stop_if_idle(paths).await? {
+    // Nothing may start the daemon again before the installer has replaced
+    // the executable it would hold.
+    match stop_if_idle(paths, AfterStop::Nothing).await? {
         Retired::NotRunning => {}
         Retired::Stopped => writeln!(
             output,
@@ -189,7 +191,8 @@ impl Watched {
 /// Stops an idle daemon that cannot re-execute the updated rho, so the next
 /// client starts it; says what to run for one that is busy.
 async fn retire(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<()> {
-    match stop_if_idle(paths).await? {
+    // The next client starts the daemon of the updated rho.
+    match stop_if_idle(paths, AfterStop::Replacement).await? {
         Retired::NotRunning => {}
         Retired::Stopped => writeln!(
             output,
@@ -227,10 +230,11 @@ enum Retired {
     OtherProtocol,
 }
 
-/// Stops the daemon unless a stop would interrupt something: what its
-/// upgrade in place waits for too. Work that starts between the check and
-/// the stop is recorded interrupted, as by any stop.
-async fn stop_if_idle(paths: &DaemonPaths) -> anyhow::Result<Retired> {
+/// Stops the daemon, telling its clients what follows as `after` says,
+/// unless a stop would interrupt something: what its upgrade in place waits
+/// for too. Work that starts between the check and the stop is recorded
+/// interrupted, as by any stop.
+async fn stop_if_idle(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<Retired> {
     let connection = match daemon::connect(paths, ConnectAs::Command.hello()).await {
         Ok(connection) => connection,
         Err(ConnectError::NotRunning) => return Ok(Retired::NotRunning),
@@ -253,7 +257,7 @@ async fn stop_if_idle(paths: &DaemonPaths) -> anyhow::Result<Retired> {
             in_progress,
         });
     }
-    daemon_cli::stop(paths).await?;
+    daemon_cli::stop(paths, after).await?;
     Ok(Retired::Stopped)
 }
 
@@ -363,7 +367,7 @@ pub(crate) fn running_daemon() -> Option<RunningDaemon> {
 /// to exit. One that exited meanwhile counts as stopped.
 pub(crate) async fn stop_for_uninstall() -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
-    match daemon_cli::stop(&paths).await {
+    match daemon_cli::stop(&paths, AfterStop::Nothing).await {
         Err(_) if daemon::lock_holder(&paths) == LockHolder::Nobody => Ok(()),
         stopped => stopped,
     }

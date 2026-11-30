@@ -601,7 +601,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn stopping_for(&self, ending: Ending) {
         let _jobs = self.lock();
         let restarting = match ending {
-            Ending::Stop => false,
+            Ending::Stop | Ending::Replace => false,
             Ending::Restart => true,
         };
         self.restarting.store(restarting, Ordering::Relaxed);

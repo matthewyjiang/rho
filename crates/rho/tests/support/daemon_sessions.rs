@@ -16,15 +16,15 @@ use rho_protocol::{
         SessionNew, SessionPrompt, SessionPromptAnswered,
     },
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client, ClientEnvironment,
-    ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor,
-    DaemonNotification, DetachReason, ErrorCode, IdempotencyKey, InputAnswer, InputRequest,
-    InputRequestId, JobId, JobKind, JobListParams, JobState, JobSummary, Notifications, Operation,
-    PathScope, Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionDetachParams,
-    SessionDetachedParams, SessionEvent, SessionEventParams, SessionHoldParams, SessionId,
-    SessionNewParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
-    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
-    TurnOutcome,
+    ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor, DaemonEnding,
+    DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdempotencyKey, InputAnswer,
+    InputRequest, InputRequestId, JobId, JobKind, JobListParams, JobState, JobSummary,
+    Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq, SessionActivity,
+    SessionAnswerParams, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionDetachParams, SessionDetachedParams, SessionEvent, SessionEventParams,
+    SessionHoldParams, SessionId, SessionNewParams, SessionPromptAnswer, SessionPromptParams,
+    SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError,
+    TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -1846,7 +1846,8 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
 // A client that first attaches after the turn saved resets to the same
 // conversation, replayed from the saved session, under the same message
 // ids. When the daemon stops, an attached client is told why it was
-// detached (#1657).
+// detached (#1657), then, last, that the daemon stops rather than restarts
+// (#1995).
 // Owner: daemon session event feed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clients_that_leave_and_come_back_see_the_same_turn() {
@@ -1960,11 +1961,21 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
         .unwrap();
     assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
     assert_eq!(
-        watcher.next_notification().await,
-        Some(DaemonNotification::SessionDetached(SessionDetachedParams {
-            session: session.clone(),
-            reason: DetachReason::DaemonStopping,
-        })),
+        [
+            watcher.next_notification().await,
+            watcher.next_notification().await,
+            watcher.next_notification().await,
+        ],
+        [
+            Some(DaemonNotification::SessionDetached(SessionDetachedParams {
+                session: session.clone(),
+                reason: DetachReason::DaemonStopping,
+            })),
+            Some(DaemonNotification::DaemonStopping(
+                DaemonStoppingParams::new(DaemonEnding::Stop)
+            )),
+            None,
+        ],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

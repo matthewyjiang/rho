@@ -273,7 +273,7 @@ impl BoundDaemon {
                 listener.hold_for_restart();
                 Some(listener)
             }
-            (_, Ending::Stop | Ending::Restart) => {
+            (_, Ending::Stop | Ending::Restart | Ending::Replace) => {
                 tracing::info!("rho daemon shutting down");
                 drop(listener);
                 None

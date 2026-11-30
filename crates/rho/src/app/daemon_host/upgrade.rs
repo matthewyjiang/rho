@@ -33,7 +33,8 @@ use crate::daemon::{Executable, FileIdentity, ProbeError};
 // runs on ext4, measured through Python's `os.stat`, so an upper bound) and,
 // while an upgrade waits, one count of the job records under their lock. 1 s keeps that negligible while bounding how long an
 // idle daemon runs a replaced binary, and how long an upgrade waits after
-// the last job ends.
+// the last job ends. docs/protocol.md states it, for how late a restart may
+// notice a replaced executable (`rho/daemon/stopping`).
 pub(super) const UPGRADE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the daemon knows of its upgrade.

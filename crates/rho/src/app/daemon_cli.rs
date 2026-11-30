@@ -23,8 +23,8 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonStatus, JobListParams, JobSummary, PendingUpgrade,
-        RestartParams, StatusParams, StopParams,
+        methods, ClientError, DaemonFeature, DaemonStatus, JobListParams, JobSummary,
+        PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
     },
     std::{ffi::OsString, sync::Arc, time::Duration},
 };
@@ -45,7 +45,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start => start().await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => stop(&paths).await,
+        DaemonCommand::Stop => stop(&paths, AfterStop::Nothing).await,
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
@@ -514,20 +514,30 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
     )
 }
 
-/// `rho daemon stop`: asks the daemon to stop and waits until it exited.
-pub(super) async fn stop(paths: &DaemonPaths) -> anyhow::Result<()> {
+/// What follows a command's stop of the daemon, which the daemon tells its
+/// clients (`rho/daemon/stopping`).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum AfterStop {
+    /// Nothing starts it again by itself: `rho daemon stop`, an uninstall.
+    Nothing,
+    /// Another daemon takes its place: the command starts it, or the next
+    /// client that connects does.
+    Replacement,
+}
+
+/// `rho daemon stop`, and the stop of the commands that replace the daemon:
+/// asks the daemon to stop and waits until it exited.
+pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<()> {
     let pid = match daemon::connect(paths, ConnectAs::Command.hello()).await {
         Ok(connection) => {
-            connection
-                .client
-                .request::<methods::Stop>(&StopParams {})
-                .await?;
+            ask_to_stop(&connection.client, after).await?;
             connection.hello.daemon.pid
         }
         // An incompatible daemon cannot take requests. Asking it outside the
         // protocol triggers the same graceful shutdown, so the
         // version-mismatch advice to run `rho daemon restart`, which stops
-        // it this way, still works.
+        // it this way, still works. A signal ends it as a stop, whatever
+        // `after` says.
         Err(daemon::ConnectError::Handshake(
             ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
         )) => daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?,
@@ -542,6 +552,25 @@ pub(super) async fn stop(paths: &DaemonPaths) -> anyhow::Result<()> {
             "rho daemon (pid {pid}) did not exit within DAEMON_STOP_TIMEOUT ({DAEMON_STOP_TIMEOUT:?}); see {}",
             paths.log_file.display()
         ),
+    }
+}
+
+/// Asks the daemon to stop, as one being replaced when `after` says so and
+/// the daemon serves `rho/daemon/replace`, which it names as
+/// `stopping_notice`; an earlier daemon is stopped.
+async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<(), ClientError> {
+    let replaces = client
+        .daemon_features()
+        .contains(&DaemonFeature::StoppingNotice);
+    match after {
+        AfterStop::Replacement if replaces => client
+            .request::<methods::Replace>(&ReplaceParams::default())
+            .await
+            .map(drop),
+        AfterStop::Replacement | AfterStop::Nothing => client
+            .request::<methods::Stop>(&StopParams {})
+            .await
+            .map(drop),
     }
 }
 
@@ -570,7 +599,7 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         Err(daemon::ConnectError::Handshake(
             ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
         )) => {
-            stop(paths).await?;
+            stop(paths, AfterStop::Replacement).await?;
             let started = connect().await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());
@@ -600,7 +629,7 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
                 hello.skew.map(|_| format!("another build ({})", daemon.build))
             };
             if let Some(still) = still {
-                stop(paths).await?;
+                stop(paths, AfterStop::Replacement).await?;
                 let started = connect().await?;
                 println!(
                     "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",

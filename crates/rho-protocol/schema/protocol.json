@@ -2468,6 +2468,81 @@
       ],
       "type": "object"
     },
+    "DaemonEnding": {
+      "anyOf": [
+        {
+          "description": "It exits, as for [`DAEMON_STOP`] or a signal. No daemon answers on\nits endpoint until something starts one, which a client that must\nnot start a daemon the user stopped leaves to the user.",
+          "properties": {
+            "kind": {
+              "const": "stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It re-executes its executable in place, as for [`DAEMON_RESTART`],\nand answers on the same endpoint again: connect again. Where the\nplatform keeps the endpoint across a restart, as on Unix, a connect\nwaits until the restarted daemon answers; where it does not, as on\nWindows, retry connecting, without starting a daemon, until one\nanswers. It had not found that executable replaced, though one\nreplaced since the daemon last checked may run all the same. A\nrestart that cannot re-execute ends as a stop, so a client that\nconnects again may find no daemon.",
+          "properties": {
+            "kind": {
+              "const": "restart",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It re-executes in place, as [`Self::Restart`] does, an executable\nthat was replaced and reports `version` ([`PendingUpgrade`]): an\nupgrade it began once idle, or a restart while that upgrade waited.",
+          "properties": {
+            "kind": {
+              "const": "upgrade",
+              "type": "string"
+            },
+            "version": {
+              "description": "The rho version the replacement reported.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "version"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It exits for a client that has another daemon, possibly of another\nversion, take its place ([`DAEMON_REPLACE`]): that client starts it\nat once, or leaves it to the next client that connects, as an update\nthat installed the new version at another path does. Retry\nconnecting, without starting a daemon, as after a restart where the\nendpoint closes, so the client that asked starts the one it means\nto; a client that starts daemons may start one once none answered.",
+          "properties": {
+            "kind": {
+              "const": "replace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a daemon does once it closed its connections. Protocol minors may\nadd endings, and fields to [`Self::Upgrade`], which\n[`Self::upgrade`] builds."
+    },
     "DaemonFeature": {
       "anyOf": [
         {
@@ -2478,6 +2553,11 @@
         {
           "const": "system_prompts",
           "description": "It applies a [`super::SessionSetup::system_prompt`]. An earlier\ndaemon ignores the field, so a client sends one only to a daemon\nthat names this.",
+          "type": "string"
+        },
+        {
+          "const": "stopping_notice",
+          "description": "It sends [`DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -2580,6 +2660,19 @@
         "in_progress",
         "socket",
         "credential_store"
+      ],
+      "type": "object"
+    },
+    "DaemonStoppingParams": {
+      "description": "Params of the [`DAEMON_STOPPING`] notification, the last notification on\na connection the daemon closes: every session's\n[`super::SESSION_DETACHED`] comes before it, and only the answers to\nrequests the daemon already read may follow it.",
+      "properties": {
+        "ending": {
+          "$ref": "#/$defs/DaemonEnding",
+          "description": "What the daemon does once its connections are closed."
+        }
+      },
+      "required": [
+        "ending"
       ],
       "type": "object"
     },
@@ -8073,6 +8166,14 @@
       ],
       "type": "object"
     },
+    "ReplaceParams": {
+      "description": "Params of [`DAEMON_REPLACE`].",
+      "type": "object"
+    },
+    "ReplaceResponse": {
+      "description": "Result of [`DAEMON_REPLACE`]: the daemon has begun stopping, as for\n[`DAEMON_STOP`], telling each connection [`DaemonEnding::Replace`].",
+      "type": "object"
+    },
     "Replay": {
       "description": "What the events after a [`SessionAttachResponse`] start with.\n\nClosed on purpose, unlike the event enums: a client cannot follow events\nit does not know how to start from, so a new kind is a protocol major.",
       "oneOf": [
@@ -8145,7 +8246,7 @@
       "type": "object"
     },
     "RestartResponse": {
-      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
+      "description": "Result of [`DAEMON_RESTART`]: the daemon has begun restarting. It detaches\nevery attached client as [`crate::DetachReason::Restarting`], finishes\nin-flight responses, closes connections, each told how it restarts\n([`DAEMON_STOPPING`]), records the turns it interrupts\nas interrupted, and re-executes its executable as the same process. A\nclient that connects meanwhile waits until the restarted daemon answers.",
       "type": "object"
     },
     "RetryReason": {
@@ -12400,7 +12501,7 @@
       "type": "object"
     },
     "StopResponse": {
-      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, interrupts running turns, and\nexits.",
+      "description": "Result of [`DAEMON_STOP`]: the daemon has begun shutting down. It finishes\nin-flight responses, closes connections, each told\n[`DaemonEnding::Stop`] ([`DAEMON_STOPPING`]), interrupts running turns,\nand exits.",
       "type": "object"
     },
     "StoreSelectedBy": {
@@ -14447,6 +14548,14 @@
         "$ref": "#/$defs/ConfigTableSetResponse"
       }
     },
+    "rho/daemon/replace": {
+      "params": {
+        "$ref": "#/$defs/ReplaceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReplaceResponse"
+      }
+    },
     "rho/daemon/restart": {
       "params": {
         "$ref": "#/$defs/RestartParams"
@@ -14958,6 +15067,11 @@
     "rho/config/changed": {
       "params": {
         "$ref": "#/$defs/ConfigChangedParams"
+      }
+    },
+    "rho/daemon/stopping": {
+      "params": {
+        "$ref": "#/$defs/DaemonStoppingParams"
       }
     },
     "rho/model/changed": {

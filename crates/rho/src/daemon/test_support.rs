@@ -1,10 +1,11 @@
 //! A stand-in for the daemon host, so transport tests need no app code.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use rho_protocol::{
-    BuildId, CredentialStoreKind, CredentialStoreStatus, DaemonStatus, ErrorCode, JobListResponse,
-    RpcError, Service, SettingsService, StoreSelectedBy, PROTOCOL_VERSION,
+    BuildId, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus, ErrorCode,
+    JobListResponse, ReplaceParams, ReplaceResponse, RpcError, Service, SettingsService,
+    StoreSelectedBy, PROTOCOL_VERSION,
 };
 
 use super::{
@@ -47,17 +48,26 @@ impl RefusingListener {
     }
 }
 
-/// Answers `status` with [`test_status`] and, like the real host, stops the
-/// daemon on `rho/daemon/stop` by requesting its shutdown. It hosts no
-/// sessions, and leaves every other method to [`Service`]'s defaults.
-pub(super) struct StubHost {
+/// Answers `status` with [`test_status`] and, like the real host, ends the
+/// daemon on `rho/daemon/stop`, `rho/daemon/restart`, and
+/// `rho/daemon/replace` by requesting its shutdown, naming the features it
+/// was made with. It hosts no sessions, and leaves every other method to
+/// [`Service`]'s defaults.
+pub(crate) struct StubHost {
     shutdown: Shutdown,
+    features: BTreeSet<DaemonFeature>,
 }
 
 impl StubHost {
-    pub(super) fn new(shutdown: &Shutdown) -> Arc<Self> {
+    pub(crate) fn new(shutdown: &Shutdown) -> Arc<Self> {
+        Self::naming(shutdown, BTreeSet::new())
+    }
+
+    /// A stub whose hello answer names `features`.
+    pub(crate) fn naming(shutdown: &Shutdown, features: BTreeSet<DaemonFeature>) -> Arc<Self> {
         Arc::new(Self {
             shutdown: shutdown.clone(),
+            features,
         })
     }
 }
@@ -107,6 +117,15 @@ impl Service for StubHost {
 
     async fn stop(&self) {
         self.shutdown.request(Ending::Stop, |_| {});
+    }
+
+    fn features(&self) -> BTreeSet<DaemonFeature> {
+        self.features.clone()
+    }
+
+    async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {
+        self.shutdown.request(Ending::Replace, |_| {});
+        Ok(ReplaceResponse::default())
     }
 
     async fn list_jobs(&self) -> JobListResponse {
