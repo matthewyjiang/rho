@@ -1,0 +1,174 @@
+//! Reloading a daemon session's MCP servers in place, through the real
+//! binary: from a client (`rho/session/mcp/reload`) and from the agent's
+//! `mcp_reload` tool.
+
+use std::path::{Path, PathBuf};
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{McpSecretSet, SessionMcp, SessionMcpReload},
+    Client, McpSecretSetParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
+    SessionMcpReloadParams, SessionMcpStatus,
+};
+use serde_json::json;
+
+use super::sessions::{settled_job, Sandbox};
+
+/// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
+/// it started with to the log beside it.
+struct Probe {
+    server: PathBuf,
+    log: PathBuf,
+}
+
+impl Probe {
+    fn new(sandbox: &Sandbox) -> Self {
+        let root = sandbox.workspace.parent().unwrap();
+        let probe = Self {
+            server: root.join("server.py"),
+            log: root.join("mcp.txt"),
+        };
+        std::fs::write(
+            &probe.server,
+            r#"import json, os, sys
+with open(sys.argv[1], "a") as f:
+    f.write(os.environ.get("TOKEN", "unset") + "\n")
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    method = message.get("method")
+    if method == "initialize":
+        result = {"protocolVersion": message["params"]["protocolVersion"],
+                  "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "probe", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "search", "inputSchema": {"type": "object"}}]}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"#,
+        )
+        .unwrap();
+        probe
+    }
+
+    /// Its `[mcp.servers.probe]` table, with `extra` lines.
+    fn table(&self, extra: &str) -> String {
+        format!(
+            "[mcp.servers.probe]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\n{extra}\n",
+            path(&self.server),
+            path(&self.log),
+        )
+    }
+
+    /// The tokens it started with, one line each.
+    fn starts(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+fn path(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// Runs `call` as the session's next turn and waits for it to settle.
+/// Prompts wait for the session's servers, so they have settled by then.
+async fn run(sandbox: &Sandbox, client: &Client, session: &SessionId, call: serde_json::Value) {
+    sandbox.prompt_tool_call(client, session, &call).await;
+    settled_job(sandbox, client, session).await;
+}
+
+fn bash_true() -> serde_json::Value {
+    json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}})
+}
+
+// Covers: a running daemon session's MCP server that waited for its stored
+// secret starts with it on `rho/session/mcp/reload`, and its tools join the
+// session, without opening the session again.
+// Owner: daemon session MCP reload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_starts_the_server_whose_secret_was_stored() {
+    let sandbox = Sandbox::new();
+    let probe = Probe::new(&sandbox);
+    sandbox.set_config("bypass", &probe.table("env_from_secret = [\"TOKEN\"]"));
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    run(&sandbox, &client, &session, bash_true()).await;
+
+    client
+        .request::<McpSecretSet>(&McpSecretSetParams::new("probe", "TOKEN", "token-reload"))
+        .await
+        .unwrap();
+    let reloaded = client
+        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            reloaded.outcome,
+            reloaded
+                .inventory
+                .servers
+                .iter()
+                .map(|server| (server.identity.as_str(), server.status, server.tool_count))
+                .collect::<Vec<_>>(),
+            probe.starts(),
+        ),
+        (
+            SessionMcpReloadOutcome::Reloaded {
+                kept: Vec::new(),
+                started: vec!["probe".to_owned()],
+                stopped: Vec::new(),
+            },
+            vec![("probe", SessionMcpStatus::Connected, 1)],
+            "token-reload\n".to_owned(),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a server the agent added to config mid-session starts when the
+// agent calls `mcp_reload`, and once the turn ends the session lists it
+// with its tools, without a client reloading or reopening the session.
+// Owner: `mcp_reload` tool through a daemon session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mcp_reload_tool_starts_a_server_added_mid_session() {
+    let sandbox = Sandbox::new();
+    let probe = Probe::new(&sandbox);
+    sandbox.set_config("bypass", "");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    run(&sandbox, &client, &session, bash_true()).await;
+
+    // Hidden until `tool_search` loads it, as an agent finds it.
+    let search =
+        json!({"id": "search", "name": "tool_search", "arguments": {"query": "mcp_reload"}});
+    run(&sandbox, &client, &session, search).await;
+    sandbox.set_config("bypass", &probe.table(""));
+    let reload = json!({"id": "reload", "name": "mcp_reload", "arguments": {}});
+    run(&sandbox, &client, &session, reload).await;
+    let inventory = client
+        .request::<SessionMcp>(&SessionMcpParams { session })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            inventory
+                .servers
+                .iter()
+                .map(|server| (server.identity.as_str(), server.status, server.tool_count))
+                .collect::<Vec<_>>(),
+            probe.starts(),
+        ),
+        (
+            vec![("probe", SessionMcpStatus::Connected, 1)],
+            "unset\n".to_owned(),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

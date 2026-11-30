@@ -71,6 +71,11 @@ mod worktrees;
 #[path = "support/daemon_tools.rs"]
 mod tools;
 
+// Unix: the probe MCP server is a Python script run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_reload.rs"]
+mod mcp_reload;
+
 #[path = "support/daemon_auth.rs"]
 mod auth;
 

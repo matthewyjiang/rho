@@ -17,6 +17,20 @@ impl LoadedSession {
             .rebind_tools(runtime.tools(), runtime.configured_context_window());
         self.refresh_options(runtime, &available_auths(runtime.credentials()).await);
     }
+
+    /// After a turn: what an `mcp_reload` the turn ran changed joins the
+    /// session now, between turns, so clients see the servers where they
+    /// ended up. A rebuild that fails waits for the next prompt to try again.
+    pub(super) async fn attach_reloaded_mcp(&self, runtime: &mut SessionRuntime) {
+        match runtime.attach_loaded_tool_sources(&self.config()).await {
+            Ok(true) => self.tool_sources_attached(runtime).await,
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                error = %format!("{error:#}"),
+                "could not rebuild the session on its reloaded MCP tools; its next prompt tries again"
+            ),
+        }
+    }
 }
 
 /// Waits for `loaded`, then attaches `session`'s tool sources and tells

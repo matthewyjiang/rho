@@ -401,6 +401,8 @@ A session connects its servers when it opens. `/mcp reload` brings a running ses
 
 The model sees the new tools on its next request. A reload that started or stopped a server rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
 
+The agent can reload too. Its `mcp_reload` tool, which `tool_search` loads, does the same reload during a turn, so an agent that just added a server to config, or asked you to store its secret, can bring it up without you running `/mcp reload`. It answers with what it kept, started, and stopped, and which servers still wait for a secret. The servers start right away; their tools join the session when the turn ends, and the model can call them from its next turn. The tool needs no approval: it starts only what config already names, as opening a session does, and editing that config is what asks.
+
 ## Runtime differences
 
 Native Rho agents receive these tools. Claude CLI agents do not: Rho does not pass its MCP configuration to Claude, inherit Claude's MCP configuration, or treat Claude's opaque `mcp__...` names as native support. This prevents one configured server from loading through both runtimes. For a Claude CLI agent session, `/mcp` still shows configured entries as not loaded.

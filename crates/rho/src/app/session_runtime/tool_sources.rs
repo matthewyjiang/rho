@@ -8,25 +8,24 @@ use std::future::Future;
 
 use rho_sdk::SystemPrompt;
 
-use super::{build::session_mcp, model_scoped_config, SessionRuntime};
+use super::{model_scoped_config, SessionRuntime};
 use crate::{
     app::{
-        configured_mcp::ConfiguredMcp,
         conversation_switch::replace_system_prompt,
         tools_prompt::{DeferredToolSources, PendingToolSources},
     },
     config::Config,
     model_identity::PromptModel,
-    tools::mcp::{config::McpConfig, McpConnectOutcome, McpReloadChanges},
+    tools::mcp::{config::McpConfig, McpConnectOutcome, McpReloadChanges, McpReloadError},
 };
 
 /// Why a session's MCP servers were not reloaded.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum McpReloadError {
-    #[error("this session does not connect MCP servers")]
-    NotConnecting,
+pub(crate) enum SessionMcpReloadError {
     #[error("the session's MCP servers are still connecting; reload once they finish")]
     StillConnecting,
+    #[error(transparent)]
+    Reload(#[from] McpReloadError),
 }
 
 impl SessionRuntime {
@@ -66,6 +65,15 @@ impl SessionRuntime {
         &mut self,
         process_config: &Config,
     ) -> anyhow::Result<bool> {
+        // What an `mcp_reload` tool call changed during the last turn joins
+        // the tool set now.
+        if !matches!(
+            self.built.tool_sources,
+            Some(PendingToolSources::Loading(_))
+        ) && self.built.tools.take_mcp_changes()
+        {
+            self.built.tool_sources = Some(PendingToolSources::Unbound);
+        }
         match self.built.tool_sources.take() {
             None => return Ok(false),
             Some(PendingToolSources::Loading(sources)) if !sources.is_loaded() => {
@@ -83,20 +91,18 @@ impl SessionRuntime {
     }
 
     /// Reconciles the session's MCP servers with `servers`, the config's
-    /// `[mcp]` as it is now, found as at opening: with the host's servers on
-    /// top, and the plugins the session's project trust loads. A server that
-    /// would start the same way keeps running; the rest start, restart, or
-    /// stop (see [`crate::tools::mcp::McpBundle::reload`]). When any started
-    /// or stopped, the system prompt, which names the servers, is rendered
-    /// again and the runtime rebuilt on `process_config` with the new tool
-    /// list, so a host calls this between turns. A rebuild that fails leaves
-    /// the tools pending, as a failed attach does, for the next prompt to
-    /// bind; the servers changed all the same.
+    /// `[mcp]` as it is now (see [`crate::tools::mcp::McpHost::reload`]).
+    /// When any started or stopped, the system prompt, which names the
+    /// servers, is rendered again and the runtime rebuilt on
+    /// `process_config` with the new tool list, so a host calls this
+    /// between turns. A rebuild that fails leaves the tools pending, as a
+    /// failed attach does, for the next prompt to bind; the servers changed
+    /// all the same.
     pub(crate) async fn reload_mcp(
         &mut self,
         servers: &McpConfig,
         process_config: &Config,
-    ) -> Result<McpReloadChanges, McpReloadError> {
+    ) -> Result<McpReloadChanges, SessionMcpReloadError> {
         // Sources that finished loading attach first, so the reload starts
         // from the servers they connected.
         self.bind_pending_mcp_tools(process_config).await;
@@ -104,23 +110,9 @@ impl SessionRuntime {
             self.built.tool_sources,
             Some(PendingToolSources::Loading(_))
         ) {
-            return Err(McpReloadError::StillConnecting);
+            return Err(SessionMcpReloadError::StillConnecting);
         }
-        let mcp = ConfiguredMcp::discover(
-            &session_mcp(servers, &self.host_mcp),
-            Some(self.cwd()),
-            self.project_trust(),
-        )
-        .merged();
-        let changes = self
-            .built
-            .tools
-            .reload_mcp(&mcp)
-            .await
-            .ok_or(McpReloadError::NotConnecting)?;
-        if !changes.started.is_empty() || !changes.stopped.is_empty() {
-            self.built.tool_sources = Some(PendingToolSources::Unbound);
-        }
+        let (changes, _) = self.built.tools.mcp_host().reload(servers).await?;
         self.bind_pending_mcp_tools(process_config).await;
         Ok(changes)
     }

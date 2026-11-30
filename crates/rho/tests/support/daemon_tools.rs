@@ -9,12 +9,11 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
-        SessionCancel, SessionDelete, SessionMcp, SessionMcpReload,
+        SessionCancel, SessionDelete, SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretSetParams,
     SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
-    SessionCancelParams, SessionDeleteParams, SessionMcpParams, SessionMcpReloadOutcome,
-    SessionMcpReloadParams, SessionMcpStatus, SessionSetup,
+    SessionCancelParams, SessionDeleteParams, SessionMcpParams, SessionMcpStatus, SessionSetup,
 };
 use serde_json::json;
 
@@ -660,95 +659,6 @@ env_from_secret = ["TOKEN"]
         (
             vec![("probe", SessionMcpStatus::NeedsSecret)],
             "token-2103\n".to_owned(),
-        ),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
-}
-
-// Covers: a running daemon session's MCP server that waited for its stored
-// secret starts with it on `rho/session/mcp/reload`, and its tools join the
-// session, without opening the session again.
-// Owner: daemon session MCP reload.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_reload_starts_the_server_whose_secret_was_stored() {
-    let sandbox = Sandbox::new();
-    let root = sandbox.workspace.parent().unwrap().to_path_buf();
-    let log = root.join("mcp.txt");
-    let server = root.join("server.py");
-    // Records the token it started with, then serves one tool.
-    std::fs::write(
-        &server,
-        r#"import json, os, sys
-with open(sys.argv[1], "a") as f:
-    f.write(os.environ.get("TOKEN", "unset") + "\n")
-for line in sys.stdin:
-    message = json.loads(line)
-    if "id" not in message:
-        continue
-    method = message.get("method")
-    if method == "initialize":
-        result = {"protocolVersion": message["params"]["protocolVersion"],
-                  "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "probe", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": [{"name": "search", "inputSchema": {"type": "object"}}]}
-    else:
-        result = {}
-    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
-"#,
-    )
-    .unwrap();
-    sandbox.set_config(
-        "bypass",
-        &format!(
-            r#"
-[mcp.servers.probe]
-transport = "stdio"
-command = "python3"
-args = [{server:?}, {log:?}]
-env_from_secret = ["TOKEN"]
-"#,
-            server = server.display().to_string(),
-            log = log.display().to_string(),
-        ),
-    );
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
-    // Prompts wait for the session's servers, so they have settled by the
-    // time the turn has.
-    let call = json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}});
-    sandbox.prompt_tool_call(&client, &session, &call).await;
-    settled_job(&sandbox, &client, &session).await;
-
-    client
-        .request::<McpSecretSet>(&McpSecretSetParams::new("probe", "TOKEN", "token-reload"))
-        .await
-        .unwrap();
-    let reloaded = client
-        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        (
-            reloaded.outcome,
-            reloaded
-                .inventory
-                .servers
-                .iter()
-                .map(|server| (server.identity.as_str(), server.status, server.tool_count))
-                .collect::<Vec<_>>(),
-            std::fs::read_to_string(&log).unwrap_or_default(),
-        ),
-        (
-            SessionMcpReloadOutcome::Reloaded {
-                kept: Vec::new(),
-                started: vec!["probe".to_owned()],
-                stopped: Vec::new(),
-            },
-            vec![("probe", SessionMcpStatus::Connected, 1)],
-            "token-reload\n".to_owned(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
