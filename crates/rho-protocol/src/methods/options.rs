@@ -182,29 +182,19 @@ pub enum SessionChange {
     /// nothing saved is [`crate::ErrorCode::InvalidParams`].
     ///
     /// It takes the turns on the branch when it applies, so a turn that
-    /// ended after a client's preview is undone too: send
-    /// [`Self::RewindWorkspaceAt`] to undo only what the preview showed.
+    /// ended after a client's preview is undone too, and it answers with the
+    /// session's options alone: rewind with [`super::SESSION_REWIND`], which
+    /// undoes only what the preview showed and says what became of each file
+    /// and of the conversation.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.
+    /// NEXT_MAJOR(rho-protocol): remove SessionChange::RewindWorkspace; clients rewind with rho/session/rewind.
     ///
-    /// A field cannot be added to a shipped variant in a minor, so the
-    /// guarded rewind is a variant of its own until then, and this one's
-    /// checkpoint stays a string.
+    /// A rewind is no setting, and a shipped variant can neither take the
+    /// preview's tip nor answer with what the rewind did in a minor, so it
+    /// stays for clients that predate [`super::SESSION_REWIND`].
     RewindWorkspace { checkpoint: String },
-    /// [`Self::RewindWorkspace`] of `checkpoint`, only while the
-    /// conversation's current node is still `tip`, the
-    /// [`super::SessionRewindPreviewResponse::tip`] its preview reported.
-    /// Once the conversation moved on, as when a turn ended, a node was
-    /// selected, or a change saved a row, it is
-    /// [`crate::ErrorCode::ConversationMoved`] and changes nothing, whatever
-    /// became of the checkpoint; refusals that do not depend on the
-    /// conversation, such as plan mode, come first.
-    RewindWorkspaceAt {
-        checkpoint: super::TreeNodeId,
-        tip: super::TreeNodeId,
-    },
 }
 
 /// Result of [`SESSION_CONFIGURE`], once the change applied, after the turn

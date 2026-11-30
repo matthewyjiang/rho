@@ -1,7 +1,6 @@
 //! A session's conversation tree and workspace checkpoints, for a frontend
-//! to offer [`super::SessionChange::SelectNode`] and
-//! [`super::SessionChange::RewindWorkspaceAt`], whose ids only the session's
-//! files hold.
+//! to offer [`super::SessionChange::SelectNode`] and [`SESSION_REWIND`],
+//! whose ids only the session's files hold.
 //!
 //! [`SESSION_TREE`] lists the tree as rho's `/tree` does, one row for each
 //! prompt, with the workspace checkpoints of the turns each row started, and
@@ -22,19 +21,40 @@ use super::{CompactionCounts, MessageId, SessionId};
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_TREE: &str = "rho/session/tree";
 
-/// Say what [`super::SessionChange::RewindWorkspaceAt`] of a checkpoint would
-/// do to the files as they are now, writing nothing. It is refused as
-/// [`SESSION_TREE`] is, and as that change would be: a checkpoint the
-/// session does not have, one off the conversation's current branch, a
-/// session in plan mode, or one with nothing saved is
-/// [`crate::ErrorCode::InvalidParams`]. A daemon that predates it answers
-/// [`crate::ErrorCode::MethodNotFound`].
+/// Say what [`SESSION_REWIND`] of a checkpoint would do to the files as
+/// they are now, writing nothing. It is refused as [`SESSION_TREE`] is, and
+/// as the rewind would be: a checkpoint the session does not have, one off
+/// the conversation's current branch, a session in plan mode, or one with
+/// nothing saved is [`crate::ErrorCode::InvalidParams`]. A daemon that
+/// predates it answers [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_REWIND_PREVIEW: &str = "rho/session/rewind/preview";
 
-/// One node of a session's saved tree: what
+/// Rewind a loaded session's workspace as a [`SESSION_REWIND_PREVIEW`]
+/// showed: put back the files the turn of checkpoint `checkpoint` and every
+/// later turn on the conversation's current branch changed, as one plan,
+/// where they still hold what the last of those turns left, and, when every
+/// one went back, continue the conversation from before that turn, as
+/// [`super::SessionChange::SelectNode`] does. The answer says what became
+/// of each file and of the conversation; every attached client also gets
+/// it as a [`super::SessionEvent::Notice`], and, when the conversation
+/// moved, is detached as [`super::DetachReason::Lagged`] first.
+///
+/// It is held to `tip`, the preview's [`SessionRewindPreviewResponse::tip`]:
+/// once the conversation moved on, as when a turn ended, a node was
+/// selected, or a change saved a row, it is
+/// [`crate::ErrorCode::ConversationMoved`] and changes nothing, whatever
+/// became of the checkpoint; preview again. A turn under way, waiting for
+/// input included, runs first, as for [`super::SESSION_CONFIGURE`]. A
+/// checkpoint the session does not have, one off the current branch, a
+/// session in plan mode, or one with nothing saved is
+/// [`crate::ErrorCode::InvalidParams`], and an unloaded session
+/// [`crate::ErrorCode::SessionNotLoaded`]. A daemon that predates it
+/// answers [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_REWIND: &str = "rho/session/rewind";
+
+/// One node of a session's saved tree: what [`SESSION_REWIND`] takes, and
 /// [`super::SessionChange::SelectNode`] and
-/// [`super::SessionChange::RewindWorkspaceAt`] take; `SelectNode` and
-/// [`super::SessionChange::RewindWorkspace`] take it as a string until the
+/// [`super::SessionChange::RewindWorkspace`] take as a string until the
 /// next major (see [`super::SessionChange::SelectNode`]).
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -304,14 +324,14 @@ impl SessionRewindPreviewParams {
 pub struct SessionRewindPreviewResponse {
     /// The checkpoints the rewind would undo, oldest first: the one asked
     /// about, then every later one on the conversation's current branch, as
-    /// they are now. A turn that ends after the preview is undone too by
+    /// they are now. A turn that ends after the preview is refused by
+    /// [`SESSION_REWIND`], held to [`Self::tip`], and undone too by
     /// [`super::SessionChange::RewindWorkspace`], which takes the turns
-    /// again when it runs, and refused by
-    /// [`super::SessionChange::RewindWorkspaceAt`] held to [`Self::tip`].
+    /// again when it runs.
     pub turns: Vec<TreeNodeId>,
     /// The conversation's current node, which the plan was made against:
-    /// what [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so
-    /// the rewind undoes only what this preview shows.
+    /// what [`SESSION_REWIND`] takes as `tip`, so the rewind undoes only
+    /// what this preview shows.
     pub tip: TreeNodeId,
     /// How many later turns on the branch took no checkpoint, as when
     /// capture paused at the session's checkpoint budget: what they wrote
@@ -429,6 +449,129 @@ pub enum RewindConversation {
     /// [`RewindAction::Unsupported`]), so the conversation would stay where
     /// it is, though the other files go back.
     Stays,
+    /// An outcome a newer daemon sends that this crate does not know;
+    /// daemons never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`SESSION_REWIND`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionRewindParams {
+    pub session: SessionId,
+    /// A [`TurnCheckpoint::id`], as the preview was asked about.
+    pub checkpoint: TreeNodeId,
+    /// The preview's [`SessionRewindPreviewResponse::tip`].
+    pub tip: TreeNodeId,
+}
+
+impl SessionRewindParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId, checkpoint: TreeNodeId, tip: TreeNodeId) -> Self {
+        Self {
+            session,
+            checkpoint,
+            tip,
+        }
+    }
+}
+
+/// Result of [`SESSION_REWIND`]: what became of the files the rewound turns
+/// changed, and of the conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionRewindResponse {
+    /// The checkpoints it undid, oldest first, as the preview listed them.
+    pub turns: Vec<TreeNodeId>,
+    /// Each file those turns' checkpoints captured, in path order, once.
+    pub files: Vec<RewoundFile>,
+    /// What those turns ran that the rewind did not undo.
+    pub untracked: Vec<UntrackedEffect>,
+    /// How many later turns on the branch took no checkpoint: what they
+    /// wrote stayed. Left out when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncaptured_turns: u32,
+    pub conversation: RewoundConversation,
+}
+
+impl SessionRewindResponse {
+    /// Builds it from each of its fields.
+    pub fn new(
+        turns: Vec<TreeNodeId>,
+        files: Vec<RewoundFile>,
+        untracked: Vec<UntrackedEffect>,
+        uncaptured_turns: u32,
+        conversation: RewoundConversation,
+    ) -> Self {
+        Self {
+            turns,
+            files,
+            untracked,
+            uncaptured_turns,
+            conversation,
+        }
+    }
+}
+
+/// A file a rewind put back, or left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RewoundFile {
+    /// The file's absolute path on the daemon's machine.
+    pub path: PathBuf,
+    /// What the rewind found when it came to the file, checked again before
+    /// its write, so `conflict` where the preview may have said otherwise.
+    pub action: RewindAction,
+    pub result: RewoundFileResult,
+}
+
+impl RewoundFile {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, action: RewindAction, result: RewoundFileResult) -> Self {
+        Self {
+            path,
+            action,
+            result,
+        }
+    }
+}
+
+/// What became of a [`RewoundFile`], tagged by `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RewoundFileResult {
+    /// Its action was carried out: restored, recreated, or deleted.
+    Written,
+    /// It was left as it is, as its action, `conflict` among them, says.
+    Left,
+    /// Writing it failed; `error` says why. It may hold what it held.
+    Failed { error: String },
+    /// A result a newer daemon sends that this crate does not know;
+    /// daemons never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Where a rewind left the conversation, tagged by `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RewoundConversation {
+    /// Every file went back, so the conversation continues from before the
+    /// first rewound turn, in row `to`, as
+    /// [`RewindConversation::Moves`] said; its clients were detached and
+    /// replay it.
+    Moved { to: TreeNodeId },
+    /// Some file was left or failed to be written, so the conversation
+    /// stayed where it was, though the other files went back.
+    Stayed,
+    /// Every file went back, but the conversation could not be moved;
+    /// `error` says why. It stayed where it was.
+    MoveFailed { error: String },
     /// An outcome a newer daemon sends that this crate does not know;
     /// daemons never send it.
     #[serde(other)]

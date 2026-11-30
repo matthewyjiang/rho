@@ -11,10 +11,6 @@ use tokio::{
 };
 
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
-use crate::methods::{
-    SessionRewindPreviewParams, SessionRewindPreviewResponse, SessionTreeParams,
-    SessionTreeResponse, SESSION_REWIND_PREVIEW, SESSION_TREE,
-};
 use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
@@ -47,19 +43,22 @@ use crate::{
         SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
-        SessionReportParams, SessionReportResponse, SessionSearchParams, SessionSearchResponse,
-        SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
-        SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse,
-        WorktreePruneParams, WorktreePruneResponse, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
-        AUTH_LOGIN, AUTH_LOGIN_CANCEL, AUTH_LOGOUT, SESSION_ANSWER, SESSION_ANSWER_QUESTION,
-        SESSION_ATTACH, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
-        SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK, SESSION_HOLD,
-        SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK,
-        SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW,
+        SessionReportParams, SessionReportResponse, SessionRewindParams,
+        SessionRewindPreviewParams, SessionRewindPreviewResponse, SessionRewindResponse,
+        SessionSearchParams, SessionSearchResponse, SessionSteerParams, SessionSteerResponse,
+        SessionSurfaceActionParams, SessionSurfaceActionResponse, SessionTreeParams,
+        SessionTreeResponse, SessionUnsteerParams, SessionUnsteerResponse, WorktreePruneParams,
+        WorktreePruneResponse, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN,
+        AUTH_LOGIN_CANCEL, AUTH_LOGOUT, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_ATTACH,
+        SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL,
+        SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD,
+        SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP,
+        SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW,
         SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
         SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
-        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_REWIND,
+        SESSION_REWIND_PREVIEW, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
+        SESSION_TREE, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
     BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
@@ -507,6 +506,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionRewindPreviewResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_REWIND_PREVIEW)
+    }
+
+    /// Handles `rho/session/rewind`: rewind as a preview showed, held to its
+    /// tip, and say what became of each file and of the conversation.
+    fn rewind_session(
+        &self,
+        params: SessionRewindParams,
+    ) -> impl Future<Output = Result<SessionRewindResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_REWIND)
     }
 
     /// Handles `rho/session/hooks/reload`: reload the loaded session's

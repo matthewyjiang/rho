@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use anyhow::Context as _;
-use rho_protocol::{SessionChange, TreeNodeId};
+use rho_protocol::TreeNodeId;
 
-use crate::tui::DefaultTerminal;
+use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
     app::{
@@ -23,7 +23,7 @@ use crate::{
 };
 
 use super::{
-    picker::OverlayChrome, App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem,
+    picker::OverlayChrome, App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem,
     PickerLayout, UiPicker,
 };
 
@@ -287,10 +287,13 @@ impl App {
     ) -> anyhow::Result<()> {
         let RewindConfirmation { checkpoint, tip } = RewindConfirmation::parse(value)?;
         self.input_ui.set_composer(ComposerMode::Input);
-        self.configure_daemon(SessionChange::RewindWorkspaceAt {
-            checkpoint: TreeNodeId::new(checkpoint.as_str()),
-            tip: TreeNodeId::new(tip.as_str()),
-        })
+        if let Err(error) = self.info.session.daemon.rewind(
+            TreeNodeId::new(checkpoint.as_str()),
+            TreeNodeId::new(tip.as_str()),
+        ) {
+            self.insert_entry(&Entry::Error(format!("{REWIND_FAILED}: {error}")));
+        }
+        Ok(())
     }
 }
 

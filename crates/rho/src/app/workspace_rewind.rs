@@ -17,9 +17,9 @@ use rho_sdk::Workspace;
 use crate::session::{
     tree::{NodeId, SessionTree},
     workspace_checkpoint::{
-        plan_restore, FileCheckpoint, ObservedFileState, RestoreAudit, RestoreClassification,
-        RestorePlan, RewoundTurns, UnsupportedPath, UntrackedEffectKind, WorkspaceCheckpoint,
-        WorkspaceCheckpointStore,
+        plan_restore, AuditResult, FileCheckpoint, ObservedFileState, RestoreAudit,
+        RestoreClassification, RestorePlan, RewoundTurns, UnsupportedPath, UntrackedEffectKind,
+        WorkspaceCheckpoint, WorkspaceCheckpointStore,
     },
 };
 
@@ -220,11 +220,11 @@ pub(crate) fn rewind_audit_text(
         "workspace rewind audit; conversation state was not selected".into()
     }];
     for entry in &audit.entries {
-        let result =
-            entry
-                .error
-                .as_deref()
-                .unwrap_or(if entry.changed { "restored" } else { "skipped" });
+        let result = match entry.result() {
+            AuditResult::Written => "restored",
+            AuditResult::Left => "skipped",
+            AuditResult::Failed(error) => error,
+        };
         lines.push(format!(
             "{}  {}  {result}",
             classification_label(entry.classification),

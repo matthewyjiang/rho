@@ -125,7 +125,6 @@ impl Setting {
             | wire::SessionChange::ModelCatalog
             | wire::SessionChange::SelectNode { .. }
             | wire::SessionChange::RewindWorkspace { .. }
-            | wire::SessionChange::RewindWorkspaceAt { .. }
             // The started sessions' settings, not this session's.
             | wire::SessionChange::StartedSessionPermissionMode { .. }
             | wire::SessionChange::StartedSessionModel { .. } => None,

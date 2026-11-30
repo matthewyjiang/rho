@@ -16,7 +16,8 @@ mod restore;
 #[cfg(test)]
 pub(crate) use restore::RestoreAuditEntry;
 pub(crate) use restore::{
-    plan_restore, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry, RewoundTurns,
+    plan_restore, AuditResult, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry,
+    RewoundTurns,
 };
 
 use super::{

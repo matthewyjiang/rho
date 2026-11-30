@@ -242,6 +242,28 @@ pub(crate) struct RestoreAuditEntry {
     pub(crate) error: Option<String>,
 }
 
+/// What became of one audited path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuditResult<'entry> {
+    /// Its restore, recreate, or delete was carried out.
+    Written,
+    /// It was left as it is.
+    Left,
+    /// Writing it failed, for this reason.
+    Failed(&'entry str),
+}
+
+impl RestoreAuditEntry {
+    /// What became of the path: a write's error wins over whether it changed.
+    pub(crate) fn result(&self) -> AuditResult<'_> {
+        match (&self.error, self.changed) {
+            (Some(error), _) => AuditResult::Failed(error),
+            (None, true) => AuditResult::Written,
+            (None, false) => AuditResult::Left,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RestoreAudit {
     pub(crate) entries: Vec<RestoreAuditEntry>,

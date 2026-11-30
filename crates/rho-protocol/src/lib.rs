@@ -189,10 +189,11 @@ pub use methods::{
     SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
 };
 pub use methods::{
-    CaptureBudget, RewindAction, RewindConversation, RewindFile, SessionRewindPreviewParams,
-    SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, SessionTreeRow,
-    TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint, UntrackedEffect,
-    UntrackedEffectKind, SESSION_REWIND_PREVIEW, SESSION_TREE,
+    CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,
+    RewoundFileResult, SessionRewindParams, SessionRewindPreviewParams,
+    SessionRewindPreviewResponse, SessionRewindResponse, SessionTreeParams, SessionTreeResponse,
+    SessionTreeRow, TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint,
+    UntrackedEffect, UntrackedEffectKind, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
 };
 pub use methods::{
     ChildThreads, IdleWake, McpServer, SecretMap, SessionPart, SessionSetup, SignIn, Surfaces,

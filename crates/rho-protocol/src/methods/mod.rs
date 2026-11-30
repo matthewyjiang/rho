@@ -41,6 +41,7 @@
 //! | [`SESSION_REPORT`] | [`SessionReportParams`] | [`SessionReportResponse`] |
 //! | [`SESSION_TREE`] | [`SessionTreeParams`] | [`SessionTreeResponse`] |
 //! | [`SESSION_REWIND_PREVIEW`] | [`SessionRewindPreviewParams`] | [`SessionRewindPreviewResponse`] |
+//! | [`SESSION_REWIND`] | [`SessionRewindParams`] | [`SessionRewindResponse`] |
 //! | [`SESSION_HOOKS_RELOAD`] | [`SessionHooksReloadParams`] | [`SessionHooksReloadResponse`] |
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
@@ -311,10 +312,11 @@ pub use sync_journal::{
     SyncStatusResponse, SYNC_DISCARD, SYNC_IMPORT_KEYS, SYNC_REVERT, SYNC_STATUS,
 };
 pub use tree::{
-    CaptureBudget, RewindAction, RewindConversation, RewindFile, SessionRewindPreviewParams,
-    SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, SessionTreeRow,
-    TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint, UntrackedEffect,
-    UntrackedEffectKind, SESSION_REWIND_PREVIEW, SESSION_TREE,
+    CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,
+    RewoundFileResult, SessionRewindParams, SessionRewindPreviewParams,
+    SessionRewindPreviewResponse, SessionRewindResponse, SessionTreeParams, SessionTreeResponse,
+    SessionTreeRow, TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint,
+    UntrackedEffect, UntrackedEffectKind, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
 };
 pub use worktree::{
     WorktreePruneParams, WorktreePruneResponse, WorktreeReport, WorktreeVerdict, WORKTREE_PRUNE,
@@ -488,6 +490,7 @@ protocol! {
         SessionReportRead = SESSION_REPORT: SessionReportParams => SessionReportResponse,
         SessionTree = SESSION_TREE: SessionTreeParams => SessionTreeResponse,
         SessionRewindPreview = SESSION_REWIND_PREVIEW: SessionRewindPreviewParams => SessionRewindPreviewResponse,
+        SessionRewind = SESSION_REWIND: SessionRewindParams => SessionRewindResponse,
         SessionHooksReload = SESSION_HOOKS_RELOAD: SessionHooksReloadParams => SessionHooksReloadResponse,
         SessionList = SESSION_LIST: SessionListParams => SessionListResponse,
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
