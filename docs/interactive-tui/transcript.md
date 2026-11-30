@@ -127,9 +127,12 @@ picker inserts, stays outside the link.
 
 A path links when it is relative to the workspace, or absolute and inside it,
 and has an extension or a folder: `src/main.rs`, `docs/guide.md:12`,
-`scripts/release`. `~/` paths, paths that climb out of the workspace, and paths
-naming no file stay plain text. A `:line` (or `:line:column`) suffix is styled
-with the path, but the link opens the file, not the line.
+`scripts/release`. On Windows, `C:\` drives and `\` separators count too.
+`~/` paths, paths that climb out of the workspace, and paths naming no file stay
+plain text. Rho follows symlinks when it checks a path, so the link opens the
+file the path leads to, and a path that leads out of the workspace stays plain.
+A `:line` (or `:line:column`) suffix is styled with the path, but the link
+opens the file, not the line.
 
 Rho checks whether paths exist in the background, never while drawing. A reply
 and a running tool card get their links once they finish. A path that named no
