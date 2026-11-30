@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, ContentBlock, MessageId, SessionChange, SessionConfigureParams,
+    self as wire, ContentBlock, ErrorCode, MessageId, SessionChange, SessionConfigureParams,
     SessionTreeParams, TreeRowContent,
 };
 use rho_sdk::model::Message;
@@ -134,6 +134,48 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
                 (id(&after_branch, "other"), Some("first".to_owned())),
             ],
             Some("other".to_owned())
+        )
+    );
+}
+
+// Covers: a rewind held to a tip the conversation moved on from is
+// `ConversationMoved`, before the checkpoint is looked at, so a client
+// re-previews rather than reading a stale checkpoint as a bad one; held to
+// the tip it is at, the checkpoint is judged as without a tip.
+// Owner: daemon session tree.
+#[tokio::test]
+async fn a_rewind_held_to_a_tip_the_conversation_left_is_conversation_moved() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Saved).await;
+    let tree = || sessions.tree(SessionTreeParams::new(session_to_wire(session.id.clone())));
+    prompt(&session, "previewed", None).await;
+    let previewed = tree().await.unwrap().current.unwrap();
+    prompt(&session, "unseen", None).await;
+    let now = tree().await.unwrap().current.unwrap();
+    let rewind = |tip: &wire::TreeNodeId| {
+        sessions.configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::RewindWorkspaceAt {
+                // No turn of this session took a checkpoint.
+                checkpoint: previewed.clone(),
+                tip: tip.clone(),
+            },
+        })
+    };
+
+    let stale = rewind(&previewed).await.unwrap_err();
+    let current = rewind(&now).await.unwrap_err();
+
+    assert_eq!(
+        (stale.code, current.code),
+        (
+            ErrorCode::ConversationMoved.code(),
+            ErrorCode::InvalidParams.code()
         )
     );
 }

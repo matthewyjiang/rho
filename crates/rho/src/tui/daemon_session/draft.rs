@@ -214,7 +214,8 @@ impl DaemonSession {
             // has only once its first prompt opened it.
             SessionChange::ModelAfterCompaction { .. }
             | SessionChange::SelectNode { .. }
-            | SessionChange::RewindWorkspace { .. } => {
+            | SessionChange::RewindWorkspace { .. }
+            | SessionChange::RewindWorkspaceAt { .. } => {
                 Err(SettingChangeError::Unsupported(NOT_OPENED.into()))
             }
             // `SessionChange` is non-exhaustive; the TUI sends only the above.

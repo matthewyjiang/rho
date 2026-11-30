@@ -2,61 +2,135 @@
 //! session shares, over the workspace its tools write through, and how the
 //! result reads.
 //!
-//! A checkpoint path is restored only where the workspace would let a tool
-//! write it now, and is checked again right before each write.
+//! A rewind undoes the picked turn and every later turn on the
+//! conversation's current path as one plan. A checkpoint
+//! path is restored only where the workspace would let a tool write it now,
+//! and is checked again right before each write.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
 use rho_sdk::Workspace;
 
 use crate::session::{
-    tree::NodeId,
+    tree::{NodeId, SessionTree},
     workspace_checkpoint::{
         plan_restore, FileCheckpoint, ObservedFileState, RestoreAudit, RestoreClassification,
-        RestorePlan, UnsupportedPath, UntrackedEffectKind, WorkspaceCheckpoint,
+        RestorePlan, RewoundTurns, UnsupportedPath, UntrackedEffectKind, WorkspaceCheckpoint,
         WorkspaceCheckpointStore,
     },
 };
 
-/// The node the conversation returns to when `checkpoint`'s turn is
-/// rewound.
-pub(crate) fn rewind_boundary(checkpoint: &WorkspaceCheckpoint) -> anyhow::Result<&NodeId> {
-    checkpoint.before_node_id.as_ref().ok_or_else(|| {
-        anyhow::anyhow!("could not rewind workspace: checkpoint predates rewind boundaries")
-    })
-}
-
-/// A rewind of one checkpoint, planned against the workspace as it is.
+/// A rewind of a turn and every later turn on the conversation's current
+/// path, planned against the workspace as it is.
 pub(crate) struct PlannedRewind {
-    pub(crate) checkpoint: WorkspaceCheckpoint,
-    /// What each of the checkpoint's paths held when the plan was made.
+    pub(crate) turns: RewoundTurns,
+    /// The conversation's current node, the branch's tip, that the plan was
+    /// made against.
+    pub(crate) tip: NodeId,
+    /// What each of the turns' paths held when the plan was made.
     current: BTreeMap<PathBuf, ObservedFileState>,
     pub(crate) plan: RestorePlan,
 }
 
+/// Why [`PlannedRewind::new`] planned nothing.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PlanRewindError {
+    #[error("workspace checkpoint '{0}' was not found")]
+    NotFound(NodeId),
+    /// Its turn is not in the conversation a rewind would undo.
+    #[error("workspace checkpoint '{0}' is not on the conversation's current branch")]
+    OffBranch(NodeId),
+    #[error("could not rewind workspace: checkpoint predates rewind boundaries")]
+    NoBoundary,
+    /// The checkpoints or the session's tree could not be read.
+    #[error(transparent)]
+    Failed(#[from] anyhow::Error),
+}
+
+impl PlanRewindError {
+    /// Whether the requester asked for a rewind that cannot be, rather
+    /// than one that failed.
+    pub(crate) fn refused(&self) -> bool {
+        match self {
+            Self::NotFound(_) | Self::OffBranch(_) | Self::NoBoundary => true,
+            Self::Failed(_) => false,
+        }
+    }
+}
+
 impl PlannedRewind {
-    /// Plans the rewind of checkpoint `target` in `store`; nothing is
-    /// written.
+    /// Plans the rewind of checkpoint `target` in `store` and of every
+    /// later checkpoint on `tree`'s current branch; nothing is written.
     pub(crate) fn new(
         store: &WorkspaceCheckpointStore,
         workspace: &Workspace,
         target: &NodeId,
-    ) -> anyhow::Result<Self> {
-        let checkpoint = store
-            .get(target)?
-            .ok_or_else(|| anyhow::anyhow!("workspace checkpoint '{target}' was not found"))?;
-        rewind_boundary(&checkpoint)?;
-        let current = checkpoint
-            .files
+        tree: &SessionTree,
+    ) -> Result<Self, PlanRewindError> {
+        let path = tree.active_path()?;
+        let place: HashMap<&NodeId, usize> = path
             .iter()
-            .map(|file| (file.path.clone(), observe(store, workspace, &file.path)))
+            .enumerate()
+            .map(|(at, node)| (node.id(), at))
             .collect();
-        let plan = plan_restore(&checkpoint, &current)?;
+        let from = place.get(target).copied();
+        let read = store.select(|summary| {
+            from.is_some_and(|from| place.get(&summary.node_id).is_some_and(|&at| at >= from))
+        })?;
+        let Some(from) = from else {
+            return Err(
+                if read.listed.iter().any(|summary| &summary.node_id == target) {
+                    PlanRewindError::OffBranch(target.clone())
+                } else {
+                    PlanRewindError::NotFound(target.clone())
+                },
+            );
+        };
+        let mut turns = read.selected;
+        turns.sort_by_key(|turn| place.get(&turn.node_id).copied());
+        let mut turns = turns.into_iter();
+        let first = turns
+            .next()
+            .filter(|first| &first.node_id == target)
+            .ok_or_else(|| PlanRewindError::NotFound(target.clone()))?;
+        // Each checkpoint covers its turn's nodes on the path: those after
+        // the node its turn began at, up to the one it ended on.
+        let covered = |at: usize, turn: &WorkspaceCheckpoint| {
+            let began = turn
+                .before_node_id
+                .as_ref()
+                .and_then(|before| place.get(before));
+            began.is_none_or(|&began| began < at)
+                && place.get(&turn.node_id).is_some_and(|&end| at <= end)
+        };
+        let later: Vec<_> = turns.collect();
+        // A turn ended on each node that records how; one no checkpoint
+        // covers took none, as when capture paused.
+        let uncaptured = path
+            .iter()
+            .enumerate()
+            .skip(from + 1)
+            .filter(|(at, node)| {
+                node.turn_end().is_some() && !later.iter().any(|turn| covered(*at, turn))
+            })
+            .count();
+        let turns =
+            RewoundTurns::combine(first, later, uncaptured).ok_or(PlanRewindError::NoBoundary)?;
+        let current = turns
+            .paths()
+            .map(|path| (path.to_path_buf(), observe(store, workspace, path)))
+            .collect();
+        let plan = plan_restore(&turns, &current)?;
         Ok(Self {
-            checkpoint,
+            turns,
+            // The target is on the active path, which ends at the leaf.
+            tip: tree
+                .active_leaf_id()
+                .cloned()
+                .ok_or_else(|| PlanRewindError::NotFound(target.clone()))?,
             current,
             plan,
         })
@@ -81,7 +155,7 @@ impl PlannedRewind {
             }
         }
         Ok(store.restore(
-            &self.checkpoint,
+            &self.turns,
             &self.current,
             |path| observe(store, workspace, path),
             |file: &FileCheckpoint, classification| {
@@ -157,6 +231,9 @@ pub(crate) fn rewind_audit_text(
             rho_tools::compact_display_path(workspace, &entry.path.to_string_lossy())
         ));
     }
+    if let Some(line) = uncaptured_line(audit.uncaptured_turns) {
+        lines.push(line);
+    }
     for limitation in &audit.limitations {
         lines.push(format!(
             "warning  {} effects from '{}' were not restored",
@@ -165,6 +242,15 @@ pub(crate) fn rewind_audit_text(
         ));
     }
     lines.join("\n")
+}
+
+/// The warning that `turns` later turns took no checkpoint, when any did.
+pub(crate) fn uncaptured_line(turns: usize) -> Option<String> {
+    (turns > 0).then(|| {
+        format!(
+            "warning  {turns} later turn(s) took no workspace checkpoint; their file changes stay"
+        )
+    })
 }
 
 pub(crate) fn classification_label(classification: RestoreClassification) -> &'static str {

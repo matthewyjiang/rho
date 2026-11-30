@@ -211,6 +211,13 @@ error_codes! {
         /// it, it expired, or it was fully reverted or discarded. Nothing
         /// was changed.
         SyncNotFound = -32030,
+        /// The session's conversation moved on since the `tip` a
+        /// [`crate::SessionChange::RewindWorkspaceAt`] names, which its
+        /// preview reported: a turn ended, a node was selected, or a change
+        /// saved a row, so the rewind would undo what the preview did not
+        /// show. Nothing was changed. Preview again
+        /// ([`crate::SESSION_REWIND_PREVIEW`]) and send the new `tip`.
+        ConversationMoved = -32031,
     }
 }
 

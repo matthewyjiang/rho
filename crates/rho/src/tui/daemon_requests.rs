@@ -464,10 +464,15 @@ impl DaemonRequests {
                             }
                         })
                         .await;
+                        let mut moved = false;
                         let error = match answer {
                             Some((link, answer)) => {
                                 link.fence().await;
-                                answer.err().map(|error| error.to_string())
+                                answer.err().map(|error| {
+                                    moved =
+                                        error.error_code() == Some(ErrorCode::ConversationMoved);
+                                    error.to_string()
+                                })
                             }
                             None => Some(LOST.to_owned()),
                         };
@@ -483,8 +488,18 @@ impl DaemonRequests {
                             }
                             let _ = views.send(DaemonView::ConfigureFinished);
                         }
-                        if let Some(error) = error {
-                            let _ = views.send(DaemonView::Error(format!("{failure}: {error}")));
+                        match (error, &change) {
+                            // Previewed again, not shown as a failure.
+                            (Some(_), SessionChange::RewindWorkspaceAt { checkpoint, .. })
+                                if moved =>
+                            {
+                                let _ = views.send(DaemonView::RewindMoved(checkpoint.clone()));
+                            }
+                            (Some(error), _) => {
+                                let _ =
+                                    views.send(DaemonView::Error(format!("{failure}: {error}")));
+                            }
+                            (None, _) => {}
                         }
                         // OptionsChanged, not an optimistic local update, is
                         // authoritative. The response describes the same change.

@@ -1,24 +1,139 @@
 use super::*;
 
+/// The turns a rewind undoes, oldest first, combined: each path goes back to
+/// what it held before the first of them changed it, where it still holds
+/// what the last of them left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RewoundTurns {
+    /// Each turn's checkpoint node, oldest first.
+    turns: Vec<NodeId>,
+    /// The node before the first turn, which the conversation returns to.
+    before: NodeId,
+    /// When the first turn's checkpoint was saved, in unix seconds.
+    finalized_at: u64,
+    /// Each path the turns captured, in path order.
+    files: Vec<RewoundFile>,
+    /// What the turns ran that a rewind does not undo, each once.
+    limitations: Vec<UntrackedEffect>,
+    /// How many later turns on the path took no checkpoint, as when capture
+    /// paused, so what they wrote stays.
+    uncaptured: usize,
+}
+
+/// A path of [`RewoundTurns`]: from before the first turn that captured it
+/// to after the last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RewoundFile {
+    file: FileCheckpoint,
+    /// Whether it changed between two of the turns, outside them: putting
+    /// it back would undo that change too, so it is left, as a path changed
+    /// since the last turn is.
+    changed_between: bool,
+}
+
+impl RewoundTurns {
+    /// Combines `first` with `later`, the checkpoints of the turns after it
+    /// on one path of the conversation, oldest first, beside `uncaptured`
+    /// turns on it that took none. `None` when `first` predates rewind
+    /// boundaries, so there is no node to return to.
+    pub(crate) fn combine(
+        first: WorkspaceCheckpoint,
+        later: Vec<WorkspaceCheckpoint>,
+        uncaptured: usize,
+    ) -> Option<Self> {
+        let before = first.before_node_id?;
+        let mut turns = vec![first.node_id];
+        let mut limitations = first.limitations;
+        let mut files: BTreeMap<PathBuf, RewoundFile> = first
+            .files
+            .into_iter()
+            .map(|file| {
+                let path = file.path.clone();
+                let file = RewoundFile {
+                    file,
+                    changed_between: false,
+                };
+                (path, file)
+            })
+            .collect();
+        for turn in later {
+            turns.push(turn.node_id);
+            for file in turn.files {
+                let Some(earlier) = files.get_mut(&file.path) else {
+                    let path = file.path.clone();
+                    let file = RewoundFile {
+                        file,
+                        changed_between: false,
+                    };
+                    files.insert(path, file);
+                    continue;
+                };
+                // A turn that could not capture the path leaves it
+                // unsupported whatever the others captured.
+                if earlier.file.unsupported() {
+                    continue;
+                }
+                if file.unsupported() {
+                    earlier.file = file;
+                    continue;
+                }
+                earlier.changed_between |= earlier.file.expected_after != file.original.observed();
+                earlier.file.expected_after = file.expected_after;
+            }
+            for limitation in turn.limitations {
+                if !limitations.contains(&limitation) {
+                    limitations.push(limitation);
+                }
+            }
+        }
+        Some(Self {
+            turns,
+            before,
+            finalized_at: first.finalized_at,
+            files: files.into_values().collect(),
+            limitations,
+            uncaptured,
+        })
+    }
+
+    pub(crate) fn turns(&self) -> &[NodeId] {
+        &self.turns
+    }
+
+    pub(crate) fn before(&self) -> &NodeId {
+        &self.before
+    }
+
+    pub(crate) fn finalized_at(&self) -> u64 {
+        self.finalized_at
+    }
+
+    /// Each path the turns captured, in path order.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|rewound| rewound.file.path.as_path())
+    }
+}
+
 impl WorkspaceCheckpointStore {
     pub(crate) fn restore(
         &self,
-        checkpoint: &WorkspaceCheckpoint,
+        rewound: &RewoundTurns,
         current: &BTreeMap<PathBuf, ObservedFileState>,
         mut observe_fresh: impl FnMut(&Path) -> ObservedFileState,
         mut apply: impl FnMut(&FileCheckpoint, RestoreClassification) -> anyhow::Result<()>,
     ) -> RestoreAudit {
         let entries =
-            checkpoint
+            rewound
                 .files
                 .iter()
-                .map(|file| {
+                .map(|rewound| {
+                    let file = &rewound.file;
                     let current = current.get(&file.path).cloned().unwrap_or(
                         ObservedFileState::Unsupported {
                             reason: UnsupportedPath::Unreadable,
                         },
                     );
-                    let classification = classify_restore(file, &current);
+                    let classification = classify_restore(rewound, &current);
                     let classification = if matches!(
                         classification,
                         RestoreClassification::Create
@@ -54,7 +169,8 @@ impl WorkspaceCheckpointStore {
                 .collect();
         RestoreAudit {
             entries,
-            limitations: checkpoint.limitations.clone(),
+            limitations: rewound.limitations.clone(),
+            uncaptured_turns: rewound.uncaptured,
         }
     }
 
@@ -114,6 +230,8 @@ pub(crate) struct RestorePlanEntry {
 pub(crate) struct RestorePlan {
     pub(crate) entries: Vec<RestorePlanEntry>,
     pub(crate) limitations: Vec<UntrackedEffect>,
+    /// Later turns that took no checkpoint, whose writes stay.
+    pub(crate) uncaptured_turns: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +246,8 @@ pub(crate) struct RestoreAuditEntry {
 pub(crate) struct RestoreAudit {
     pub(crate) entries: Vec<RestoreAuditEntry>,
     pub(crate) limitations: Vec<UntrackedEffect>,
+    /// Later turns that took no checkpoint, whose writes stayed.
+    pub(crate) uncaptured_turns: usize,
 }
 
 fn atomic_restore_file(path: &Path, original: &CapturedRegularFile) -> anyhow::Result<()> {
@@ -230,46 +350,43 @@ fn remove_captured_file(path: &Path) -> anyhow::Result<()> {
 ///
 /// `current` must contain a freshly observed state for each authorized checkpoint path.
 pub(crate) fn plan_restore(
-    checkpoint: &WorkspaceCheckpoint,
+    rewound: &RewoundTurns,
     current: &BTreeMap<PathBuf, ObservedFileState>,
 ) -> anyhow::Result<RestorePlan> {
-    let entries = checkpoint
+    let entries = rewound
         .files
         .iter()
-        .map(|file| {
+        .map(|rewound| {
+            let file = &rewound.file;
             let current = current
                 .get(&file.path)
                 .with_context(|| format!("current state is missing for {}", file.path.display()))?;
             Ok(RestorePlanEntry {
                 path: file.path.clone(),
-                classification: classify_restore(file, current),
+                classification: classify_restore(rewound, current),
                 over_budget: file.capture_budget_exceeded(),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(RestorePlan {
         entries,
-        limitations: checkpoint.limitations.clone(),
+        limitations: rewound.limitations.clone(),
+        uncaptured_turns: rewound.uncaptured,
     })
 }
 
-fn classify_restore(file: &FileCheckpoint, current: &ObservedFileState) -> RestoreClassification {
-    if matches!(file.original, OriginalFileState::Unsupported { .. })
-        || matches!(file.expected_after, ObservedFileState::Unsupported { .. })
-    {
+/// What restoring `rewound`'s path from `current` does.
+fn classify_restore(rewound: &RewoundFile, current: &ObservedFileState) -> RestoreClassification {
+    let file = &rewound.file;
+    if file.unsupported() {
         return RestoreClassification::Unsupported;
     }
     // A previous attempt may have restored files before its durable conversation
     // commit failed. Matching the pre-image is safe to skip on that retry.
-    let already_restored = match &file.original {
-        OriginalFileState::Absent => matches!(current, ObservedFileState::Absent),
-        OriginalFileState::Regular(original) => observed_matches_original(current, original),
-        OriginalFileState::Unsupported { .. } => false,
-    };
-    if already_restored {
+    if *current == file.original.observed() {
         return RestoreClassification::Skipped;
     }
-    if current != &file.expected_after {
+    if rewound.changed_between || current != &file.expected_after {
         return RestoreClassification::Conflict;
     }
 
@@ -286,17 +403,4 @@ fn classify_restore(file: &FileCheckpoint, current: &ObservedFileState) -> Resto
             RestoreClassification::Unsupported
         }
     }
-}
-
-fn observed_matches_original(observed: &ObservedFileState, original: &CapturedRegularFile) -> bool {
-    matches!(
-        observed,
-        ObservedFileState::Regular {
-            digest,
-            size,
-            metadata,
-        } if digest == &original.digest
-            && *size == original.bytes.len() as u64
-            && metadata == &original.metadata
-    )
 }
