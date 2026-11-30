@@ -415,6 +415,47 @@ fn incremental_appends_match_a_full_render() {
     }
 }
 
+/// The links on every row once each queued path check has run.
+fn checked_links(cache: &mut HistoryLineCache, entries: &[Entry]) -> Vec<RowLink> {
+    let all = HistoryLineSlice {
+        start: 0,
+        count: usize::MAX,
+    };
+    cache.visible_links(entries, settings(40), all, &no_images);
+    while let Some(check) = cache.take_path_check() {
+        cache.apply_path_check(check.run());
+        cache.visible_links(entries, settings(40), all, &no_images);
+    }
+    cache.visible_links(entries, settings(40), all, &no_images)
+}
+
+// Covers: appending to an entry whose rows carry path links must not keep
+// links over rows the append replaced, nor miss paths in the new text.
+// Owner: history line cache (incremental append)
+#[test]
+fn appends_to_a_linked_entry_link_like_a_fresh_render() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(workspace.path().join("src")).expect("mkdir");
+    std::fs::write(workspace.path().join("src/a.rs"), "").expect("write");
+    let fresh_cache = || {
+        let mut cache = HistoryLineCache::default();
+        cache.set_path_workspace(workspace.path());
+        cache
+    };
+    let mut entries = vec![Entry::Assistant("Read src/a.rs first.\n\n".into())];
+    let mut cache = fresh_cache();
+    assert_eq!(checked_links(&mut cache, &entries).len(), 1);
+
+    let Entry::Assistant(text) = &mut entries[0] else {
+        unreachable!();
+    };
+    text.push_str("Then\n\nedit src/a.rs again.\n\n");
+    cache.entry_appended(0);
+    let appended = checked_links(&mut cache, &entries);
+    assert_eq!(appended, checked_links(&mut fresh_cache(), &entries));
+    assert_eq!(appended.len(), 2);
+}
+
 #[path = "history_cache_copy_tests.rs"]
 mod copy;
 
@@ -680,7 +721,8 @@ fn open_stream_tail_omits_trailing_blank_until_closed() {
             60,
             10,
             crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
-            TrailingBlank::Omit
+            TrailingBlank::Omit,
+            &mut crate::tui::path_links::PathLinker::off(),
         )
         .lines
     );

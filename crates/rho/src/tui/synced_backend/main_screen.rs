@@ -21,6 +21,7 @@ use ratatui::{
 };
 
 use super::{
+    hyperlinks::{draw_linked, ScreenLink},
     repaint_every_row, write_covered_cells_first, DefaultTerminal, SyncedBackend, TerminalScreen,
 };
 
@@ -89,12 +90,26 @@ impl SyncedBackend {
         queue_erase_rows(&mut self.inner, 0..height)
     }
 
-    /// Paints `buffer` rows `rows` on the screen rows from the top.
-    fn paint_rows(&mut self, buffer: &Buffer, rows: Range<u16>) -> io::Result<()> {
+    /// Paints `buffer` rows `rows` on the screen rows from the top, with
+    /// `links`, whose rows are `buffer` rows, as hyperlinks.
+    fn paint_rows(
+        &mut self,
+        buffer: &Buffer,
+        rows: Range<u16>,
+        links: &[ScreenLink],
+    ) -> io::Result<()> {
         for (screen_row, row) in (0..).zip(rows) {
             queue_erase_rows(&mut self.inner, screen_row..screen_row + 1)?;
             let cells = row_cells(buffer, buffer.area.top() + row, screen_row);
-            self.inner.draw(cells.into_iter())?;
+            let row_links: Vec<ScreenLink> = links
+                .iter()
+                .filter(|link| link.y == row)
+                .map(|link| ScreenLink {
+                    y: screen_row,
+                    ..link.clone()
+                })
+                .collect();
+            draw_linked(&mut self.inner, cells, &row_links)?;
         }
         Ok(())
     }
@@ -122,13 +137,17 @@ impl SyncedBackend {
     ///
     /// Leaves the visible rows undefined: the caller repaints every row
     /// ([`repaint_every_row`]) and draws a full frame in the same update.
-    pub(crate) fn push_to_scrollback(&mut self, rows: &Buffer) -> io::Result<()> {
+    pub(crate) fn push_to_scrollback(
+        &mut self,
+        rows: &Buffer,
+        links: &[ScreenLink],
+    ) -> io::Result<()> {
         debug_assert_eq!(self.screen, TerminalScreen::Main);
         queue!(self.inner, BeginSynchronizedUpdate)?;
         let mut start = 0;
         while start < rows.area.height {
             let count = (rows.area.height - start).min(self.size()?.height.max(1));
-            self.paint_rows(rows, start..start + count)?;
+            self.paint_rows(rows, start..start + count, links)?;
             self.scroll_up(count)?;
             start += count;
         }
@@ -157,11 +176,15 @@ impl SyncedBackend {
     /// Leaves `tail` as the last lines on the main screen, with the cursor
     /// on the row below them for whatever the shell prints next. Replaces
     /// every visible row; `tail` must leave that row free.
-    pub(crate) fn finish_main_screen(&mut self, tail: &Buffer) -> io::Result<()> {
+    pub(crate) fn finish_main_screen(
+        &mut self,
+        tail: &Buffer,
+        links: &[ScreenLink],
+    ) -> io::Result<()> {
         debug_assert_eq!(self.screen, TerminalScreen::Main);
         let height = self.size()?.height;
         queue!(self.inner, BeginSynchronizedUpdate)?;
-        self.paint_rows(tail, 0..tail.area.height)?;
+        self.paint_rows(tail, 0..tail.area.height, links)?;
         queue_erase_rows(&mut self.inner, tail.area.height..height)?;
         queue!(self.inner, MoveTo(0, tail.area.height), Show)?;
         Backend::flush(self)

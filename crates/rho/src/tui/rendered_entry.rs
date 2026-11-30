@@ -2,7 +2,7 @@ use ratatui::text::Line;
 
 use super::{
     feed_image::RenderedImagePlacements, markdown::MarkdownCodeBlock,
-    markdown_image::MarkdownImageSource,
+    markdown_image::MarkdownImageSource, text_links::RowLink,
 };
 
 #[derive(Default)]
@@ -14,4 +14,6 @@ pub(super) struct RenderedEntry {
     pub(super) image_sources: Vec<MarkdownImageSource>,
     /// Rendered fallback rows corresponding to `image_sources`.
     pub(super) image_rows: Vec<usize>,
+    /// Linked paths, by row of `lines` and display column.
+    pub(super) links: Vec<RowLink>,
 }

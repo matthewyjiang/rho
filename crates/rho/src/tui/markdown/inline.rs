@@ -8,13 +8,20 @@ use ratatui::style::Style;
 #[path = "inline_escape_tests.rs"]
 mod escape_tests;
 
-use super::super::{markdown_image, theme::Theme};
+use super::super::{
+    markdown_image,
+    path_links::{PathLinkStyle, PathLinker},
+    theme::Theme,
+};
 use super::{
     escapes::{find_unescaped, is_escaped, unescape},
-    math, StyledSegment,
+    math, LinkedRun,
 };
 
-pub(super) fn markdown_inline_segments(line: &str) -> Vec<StyledSegment> {
+/// `line`'s inline Markdown as styled segments. `linker` links workspace
+/// paths in prose and in code spans that hold nothing but a path; links,
+/// images, emphasis, and math stay as they are.
+pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) -> Vec<LinkedRun> {
     let mut segments = Vec::new();
     let mut rest = line;
     while !rest.is_empty() {
@@ -26,28 +33,29 @@ pub(super) fn markdown_inline_segments(line: &str) -> Vec<StyledSegment> {
                 style,
             }) => {
                 if start > 0 {
-                    segments.push(StyledSegment::new(unescape(&rest[..start]), Theme::text()));
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
                 let content_start = start + marker_len;
                 let marked_end = end + marker_len;
-                segments.push(StyledSegment::new(
-                    if rest[start..].starts_with('`') {
-                        rest[content_start..end].to_string()
-                    } else {
-                        unescape(&rest[content_start..end])
-                    },
-                    style,
-                ));
+                let content = &rest[content_start..end];
+                if rest[start..].starts_with('`') {
+                    match linker.whole(content, PathLinkStyle::transcript()) {
+                        Some(runs) => segments.extend(runs),
+                        None => segments.push(LinkedRun::plain(content.to_string(), style)),
+                    }
+                } else {
+                    segments.push(LinkedRun::plain(unescape(content), style));
+                }
                 rest = &rest[marked_end..];
             }
             Some(MarkdownSpan::Image { start, end, alt }) => {
                 if start > 0 {
-                    segments.push(StyledSegment::new(unescape(&rest[..start]), Theme::text()));
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
                 // Inline images cannot reserve rows inside wrapped prose, so
                 // they fall back to their alt text.
                 if !alt.is_empty() {
-                    segments.push(StyledSegment::new(alt, Theme::text()));
+                    segments.push(LinkedRun::plain(alt, Theme::text()));
                 }
                 rest = &rest[end..];
             }
@@ -58,18 +66,18 @@ pub(super) fn markdown_inline_segments(line: &str) -> Vec<StyledSegment> {
                 target,
             }) => {
                 if start > 0 {
-                    segments.push(StyledSegment::new(unescape(&rest[..start]), Theme::text()));
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
-                segments.push(StyledSegment::new(label, Theme::text()));
-                segments.push(StyledSegment::new(": ".to_string(), Theme::text()));
-                segments.push(StyledSegment::new(target, Theme::markdown_link()));
+                segments.push(LinkedRun::plain(label, Theme::text()));
+                segments.push(LinkedRun::plain(": ".to_string(), Theme::text()));
+                segments.push(LinkedRun::plain(target, Theme::markdown_link()));
                 rest = &rest[end..];
             }
             Some(MarkdownSpan::RawUrl { start, end }) => {
                 if start > 0 {
-                    segments.push(StyledSegment::new(unescape(&rest[..start]), Theme::text()));
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
-                segments.push(StyledSegment::new(
+                segments.push(LinkedRun::plain(
                     rest[start..end].to_string(),
                     Theme::markdown_link(),
                 ));
@@ -77,17 +85,17 @@ pub(super) fn markdown_inline_segments(line: &str) -> Vec<StyledSegment> {
             }
             Some(MarkdownSpan::InlineMath { start, end }) => {
                 if start > 0 {
-                    segments.push(StyledSegment::new(unescape(&rest[..start]), Theme::text()));
+                    push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
                 let source = &rest[start + "$".len()..end - "$".len()];
                 match math::render_inline_math(source) {
                     Some(text) => {
-                        segments.push(StyledSegment::new(text, Theme::code_text()));
+                        segments.push(LinkedRun::plain(text, Theme::code_text()));
                     }
                     // Formulas taller than one row keep their literal source so
                     // no math is lost inside wrapped prose.
                     None => {
-                        segments.push(StyledSegment::new(
+                        segments.push(LinkedRun::plain(
                             rest[start..end].to_string(),
                             Theme::text(),
                         ));
@@ -96,12 +104,17 @@ pub(super) fn markdown_inline_segments(line: &str) -> Vec<StyledSegment> {
                 rest = &rest[end..];
             }
             None => {
-                segments.push(StyledSegment::new(unescape(rest), Theme::text()));
+                push_prose(&mut segments, &unescape(rest), linker);
                 break;
             }
         }
     }
     segments
+}
+
+fn push_prose(segments: &mut Vec<LinkedRun>, text: &str, linker: &mut PathLinker<'_>) {
+    let runs = linker.prose(text, Theme::text(), PathLinkStyle::transcript());
+    segments.extend(runs);
 }
 
 #[derive(Debug)]
@@ -631,7 +644,7 @@ fn is_word_char(ch: char) -> bool {
 }
 
 pub(super) fn markdown_inline_text(line: &str) -> String {
-    markdown_inline_segments(line)
+    markdown_inline_segments(line, &mut PathLinker::off())
         .iter()
         .map(|segment| segment.text.as_str())
         .collect()

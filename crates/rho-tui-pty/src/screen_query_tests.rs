@@ -15,3 +15,19 @@ fn cursor_queries_reply_at_the_requested_position_across_chunks() {
         assert_eq!(screen.take_terminal_replies(), Vec::<u8>::new());
     }
 }
+
+// Covers: scenarios read where OSC 8 hyperlinks were written, including URLs
+// holding `;`. Owner: terminal emulation.
+#[test]
+fn hyperlink_writes_record_their_row_columns_and_url() {
+    let mut screen = ScreenModel::new(4, 20);
+    screen.process(b"ab\x1b]8;;file://h/a;b.rs\x1b\\cd\x1b]8;;\x1b\\e");
+    assert_eq!(
+        screen.hyperlinks(),
+        [super::HyperlinkWrite {
+            row: 0,
+            columns: 2..4,
+            url: "file://h/a;b.rs".into(),
+        }]
+    );
+}

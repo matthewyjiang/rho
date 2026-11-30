@@ -25,10 +25,12 @@ use ratatui::{
 };
 
 use super::{
-    history_cache::{HistoryLineCache, HistoryRenderSettings},
+    history_cache::{HistoryLineCache, HistoryLineSlice, HistoryRenderSettings},
     render::entry_lines,
     screen_layout::terminal_meets_minimum,
     synced_backend::repaint_every_row,
+    text_links::LinkedLines,
+    transcript_links::screen_links,
     App, DefaultTerminal,
 };
 
@@ -141,7 +143,7 @@ pub(super) struct ScrollbackFeed {
     /// Unwritten rows of a transcript replaced since the last paint, for it
     /// to write. `Some` until then, so a second replacement before it does
     /// not write the new header early.
-    retired: Option<Vec<Line<'static>>>,
+    retired: Option<LinkedLines>,
     /// `None` before the first paint.
     last_paint: Option<LastPaint>,
     /// The transcript entry of the surface the keyboard was on at the last
@@ -288,7 +290,7 @@ struct FeedDocument {
 /// Rows [`App::take_unwritten_rows`] took, and screen rows to push back
 /// into scrollback before them.
 struct UnwrittenRows {
-    rows: Vec<Line<'static>>,
+    rows: LinkedLines,
     foreign_rows: u16,
 }
 
@@ -358,12 +360,12 @@ impl App {
                 let end = pane_start.min(document.committed_len).max(settled.mark_row);
                 (self.feed_mut().retired.take().unwrap_or_default(), end)
             }
-            FeedRows::Hold => (Vec::new(), settled.mark_row),
+            FeedRows::Hold => (LinkedLines::default(), settled.mark_row),
         };
-        rows.extend(self.feed_rows(settings, settled.mark_row..end));
+        rows.append(self.feed_rows(settings, settled.mark_row..end));
         self.set_feed_mark(end, document);
         let repaint = std::mem::take(&mut self.feed_mut().repaint_pending);
-        if rows.is_empty() && settled.foreign_rows == 0 {
+        if rows.lines.is_empty() && settled.foreign_rows == 0 {
             return if repaint {
                 repaint_every_row(terminal)
             } else {
@@ -373,7 +375,7 @@ impl App {
         terminal
             .backend_mut()
             .push_screen_top(settled.foreign_rows)?;
-        write_to_scrollback(terminal, &rows, size)?;
+        write_to_scrollback(terminal, &rows, 0..rows.lines.len(), size)?;
         repaint_every_row(terminal)
     }
 
@@ -398,18 +400,21 @@ impl App {
         };
         if let Some(settings) = settings {
             let unwritten = self.take_unwritten_rows(settings, size);
-            rows.extend(unwritten.rows);
+            rows.append(unwritten.rows);
             foreign_rows = unwritten.foreign_rows;
         }
         // A resize since the last paint, such as during shutdown, is
         // reconciled as a paint would.
         terminal.backend_mut().push_screen_top(foreign_rows)?;
-        let kept = rows.len().min(usize::from(size.height.saturating_sub(1)));
-        let (head, tail) = rows.split_at(rows.len() - kept);
-        write_to_scrollback(terminal, head, size)?;
-        terminal
-            .backend_mut()
-            .finish_main_screen(&rows_buffer(tail, size.width))
+        let kept = rows
+            .lines
+            .len()
+            .min(usize::from(size.height.saturating_sub(1)));
+        let head = rows.lines.len() - kept;
+        write_to_scrollback(terminal, &rows, 0..head, size)?;
+        let tail = rows_buffer(&rows.lines[head..], size.width);
+        let links = screen_links(&rows.links_in(head..rows.lines.len()), tail.area);
+        terminal.backend_mut().finish_main_screen(&tail, &links)
     }
 
     /// Keeps the rows of the transcript about to be replaced that are not in
@@ -520,12 +525,23 @@ impl App {
         feed.set_mark(row, self.history.lines(), self.history.len(), document);
     }
 
+    /// History rows `rows` and the links on them.
     fn feed_rows(
         &mut self,
         settings: HistoryRenderSettings,
         rows: std::ops::Range<usize>,
-    ) -> Vec<Line<'static>> {
-        self.visible_history_lines_with_live(settings.width, settings, rows.start, rows.len(), &[])
+    ) -> LinkedLines {
+        let (start, count) = (rows.start, rows.len());
+        LinkedLines {
+            lines: self.visible_history_lines_with_live(
+                settings.width,
+                settings,
+                start,
+                count,
+                &[],
+            ),
+            links: self.history_links(settings, HistoryLineSlice { start, count }),
+        }
     }
 
     fn feed_mut(&mut self) -> &mut ScrollbackFeed {
@@ -542,16 +558,20 @@ fn rows_text(rows: &[Line<'_>]) -> String {
         .collect()
 }
 
-/// Writes `rows` to scrollback a screen at a time.
+/// Writes rows `written` of `rows`, with their links, to scrollback a
+/// screen at a time.
 fn write_to_scrollback(
     terminal: &mut DefaultTerminal,
-    rows: &[Line<'static>],
+    rows: &LinkedLines,
+    written: std::ops::Range<usize>,
     size: Size,
 ) -> io::Result<()> {
-    for slice in rows.chunks(usize::from(size.height.max(1))) {
-        terminal
-            .backend_mut()
-            .push_to_scrollback(&rows_buffer(slice, size.width))?;
+    let screen = usize::from(size.height.max(1));
+    for start in written.clone().step_by(screen) {
+        let chunk = start..(start + screen).min(written.end);
+        let buffer = rows_buffer(&rows.lines[chunk.clone()], size.width);
+        let links = screen_links(&rows.links_in(chunk), buffer.area);
+        terminal.backend_mut().push_to_scrollback(&buffer, &links)?;
     }
     Ok(())
 }

@@ -83,7 +83,9 @@ mod line_editor;
 mod line_editor_view;
 mod panel_overlay;
 mod text_input;
+mod text_links;
 mod text_view_overlay;
+mod transcript_links;
 
 fn plural_suffix(count: usize) -> &'static str {
     if count == 1 {
@@ -163,6 +165,7 @@ mod panel_pointer;
 mod panel_text;
 mod paste_burst;
 mod paste_mode;
+mod path_links;
 mod pending_input;
 mod permission_mode;
 mod picker;
@@ -659,6 +662,8 @@ struct App {
     /// Run ids seen on the live panel while the picker is open.
     attach_seen_live: std::collections::HashSet<String>,
     last_mouse_position: Option<(u16, u16)>,
+    /// Path links the frame being drawn painted over the history pane.
+    painted_links: transcript_links::PaintedLinks,
     /// Screen-space drag selection for text outside the history area.
     screen_selection: Option<TextSelection>,
     /// Fetched argument suggestions for the MCP prompt being typed, so palette

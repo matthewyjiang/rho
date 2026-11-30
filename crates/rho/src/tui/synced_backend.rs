@@ -24,8 +24,10 @@ use ratatui::{
     Terminal,
 };
 
+mod hyperlinks;
 mod main_screen;
 
+pub(crate) use hyperlinks::{FrameHyperlinks, ScreenLink};
 pub(crate) use main_screen::{claim_main_screen, queue_erase_rows};
 
 /// Rho's interactive terminal. Every TUI surface draws through this type so no
@@ -61,6 +63,7 @@ pub(crate) fn try_init(screen: TerminalScreen) -> io::Result<DefaultTerminal> {
     Terminal::new(SyncedBackend {
         inner: CrosstermBackend::new(io::stdout()),
         screen,
+        hyperlinks: FrameHyperlinks::default(),
     })
 }
 
@@ -109,6 +112,14 @@ pub(crate) fn repaint_every_row(terminal: &mut DefaultTerminal) -> io::Result<()
 pub(crate) struct SyncedBackend {
     inner: CrosstermBackend<Stdout>,
     screen: TerminalScreen,
+    hyperlinks: FrameHyperlinks,
+}
+
+impl SyncedBackend {
+    /// Where a frame's painter puts the links the next draw writes.
+    pub(crate) fn frame_hyperlinks(&self) -> FrameHyperlinks {
+        self.hyperlinks.clone()
+    }
 }
 
 /// Size of the terminal this backend draws to, read from stdout with one ioctl.
@@ -175,7 +186,7 @@ impl Backend for SyncedBackend {
         queue!(self.inner, BeginSynchronizedUpdate)?;
         let mut cells: Vec<_> = content.collect();
         write_covered_cells_first(&mut cells);
-        self.inner.draw(cells.into_iter())
+        hyperlinks::draw_linked(&mut self.inner, cells, &self.hyperlinks.take())
     }
 
     fn flush(&mut self) -> io::Result<()> {

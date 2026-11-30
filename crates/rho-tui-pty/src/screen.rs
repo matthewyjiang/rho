@@ -22,9 +22,44 @@ struct TerminalReplies {
     /// A real terminal keeps showing it until the frame ends, so every reader
     /// sees whole frames rather than a half-written one.
     presented: Option<vt100::Screen>,
+    /// Every OSC 8 hyperlink written so far, oldest first.
+    hyperlinks: Vec<HyperlinkWrite>,
+    /// The hyperlink opened and not closed yet: its URL and where it opened.
+    open_hyperlink: Option<(String, (u16, u16))>,
+}
+
+/// Cells written inside one OSC 8 hyperlink: row `row`, columns `columns`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HyperlinkWrite {
+    pub row: u16,
+    pub columns: std::ops::Range<u16>,
+    pub url: String,
 }
 
 impl vt100::Callbacks for TerminalReplies {
+    /// OSC 8 `8;params;url` opens a hyperlink and an empty URL closes it.
+    /// A link written over one row records the columns between the two.
+    fn unhandled_osc(&mut self, screen: &mut vt100::Screen, params: &[&[u8]]) {
+        let [b"8", _, url @ ..] = params else {
+            return;
+        };
+        // A URL may itself hold `;`, which the parser split on.
+        let url = String::from_utf8_lossy(&url.join(&b';')).into_owned();
+        let cursor = screen.cursor_position();
+        if let Some((open_url, (row, column))) = self.open_hyperlink.take() {
+            if row == cursor.0 && column < cursor.1 {
+                self.hyperlinks.push(HyperlinkWrite {
+                    row,
+                    columns: column..cursor.1,
+                    url: open_url,
+                });
+            }
+        }
+        if !url.is_empty() {
+            self.open_hyperlink = Some((url, cursor));
+        }
+    }
+
     fn unhandled_csi(
         &mut self,
         screen: &mut vt100::Screen,
@@ -117,6 +152,11 @@ impl ScreenModel {
             .presented
             .as_ref()
             .unwrap_or_else(|| self.parser.screen())
+    }
+
+    /// Every OSC 8 hyperlink written so far, oldest first.
+    pub fn hyperlinks(&self) -> &[HyperlinkWrite] {
+        &self.parser.callbacks().hyperlinks
     }
 
     pub(crate) fn take_terminal_replies(&mut self) -> Vec<u8> {

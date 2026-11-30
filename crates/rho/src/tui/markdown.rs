@@ -39,12 +39,18 @@ pub(in crate::tui) use table::{streaming_table, streaming_table_bottom_border, S
 #[path = "markdown/table_tests.rs"]
 mod table_tests;
 
+#[cfg(test)]
+#[path = "markdown/links_tests.rs"]
+mod links_tests;
+
 use super::{
+    path_links::PathLinker,
     render::{
         display_width, hard_wrap_ranges, hard_wrap_styled_spans, slice_spans_by_bytes,
         soft_wrap_visible_ranges, truncate_to_display_width, wrap_line_at_whitespace_ranges,
         wrap_line_at_whitespace_ranges_with_protected_prefix,
     },
+    text_links::{place_on_row, spans_and_links, LinkedLines, LinkedRun, RowLink},
     theme::Theme,
 };
 
@@ -65,6 +71,7 @@ pub(super) fn push_wrapped_markdown_without_copy_button(
             state,
             CodeBlockCopyButton::Hidden,
             line_start,
+            &mut PathLinker::off(),
         )
         .lines,
     );
@@ -90,6 +97,8 @@ pub(super) struct RenderedMarkdown {
     pub(super) image_sources: Vec<super::markdown_image::MarkdownImageSource>,
     /// Rendered fallback rows corresponding to `image_sources`.
     pub(super) image_rows: Vec<usize>,
+    /// Where linked paths in prose landed.
+    pub(super) links: Vec<RowLink>,
 }
 
 /// Render-local open fenced block: fence marker, optional highlighter, and
@@ -119,12 +128,23 @@ pub(super) fn render_markdown(
     width: usize,
     state: &mut CodeFenceState,
 ) -> RenderedMarkdown {
+    render_markdown_linked(text, width, state, &mut PathLinker::off())
+}
+
+/// [`render_markdown`], linking the workspace paths `linker` knows to be files.
+pub(super) fn render_markdown_linked(
+    text: &str,
+    width: usize,
+    state: &mut CodeFenceState,
+    linker: &mut PathLinker<'_>,
+) -> RenderedMarkdown {
     render_markdown_from_fence_state(
         text,
         width,
         state,
         CodeBlockCopyButton::Visible,
         StreamLineStart::Fresh,
+        linker,
     )
 }
 
@@ -134,9 +154,11 @@ fn render_markdown_from_fence_state(
     state: &mut CodeFenceState,
     copy_button: CodeBlockCopyButton,
     line_start: StreamLineStart,
+    linker: &mut PathLinker<'_>,
 ) -> RenderedMarkdown {
     let width = width.max(1);
     let mut lines = Vec::new();
+    let mut links = Vec::new();
     let mut code_blocks = Vec::new();
     let mut image_sources = Vec::new();
     let mut image_rows = Vec::new();
@@ -157,11 +179,8 @@ fn render_markdown_from_fence_state(
         // detection so text like `# x` mid-item is not read as a heading.
         if line_index == 0 && active.is_none() {
             if let Some(indent) = line_start.continued_indent(width) {
-                lines.extend(wrap_styled_segments(
-                    &markdown_inline_segments(raw_line),
-                    width,
-                    indent,
-                ));
+                let segments = markdown_inline_segments(raw_line, linker);
+                wrap_styled_segments(&segments, width, indent).push_into(&mut lines, &mut links);
                 line_index += 1;
                 continue;
             }
@@ -268,10 +287,10 @@ fn render_markdown_from_fence_state(
                     .into_iter()
                     .map(|segment| {
                         let style = segment.style(plain);
-                        StyledSegment::new(segment.text, style)
+                        LinkedRun::plain(segment.text, style)
                     })
                     .collect(),
-                None => vec![StyledSegment::new(raw_line.to_string(), plain)],
+                None => vec![LinkedRun::plain(raw_line.to_string(), plain)],
             };
             lines.extend(wrap_styled_segments_hard(&segments, width));
             line_index += 1;
@@ -279,9 +298,9 @@ fn render_markdown_from_fence_state(
         }
 
         if let Some((table_lines, consumed_lines)) =
-            table::markdown_table_lines(&raw_lines[line_index..], width)
+            table::markdown_table_lines(&raw_lines[line_index..], width, linker)
         {
-            lines.extend(table_lines);
+            table_lines.push_into(&mut lines, &mut links);
             line_index += consumed_lines;
             continue;
         }
@@ -311,11 +330,9 @@ fn render_markdown_from_fence_state(
             continue;
         }
 
-        lines.extend(wrap_styled_segments(
-            &markdown_inline_segments(raw_line),
-            width,
-            ContinuationIndent::list_item(raw_line, width),
-        ));
+        let segments = markdown_inline_segments(raw_line, linker);
+        let indent = ContinuationIndent::list_item(raw_line, width);
+        wrap_styled_segments(&segments, width, indent).push_into(&mut lines, &mut links);
         line_index += 1;
     }
 
@@ -350,18 +367,7 @@ fn render_markdown_from_fence_state(
         code_blocks,
         image_sources,
         image_rows,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StyledSegment {
-    text: String,
-    style: Style,
-}
-
-impl StyledSegment {
-    fn new(text: String, style: Style) -> Self {
-        Self { text, style }
+        links,
     }
 }
 
@@ -399,12 +405,12 @@ fn push_closed_panel(
             let mut body = Vec::new();
             let plain = Theme::code_text();
             for content_line in source.lines() {
-                let segments = vec![StyledSegment::new(content_line.to_string(), plain)];
+                let segments = vec![LinkedRun::plain(content_line.to_string(), plain)];
                 body.extend(wrap_styled_segments_hard(&segments, width));
             }
             if body.is_empty() {
                 body.extend(wrap_styled_segments_hard(
-                    &[StyledSegment::new(String::new(), plain)],
+                    &[LinkedRun::plain(String::new(), plain)],
                     width,
                 ));
             }
@@ -509,7 +515,7 @@ pub(in crate::tui) fn code_block_copy_columns(width: usize) -> Option<std::ops::
 /// Hard-wrap highlighted segments at display-width columns, preserving span
 /// styles across breaks. Code needs hard wrapping; [`wrap_styled_segments`]
 /// soft-wraps at whitespace and would reflow source lines.
-fn wrap_styled_segments_hard(segments: &[StyledSegment], width: usize) -> Vec<Line<'static>> {
+fn wrap_styled_segments_hard(segments: &[LinkedRun], width: usize) -> Vec<Line<'static>> {
     let text = segments
         .iter()
         .map(|segment| segment.text.as_str())
@@ -534,57 +540,54 @@ fn markdown_heading_lines(heading: heading::AtxHeading<'_>, width: usize) -> Vec
         return vec![Line::from(Span::styled(String::new(), heading_style))];
     }
 
-    let segments = markdown_inline_segments(heading.content)
+    let segments = markdown_inline_segments(heading.content, &mut PathLinker::off())
         .into_iter()
-        .map(|segment| StyledSegment::new(segment.text, heading_style.patch(segment.style)))
+        .map(|segment| LinkedRun::plain(segment.text, heading_style.patch(segment.style)))
         .collect::<Vec<_>>();
-    wrap_styled_segments(&segments, width, ContinuationIndent::Flush)
+    wrap_styled_segments(&segments, width, ContinuationIndent::Flush).lines
 }
 
 fn wrap_styled_segments(
-    segments: &[StyledSegment],
+    segments: &[LinkedRun],
     width: usize,
     indent: ContinuationIndent,
-) -> Vec<Line<'static>> {
+) -> LinkedLines {
     let text = segments
         .iter()
         .map(|segment| segment.text.as_str())
         .collect::<String>();
-    let spans = segments
-        .iter()
-        .map(|segment| Span::styled(segment.text.clone(), segment.style))
-        .collect::<Vec<_>>();
+    let (spans, text_links) = spans_and_links(segments);
 
-    let lines = soft_wrap_visible_ranges(&text, wrap_markdown_line_ranges(&text, width, indent))
-        .map(|range| {
-            let mut chunk = slice_spans_by_bytes(&spans, range.start, range.end);
-            let pad = indent.row_indent(range.start);
-            if pad > 0 && !chunk.is_empty() {
-                chunk.insert(0, Span::styled(" ".repeat(pad), Theme::text()));
-            }
-            if chunk.is_empty() {
-                // Preserve an empty content row so underline/style state does not
-                // leak from adjacent lines when a wrap yields no visible glyphs.
-                Line::from(Span::styled(
-                    String::new(),
-                    Style::default().remove_modifier(ratatui::style::Modifier::UNDERLINED),
-                ))
-            } else {
-                Line::from(chunk)
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    let mut links = Vec::new();
+    for range in soft_wrap_visible_ranges(&text, wrap_markdown_line_ranges(&text, width, indent)) {
+        let mut chunk = slice_spans_by_bytes(&spans, range.start, range.end);
+        let pad = indent.row_indent(range.start);
+        if pad > 0 && !chunk.is_empty() {
+            chunk.insert(0, Span::styled(" ".repeat(pad), Theme::text()));
+        }
+        place_on_row(&text_links, &text, range, lines.len(), pad, &mut links);
+        lines.push(if chunk.is_empty() {
+            // Preserve an empty content row so underline/style state does not
+            // leak from adjacent lines when a wrap yields no visible glyphs.
+            Line::from(Span::styled(
+                String::new(),
+                Style::default().remove_modifier(ratatui::style::Modifier::UNDERLINED),
+            ))
+        } else {
+            Line::from(chunk)
+        });
+    }
 
     // A whitespace-only continued tail is break padding for rows already on
     // screen; it adds no row of its own.
     if lines.is_empty() && !matches!(indent, ContinuationIndent::Continued(_)) {
-        vec![Line::from(Span::styled(
+        lines.push(Line::from(Span::styled(
             String::new(),
             Style::default().remove_modifier(ratatui::style::Modifier::UNDERLINED),
-        ))]
-    } else {
-        lines
+        )));
     }
+    LinkedLines { lines, links }
 }
 
 #[cfg(test)]

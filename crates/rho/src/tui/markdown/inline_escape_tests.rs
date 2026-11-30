@@ -44,10 +44,11 @@ fn escape_aware_inline_spans() {
         ),
         (r"\a \é \! \\", vec![("\\a \\é ! \\", plain)]),
     ] {
-        let actual: Vec<_> = markdown_inline_segments(source)
-            .into_iter()
-            .map(|segment| (segment.text, segment.style))
-            .collect();
+        let actual: Vec<_> =
+            markdown_inline_segments(source, &mut crate::tui::path_links::PathLinker::off())
+                .into_iter()
+                .map(|segment| (segment.text, segment.style))
+                .collect();
         let expected: Vec<_> = expected
             .into_iter()
             .map(|(text, style)| (text.to_owned(), style))

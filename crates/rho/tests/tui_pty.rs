@@ -721,6 +721,13 @@ fn code_wrap_grapheme() {
     assert_pass("code_wrap_grapheme");
 }
 
+// Covers: transcript paths naming workspace files are drawn as OSC 8 links.
+// Owner: interactive TUI.
+#[test]
+fn transcript_path_links() {
+    assert_pass("transcript_path_links");
+}
+
 #[test]
 fn streaming_markdown_stability() {
     assert_pass("streaming_markdown_stability");

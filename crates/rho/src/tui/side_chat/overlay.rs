@@ -204,6 +204,7 @@ impl SideOverlay {
                 /*max_tool_output_lines*/ 0,
                 /*max_image_height*/ 0,
                 trailing_blank,
+                &mut crate::tui::path_links::PathLinker::off(),
             );
             body.copy_hits
                 .extend(rendered.code_blocks.into_iter().map(|block| CopyHit {

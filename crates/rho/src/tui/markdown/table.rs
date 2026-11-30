@@ -4,9 +4,10 @@ use ratatui::{
 };
 
 use super::{
-    display_width, markdown_inline_segments, wrap_styled_segments, ContinuationIndent,
-    StyledSegment, Theme,
+    display_width, markdown_inline_segments, wrap_styled_segments, ContinuationIndent, LinkedLines,
+    LinkedRun, Theme,
 };
+use crate::tui::path_links::PathLinker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TableAlignment {
@@ -21,12 +22,16 @@ struct MarkdownTable {
     rows: Vec<Vec<String>>,
 }
 
+/// The table at the start of `lines`, painted with the paths `linker` knows
+/// to be files linked, and how many source lines it took.
 pub(super) fn markdown_table_lines(
     lines: &[&str],
     width: usize,
-) -> Option<(Vec<Line<'static>>, usize)> {
+    linker: &mut PathLinker<'_>,
+) -> Option<(LinkedLines, usize)> {
     let (table, consumed_lines) = parse_markdown_table(lines)?;
-    render_markdown_table(&table, width).map(|lines| (lines, consumed_lines))
+    let column_widths = column_widths_for(&table, width)?;
+    Some((paint_table(&table, &column_widths, linker), consumed_lines))
 }
 
 pub(super) fn markdown_table_line_count(lines: &[&str]) -> Option<usize> {
@@ -212,11 +217,6 @@ fn markdown_table_alignment(cell: &str) -> Option<TableAlignment> {
     })
 }
 
-fn render_markdown_table(table: &MarkdownTable, width: usize) -> Option<Vec<Line<'static>>> {
-    let column_widths = column_widths_for(table, width)?;
-    Some(paint_table(table, &column_widths))
-}
-
 fn column_widths_for(table: &MarkdownTable, width: usize) -> Option<Vec<usize>> {
     let column_count = table.alignments.len();
     let border_width = column_count + 1;
@@ -226,7 +226,7 @@ fn column_widths_for(table: &MarkdownTable, width: usize) -> Option<Vec<usize>> 
         return None;
     }
 
-    let styled_rows = styled_table_rows(table);
+    let styled_rows = styled_table_rows(table, &mut PathLinker::off());
     let mut column_widths = (0..column_count)
         .map(|column| {
             styled_rows
@@ -248,42 +248,46 @@ fn column_widths_for(table: &MarkdownTable, width: usize) -> Option<Vec<usize>> 
     Some(column_widths)
 }
 
-fn styled_table_rows(table: &MarkdownTable) -> Vec<Vec<Vec<StyledSegment>>> {
+fn styled_table_rows(
+    table: &MarkdownTable,
+    linker: &mut PathLinker<'_>,
+) -> Vec<Vec<Vec<LinkedRun>>> {
     table
         .rows
         .iter()
         .map(|row| {
             row.iter()
-                .map(|cell| markdown_inline_segments(cell))
+                .map(|cell| markdown_inline_segments(cell, linker))
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
-fn paint_table(table: &MarkdownTable, column_widths: &[usize]) -> Vec<Line<'static>> {
-    let styled_rows = styled_table_rows(table);
+fn paint_table(
+    table: &MarkdownTable,
+    column_widths: &[usize],
+    linker: &mut PathLinker<'_>,
+) -> LinkedLines {
+    let styled_rows = styled_table_rows(table, linker);
     let mut lines = vec![table_border(column_widths, '┌', '┬', '┐')];
+    let mut links = Vec::new();
     for (row_index, row) in styled_rows.iter().enumerate() {
-        lines.extend(paint_table_row(
-            row,
-            column_widths,
-            &table.alignments,
-            row_index == 0,
-        ));
+        paint_table_row(row, column_widths, &table.alignments, row_index == 0)
+            .push_into(&mut lines, &mut links);
         if row_index == 0 {
             lines.push(table_border(column_widths, '├', '┼', '┤'));
         }
     }
     lines.push(table_border(column_widths, '└', '┴', '┘'));
-    lines
+    LinkedLines { lines, links }
 }
 
 fn paint_table_row(
-    row: &[Vec<StyledSegment>],
+    row: &[Vec<LinkedRun>],
     column_widths: &[usize],
     alignments: &[TableAlignment],
     bold: bool,
-) -> Vec<Line<'static>> {
+) -> LinkedLines {
     let wrapped_cells = row
         .iter()
         .zip(column_widths)
@@ -291,13 +295,19 @@ fn paint_table_row(
             wrap_styled_segments(cell, *column_width, ContinuationIndent::Flush)
         })
         .collect::<Vec<_>>();
-    let row_height = wrapped_cells.iter().map(Vec::len).max().unwrap_or(1);
+    let row_height = wrapped_cells
+        .iter()
+        .map(|cell| cell.lines.len())
+        .max()
+        .unwrap_or(1);
     let mut lines = Vec::with_capacity(row_height);
+    let mut links = Vec::new();
     for visual_line in 0..row_height {
         let mut spans = vec![Span::styled("│", Theme::dim())];
-        for (column, cell_lines) in wrapped_cells.iter().enumerate() {
+        for (column, cell) in wrapped_cells.iter().enumerate() {
             spans.push(Span::styled(" ", Theme::text()));
-            let cell_spans = cell_lines
+            let cell_spans = cell
+                .lines
                 .get(visual_line)
                 .map(|line| line.spans.clone())
                 .unwrap_or_else(|| vec![Span::raw(String::new())]);
@@ -305,6 +315,13 @@ fn paint_table_row(
             let remaining = column_widths[column].saturating_sub(cell_width);
             let (left_padding, right_padding) = table_cell_padding(alignments[column], remaining);
             spans.push(Span::styled(" ".repeat(left_padding), Theme::text()));
+            let cell_column = spans_display_width(&spans);
+            links.extend(
+                cell.links
+                    .iter()
+                    .filter(|link| link.row == visual_line)
+                    .map(|link| link.shifted(0, cell_column)),
+            );
             spans.extend(cell_spans.into_iter().map(|span| {
                 if bold {
                     Span::styled(
@@ -320,7 +337,7 @@ fn paint_table_row(
         }
         lines.push(Line::from(spans));
     }
-    lines
+    LinkedLines { lines, links }
 }
 
 /// Frozen column geometry for a trailing table that can still grow.
@@ -362,7 +379,7 @@ impl StreamingTable {
         cells.resize(self.alignments.len(), String::new());
         let styled = cells
             .iter()
-            .map(|cell| markdown_inline_segments(cell))
+            .map(|cell| markdown_inline_segments(cell, &mut PathLinker::off()))
             .collect::<Vec<_>>();
         if styled
             .iter()
@@ -371,12 +388,7 @@ impl StreamingTable {
         {
             return None;
         }
-        Some(paint_table_row(
-            &styled,
-            &self.column_widths,
-            &self.alignments,
-            false,
-        ))
+        Some(paint_table_row(&styled, &self.column_widths, &self.alignments, false).lines)
     }
 }
 
@@ -395,7 +407,7 @@ fn parse_table_from_source(source: &str) -> Option<(MarkdownTable, usize)> {
     Some((table, consumed_source_len))
 }
 
-fn styled_segments_width(segments: &[StyledSegment]) -> usize {
+fn styled_segments_width(segments: &[LinkedRun]) -> usize {
     segments
         .iter()
         .map(|segment| display_width(&segment.text))

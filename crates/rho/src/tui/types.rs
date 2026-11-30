@@ -570,6 +570,20 @@ impl Entry {
     pub(super) fn is_provider_replaceable(&self) -> bool {
         matches!(self, Self::Assistant(_) | Self::Reasoning(_))
     }
+
+    /// Whether this is a tool call that has not ended yet.
+    pub(super) fn is_running_tool(&self) -> bool {
+        use rho_protocol::display::{Presentation, ToolCardStatus};
+        let Self::Tool(tool) = self else {
+            return false;
+        };
+        match &tool.presentation {
+            Presentation::Card(card) | Presentation::SummaryCard(card) => {
+                card.status == ToolCardStatus::Running
+            }
+            Presentation::Notification(_) => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
