@@ -49,11 +49,12 @@ pub(in crate::app) async fn secret(command: &McpSecretCommand) -> anyhow::Result
 
 /// The daemon's refusal; one that cannot reach its credential store, as a
 /// daemon started from an SSH login cannot reach the OS keyring, says how to
-/// choose the file store, which the daemon reads from its own config.
+/// choose the file store. The daemon reads that choice from its own config,
+/// unless the environment it was started with sets `RHO_CREDENTIAL_STORE`.
 fn store_refused(error: ClientError) -> anyhow::Error {
     if error.error_code() == Some(ErrorCode::CredentialStoreUnavailable) {
         anyhow::anyhow!(
-            "{error}\nto keep secrets in a private file instead, run `rho credential-store set file`, then try again"
+            "{error}\nto keep secrets in a private file instead, run `rho credential-store set file`, then try again; if the daemon's own environment sets RHO_CREDENTIAL_STORE, as a service unit can, change it there and restart the daemon"
         )
     } else {
         error.into()

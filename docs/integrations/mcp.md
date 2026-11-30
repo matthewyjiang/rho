@@ -108,8 +108,8 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 
 - **Where they live.** In the credential store of the [daemon](../daemon.md), under the server's identity, beside its [OAuth](#oauth) tokens: the store the daemon's config selects, never one a client's `RHO_CREDENTIAL_STORE` names. Secrets live on the machine that runs the server, so they work the same from a remote client or a service, whose environment you cannot easily change.
 - **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session's servers keep what they started with.
-- **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store.
-- **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`, in any casing. The config fails to load instead of choosing one.
+- **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store. `rho mcp list --connect` starts the servers itself and reads the store this machine's daemon uses, so run it where the daemon runs; from a remote client, use `/mcp`.
+- **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
 - **Scope.** A server reads only the secrets stored for its own identity. Plugin servers cannot declare either field. Deleting a server from config leaves its secrets stored; remove them with `rho mcp secret delete`.
 
 ## OAuth

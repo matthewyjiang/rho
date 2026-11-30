@@ -125,6 +125,15 @@ impl McpSessionOptions {
         }
     }
 
+    /// Read stored secrets from `store` instead of this process's own.
+    pub(crate) fn with_secret_store(
+        mut self,
+        store: Arc<dyn rho_providers::credentials::CredentialStore>,
+    ) -> Self {
+        self.secrets = store;
+        self
+    }
+
     /// Declare that this run can put a server's question in front of a person.
     pub(crate) fn with_elicitation(mut self, support: McpElicitationSupport) -> Self {
         self.services.elicitation = support;

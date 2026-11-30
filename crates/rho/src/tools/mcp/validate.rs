@@ -147,24 +147,33 @@ pub(crate) fn validate_stdio_environment(
     env_from_env: &BTreeMap<String, String>,
     env_from_secret: &[String],
 ) -> anyhow::Result<()> {
+    // Windows matches variable names in any casing, so a pair that differs
+    // only in case would set one variable twice.
+    let child = |name: &str| {
+        if cfg!(windows) {
+            name.to_ascii_uppercase()
+        } else {
+            name.to_owned()
+        }
+    };
     let mut child_names = HashSet::new();
     for (name, value) in env {
         validate_process_env_name(name, "env")?;
         validate_process_env_value(value, name)?;
-        if !child_names.insert(name.as_str()) {
+        if !child_names.insert(child(name)) {
             bail!("stdio env repeats child variable `{name}`");
         }
     }
     for (name, source) in env_from_env {
         validate_process_env_name(name, "env_from_env")?;
         validate_process_env_name(source, "env_from_env source")?;
-        if !child_names.insert(name.as_str()) {
+        if !child_names.insert(child(name)) {
             bail!("stdio env repeats child variable `{name}` across env and env_from_env");
         }
     }
     for name in env_from_secret {
         validate_secret_name(name)?;
-        if !child_names.insert(name.as_str()) {
+        if !child_names.insert(child(name)) {
             bail!(
                 "stdio env repeats child variable `{name}` across env, env_from_env, and env_from_secret"
             );

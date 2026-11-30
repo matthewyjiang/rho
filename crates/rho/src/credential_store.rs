@@ -204,6 +204,14 @@ pub(crate) fn probe(backend: CredentialStoreBackend) -> CredentialStoreProbe {
     probe_credential_store(backend)
 }
 
+/// The store a daemon started from this process keeps secrets in: the one
+/// the default config saves, without this process's `RHO_CREDENTIAL_STORE`,
+/// which such a daemon does not inherit (#1779).
+pub(crate) fn daemon_store() -> anyhow::Result<Arc<dyn CredentialStore>> {
+    let backend = StoreSelection::resolve(None, saved_policy_backend(None)?).backend;
+    Ok(open_credential_store(backend)?)
+}
+
 /// Backend saved in config, ignoring env overrides.
 ///
 /// `None` means the setting is unset and the OS store is used by default.

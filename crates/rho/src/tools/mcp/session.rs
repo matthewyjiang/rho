@@ -152,17 +152,30 @@ pub(super) async fn connect_server_bounded(
 ) -> ConnectResult {
     let environment = &options.environment.current();
     // A server missing a stored secret would fail anyway, as a less telling
-    // error, so it is not started.
-    let secrets = match secrets::resolve(
-        Arc::clone(&options.secrets),
-        identity,
-        server.transport.secret_names(),
+    // error, so it is not started. A store that stops answering, as a
+    // keyring can, must not hold the session's other servers, so the read
+    // gets the startup budget; its blocking thread ends when the store does.
+    let secrets = match tokio::time::timeout(
+        MCP_SERVER_STARTUP_BUDGET,
+        secrets::resolve(
+            Arc::clone(&options.secrets),
+            identity,
+            server.transport.secret_names(),
+        ),
     )
     .await
     {
-        Ok(StoredSecrets::Ready(values)) => values,
-        Ok(StoredSecrets::Missing(names)) => return ConnectResult::NeedsSecrets { names },
-        Err(error) => return ConnectResult::Failed { error },
+        Ok(Ok(StoredSecrets::Ready(values))) => values,
+        Ok(Ok(StoredSecrets::Missing(names))) => return ConnectResult::NeedsSecrets { names },
+        Ok(Err(error)) => return ConnectResult::Failed { error },
+        Err(_) => {
+            return ConnectResult::Failed {
+                error: anyhow::anyhow!(
+                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
+                    MCP_SERVER_STARTUP_BUDGET.as_secs()
+                ),
+            }
+        }
     };
     // Authorization runs before the startup clock. It carries its own budgets,
     // and a browser login is a person's pace, not a server's.
