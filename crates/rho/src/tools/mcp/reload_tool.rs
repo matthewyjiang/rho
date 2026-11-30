@@ -17,7 +17,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{McpHost, McpReloadChanges, McpServerStatus, McpSessionReport};
+use super::{McpHost, McpReloadChanges, McpSecretAsks, McpServerStatus, McpSessionReport};
 use crate::tools::{code_mode::ContextExposure, sdk_registry::ToolBundle};
 
 pub(crate) const TOOL_NAME: &str = "mcp_reload";
@@ -57,14 +57,22 @@ impl Tool for McpReloadTool {
                 .reload_from_config()
                 .await
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            Ok(ToolOutput::text(reloaded_text(&changes, &report)))
+            Ok(ToolOutput::text(reloaded_text(
+                &changes,
+                &report,
+                self.host.secret_asks(),
+            )))
         })
     }
 }
 
 /// What the model reads: the servers that changed, each started one's
 /// outcome, and when their tools arrive.
-fn reloaded_text(changes: &McpReloadChanges, report: &McpSessionReport) -> String {
+fn reloaded_text(
+    changes: &McpReloadChanges,
+    report: &McpSessionReport,
+    secret_asks: McpSecretAsks,
+) -> String {
     let McpReloadChanges {
         kept,
         started,
@@ -107,10 +115,18 @@ fn reloaded_text(changes: &McpReloadChanges, report: &McpSessionReport) -> Strin
             .is_some_and(|server| server.status() == McpServerStatus::NeedsSecret)
     }) {
         lines.push(
-            "A server that needs a secret starts once it is stored: ask the user for it with \
-             mcp_request_secret (find it with tool_search), or have them run `rho mcp secret \
-             set <server> <NAME>`, then call mcp_reload again."
-                .to_owned(),
+            match secret_asks {
+                McpSecretAsks::Available => {
+                    "A server that needs a secret starts once it is stored: ask the user for it \
+                     with mcp_request_secret (find it with tool_search), then call mcp_reload \
+                     again."
+                }
+                McpSecretAsks::Unavailable => {
+                    "A server that needs a secret starts once it is stored: have the user run \
+                     `rho mcp secret set <server> <NAME>`, then call mcp_reload again."
+                }
+            }
+            .to_owned(),
         );
     }
     lines.join("\n")

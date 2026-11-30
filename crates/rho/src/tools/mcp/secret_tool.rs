@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{validate_identity, validate_secret_name, McpHost};
+use super::{config::McpTransport, validate_identity, validate_secret_name, McpHost};
 use crate::tools::{code_mode::ContextExposure, sdk_registry::ToolBundle};
 
 pub(crate) const TOOL_NAME: &str = "mcp_request_secret";
@@ -35,6 +35,8 @@ pub(crate) struct SecretRequest {
     pub(crate) server: String,
     pub(crate) name: String,
     pub(crate) reason: Option<String>,
+    /// What receives the secret, as config names the server when it asks.
+    pub(crate) destination: rho_protocol::SecretDestination,
 }
 
 /// A [`SecretRequest`] waiting on the host. Dropping `reply` unanswered
@@ -49,8 +51,6 @@ pub(crate) struct PendingSecret {
 pub(crate) enum SecretOutcome {
     Stored,
     Declined,
-    /// The user gave a value the host could not store, and why.
-    NotStored(String),
 }
 
 pub(crate) type SecretRequestSender = mpsc::UnboundedSender<PendingSecret>;
@@ -111,7 +111,7 @@ impl Tool for McpSecretTool {
             validate_identity(&server)
                 .and_then(|()| validate_secret_name(&name))
                 .map_err(|error| invalid(format!("{error:#}")))?;
-            self.check_configured(&server, &name)?;
+            let destination = self.destination(&server, &name)?;
             let (reply, outcome) = oneshot::channel();
             self.requests
                 .send(PendingSecret {
@@ -120,6 +120,7 @@ impl Tool for McpSecretTool {
                         server: server.clone(),
                         name: name.clone(),
                         reason: reason.filter(|reason| !reason.trim().is_empty()),
+                        destination,
                     },
                     reply,
                 })
@@ -137,18 +138,20 @@ impl Tool for McpSecretTool {
                     "the user declined to give {name} for {server}, or their client cannot ask \
                      for secrets; they can store it with `rho mcp secret set {server} {name}`"
                 ))),
-                SecretOutcome::NotStored(error) => {
-                    Err(execution(format!("could not store {name}: {error}")))
-                }
             }
         })
     }
 }
 
 impl McpSecretTool {
-    /// Fails unless config, as a reload would read it now, gives `server`
-    /// a stored secret `name`.
-    fn check_configured(&self, server: &str, name: &str) -> Result<(), ToolError> {
+    /// Where `server`'s secret `name` goes, as config names the server now,
+    /// as a reload would read it; fails unless config gives `server` a
+    /// stored secret `name`.
+    fn destination(
+        &self,
+        server: &str,
+        name: &str,
+    ) -> Result<rho_protocol::SecretDestination, ToolError> {
         let servers = self
             .host
             .configured_servers()
@@ -169,7 +172,15 @@ impl McpSecretTool {
                  (stdio) or headers_from_secret (HTTP) first"
             )));
         }
-        Ok(())
+        Ok(match &config.transport {
+            McpTransport::Stdio { command, args, .. } => rho_protocol::SecretDestination::Process {
+                command: command.clone(),
+                args: args.clone(),
+            },
+            McpTransport::StreamableHttp { url, .. } => {
+                rho_protocol::SecretDestination::Http { url: url.clone() }
+            }
+        })
     }
 }
 

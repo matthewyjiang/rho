@@ -78,7 +78,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 121] = [
+    let cases: [(&str, bool); 122] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -132,6 +132,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "SessionMcpReloadOutcome",
             reads_as(unseen_tag(), SessionMcpReloadOutcome::Unknown),
+        ),
+        (
+            "SecretDestination",
+            reads_as(unseen_kind(), crate::SecretDestination::Unknown),
         ),
         (
             "CompactionThreshold",

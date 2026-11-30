@@ -22,6 +22,7 @@ pub(super) fn secret(request: &SecretRequest) -> Ask {
         server: request.server.clone(),
         name: request.name.clone(),
         reason: request.reason.clone(),
+        destination: request.destination.clone(),
     })
 }
 

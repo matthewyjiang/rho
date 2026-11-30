@@ -212,6 +212,10 @@ fn secret() -> (PendingSecret, oneshot::Receiver<SecretOutcome>) {
                 server: "probe".into(),
                 name: "TOKEN".into(),
                 reason: None,
+                destination: rho_protocol::SecretDestination::Process {
+                    command: "python3".into(),
+                    args: vec!["probe.py".into()],
+                },
             },
             reply,
         },

@@ -12,7 +12,6 @@ use super::{
     composer_vim::{TextChange, VimMode, VimOutcome},
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
-    secret_ask::SecretAskComposer,
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
     PasteBurstEnter, PasteBurstKey, PasteSegment,
 };
@@ -501,7 +500,7 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_pasted_input_text(text),
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
-            ComposerMode::SecretAsk(ask) => ask.editor.insert_text(text),
+            ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
             ComposerMode::TranscriptSearch(search) => search.insert_text(text),
             ComposerMode::Questionnaire(questionnaire) => {
@@ -521,12 +520,16 @@ impl App {
         let text = normalize_paste(text);
         // A secret goes straight into its masked field: never to a
         // surface, and never read as a media path to attach.
-        if let ComposerMode::SecretInput(SecretInput { editor, .. })
-        | ComposerMode::SecretAsk(SecretAskComposer { editor, .. }) =
-            self.input_ui.composer_mut()
-        {
-            editor.insert_text(&text);
-            return;
+        match self.input_ui.composer_mut() {
+            ComposerMode::SecretInput(SecretInput { editor, .. }) => {
+                editor.insert_text(&text);
+                return;
+            }
+            ComposerMode::SecretAsk(ask) => {
+                ask.insert_text(&text);
+                return;
+            }
+            _ => {}
         }
         if self.paste_into_surface(&text) {
             return;

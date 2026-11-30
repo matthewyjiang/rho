@@ -62,8 +62,8 @@ use crate::{
         session_assembly::SignIn,
         session_runtime::{
             ApprovalPolicy, CacheWarming, ChildAgents, CredentialFailure, HostCapabilities,
-            IdleTurns, QuestionSupport, RunShape, SecretAskSupport, SessionBuild, SessionLaunch,
-            SessionOpening, SessionRole, SessionRuntime, SessionUse,
+            IdleTurns, RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole,
+            SessionRuntime, SessionUse,
         },
         subagent_pool::SubagentPool,
         tools_prompt::ToolSourceLoad,
@@ -392,6 +392,7 @@ async fn open_runtime(
         host_prompt,
         questions,
         surfaces,
+        secret_asks,
         children,
         idle_turns,
         added_dirs,
@@ -490,12 +491,7 @@ async fn open_runtime(
             host_prompt,
         },
         host: HostCapabilities {
-            // The daemon stores what the person types; it can ask whenever
-            // a person can be asked at all.
-            secret_asks: match questions {
-                QuestionSupport::Available => SecretAskSupport::Available,
-                QuestionSupport::Unavailable => SecretAskSupport::Unavailable,
-            },
+            secret_asks,
             questions,
             surfaces,
             pull_requests,

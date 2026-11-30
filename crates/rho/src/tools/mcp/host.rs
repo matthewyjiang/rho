@@ -17,8 +17,8 @@ use std::{
 use rho_sdk::tool::Tool;
 
 use super::{
-    config::McpConfig, McpBundle, McpCatalog, McpReload, McpReloadChanges, McpSessionOptions,
-    McpSessionReport,
+    config::McpConfig, McpBundle, McpCatalog, McpReload, McpReloadChanges, McpSecretAsks,
+    McpSessionOptions, McpSessionReport,
 };
 
 /// The servers of one session, shared by its tool set and its tools.
@@ -42,6 +42,8 @@ struct State {
     /// What a reload connects servers with; `None` for a session that does
     /// not connect them.
     options: Option<McpSessionOptions>,
+    /// Whether the session can ask a person for a server's secret.
+    secret_asks: McpSecretAsks,
     discovery: Option<McpDiscovery>,
     changes: Option<McpChanges>,
 }
@@ -119,9 +121,17 @@ impl McpHost {
     }
 
     /// Lets the servers reload, connecting them with `options`, those the
-    /// session connected its servers with at start.
-    pub(crate) fn allow_reload(&self, options: McpSessionOptions) {
-        self.state().options = Some(options);
+    /// session connected its servers with at start, in a session that can
+    /// ask a person for their secrets when `secret_asks` says so.
+    pub(crate) fn allow_reload(&self, options: McpSessionOptions, secret_asks: McpSecretAsks) {
+        let mut state = self.state();
+        state.options = Some(options);
+        state.secret_asks = secret_asks;
+    }
+
+    /// Whether the session can ask a person for a server's secret.
+    pub(crate) fn secret_asks(&self) -> McpSecretAsks {
+        self.state().secret_asks
     }
 
     /// Sets how a reload finds the session's servers in config.

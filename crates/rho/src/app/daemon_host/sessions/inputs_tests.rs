@@ -890,32 +890,42 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
     );
 }
 
-// Covers: a person's secret takes its ask out, answered, naming the secret
-// for the daemon to store, and only what storing did reaches the turn; any
-// other request refuses a secret and stays open; and clients see the ask as
-// the server and name, never a value.
+// Covers: a person's value keeps its secret ask open while the daemon
+// stores it, refusing every other answer meanwhile, and names the secret to
+// store; a store that fails leaves the ask open for another try; one that
+// succeeds answers it, and only that it was stored reaches the turn. Any
+// other request refuses a value and stays as it was; clients see the ask as
+// the server, name, and destination, never a value.
 // Owner: daemon input requests.
 #[test]
-fn a_secret_ask_is_taken_out_only_for_its_value() {
+fn a_secret_ask_resolves_only_once_its_value_is_stored() {
     let mut inputs = Inputs::new(/*question_timeout*/ None);
     let (asked, mut asked_turn) = mpsc::unbounded_channel();
     inputs.note(Asker::Turn, &asked, &secret(0), UNIX_EPOCH);
     let ask = opened(&mut inputs);
     let (question_id, _question_turn) = open(&mut inputs, &question("q"));
+    let code =
+        |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
 
-    let refused = inputs
-        .take_secret(question_id)
-        .map(drop)
-        .map_err(|error| error.error_code());
-    let taken = inputs.take_secret(ask.id).unwrap();
-    let named = (taken.server.clone(), taken.name.clone());
-    taken.settle(SecretOutcome::Stored);
+    let refused = code(inputs.begin_secret(question_id).map(drop));
+    let slot = inputs.begin_secret(ask.id).unwrap();
+    let while_storing = (
+        code(inputs.begin_secret(ask.id).map(drop)),
+        code(inputs.answer(ask.id, InputAnswer::Decline)),
+    );
+    inputs.end_secret(ask.id, /*stored*/ false);
+    let after_failure = (inputs.take_events(), inputs.open.contains_key(&ask.id));
+    inputs.begin_secret(ask.id).unwrap();
+    inputs.end_secret(ask.id, /*stored*/ true);
+    inputs.send_answers();
 
     assert_eq!(
         (
             ask.ask,
             refused,
-            named,
+            (slot.server, slot.name),
+            while_storing,
+            after_failure,
             inputs.take_events(),
             inputs.open.keys().copied().collect::<Vec<_>>(),
             asked_turn.try_recv().ok(),
@@ -925,9 +935,18 @@ fn a_secret_ask_is_taken_out_only_for_its_value() {
                 server: "probe".into(),
                 name: "TOKEN".into(),
                 reason: None,
+                destination: rho_protocol::SecretDestination::Process {
+                    command: "python3".into(),
+                    args: vec!["probe.py".into()],
+                },
             }),
             Err(Some(ErrorCode::InvalidParams)),
             ("probe".to_owned(), "TOKEN".to_owned()),
+            (
+                Err(Some(ErrorCode::InputNotOpen)),
+                Err(Some(ErrorCode::InputNotOpen)),
+            ),
+            (Vec::new(), true),
             vec![resolved(ask.id, Resolution::Answered)],
             vec![question_id],
             Some(TurnControl::AnswerSecret {

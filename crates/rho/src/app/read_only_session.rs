@@ -86,6 +86,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         surfaces: None,
         pull_requests: None,
         mcp_elicitation: McpElicitationSupport::Unavailable,
+        mcp_secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
         tool_source_attach: ToolSourceAttach::None,
         tool_source_load: ToolSourceLoad::Inline,
         // A read-only run is the host's own bookkeeping, not work the user's

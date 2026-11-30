@@ -91,7 +91,7 @@ pub(crate) use approval_policy::{
 pub(in crate::app) use build::session_config;
 pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
-    SecretAskSupport, SessionBuild, SessionLaunch, SessionRole, SessionUse,
+    SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;

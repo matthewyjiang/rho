@@ -25,7 +25,7 @@
 use std::path::Path;
 
 use rho_protocol::{
-    ChildThreads, ErrorCode, IdleWake, RpcError, SessionPart, SessionSetup, Surfaces,
+    ChildThreads, ErrorCode, IdleWake, RpcError, SecretAsks, SessionPart, SessionSetup, Surfaces,
     SystemPromptMode,
 };
 
@@ -38,7 +38,10 @@ use crate::{
     },
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
-    tools::{mcp::config::McpConfig, ui::SurfaceHost},
+    tools::{
+        mcp::{config::McpConfig, McpSecretAsks},
+        ui::SurfaceHost,
+    },
 };
 
 /// What a session opens with.
@@ -52,6 +55,9 @@ pub(super) struct Setup {
     pub(super) questions: QuestionSupport,
     /// Its A2UI surfaces, when the request says its client draws them.
     pub(super) surfaces: Option<SurfaceHost>,
+    /// Whether it asks for MCP servers' secrets: when the request says its
+    /// client masks them, and it shows questions at all.
+    pub(super) secret_asks: McpSecretAsks,
     /// Who runs its children: the host's threads when the request says so.
     pub(super) children: ChildAgents,
     /// Whether the daemon starts a turn when its background work finishes
@@ -157,6 +163,12 @@ impl Setup {
             Surfaces::Unsupported => None,
             Surfaces::Drawn => Some(SurfaceHost::default()),
         };
+        let secret_asks = match (requested.secret_asks, questions) {
+            (SecretAsks::Shown, QuestionSupport::Available) => McpSecretAsks::Available,
+            (SecretAsks::Shown, QuestionSupport::Unavailable) | (SecretAsks::Unsupported, _) => {
+                McpSecretAsks::Unavailable
+            }
+        };
         let idle_turns = match requested.idle_wake {
             IdleWake::Never => IdleTurns::Never,
             IdleWake::Turn => IdleTurns::Host,
@@ -176,6 +188,7 @@ impl Setup {
             host_prompt,
             questions,
             surfaces,
+            secret_asks,
             children,
             idle_turns,
             added_dirs,

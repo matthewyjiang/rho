@@ -431,42 +431,44 @@ async fn next_request<T>(requests: Option<&mut mpsc::UnboundedReceiver<T>>) -> O
     }
 }
 
-/// Passes the host's answer to the waiting tool, unless the tool stops
-/// waiting first.
+/// Passes the host's answer to a plan approval to the waiting tool.
 async fn wait_for_plan(
     id: PlanApprovalId,
-    mut request: PlanPermissionRequest,
+    request: PlanPermissionRequest,
     answered: oneshot::Receiver<PlanExitDecision>,
 ) -> Settled {
-    tokio::select! {
-        biased;
-        () = request.reply.closed() => Settled::PlanWithdrawn(id),
-        answer = answered => match answer {
-            Ok(answer) => {
-                let _ = request.reply.send(answer);
-                Settled::Answered
-            }
-            Err(_) => Settled::PlanWithdrawn(id),
-        },
+    if relay(request.reply, answered).await {
+        Settled::Answered
+    } else {
+        Settled::PlanWithdrawn(id)
     }
 }
 
-/// Passes how the host settled a secret ask to the waiting tool, unless the
-/// tool stops waiting first.
+/// Passes how the host settled a secret ask to the waiting tool.
 async fn wait_for_secret(
     id: SecretAskId,
-    mut reply: oneshot::Sender<SecretOutcome>,
+    reply: oneshot::Sender<SecretOutcome>,
     answered: oneshot::Receiver<SecretOutcome>,
 ) -> Settled {
+    if relay(reply, answered).await {
+        Settled::Answered
+    } else {
+        Settled::SecretWithdrawn(id)
+    }
+}
+
+/// Passes the host's answer on to `reply`, unless the tool stops waiting
+/// first or the host drops the request. Whether it passed one on.
+async fn relay<T>(mut reply: oneshot::Sender<T>, answered: oneshot::Receiver<T>) -> bool {
     tokio::select! {
         biased;
-        () = reply.closed() => Settled::SecretWithdrawn(id),
-        outcome = answered => match outcome {
-            Ok(outcome) => {
-                let _ = reply.send(outcome);
-                Settled::Answered
+        () = reply.closed() => false,
+        answer = answered => match answer {
+            Ok(answer) => {
+                let _ = reply.send(answer);
+                true
             }
-            Err(_) => Settled::SecretWithdrawn(id),
+            Err(_) => false,
         },
     }
 }

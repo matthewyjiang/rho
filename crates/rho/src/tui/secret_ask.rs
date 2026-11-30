@@ -3,13 +3,19 @@
 //!
 //! The value leaves only in the reply, which becomes the daemon's answer.
 //! It never reaches the transcript, the prompt history, or a log: the field
-//! takes no paste burst, `Debug` hides it, and the buffer is wiped once the
-//! prompt closes, answered or not.
+//! takes no paste burst and `Debug` hides it. The field's buffer is wiped
+//! once the prompt closes, as a best effort: copies the string left behind
+//! as it grew, and the reply's own, are not.
+//!
+//! A request that closes elsewhere while the prompt is open leaves the
+//! prompt holding the keyboard, saying so, until Enter or Esc dismisses it,
+//! so what the person goes on typing or pasting never reaches the composer
+//! and, from there, the agent.
 
 use std::fmt;
 
-use crossterm::event::KeyEvent;
-use rho_protocol::{SecretAsk, SecretValue};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rho_protocol::{SecretAsk, SecretDestination, SecretValue};
 use tokio::sync::oneshot;
 use zeroize::Zeroize;
 
@@ -31,14 +37,27 @@ pub(super) enum SecretReply {
     Decline,
 }
 
+/// What a key did at the secret prompt.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SecretKey {
+    /// The prompt stays: the key edited the field, or did nothing.
+    Kept,
+    /// The person answered.
+    Reply(SecretReply),
+    /// The person dismissed a prompt whose request had closed.
+    Dismiss,
+}
+
 /// The open secret ask: what it asks, the masked field, and where the
-/// reply goes.
+/// reply goes, until the request closes elsewhere.
 pub(super) struct SecretAskComposer {
     ask: SecretAsk,
     pub(super) editor: LineEditor,
     /// The person pressed Enter on a blank field; the prompt says it needs
     /// a value until they type.
     blank_refused: bool,
+    /// `None` once the request closed elsewhere: the prompt takes no more
+    /// input, only its dismissal.
     reply: Option<oneshot::Sender<SecretReply>>,
     /// `/side` was open when the prompt replaced it, so it comes back.
     restore_side: bool,
@@ -55,20 +74,43 @@ impl SecretAskComposer {
         }
     }
 
-    /// What `key` does: a reply once the person gave one, none while they
-    /// type or Enter hits a blank field.
-    fn apply_key(&mut self, key: KeyEvent) -> Option<SecretReply> {
+    /// Whether the request is still open, so the prompt asks.
+    fn asking(&self) -> bool {
+        self.reply.is_some()
+    }
+
+    /// What `key` does. While asking, Ctrl+C declines as Esc does, and
+    /// Enter on a blank field only says it needs a value. Once the request
+    /// closed, only Enter and Esc do anything: they dismiss the prompt.
+    fn apply_key(&mut self, key: KeyEvent) -> SecretKey {
+        if !self.asking() {
+            return match key.code {
+                KeyCode::Enter | KeyCode::Esc => SecretKey::Dismiss,
+                _ => SecretKey::Kept,
+            };
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return SecretKey::Reply(SecretReply::Decline);
+        }
         match apply_masked_key(&mut self.editor, key) {
             MaskedKey::Handled => {
                 self.blank_refused &= self.editor.value.is_empty();
-                None
+                SecretKey::Kept
             }
             MaskedKey::Submit => {
                 let reply = typed_reply(&self.editor.value);
                 self.blank_refused = reply.is_none();
-                reply
+                reply.map_or(SecretKey::Kept, SecretKey::Reply)
             }
-            MaskedKey::Cancel => Some(SecretReply::Decline),
+            MaskedKey::Cancel => SecretKey::Reply(SecretReply::Decline),
+        }
+    }
+
+    /// Pastes `text` into the field while asking; drops it once the request
+    /// closed.
+    pub(super) fn insert_text(&mut self, text: &str) {
+        if self.asking() {
+            self.editor.insert_text(text);
         }
     }
 
@@ -77,6 +119,14 @@ impl SecretAskComposer {
         if let Some(sender) = self.reply.take() {
             let _ = sender.send(reply);
         }
+    }
+
+    /// The request closed elsewhere: wipe the field and take no more input.
+    fn close(&mut self) {
+        self.editor.value.zeroize();
+        self.editor = LineEditor::new("");
+        self.blank_refused = false;
+        self.reply = None;
     }
 }
 
@@ -104,8 +154,25 @@ fn typed_reply(typed: &str) -> Option<SecretReply> {
     (!value.is_empty()).then(|| SecretReply::Save(SecretValue::new(value)))
 }
 
-/// The prompt: the server it is for, the agent's reason, then the masked
-/// field under its key hints.
+/// What the prompt says receives the secret.
+fn destination_line(name: &str, destination: &SecretDestination) -> String {
+    match destination {
+        SecretDestination::Process { command, args } => {
+            let line = std::iter::once(command.as_str())
+                .chain(args.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{name} goes to the process `{line}`")
+        }
+        SecretDestination::Http { url } => format!("{name} goes as a header to {url}"),
+        // A destination a newer daemon names.
+        _ => format!("{name} goes where the server's config sends it"),
+    }
+}
+
+/// The prompt: the server it is for, what receives the secret, the agent's
+/// reason, then the masked field under its key hints. Once the request
+/// closed, it says so instead of offering the field.
 pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> ComposerFrame {
     let ask = &composer.ask;
     let mut lines = vec![styled_line(
@@ -114,6 +181,27 @@ pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> Co
         Theme::input_prompt(),
         LineFill::Natural,
     )];
+    lines.extend(indented_wrapped_lines(
+        &destination_line(&ask.name, &ask.destination),
+        /*indent*/ 0,
+        width,
+        Theme::dim(),
+    ));
+    if !composer.asking() {
+        let prompt = format!(
+            "the secret request closed; nothing was sent  {}",
+            composer_chrome::join_footer_parts(["Enter/Esc dismiss"])
+        );
+        let mut frame = editor_frame(
+            &prompt,
+            composer.editor.viewport(EditorPresentation::Masked, width),
+            width,
+        );
+        frame.cursor.y = frame.cursor.y.saturating_add(lines.len() as u16);
+        lines.append(&mut frame.lines);
+        frame.lines = lines;
+        return frame;
+    }
     if let Some(reason) = ask
         .reason
         .as_deref()
@@ -153,6 +241,8 @@ impl App {
         ask: SecretAsk,
         reply: oneshot::Sender<SecretReply>,
     ) {
+        // A paste burst still pending belongs to the composer it began in.
+        self.flush_pending_paste_burst();
         let restore_side = self.side_overlay_open();
         self.input_ui
             .set_composer(ComposerMode::SecretAsk(SecretAskComposer::new(
@@ -164,11 +254,11 @@ impl App {
         self.wait_for_user(UserWait::Secret).await;
     }
 
-    /// Closes the prompt unanswered, as when its request closed elsewhere.
+    /// The prompt's request closed elsewhere: the prompt stays, saying so,
+    /// and holds the keyboard until the person dismisses it.
     pub(super) fn withdraw_secret_ask(&mut self) {
-        match self.input_ui.take_composer() {
-            ComposerMode::SecretAsk(composer) => self.restore_after_secret_ask(&composer),
-            composer => self.input_ui.set_composer(composer),
+        if let ComposerMode::SecretAsk(composer) = self.input_ui.composer_mut() {
+            composer.close();
         }
     }
 
@@ -178,13 +268,15 @@ impl App {
         let ComposerMode::SecretAsk(composer) = self.input_ui.composer_mut() else {
             return false;
         };
-        let reply = composer.apply_key(key);
+        let outcome = composer.apply_key(key);
         self.ctrl_c_streak = 0;
-        let Some(reply) = reply else {
+        if outcome == SecretKey::Kept {
             return true;
-        };
+        }
         if let ComposerMode::SecretAsk(mut composer) = self.input_ui.take_composer() {
-            composer.respond(reply);
+            if let SecretKey::Reply(reply) = outcome {
+                composer.respond(reply);
+            }
             self.restore_after_secret_ask(&composer);
         }
         if self.daemon_turn_runs() {

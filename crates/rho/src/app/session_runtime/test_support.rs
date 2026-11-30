@@ -265,7 +265,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             pull_requests: None,
             peer_sessions: None,
             questions: QuestionSupport::Unavailable,
-            secret_asks: super::SecretAskSupport::Unavailable,
+            secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
             children: ChildAgents::InProcess,
             idle_turns: super::IdleTurns::Never,
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,

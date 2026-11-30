@@ -357,6 +357,26 @@ pub struct SecretAsk {
     /// Why the agent asks, in its words; absent when it gave none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Where the secret goes, as config names the server now. The agent
+    /// may have written that config, so show it with the ask: the person
+    /// should know what receives what they type.
+    pub destination: SecretDestination,
+}
+
+/// What receives a secret an MCP server reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SecretDestination {
+    /// A stdio server: the process Rho starts with this command line, which
+    /// reads the secret from its environment.
+    Process { command: String, args: Vec<String> },
+    /// A Streamable HTTP server: the secret goes as a header to `url`.
+    Http { url: String },
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// A secret's value in an answer. `Debug` shows `[redacted]` in its place,

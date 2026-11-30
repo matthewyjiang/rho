@@ -86,15 +86,21 @@ fn answer_secret(harness: &mut PtyHarness) -> Result<()> {
             .any(|line| line.trim() == "the probe server reads TOKEN")
     })?;
     harness.wait_for_text("Esc decline", SETTLE)?;
+    // The agent may have written the config, so the prompt says what
+    // receives the secret.
+    harness.wait_for_text("TOKEN goes to the process `python3", SETTLE)?;
 
     // A blank Enter sends nothing and says the field needs a value.
     harness.set_phase("refuse_blank");
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("TOKEN must not be empty", SETTLE)?;
 
-    // One dot per character, and the notice clears once typing starts.
+    // One dot per character, typed or pasted, and the notice clears once
+    // typing starts.
     harness.set_phase("type_masked");
-    harness.type_text(SECRET)?;
+    let (typed, pasted) = SECRET.split_at(3);
+    harness.type_text(typed)?;
+    harness.paste(pasted)?;
     let dots = "•".repeat(SECRET.chars().count());
     harness.wait_for_screen("masked secret", SETTLE, |screen| {
         screen.contains_text(&dots) && screen.contains_text("enter TOKEN")
@@ -123,10 +129,11 @@ fn ensure_secret_unpainted(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-// Covers: a daemon secret ask opens a masked prompt titled for its server
-// with the agent's reason; a blank Enter is refused; typed characters show
-// only as dots; Enter answers it, and the tool reports the secret stored
-// without the value ever reaching the terminal.
+// Covers: a daemon secret ask opens a masked prompt titled for its server,
+// saying what receives the secret, with the agent's reason; a blank Enter
+// is refused; typed and pasted characters show only as dots; Enter answers
+// it, and the tool reports the secret stored without the value ever
+// reaching the terminal.
 // Owner: interactive TUI as a daemon client. Unit tests cover the key and
 // reply logic only.
 const MCP_REQUEST_SECRET_STEPS: &[Step] = &[

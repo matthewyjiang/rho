@@ -59,6 +59,10 @@ pub(super) fn secret(n: u64) -> SessionEvent {
             server: "probe".into(),
             name: "TOKEN".into(),
             reason: None,
+            destination: rho_protocol::SecretDestination::Process {
+                command: "python3".into(),
+                args: vec!["probe.py".into()],
+            },
         },
     }
 }

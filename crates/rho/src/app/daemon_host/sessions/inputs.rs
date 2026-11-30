@@ -118,36 +118,23 @@ enum Waiting {
         request: HostInputRequest,
     },
     /// An MCP server's secret: the daemon stores the answer itself, so
-    /// only whether it did reaches the turn ([`Inputs::take_secret`]).
+    /// only that it did reaches the turn ([`Inputs::begin_secret`]).
     Secret(AskedSecret),
 }
 
-/// Which secret a secret ask names.
-#[derive(Clone)]
+/// Which secret a secret ask names, and whether a value given for it is
+/// being stored.
 struct AskedSecret {
     id: SecretAskId,
     server: String,
     name: String,
+    storing: bool,
 }
 
-/// A secret ask taken out for the value a person gave, which the daemon
-/// stores before it tells the turn how that went ([`Self::settle`]).
-pub(super) struct TakenSecret {
+/// The secret a value given for a secret ask is stored as.
+pub(super) struct SecretSlot {
     pub(super) server: String,
     pub(super) name: String,
-    id: SecretAskId,
-    control: mpsc::UnboundedSender<TurnControl>,
-}
-
-impl TakenSecret {
-    /// Tells the turn how storing the value went.
-    pub(super) fn settle(self, outcome: SecretOutcome) {
-        // A turn that ended since takes no answer.
-        let _ = self.control.send(TurnControl::AnswerSecret {
-            id: self.id,
-            outcome,
-        });
-    }
 }
 
 impl Inputs {
@@ -237,6 +224,7 @@ impl Inputs {
                     id: *id,
                     server: request.server.clone(),
                     name: request.name.clone(),
+                    storing: false,
                 }),
                 asks::secret(request),
                 Some(&request.call_id),
@@ -434,6 +422,9 @@ impl Inputs {
         answer: InputAnswer,
     ) -> Result<(), RpcError> {
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
+        if matches!(&open.waiting, Waiting::Secret(asked) if asked.storing) {
+            return Err(storing(id));
+        }
         let answer = control_for(&open.waiting, answer, HostInputSource::User)?;
         self.hand_over(id, answer, Resolution::Answered)
     }
@@ -470,33 +461,50 @@ impl Inputs {
         self.hand_over(id, answer, Resolution::AnsweredBySession)
     }
 
-    /// Takes secret ask `id` out, answered, for a person's value, which the
-    /// caller stores and then [`TakenSecret::settle`]s. Any other request
-    /// is refused and left open.
-    pub(super) fn take_secret(&mut self, id: InputRequestId) -> Result<TakenSecret, RpcError> {
-        let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
-        let Waiting::Secret(asked) = &open.waiting else {
+    /// Marks secret ask `id` as storing the value a person gave, which the
+    /// caller stores as the returned slot, then ends with
+    /// [`Self::end_secret`]. It stays open meanwhile, refusing other
+    /// answers, so it resolves only once the value is stored. Any other
+    /// request is refused and left as it was.
+    pub(super) fn begin_secret(&mut self, id: InputRequestId) -> Result<SecretSlot, RpcError> {
+        let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
+        let Waiting::Secret(asked) = &mut open.waiting else {
             return Err(invalid(format!(
                 "input request {id} is not a secret ask: only a secret ask takes a secret"
             )));
         };
-        let AskedSecret {
-            id: asked,
-            server,
-            name,
-        } = asked.clone();
-        let Open { control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
-        if control.is_closed() {
-            self.events.push(resolved(id, Resolution::Withdrawn));
-            return Err(not_open(id));
+        if asked.storing {
+            return Err(storing(id));
         }
-        self.events.push(resolved(id, Resolution::Answered));
-        Ok(TakenSecret {
-            server,
-            name,
-            id: asked,
-            control,
+        asked.storing = true;
+        Ok(SecretSlot {
+            server: asked.server.clone(),
+            name: asked.name.clone(),
         })
+    }
+
+    /// Ends storing a value for secret ask `id`. A stored value answers it,
+    /// and the turn learns only that it was stored; one the store refused
+    /// leaves it open for another value or a decline. An ask the turn
+    /// withdrew meanwhile is gone, and nothing happens.
+    pub(super) fn end_secret(&mut self, id: InputRequestId, stored: bool) {
+        let Some(Open {
+            waiting: Waiting::Secret(asked),
+            ..
+        }) = self.open.get_mut(&id)
+        else {
+            return;
+        };
+        if !stored {
+            asked.storing = false;
+            return;
+        }
+        let answer = TurnControl::AnswerSecret {
+            id: asked.id,
+            outcome: SecretOutcome::Stored,
+        };
+        // A turn that ended meanwhile finds it withdrawn instead.
+        let _ = self.hand_over(id, answer, Resolution::Answered);
     }
 
     /// Takes open request `id` out, resolved as `resolution`, for
@@ -586,6 +594,15 @@ pub(super) fn not_open(id: InputRequestId) -> RpcError {
     )
 }
 
+/// A value given for secret ask `id` is being stored: it takes no other
+/// answer meanwhile.
+fn storing(id: InputRequestId) -> RpcError {
+    RpcError::new(
+        ErrorCode::InputNotOpen,
+        format!("input request {id} is being answered: the value given for it is being stored"),
+    )
+}
+
 pub(super) fn invalid(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, message)
 }
@@ -642,10 +659,12 @@ fn control_for(
                 id: asked.id,
                 outcome: SecretOutcome::Declined,
             }),
-            // A value goes through `Inputs::take_secret`, which stores it.
+            // A value goes through `Inputs::begin_secret`, which stores it.
             // Another kind of request's answer, or a kind a newer protocol
             // adds.
-            _ => Err(invalid("a secret ask takes secret or decline")),
+            _ => Err(invalid(
+                "a secret ask takes its value through `secret`, or decline or dismiss",
+            )),
         },
         Waiting::Question { id, request } => {
             let answer = match answer {

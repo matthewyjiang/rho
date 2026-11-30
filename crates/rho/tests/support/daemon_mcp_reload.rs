@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload},
-    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretSetParams, SecretAsk, SecretValue,
-    SessionAnswerParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
-    SessionMcpReloadParams, SessionMcpStatus,
+    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretSetParams, SecretAsk, SecretAsks,
+    SecretDestination, SecretValue, SessionAnswerParams, SessionId, SessionMcpParams,
+    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus, SessionSetup,
 };
 use serde_json::json;
 
@@ -196,11 +196,13 @@ fn files_holding(root: &Path, needle: &str) -> Vec<String> {
     found
 }
 
-// Covers: the agent's `mcp_request_secret` opens a secret ask clients see
-// as the server and name; a person's answer is stored where `rho mcp
-// secret set` stores it, so a reload starts the server with it; and the
-// value lands nowhere else the daemon writes: not the transcript, the
-// tool result, nor the log.
+// Covers: in a session whose client masks secret asks, the agent's
+// `mcp_request_secret` opens one clients see as the server and name; a
+// person's answer is stored where `rho mcp secret set` stores it, so a
+// reload starts the server with it; and the value lands nowhere else the
+// daemon writes: not the transcript, the tool result, nor the log. A
+// session whose client does not mask them has no such tool, so its agent
+// never asks.
 // Owner: daemon secret asks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
@@ -209,11 +211,23 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     let probe = Probe::new(&sandbox);
     sandbox.set_config("bypass", &probe.table("env_from_secret = [\"TOKEN\"]"));
     let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
     let search = json!({"id": "search", "name": "tool_search", "arguments": {"query": "mcp_request_secret"}});
-    run(&sandbox, &client, &session, search).await;
-
     let ask = json!({"id": "ask", "name": "mcp_request_secret", "arguments": {"server": "probe", "name": "TOKEN", "reason": "the probe reads it"}});
+    let unmasked = sandbox.new_session(&client).await;
+    run(&sandbox, &client, &unmasked, search.clone()).await;
+    run(&sandbox, &client, &unmasked, ask.clone()).await;
+    let unmasked_job = settled_job(&sandbox, &client, &unmasked).await;
+
+    let session = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                secret_asks: SecretAsks::Shown,
+                ..SessionSetup::default()
+            },
+        )
+        .await;
+    run(&sandbox, &client, &session, search).await;
     sandbox.prompt_tool_call(&client, &session, &ask).await;
     let request = sandbox
         .poll_until("the turn to ask for the secret", async || {
@@ -243,16 +257,22 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     let root = sandbox.workspace.parent().unwrap();
     assert_eq!(
         (
+            unmasked_job.state,
             request.ask,
             reloaded.outcome,
             probe.starts(),
             files_holding(root, VALUE),
         ),
         (
+            JobState::Completed,
             Ask::Secret(SecretAsk {
                 server: "probe".into(),
                 name: "TOKEN".into(),
                 reason: Some("the probe reads it".into()),
+                destination: SecretDestination::Process {
+                    command: "python3".into(),
+                    args: vec![path(&probe.server), path(&probe.log)],
+                },
             }),
             SessionMcpReloadOutcome::Reloaded {
                 kept: Vec::new(),

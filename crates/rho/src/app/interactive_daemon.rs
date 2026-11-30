@@ -131,6 +131,8 @@ pub(super) async fn open(
             // tool. It attaches with this setup too, which counts it among
             // the clients a waiting `ui` call can be answered in.
             surfaces: rho_protocol::Surfaces::Drawn,
+            // It masks a secret ask, so its agent may ask for one.
+            secret_asks: rho_protocol::SecretAsks::Shown,
             system_prompt: None,
         },
         config: std::sync::Arc::new(config.clone()),

@@ -191,10 +191,10 @@ pub use hooks_list::{
 pub use input::{
     ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
     InputRequest, InputRequestId, InputTimeout, Operation, PathScope, PermissionMode,
-    PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, SecretAsk, SecretValue,
-    Selection, SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
-    SessionAnswerResponse, SessionControlAction, SessionHoldParams, SessionHoldResponse,
-    SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,
+    PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, SecretAsk,
+    SecretDestination, SecretValue, Selection, SessionAnswerParams, SessionAnswerQuestionParams,
+    SessionAnswerQuestionResponse, SessionAnswerResponse, SessionControlAction, SessionHoldParams,
+    SessionHoldResponse, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,
 };
 pub use inspect::{
     CompactionCheck, CompactionContextSize, CompactionExtent, CompactionReread, CompactionRun,
@@ -293,8 +293,8 @@ pub use session_hooks::{
     HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReloadResponse, SESSION_HOOKS_RELOAD,
 };
 pub use setup::{
-    ChildThreads, IdleWake, McpServer, SecretMap, SessionPart, SessionSetup, SignIn, Surfaces,
-    SystemPrompt, SystemPromptMode,
+    ChildThreads, IdleWake, McpServer, SecretAsks, SecretMap, SessionPart, SessionSetup, SignIn,
+    Surfaces, SystemPrompt, SystemPromptMode,
 };
 pub use store::{
     AuthChooseStoreParams, AuthChooseStoreResponse, CredentialStoreKind, CredentialStoreStatus,
