@@ -467,8 +467,9 @@ impl App {
         let compaction_status = compact_turn
             .and_then(|turn| turn.rest_status)
             .map(str::to_owned);
+        // A change made during the turn keeps its notice past `ready`.
         if let Some(status) = compaction_status.or(status) {
-            self.set_status(status);
+            self.set_background_status(status);
         }
         self.settle_daemon_compact_handoff(compacted);
         self.settled_program_status = settled;
