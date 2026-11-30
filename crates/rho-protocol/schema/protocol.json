@@ -4565,13 +4565,13 @@
       "type": "object"
     },
     "ListedSessionBackground": {
-      "description": "One loaded session's background work, as [`SessionBackground`], in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
+      "description": "One loaded session's background work, in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
         },
         "work": {
-          "description": "As [`SessionBackground::work`]; never empty.",
+          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
           "items": {
             "$ref": "#/$defs/ListedBackgroundWork"
           },
@@ -8939,10 +8939,10 @@
       "type": "object"
     },
     "SessionBackgroundListAnswer": {
-      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries:\n[`SessionBackgroundListResponse`], with what [`BackgroundWork`] cannot\ntake in a protocol minor beside each item. A client that reads only\n[`SessionBackgroundListResponse`] ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_BACKGROUND_LIST`]'s result as this type.",
+      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded\nsession's background work, and whether the session waits on each item.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then this type\nis `SessionBackgroundListResponse` with what `BackgroundWork` cannot\ntake beside each item, and the schema publishes\n[`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only\n`SessionBackgroundListResponse` ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].",
       "properties": {
         "sessions": {
-          "description": "As [`SessionBackgroundListResponse::sessions`].",
+          "description": "Each loaded session with background work, by session id. A session\nabsent here has none, or is not loaded. A subagent's session lists\nnone while its run is under way; the run is a\n[`BackgroundItem::Subagent`] of its parent's.",
           "items": {
             "$ref": "#/$defs/ListedSessionBackground"
           },

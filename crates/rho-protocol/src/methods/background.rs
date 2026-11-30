@@ -70,11 +70,8 @@ pub struct SessionBackground {
     pub work: Vec<BackgroundWork>,
 }
 
-/// What a [`SESSION_BACKGROUND_LIST`] answer carries:
-/// [`SessionBackgroundListResponse`], with what [`BackgroundWork`] cannot
-/// take in a protocol minor beside each item. A client that reads only
-/// [`SessionBackgroundListResponse`] ignores the rest; one that reads this
-/// type asks with [`super::SessionBackgroundListAnswered`].
+/// What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded
+/// session's background work, and whether the session waits on each item.
 ///
 /// # Next major
 ///
@@ -82,12 +79,19 @@ pub struct SessionBackground {
 ///
 /// `BackgroundWork`, `SessionBackground` and
 /// `SessionBackgroundListResponse` have only public fields and are not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`SESSION_BACKGROUND_LIST`]'s result as this type.
+/// `#[non_exhaustive]`, so a field is a major change. Until then this type
+/// is `SessionBackgroundListResponse` with what `BackgroundWork` cannot
+/// take beside each item, and the schema publishes
+/// [`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only
+/// `SessionBackgroundListResponse` ignores the rest; one that reads this
+/// type asks with [`super::SessionBackgroundListAnswered`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionBackgroundListAnswer {
-    /// As [`SessionBackgroundListResponse::sessions`].
+    /// Each loaded session with background work, by session id. A session
+    /// absent here has none, or is not loaded. A subagent's session lists
+    /// none while its run is under way; the run is a
+    /// [`BackgroundItem::Subagent`] of its parent's.
     pub sessions: Vec<ListedSessionBackground>,
 }
 
@@ -111,7 +115,7 @@ impl From<SessionBackgroundListResponse> for SessionBackgroundListAnswer {
     }
 }
 
-/// One loaded session's background work, as [`SessionBackground`], in a
+/// One loaded session's background work, in a
 /// [`SessionBackgroundListAnswer`].
 ///
 /// # Next major
@@ -121,7 +125,9 @@ impl From<SessionBackgroundListResponse> for SessionBackgroundListAnswer {
 #[non_exhaustive]
 pub struct ListedSessionBackground {
     pub session: SessionId,
-    /// As [`SessionBackground::work`]; never empty.
+    /// What still runs, and what ended whose result the session's model has
+    /// not been given, as [`super::SessionEvent::Background`] lists it;
+    /// never empty. [`BackgroundStatus::is_running`] tells which runs.
     pub work: Vec<ListedBackgroundWork>,
 }
 
