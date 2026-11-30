@@ -142,8 +142,9 @@ pub use auth::{
     UncheckedReason, AUTH_KEY, AUTH_LIST, AUTH_LOGOUT,
 };
 pub use background::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, SessionBackground,
-    SessionBackgroundHoldParams, SessionBackgroundHoldResponse, SessionBackgroundListParams,
+    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
+    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
+    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
     SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
 };
@@ -357,6 +358,19 @@ impl Method for SessionPromptAnswered {
     type Result = SessionPromptAnswer;
 }
 
+/// [`SESSION_BACKGROUND_LIST`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole:
+/// [`SessionBackgroundListAnswer`], where [`SessionBackgroundList`] reads
+/// its [`SessionBackgroundListResponse`] alone. The schema publishes the
+/// method once, under [`SessionBackgroundList`].
+pub struct SessionBackgroundListAnswered;
+
+impl Method for SessionBackgroundListAnswered {
+    const NAME: &'static str = SESSION_BACKGROUND_LIST;
+    type Params = SessionBackgroundListParams;
+    type Result = SessionBackgroundListAnswer;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -453,7 +467,8 @@ protocol! {
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,
         SessionMcpComplete = SESSION_MCP_COMPLETE: SessionMcpCompleteParams => SessionMcpCompleteResponse,
         SessionProcesses = SESSION_PROCESSES: SessionProcessesParams => SessionProcessesResponse,
-        SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse,
+        // NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
+        SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse as SessionBackgroundListAnswer,
         SessionBackgroundStop = SESSION_BACKGROUND_STOP: SessionBackgroundStopParams => SessionBackgroundStopResponse,
         SessionBackgroundHold = SESSION_BACKGROUND_HOLD: SessionBackgroundHoldParams => SessionBackgroundHoldResponse,
         SessionPullRequestList = SESSION_PULL_REQUEST_LIST: SessionPullRequestListParams => SessionPullRequestListResponse,
