@@ -13,6 +13,8 @@
 
 use std::future::Future;
 
+use rho_protocol as wire;
+
 use super::background::Sources;
 use crate::{
     app::{
@@ -20,11 +22,19 @@ use crate::{
         subagent_manager::SubagentManager,
     },
     tools::{
-        process::{LiveProcessSummary, ProcessManager},
+        process::{LiveProcessSummary, ProcessManager, ProcessRole},
         ui::SurfaceHost,
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
 };
+
+/// Whether a session that waits on `awaited` waits on `item` of its
+/// background work between turns, as `rho/session/background/list` says:
+/// one with nothing to wait on (see [`AwaitedWork::new`]), whose prompts
+/// hold until their work finishes, waits on none of it.
+pub(super) fn awaits(awaited: Option<&AwaitedWork>, item: &wire::BackgroundItem) -> Option<bool> {
+    awaited.map_or(Some(false), |awaited| awaited.awaits(item))
+}
 
 /// The work one session waits on.
 #[derive(Clone)]
@@ -149,6 +159,22 @@ impl AwaitedWork {
                 .as_ref()
                 .is_some_and(|subagents| subagents.has_running(&self.session_id))
             || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+    }
+
+    /// Whether the session waits on `item` of its background work, as its
+    /// clients see it: a task, a workflow run, and a subagent the daemon's
+    /// turns deliver, never a service. `None` for work it can't tell: a
+    /// process the session's manager no longer has a record of, or a kind
+    /// this daemon doesn't know.
+    fn awaits(&self, item: &wire::BackgroundItem) -> Option<bool> {
+        match item {
+            wire::BackgroundItem::Process { id } => {
+                self.processes.as_ref()?.role(id).map(ProcessRole::is_task)
+            }
+            wire::BackgroundItem::Workflow { .. } => Some(true),
+            wire::BackgroundItem::Subagent { .. } => Some(self.subagents.is_some()),
+            _ => None,
+        }
     }
 
     /// The session's tasks still running or holding a result not yet

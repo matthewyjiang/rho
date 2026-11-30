@@ -66,5 +66,7 @@ pub(crate) use service::{
     DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, LAUNCHD_LABEL, SYSTEMD_UNIT,
 };
 pub(crate) use shutdown::{Ending, Shutdown};
-pub(crate) use spawn::{connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnFuture};
+pub(crate) use spawn::{
+    connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnError, SpawnFuture,
+};
 pub(crate) use spawn_env::{differing_variables, VariableKind};
