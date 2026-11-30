@@ -1,0 +1,410 @@
+//! A session's conversation tree and workspace checkpoints, for a frontend
+//! to offer [`super::SessionChange::SelectNode`] and
+//! [`super::SessionChange::RewindWorkspace`], whose ids only the session's
+//! files hold.
+//!
+//! [`SESSION_TREE`] lists the tree as rho's `/tree` does, one row for each
+//! prompt, with the workspace checkpoints of the turns each row started, and
+//! [`SESSION_REWIND_PREVIEW`] says what rewinding a checkpoint would do to
+//! the files as they are now.
+
+use std::{fmt, path::PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{CompactionCounts, MessageId, SessionId};
+
+/// List a loaded session's conversation tree, between its turns, and the
+/// workspace checkpoint of each turn. An unloaded session is
+/// [`crate::ErrorCode::SessionNotLoaded`], and one with a turn under way
+/// [`crate::ErrorCode::SessionBusy`]. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_TREE: &str = "rho/session/tree";
+
+/// Say what [`super::SessionChange::RewindWorkspace`] of a checkpoint would
+/// do to the files as they are now, writing nothing. It is refused as
+/// [`SESSION_TREE`] is, and as that change would be: a checkpoint the
+/// session does not have, a session in plan mode, or one with nothing saved
+/// is [`crate::ErrorCode::InvalidParams`]. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_REWIND_PREVIEW: &str = "rho/session/rewind/preview";
+
+/// One node of a session's saved tree: what
+/// [`super::SessionChange::SelectNode`] and
+/// [`super::SessionChange::RewindWorkspace`] take, as strings until the
+/// next major (see [`super::SessionChange::SelectNode`]).
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct TreeNodeId(String);
+
+impl TreeNodeId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TreeNodeId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// Params of [`SESSION_TREE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionTreeParams {
+    pub session: SessionId,
+}
+
+impl SessionTreeParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
+    }
+}
+
+/// Result of [`SESSION_TREE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionTreeResponse {
+    /// Depth first: each row before the rows that follow it, and rows that
+    /// follow the same one oldest first. Empty for a session that has saved
+    /// nothing.
+    pub rows: Vec<SessionTreeRow>,
+    /// The row the conversation continues from; absent for a session that
+    /// has saved nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<TreeNodeId>,
+}
+
+impl SessionTreeResponse {
+    /// Builds it from each of its fields.
+    pub fn new(rows: Vec<SessionTreeRow>, current: Option<TreeNodeId>) -> Self {
+        Self { rows, current }
+    }
+}
+
+/// One row of a session's tree: a prompt and all its turn saved, a
+/// compaction, or where the session started.
+///
+/// A turn may save several nodes, one for each step, and a save that shows
+/// no new message, such as a settings change, joins the row before it while
+/// nothing branches between them. The row is named after its last node, the
+/// conversation as it then stood, so selecting it continues after that
+/// turn's reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionTreeRow {
+    pub id: TreeNodeId,
+    /// The row this one follows; absent for a root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TreeNodeId>,
+    /// When the row's last node was saved, in Unix milliseconds, to the
+    /// second; absent when its time does not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<u64>,
+    pub content: TreeRowContent,
+    /// The workspace checkpoints of the turns that started on this row,
+    /// oldest first, which [`super::SessionChange::RewindWorkspace`]
+    /// rewinds: a prompt's turn, then any turn that carried it on without
+    /// a prompt of its own, such as one delivering background results.
+    /// Empty when they took none, or only ones too old to rewind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkpoints: Vec<TurnCheckpoint>,
+}
+
+impl SessionTreeRow {
+    /// Builds it from each of its fields.
+    pub fn new(
+        id: TreeNodeId,
+        parent: Option<TreeNodeId>,
+        saved_at: Option<u64>,
+        content: TreeRowContent,
+        checkpoints: Vec<TurnCheckpoint>,
+    ) -> Self {
+        Self {
+            id,
+            parent,
+            saved_at,
+            content,
+            checkpoints,
+        }
+    }
+}
+
+/// What a [`SessionTreeRow`] holds, tagged by `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TreeRowContent {
+    /// The session as it was before its first prompt.
+    SessionStart,
+    /// A prompt and the turn it started.
+    Turn(TreeTurn),
+    /// A compaction of the conversation.
+    Compaction(CompactionCounts),
+    /// A row a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// A [`TreeRowContent::Turn`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TreeTurn {
+    /// The prompt that started the turn; absent for a turn saved without
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<TreePrompt>,
+    /// How the turn ended, or the last turn that carried it on; absent
+    /// while it has not, and for turns saved before rho recorded it. A turn
+    /// that compacted part way ends on the compaction's row, and still
+    /// tells its end here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<TreeTurnEnd>,
+}
+
+impl TreeTurn {
+    /// Builds it from each of its fields.
+    pub fn new(prompt: Option<TreePrompt>, end: Option<TreeTurnEnd>) -> Self {
+        Self { prompt, end }
+    }
+}
+
+/// The prompt of a [`TreeTurn`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TreePrompt {
+    /// The id the prompt's [`super::SessionEvent::UserMessage`] carries,
+    /// live and replayed alike, so a client finds it in its transcript.
+    pub message: MessageId,
+    /// The prompt's text, cut to its first 200 characters with a trailing
+    /// `…` when longer; empty for a prompt with no text, such as an image
+    /// alone.
+    pub text: String,
+}
+
+impl TreePrompt {
+    /// Builds it from each of its fields.
+    pub fn new(message: MessageId, text: String) -> Self {
+        Self { message, text }
+    }
+}
+
+/// How a [`TreeTurn`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TreeTurnEnd {
+    Completed,
+    Cancelled,
+    Failed,
+    /// An end a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// The workspace checkpoint a turn took: the files its native file tools
+/// changed, captured before their first change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TurnCheckpoint {
+    /// What [`super::SessionChange::RewindWorkspace`] and
+    /// [`SESSION_REWIND_PREVIEW`] take: the node the turn ended on. It may
+    /// be an earlier node of the row than [`SessionTreeRow::id`], or, for a
+    /// turn that compacted part way, a node of the compaction's row.
+    pub id: TreeNodeId,
+    /// How many files it captured.
+    pub files: u32,
+    /// The tools the turn ran whose effects it did not capture, each once.
+    pub untracked: Vec<UntrackedEffect>,
+}
+
+impl TurnCheckpoint {
+    /// Builds it from each of its fields.
+    pub fn new(id: TreeNodeId, files: u32, untracked: Vec<UntrackedEffect>) -> Self {
+        Self {
+            id,
+            files,
+            untracked,
+        }
+    }
+}
+
+/// A tool a turn ran whose effects its checkpoint does not capture, so a
+/// rewind does not undo them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct UntrackedEffect {
+    pub kind: UntrackedEffectKind,
+    /// The tool's name, such as `bash`; not what it ran.
+    pub tool: String,
+}
+
+impl UntrackedEffect {
+    /// Builds it from each of its fields.
+    pub fn new(kind: UntrackedEffectKind, tool: String) -> Self {
+        Self { kind, tool }
+    }
+}
+
+/// What kind of effect an [`UntrackedEffect`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum UntrackedEffectKind {
+    /// Shell commands.
+    Shell,
+    /// Another tool that changes things, such as a process or a subagent.
+    Tool,
+    /// A kind a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`SESSION_REWIND_PREVIEW`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionRewindPreviewParams {
+    pub session: SessionId,
+    /// A [`TurnCheckpoint::id`].
+    pub checkpoint: TreeNodeId,
+}
+
+impl SessionRewindPreviewParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId, checkpoint: TreeNodeId) -> Self {
+        Self {
+            session,
+            checkpoint,
+        }
+    }
+}
+
+/// Result of [`SESSION_REWIND_PREVIEW`]: what the rewind would do were it
+/// sent now. The daemon plans it again when it rewinds, and checks each
+/// file again before it writes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionRewindPreviewResponse {
+    /// Each file the checkpoint captured, in path order.
+    pub files: Vec<RewindFile>,
+    /// What the turn ran that the rewind would not undo.
+    pub untracked: Vec<UntrackedEffect>,
+    pub conversation: RewindConversation,
+}
+
+impl SessionRewindPreviewResponse {
+    /// Builds it from each of its fields.
+    pub fn new(
+        files: Vec<RewindFile>,
+        untracked: Vec<UntrackedEffect>,
+        conversation: RewindConversation,
+    ) -> Self {
+        Self {
+            files,
+            untracked,
+            conversation,
+        }
+    }
+}
+
+/// A file a rewind would put back, or leave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RewindFile {
+    /// The file's absolute path on the daemon's machine.
+    pub path: PathBuf,
+    pub action: RewindAction,
+    /// Present when the file was larger than the checkpoint's per-file
+    /// capture budget, so it was not captured and the rewind leaves it
+    /// ([`RewindAction::Unsupported`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_budget: Option<CaptureBudget>,
+}
+
+impl RewindFile {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, action: RewindAction, over_budget: Option<CaptureBudget>) -> Self {
+        Self {
+            path,
+            action,
+            over_budget,
+        }
+    }
+}
+
+/// The per-file capture budget a file exceeded: `limit` bytes, and the
+/// `asked` bytes the file held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct CaptureBudget {
+    pub asked: u64,
+    pub limit: u64,
+}
+
+impl CaptureBudget {
+    /// Builds it from each of its fields.
+    pub fn new(asked: u64, limit: u64) -> Self {
+        Self { asked, limit }
+    }
+}
+
+/// What a rewind would do to a [`RewindFile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RewindAction {
+    /// Put back what it held before the turn changed it.
+    Restore,
+    /// Make it again, as the turn deleted it.
+    Recreate,
+    /// Delete it, as the turn created it.
+    Delete,
+    /// Leave it: it changed since the turn.
+    Conflict,
+    /// Leave it: the checkpoint could not capture it, such as a symlink or
+    /// a file over the capture budget.
+    Unsupported,
+    /// Leave it: it already holds what it held before the turn.
+    Unchanged,
+    /// An action a newer daemon sends that this crate does not know;
+    /// daemons never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Where a rewind would leave the conversation, tagged by `kind`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RewindConversation {
+    /// Every file would go back, so the conversation would continue from
+    /// before the turn, in row `to`: the row before the turn's row, or,
+    /// for a checkpoint of a turn that carried a row on without a prompt,
+    /// that row, part way along it.
+    Moves { to: TreeNodeId },
+    /// Some file would stay as it is ([`RewindAction::Conflict`] or
+    /// [`RewindAction::Unsupported`]), so the conversation would stay where
+    /// it is, though the other files go back.
+    Stays,
+    /// An outcome a newer daemon sends that this crate does not know;
+    /// daemons never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
