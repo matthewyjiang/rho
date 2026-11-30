@@ -179,8 +179,9 @@ impl DaemonHost {
     /// A host for the daemon of `rho_home` listening on `socket` since
     /// `started_at` (Unix seconds), keeping its jobs in `jobs`, with
     /// `store_environment` its parsed `RHO_CREDENTIAL_STORE`.
-    /// `rho/daemon/stop` calls [`Self::begin_stop`], and `rho/daemon/restart`
-    /// [`Self::begin_restart`], which request `shutdown`, the transport's;
+    /// `rho/daemon/stop` calls [`Self::begin_stop`], `rho/daemon/restart`
+    /// [`Self::begin_restart`], and `rho/daemon/replace` a stop told as a
+    /// replacement, which request `shutdown`, the transport's;
     /// once the transport stopped serving, call [`Self::stop_sessions`].
     pub(super) fn new(
         JobRecords {
@@ -462,7 +463,7 @@ impl Service for DaemonHost {
             Ending::Stop => DaemonEnding::Stop,
             Ending::Replace => DaemonEnding::Replace,
             Ending::Restart => match self.upgrades.pending() {
-                Some(version) => DaemonEnding::Upgrade { version },
+                Some(version) => DaemonEnding::upgrade(version),
                 None => DaemonEnding::Restart,
             },
         })

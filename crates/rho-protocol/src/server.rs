@@ -723,12 +723,10 @@ where
             // After every notification the forwarders queued, such as each
             // session's detach reason. A send fails only once the writer
             // gave up; then nobody can hear it.
-            let told = matches!(read, Ok(Stopped::Shutdown { accepted: true }));
-            if let Some(ending) = told.then(|| service.ending()).flatten() {
-                let params = DaemonStoppingParams::new(ending);
-                let notice = notification::<DaemonStoppingNotification>(&params)
-                    .expect("a stopping notice holds only JSON data");
-                let _ = outbox.send(Outgoing::Stopping(notice));
+            if let Ok(Stopped::Shutdown { accepted: true }) = read {
+                if let Some(ending) = service.ending() {
+                    let _ = outbox.send(Outgoing::Stopping(ending));
+                }
             }
             drop(outbox);
             read.map(drop)
@@ -896,7 +894,12 @@ async fn write_messages<W: AsyncWrite + Unpin>(
             Outgoing::Notification(notification, permit) => {
                 (Message::Notification(notification), Some(permit))
             }
-            Outgoing::Stopping(notification) => (Message::Notification(notification), None),
+            Outgoing::Stopping(ending) => {
+                let params = DaemonStoppingParams::new(ending);
+                let notice = notification::<DaemonStoppingNotification>(&params)
+                    .expect("a stopping notice holds only JSON data");
+                (Message::Notification(notice), None)
+            }
         };
         let mut closing = closing.clone();
         let stalled = async {

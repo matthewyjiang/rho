@@ -23,8 +23,8 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonStatus, ErrorCode, JobListParams, JobSummary, PendingUpgrade,
-        ReplaceParams, RestartParams, StatusParams, StopParams,
+        methods, ClientError, DaemonFeature, DaemonStatus, JobListParams, JobSummary,
+        PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
     },
     std::{ffi::OsString, sync::Arc, time::Duration},
 };
@@ -516,7 +516,7 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
 
 /// What follows a command's stop of the daemon, which the daemon tells its
 /// clients (`rho/daemon/stopping`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum AfterStop {
     /// Nothing starts it again by itself: `rho daemon stop`, an uninstall.
     Nothing,
@@ -536,7 +536,8 @@ pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
         // An incompatible daemon cannot take requests. Asking it outside the
         // protocol triggers the same graceful shutdown, so the
         // version-mismatch advice to run `rho daemon restart`, which stops
-        // it this way, still works.
+        // it this way, still works. A signal ends it as a stop, whatever
+        // `after` says.
         Err(daemon::ConnectError::Handshake(
             ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
         )) => daemon::terminate_recorded_daemon(paths)?.ok_or(daemon::ConnectError::NotRunning)?,
@@ -554,22 +555,23 @@ pub(super) async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Resul
     }
 }
 
-/// Asks the daemon to stop, as one being replaced when `after` says so. A
-/// daemon that predates `rho/daemon/replace` is stopped.
+/// Asks the daemon to stop, as one being replaced when `after` says so and
+/// the daemon serves `rho/daemon/replace`, which it names as
+/// `stopping_notice`; an earlier daemon is stopped.
 async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<(), ClientError> {
-    if after == AfterStop::Replacement {
-        match client
+    let replaces = client
+        .daemon_features()
+        .contains(&DaemonFeature::StoppingNotice);
+    match after {
+        AfterStop::Replacement if replaces => client
             .request::<methods::Replace>(&ReplaceParams::default())
             .await
-        {
-            Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {}
-            replaced => return replaced.map(drop),
-        }
+            .map(drop),
+        AfterStop::Replacement | AfterStop::Nothing => client
+            .request::<methods::Stop>(&StopParams {})
+            .await
+            .map(drop),
     }
-    client
-        .request::<methods::Stop>(&StopParams {})
-        .await
-        .map(drop)
 }
 
 /// `rho daemon restart`: asks the daemon to re-execute in place, then waits

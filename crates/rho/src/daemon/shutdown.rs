@@ -24,8 +24,9 @@ pub(crate) enum Ending {
 /// A stop wins over a restart: a restart asked for once a stop was never
 /// replaces it, while a stop asked for during a restart turns it into a
 /// stop, which leaves clients told the daemon is restarting to start a new
-/// one. A replacement wins over both, since its client starts the daemon
-/// that follows whatever else was asked.
+/// one. A stop wins over a replacement too, since a client that heard
+/// `replace` may start the daemon the user stopped; a replacement wins over
+/// a restart, whose daemon would be the one replaced.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Shutdown {
     requested: CancellationToken,
@@ -40,9 +41,9 @@ impl Shutdown {
         let decided = {
             let mut current = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
             let decided = match (*current, ending) {
-                (_, Ending::Replace) | (Some(Ending::Replace), _) => Ending::Replace,
                 (None | Some(Ending::Restart), ending) => ending,
-                (Some(Ending::Stop), Ending::Stop | Ending::Restart) => Ending::Stop,
+                (Some(Ending::Stop), _) | (Some(Ending::Replace), Ending::Stop) => Ending::Stop,
+                (Some(Ending::Replace), Ending::Replace | Ending::Restart) => Ending::Replace,
             };
             *current = Some(decided);
             decided

@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
-use crate::{jsonrpc, ErrorCode, RequestId, Response, RpcError};
+use crate::{jsonrpc, DaemonEnding, ErrorCode, RequestId, Response, RpcError};
 
 /// Messages queued for the connection's writer, written in queue order.
 ///
@@ -26,10 +26,10 @@ pub(crate) enum Outgoing {
     Response(Response),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
-    /// [`crate::methods::DAEMON_STOPPING`], which a connection queues at
-    /// most once, after its forwarders ended, so it cannot grow the queue
-    /// and needs no permit to bound it.
-    Stopping(jsonrpc::Notification),
+    /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
+    /// connection queues at most once, after its forwarders ended, so it
+    /// cannot grow the queue and needs no permit to bound it.
+    Stopping(DaemonEnding),
 }
 
 /// The duty to answer one request handed to the service.

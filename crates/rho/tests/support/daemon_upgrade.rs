@@ -463,9 +463,7 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
             true,
             // The replacement runs the binary under test.
             vec![DaemonNotification::DaemonStopping(
-                DaemonStoppingParams::new(DaemonEnding::Upgrade {
-                    version: env!("CARGO_PKG_VERSION").to_owned(),
-                })
+                DaemonStoppingParams::new(DaemonEnding::upgrade(env!("CARGO_PKG_VERSION")))
             )],
             daemon.id(),
             None,

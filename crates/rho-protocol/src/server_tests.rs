@@ -1363,9 +1363,7 @@ async fn ending_sends_what_was_published_and_why_the_publisher_closed() {
 // Owner: protocol server shutdown.
 #[tokio::test]
 async fn shutdown_tells_each_accepted_client_how_the_daemon_ends() {
-    let upgrade = DaemonEnding::Upgrade {
-        version: "9.9.9".into(),
-    };
+    let upgrade = DaemonEnding::upgrade("9.9.9");
     let (service, mut publishers) = AttachService::ending_as(8, 0, Some(upgrade.clone()));
     let (stop, stopped) = oneshot::channel::<()>();
     let (stop_waiting, waiting_stopped) = oneshot::channel::<()>();
