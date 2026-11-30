@@ -12,7 +12,7 @@ use super::{
     history_soft_settings::SoftSettingsDelta,
     markdown_image::MarkdownImageSource,
     message_render::{render_assistant_content, render_reasoning_content},
-    path_links::{PathIndex, PathLinker},
+    path_links::PathIndex,
     render::{apply_markdown_images, pad_display_line, render_entry_with_options, TrailingBlank},
     rendered_entry::RenderedEntry,
     text_links::RowLink,
@@ -92,6 +92,8 @@ pub(crate) struct HistoryRenderSettings {
     pub theme_generation: u64,
     /// Max rows one feed image may reserve inside this layout.
     pub max_image_height: u16,
+    /// Draw a Nerd Font file-type icon before each linked path.
+    pub path_icons: bool,
 }
 
 impl HistoryRenderSettings {
@@ -114,9 +116,11 @@ impl HistoryRenderSettings {
         }
     }
 
-    /// Width or theme changes reflow or restyle every cached line.
+    /// Width, theme, or path icon changes reflow or restyle every cached line.
     pub(super) fn requires_full_rebuild(self, previous: Self) -> bool {
-        self.width != previous.width || self.theme_generation != previous.theme_generation
+        self.width != previous.width
+            || self.theme_generation != previous.theme_generation
+            || self.path_icons != previous.path_icons
     }
 }
 
@@ -921,10 +925,7 @@ fn render_cache_entry(
     };
     // Live content links once it ends, when the files it names exist.
     let live = (open_stream_tail && is_last) || entry.is_running_tool();
-    let mut linker = match paths.as_deref() {
-        Some(paths) if !live => PathLinker::new(paths),
-        Some(_) | None => PathLinker::off(),
-    };
+    let mut linker = links::entry_linker(paths.as_deref().filter(|_| !live), settings);
     let mut rendered = render_entry_with_options(
         entry,
         settings.width,

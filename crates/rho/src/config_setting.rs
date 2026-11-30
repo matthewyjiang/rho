@@ -623,6 +623,7 @@ choice_setting_types!(
     super::EditTool,
     rho_providers::credentials::CredentialStoreBackend,
     super::StreamingMode,
+    super::IconMode,
     crate::keybindings::EditingMode,
 );
 
@@ -772,6 +773,29 @@ impl Choice for super::StreamingMode {
             Self::Paragraph => "Paragraph",
             Self::Off => "Off",
         }
+    }
+}
+
+impl Choice for super::IconMode {
+    fn choices() -> Vec<Self> {
+        vec![Self::Auto, Self::Nerd, Self::Plain]
+    }
+    fn choice_value(self) -> &'static str {
+        self.as_str()
+    }
+    fn choice_label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Nerd => "Nerd Font",
+            Self::Plain => "Plain",
+        }
+    }
+    fn choice_help(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Auto => "Icons in terminals that ship Nerd Font symbols: Ghostty, WezTerm, kitty 0.36+, rho-ui. Plain inside tmux or screen.",
+            Self::Nerd => "Icons outside minimal mode. Your terminal font needs Nerd Font symbols.",
+            Self::Plain => "No icons.",
+        })
     }
 }
 

@@ -26,6 +26,10 @@ pub(crate) use auth::{provider_auth_with_credentials, AuthOrigin};
 mod streaming;
 pub use streaming::StreamingMode;
 
+#[path = "config_icons.rs"]
+mod icons;
+pub use icons::IconMode;
+
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
 pub use internal_agent::{

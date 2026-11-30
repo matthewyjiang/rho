@@ -65,12 +65,13 @@ impl PtyHarness {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect::<Vec<_>>();
-        let pty = PtyController::spawn(
+        let pty = PtyController::spawn_answering(
             &plan.binary,
             plan.size,
             &args,
             &env,
             Some(plan.cwd.as_path()),
+            plan.query_replies.clone(),
         )?;
         let screen = ScreenModel::new(plan.size.rows, plan.size.cols);
         let mut harness = Self {

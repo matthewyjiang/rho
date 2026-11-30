@@ -22,3 +22,19 @@ fn wrap_boundaries_preserve_whole_graphemes() {
         }
     }
 }
+
+// Covers: a no-break space never becomes a wrap point, so an icon stays on
+// its path's row, while an ordinary space still is one.
+// Owner: pure wrap math.
+#[test]
+fn no_break_spaces_glue_their_neighbours() {
+    let text = "see \u{e7a8}\u{a0}src/main.rs";
+    let rows: Vec<_> = wrap_line_at_whitespace(text, 14);
+    assert_eq!(rows, ["see ", "\u{e7a8}\u{a0}src/main.rs"]);
+    // A width split of a token wider than the row keeps them together too,
+    // whether the row would end on the icon or on its gap.
+    for width in [10, 11] {
+        let rows: Vec<_> = wrap_line_at_whitespace("--config=\u{e7a8}\u{a0}a.rs", width);
+        assert_eq!(rows, ["--config=", "\u{e7a8}\u{a0}a.rs"], "width {width}");
+    }
+}

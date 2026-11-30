@@ -9,7 +9,13 @@
 #[path = "../../rho/src/pty.rs"]
 mod shared;
 
-pub use shared::PtySize;
+#[cfg(test)]
+use shared::QueryWatch;
+pub use shared::{PtySize, QueryReply};
+
+#[cfg(test)]
+#[path = "pty_tests.rs"]
+mod tests;
 
 #[cfg(any(unix, windows))]
 pub use shared::PtyController;
@@ -41,6 +47,18 @@ mod unsupported {
         ) -> Result<Self> {
             let _ = (binary, size, args, env, cwd);
             anyhow::bail!("rho-tui-pty requires a Unix PTY or Windows ConPTY")
+        }
+
+        pub fn spawn_answering(
+            binary: &Path,
+            size: PtySize,
+            args: &[impl AsRef<str>],
+            env: &[(impl AsRef<str>, impl AsRef<str>)],
+            cwd: Option<&Path>,
+            replies: Vec<super::QueryReply>,
+        ) -> Result<Self> {
+            let _ = replies;
+            Self::spawn(binary, size, args, env, cwd)
         }
 
         pub fn size(&self) -> PtySize {

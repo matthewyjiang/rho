@@ -535,13 +535,16 @@ fn push_user_message(
     let width = width.max(1);
     let first = lines.len();
     for line in text.lines() {
-        // Link the whole line before wrapping, so a wrapped path still links.
+        // Link the whole line before wrapping, so a wrapped path still links,
+        // and wrap what shows: a linked path's icon adds to the line.
         let runs = linker.prose(line, style, PathLinkStyle::user_message());
         let (spans, line_links) = spans_and_links(&runs);
-        for range in soft_wrap_visible_ranges(line, wrap_line_at_whitespace_ranges(line, width)) {
+        let shown: String = runs.iter().map(|run| run.text.as_str()).collect();
+        let ranges = wrap_line_at_whitespace_ranges(&shown, width);
+        for range in soft_wrap_visible_ranges(&shown, ranges) {
             let row = lines.len() - first;
-            place_on_row(&line_links, line, range.clone(), row, 0, links);
-            let pad = pad_spaces(width.saturating_sub(display_width(&line[range.clone()])));
+            place_on_row(&line_links, &shown, range.clone(), row, 0, links);
+            let pad = pad_spaces(width.saturating_sub(display_width(&shown[range.clone()])));
             let mut row_spans = slice_spans_by_bytes(&spans, range.start, range.end);
             row_spans.push(Span::styled(pad, style));
             lines.push(Line::from(row_spans));

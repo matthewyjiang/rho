@@ -121,6 +121,7 @@ notifications = true # OSC 9 or bell when a turn finishes or needs you while unf
 editing_mode = "default" # or "vim" for vim-style normal/insert editing in the composer
 check_for_updates = true
 minimal_mode = false # true keeps the transcript in terminal scrollback; restart to apply
+icons = "auto" # auto, nerd, plain: Nerd Font file-type icons before linked paths, off in minimal mode
 ```
 
 The theme and keybinding chords live in `~/.rho/tui.toml`:

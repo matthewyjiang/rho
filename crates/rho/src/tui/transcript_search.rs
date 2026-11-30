@@ -24,6 +24,7 @@ use super::{
     frame_context::FrameContext,
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
+    path_links::is_icon_run,
     text_selection::is_code_block_copy_span,
     view_composer::{editor_frame, ComposerFrame},
     App, ComposerMode, HistoryScroll, Theme,
@@ -206,6 +207,11 @@ fn scan_line(
             printable_ascii = false;
             continue;
         }
+        if is_icon_run(&span.content) {
+            // Skipped like copy skips it; the walk below keeps its columns.
+            printable_ascii = false;
+            continue;
+        }
         for ch in span.content.chars() {
             if ch.is_control() {
                 printable_ascii = false;
@@ -237,6 +243,11 @@ fn scan_line(
             // NUL never appears in a typed query, so hits cannot span the button.
             haystack.push(('\0', column..column + width));
             column += width;
+            continue;
+        }
+        if is_icon_run(&span.content) {
+            // A path's icon is not text: `see src` matches across it.
+            column += UnicodeWidthStr::width(span.content.as_ref());
             continue;
         }
         // Hits cover whole graphemes, matching how cells are painted.

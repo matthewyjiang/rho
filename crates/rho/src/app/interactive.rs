@@ -147,6 +147,9 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             internal_agents: config.internal_agents,
             favorite_models: config.favorite_models,
             max_tool_output_lines: settings.max_tool_output_lines,
+            icons: settings.icons,
+            // The startup probe in `tui::run` sets it.
+            icon_screen: crate::tui::IconScreen::FontDependent,
             keybindings: settings.keybindings.clone(),
             config_prompt_templates: config.prompt_templates,
             prompt_template_home: crate::paths::home_dir(),

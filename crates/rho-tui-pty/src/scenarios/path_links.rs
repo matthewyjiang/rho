@@ -80,7 +80,7 @@ fn assert_path_links(harness: &mut PtyHarness) -> Result<()> {
 }
 
 /// Where `needle` starts on each screen row showing it.
-fn text_positions(screen: &ScreenModel, needle: &str) -> Vec<(u16, u16)> {
+pub(super) fn text_positions(screen: &ScreenModel, needle: &str) -> Vec<(u16, u16)> {
     screen
         .rows_text()
         .iter()

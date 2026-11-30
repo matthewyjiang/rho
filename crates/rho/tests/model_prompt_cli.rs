@@ -104,6 +104,7 @@ local = "ollama/team/model:q8"
                 .chain([("TERM".into(), "xterm-256color".into())])
                 .collect(),
             cwd: self.root.path().to_path_buf(),
+            query_replies: Vec::new(),
         };
         PtyHarness::spawn_named(&plan, "model_prompt_edit").unwrap()
     }

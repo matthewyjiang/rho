@@ -250,6 +250,7 @@ fn tool_entry_history_cache_tracks_partial_image_placements_at_both_boundaries()
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: budget,
+        path_icons: false,
     };
     let line_count = cache.line_count(&entries, settings, &no_images);
 

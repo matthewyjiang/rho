@@ -184,6 +184,7 @@ pub(super) const ADVISOR_MISSING_MODEL_SCENARIO: Scenario = Scenario {
     setup: Some(setup_advisor_without_model),
     env: XAI_KEY_ENV,
     args: &[],
+    xtversion: None,
     steps: ADVISOR_MISSING_MODEL_STEPS,
     smoke: false,
 };
@@ -195,6 +196,7 @@ pub(super) const ADVISOR_REVIEW_SCENARIO: Scenario = Scenario {
     setup: Some(setup_advisor_ready),
     env: XAI_KEY_ENV,
     args: &[],
+    xtversion: None,
     steps: ADVISOR_REVIEW_STEPS,
     smoke: false,
 };

@@ -98,6 +98,7 @@ fn plural_suffix(count: usize) -> &'static str {
 pub(crate) use client_settings::TuiSettings;
 pub(crate) use first_run::SetupEntry;
 pub(crate) use synced_backend::TerminalScreen;
+pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
 mod changelog_command;
 mod chat_media;
@@ -234,6 +235,7 @@ mod subagent_panel;
 mod surface;
 mod synced_backend;
 mod terminal_events;
+mod terminal_icons;
 mod terminal_probe;
 mod terminal_session;
 mod text_selection;
@@ -370,6 +372,10 @@ pub struct RuntimeModelView {
         std::collections::BTreeMap<String, crate::config::InternalAgentModelConfig>,
     pub favorite_models: Vec<String>,
     pub max_tool_output_lines: usize,
+    /// `icons` from the TUI settings.
+    pub(crate) icons: crate::config::IconMode,
+    /// What the screen means for icons, as the startup probe found.
+    pub(crate) icon_screen: IconScreen,
     pub keybindings: Keybindings,
     /// Inline `[prompt_templates]` from config, overriding live-discovered files
     /// with the same name; see `App::prompt_templates`.
@@ -439,6 +445,7 @@ impl RuntimeModelView {
             show_reasoning_output: self.show_reasoning_output,
             theme_generation: theme::Theme::generation(),
             max_image_height,
+            path_icons: self.icon_screen.shows_icons(self.icons),
         }
     }
 
@@ -499,10 +506,15 @@ pub use herdr_resume::ResumeLaunchOptions;
 #[cfg(debug_assertions)]
 pub(crate) use smoke_injection::seed_matrix_model_cache;
 
-pub(crate) async fn run(info: TuiBootstrap) -> anyhow::Result<Option<ExitReceipt>> {
+pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitReceipt>> {
     let screen = info.services.screen;
     let mut terminal = synced_backend::init(screen);
     let probe = terminal_probe::probe_terminal();
+    info.runtime.icon_screen = IconScreen::probe(
+        screen,
+        &terminal_icons::TerminalEnv::from_process(),
+        probe.xtversion.as_deref(),
+    );
     // After the probe, before the event reader takes stdin.
     let claimed = match screen {
         TerminalScreen::Main => synced_backend::claim_main_screen(&mut terminal),

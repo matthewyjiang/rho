@@ -8,9 +8,13 @@
 //! entries that mention a newly found file. A linked path keeps its text as
 //! written, with its folders and position dimmer than its file name, and
 //! carries a `file://` URL that the terminal backend writes as an OSC 8
-//! hyperlink.
+//! hyperlink. With icons on, a Nerd Font file-type icon comes before it,
+//! outside the link.
 
+mod icons;
 mod target;
+
+pub(super) use icons::is_icon_run;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -220,6 +224,8 @@ impl PathLinkStyle {
 pub(super) struct PathLinker<'a> {
     index: Option<&'a PathIndex>,
     unlinked: Vec<String>,
+    /// Draw a file-type icon before each linked path.
+    icons: bool,
 }
 
 impl<'a> PathLinker<'a> {
@@ -227,6 +233,16 @@ impl<'a> PathLinker<'a> {
         Self {
             index: Some(index),
             unlinked: Vec::new(),
+            icons: false,
+        }
+    }
+
+    /// This linker, drawing a Nerd Font file-type icon before each path it
+    /// links.
+    pub(super) fn with_icons(self) -> Self {
+        Self {
+            icons: true,
+            ..self
         }
     }
 
@@ -236,6 +252,7 @@ impl<'a> PathLinker<'a> {
         Self {
             index: None,
             unlinked: Vec::new(),
+            icons: false,
         }
     }
 
@@ -264,7 +281,7 @@ impl<'a> PathLinker<'a> {
                 runs.push(LinkedRun::plain(&text[shown..mention.range.start], base));
             }
             let written = &text[mention.range.clone()];
-            runs.extend(link_runs(written, mention.path_len, url, style));
+            runs.extend(self.link_runs(written, mention.path_len, url, style));
             shown = mention.range.end;
         }
         if shown < text.len() || runs.is_empty() {
@@ -279,7 +296,7 @@ impl<'a> PathLinker<'a> {
         let index = self.index?;
         let mention = target::whole_mention(text, index.workspace())?;
         let url = self.link(index, mention.path)?;
-        Some(link_runs(text, mention.path_len, url, style))
+        Some(self.link_runs(text, mention.path_len, url, style))
     }
 
     /// `path`'s URL if it is a known file; otherwise records it as unlinked.
@@ -290,26 +307,33 @@ impl<'a> PathLinker<'a> {
         }
         url
     }
-}
 
-/// `written`, a path then its position from `path_len` on, as link runs:
-/// folders, file name, position.
-fn link_runs(
-    written: &str,
-    path_len: usize,
-    url: Arc<str>,
-    style: PathLinkStyle,
-) -> Vec<LinkedRun> {
-    let (path, position) = written.split_at(path_len);
-    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
-    let (folders, name) = path.split_at(name_start);
-    [
-        (folders, style.quiet),
-        (name, style.name),
-        (position, style.quiet),
-    ]
-    .into_iter()
-    .filter(|(text, _)| !text.is_empty())
-    .map(|(text, style)| LinkedRun::linked(text, style, Arc::clone(&url)))
-    .collect()
+    /// `written`, a path then its position from `path_len` on, as runs: its
+    /// icon when icons are on, unlinked, then its folders, file name, and
+    /// position, linked.
+    fn link_runs(
+        &self,
+        written: &str,
+        path_len: usize,
+        url: Arc<str>,
+        style: PathLinkStyle,
+    ) -> Vec<LinkedRun> {
+        let (path, position) = written.split_at(path_len);
+        let name_start = path
+            .rfind(std::path::is_separator)
+            .map_or(0, |slash| slash + 1);
+        let (folders, name) = path.split_at(name_start);
+        let icon = self
+            .icons
+            .then(|| LinkedRun::plain(icons::icon_run_text(name), style.name));
+        let linked = [
+            (folders, style.quiet),
+            (name, style.name),
+            (position, style.quiet),
+        ]
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+        .map(|(text, style)| LinkedRun::linked(text, style, Arc::clone(&url)));
+        icon.into_iter().chain(linked).collect()
+    }
 }
