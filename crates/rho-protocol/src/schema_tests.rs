@@ -29,8 +29,8 @@ use crate::methods::{
 use crate::methods::{
     CompactionExtent, CompactionRunOutcome, CompactionRunTrigger, CompactionSkipReason,
     CompactionThreshold, CompactionTier, ContextBasis, ContextMessageKind, HookEvent, HookOutcome,
-    HookStatus, HookTools, HookWarning, HooksReloadOutcome, PromptSourceKind, SessionReportData,
-    SummaryRequestPath, ToolSchemaOrigin,
+    HookStatus, HookTools, HookWarning, HooksReloadOutcome, PromptSourceKind,
+    SessionMcpReloadOutcome, SessionReportData, SummaryRequestPath, ToolSchemaOrigin,
 };
 use crate::methods::{
     CompareState, DaemonEnding, DaemonFeature, ImportOutcome, McpSecretKind, RevertOutcome,
@@ -128,6 +128,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "HooksReloadOutcome",
             reads_as(unseen_tag(), HooksReloadOutcome::Unknown),
+        ),
+        (
+            "SessionMcpReloadOutcome",
+            reads_as(unseen_tag(), SessionMcpReloadOutcome::Unknown),
         ),
         (
             "CompactionThreshold",

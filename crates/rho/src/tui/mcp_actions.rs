@@ -45,43 +45,45 @@ impl App {
             self.input_ui.composer(),
             ComposerMode::Picker(picker) if picker.is_mcp_inventory()
         ) {
-            let _ = self.execute_mcp_command("");
+            self.open_mcp_inventory();
         }
     }
 
     /// Runs `/mcp` with `args`: none opens the inventory, `reload` reloads
     /// the servers and then opens it.
     pub(super) fn execute_mcp_command(&mut self, args: &str) -> anyhow::Result<()> {
-        let reload = match args.trim() {
-            "" => false,
-            "reload" => true,
-            _ => {
-                self.set_status("usage: /mcp [reload]");
-                return Ok(());
-            }
-        };
-        let (sent, status, failed) = if reload {
-            (
-                self.info.session.daemon.reload_mcp(),
-                "reloading MCP servers",
-                "could not reload MCP servers",
-            )
-        } else {
-            (
-                self.info.session.daemon.request_mcp(),
-                "loading session MCP inventory",
-                "could not read session MCP inventory",
-            )
-        };
-        match sent {
+        match args.trim() {
+            "" => self.open_mcp_inventory(),
+            "reload" => self.reload_mcp_servers(),
+            _ => self.set_status("usage: /mcp [reload]"),
+        }
+        Ok(())
+    }
+
+    fn open_mcp_inventory(&mut self) {
+        match self.info.session.daemon.request_mcp() {
             Ok(()) => {
                 self.input_ui
                     .set_composer(ComposerMode::Picker(mcp_picker::loading()));
-                self.set_status(status);
+                self.set_status("loading session MCP inventory");
             }
-            Err(error) => self.insert_entry(&super::Entry::Error(format!("{failed}: {error}"))),
+            Err(error) => self.insert_entry(&super::Entry::Error(format!(
+                "could not read session MCP inventory: {error}"
+            ))),
         }
-        Ok(())
+    }
+
+    fn reload_mcp_servers(&mut self) {
+        match self.info.session.daemon.reload_mcp() {
+            Ok(()) => {
+                self.input_ui
+                    .set_composer(ComposerMode::Picker(mcp_picker::loading()));
+                self.set_status("reloading MCP servers");
+            }
+            Err(error) => self.insert_entry(&super::Entry::Error(format!(
+                "could not reload MCP servers: {error}"
+            ))),
+        }
     }
 
     /// Shows what `/mcp reload` did, then the inventory it left.

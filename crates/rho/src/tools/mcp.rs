@@ -48,7 +48,7 @@ pub(crate) use validate::{
     validate_secret_name, validate_stdio_environment, McpHttpSecurity,
 };
 
-pub(crate) use bundle::{McpBundle, McpReloadChanges};
+pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -266,8 +266,8 @@ mod tests;
 /// Reconcile a loaded session's MCP servers with the daemon's config as it is
 /// now, between its turns, as rho's TUI does for `/mcp reload`. A connected
 /// server that would start the same way keeps running, with its state; one
-/// whose config, the variables it reads, or its stored secrets changed, or
-/// whose tool list changed since it started, restarts; one config no longer
+/// whose config, the variables it reads, or its stored secrets changed, whose
+/// tool list changed since it started, or that disconnected, restarts; one config no longer
 /// enables stops; and every other enabled server starts. The session's next
 /// model request sees the new tools.
 ///

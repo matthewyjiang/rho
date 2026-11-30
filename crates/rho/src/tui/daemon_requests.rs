@@ -266,22 +266,28 @@ impl DaemonRequests {
                         };
                         let _ = control_views.send(DaemonView::McpInventory(result));
                     }
+                    // Starting servers can take minutes, so the reload runs
+                    // beside the other control requests rather than ahead of
+                    // them.
                     Control::ReloadMcp => {
-                        let answer =
-                            on_attachment(&mut control_target, |link, session| async move {
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let answer = on_attachment(&mut target, |link, session| async move {
                                 link.request::<SessionMcpReload>(&SessionMcpReloadParams::new(
                                     session,
                                 ))
                                 .await
                             })
                             .await;
-                        let result = match answer {
-                            Some((_, answer)) => {
-                                answer.map(Box::new).map_err(|error| error.to_string())
-                            }
-                            None => Err(LOST.to_owned()),
-                        };
-                        let _ = control_views.send(DaemonView::McpReloaded(result));
+                            let result = match answer {
+                                Some((_, answer)) => {
+                                    answer.map(Box::new).map_err(|error| error.to_string())
+                                }
+                                None => Err(LOST.to_owned()),
+                            };
+                            let _ = views.send(DaemonView::McpReloaded(result));
+                        });
                     }
                     Control::Jobs => {
                         let answer =

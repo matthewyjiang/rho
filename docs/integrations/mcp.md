@@ -395,11 +395,11 @@ Use `/mcp` when you already have a session open. Use `rho mcp list` from a shell
 
 A session connects its servers when it opens. `/mcp reload` brings a running session's servers in line with the config as it is now, so a server you added, edited, enabled, or gave a [stored secret](#stored-secrets) reaches the session without opening a new one:
 
-- **Kept.** A connected server keeps running, with its state, when it would start the same way: its config, the variables its `env_from_env` or `headers_from_env` name, and its stored secrets are unchanged, its tool list has not changed since it started, and its last keepalive answered.
+- **Kept.** A server keeps running, with its state, when it is still connected and would start the same way: its config, the variables its `env_from_env` or `headers_from_env` name, and its stored secrets are unchanged, its tool list has not changed since it started, and its keepalive has not failed. A server that crashed restarts.
 - **Started.** Every other enabled server starts, restarting the ones that ran. Servers stop before any start, so one that holds a port or a profile lets go of it first.
 - **Stopped.** A server the config no longer enables closes, and its tools leave the session.
 
-The model sees the new tools on its next request. Reloading rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
+The model sees the new tools on its next request. A reload that started or stopped a server rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
 
 ## Runtime differences
 

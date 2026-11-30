@@ -4,8 +4,6 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    future::Future,
-    pin::Pin,
     sync::Arc,
 };
 
@@ -19,10 +17,7 @@ use super::{
     McpCatalog, McpConnectOutcome, McpLoadMode, McpServerReport, McpSessionOptions,
     McpSessionReport, McpToolReport, McpTransportSummary,
 };
-use crate::{
-    session_environment::SessionEnvironment,
-    tools::{code_mode::ContextExposure, sdk_registry::ToolBundle},
-};
+use crate::session_environment::SessionEnvironment;
 
 /// The connected servers of a session, by identity, and the tools they
 /// export.
@@ -53,21 +48,45 @@ impl LiveServer {
         }
     }
 
-    /// Whether a reload may keep it running: it would start the same way
-    /// now, and its tool list and reachability are as they were at start,
-    /// so the registry still matches it. Tools a server added after start
-    /// join the registry only when it restarts.
+    /// Whether a reload may keep it running: it is still connected, its
+    /// tool list and reachability are as they were at start, so the
+    /// registry still matches it, and it would start the same way now.
+    /// Tools a server added after start join the registry only when it
+    /// restarts. A start that cannot be known now, as when the credential
+    /// store does not answer, keeps it: restarting would fail the same way.
     async fn keepable(
         &self,
         identity: &str,
         now: &McpServerConfig,
         options: &McpSessionOptions,
     ) -> bool {
-        self.live.snapshot() == LiveServerFacts::default()
-            && McpLaunch::now(identity, now, options)
-                .await
-                .is_ok_and(|launch| launch == self.launch)
+        let connected = self
+            .session
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|session| !session.peer().is_transport_closed());
+        if !connected || self.live.snapshot() != LiveServerFacts::default() {
+            return false;
+        }
+        match McpLaunch::now(identity, now, options).await {
+            Ok(launch) => launch == self.launch,
+            Err(error) => {
+                tracing::warn!(server = %identity, error = %format!("{error:#}"), "could not read what an MCP server would start from; keeping it");
+                true
+            }
+        }
     }
+}
+
+/// What [`McpBundle::reload`] did.
+pub(crate) struct McpReload {
+    pub(crate) outcome: McpConnectOutcome,
+    pub(crate) changes: McpReloadChanges,
+    /// The tools of the servers it closed.
+    pub(crate) retired: Vec<Arc<dyn Tool>>,
+    /// The tools of the servers it started.
+    pub(crate) added: Vec<Arc<dyn Tool>>,
 }
 
 /// What a reload did with each server, by identity, in identity order.
@@ -105,7 +124,7 @@ impl McpBundle {
         catalog: McpCatalog,
         config: &McpConfig,
         options: &McpSessionOptions,
-    ) -> (McpConnectOutcome, McpReloadChanges) {
+    ) -> McpReload {
         let mut changes = McpReloadChanges::default();
         let mut kept = BTreeMap::new();
         let mut closing = Vec::new();
@@ -129,16 +148,36 @@ impl McpBundle {
             }
         }
         futures_util::future::join_all(closing.iter().map(LiveServer::close)).await;
-        changes.started = config
-            .servers
-            .iter()
-            .filter(|(identity, server)| server.enabled && !kept.contains_key(*identity))
+        let retired = closing
+            .into_iter()
+            .flat_map(|server| server.tools)
+            .collect();
+        changes.started = to_start(config, &kept)
             .map(|(identity, _)| identity.clone())
             .collect();
-        (start(catalog, kept, config, options).await, changes)
+        let outcome = start(catalog, kept, config, options).await;
+        let added = outcome
+            .bundle
+            .iter()
+            .flat_map(|bundle| &bundle.servers)
+            .filter(|(identity, _)| changes.started.contains(identity))
+            .flat_map(|(_, server)| server.tools.iter().cloned())
+            .collect();
+        McpReload {
+            outcome,
+            changes,
+            retired,
+            added,
+        }
     }
 
-    /// Close live MCP sessions. Used by CLI inspect after printing inventory.
+    /// Every server's tools, in identity order. Servers can export hundreds
+    /// of tools, so a registry hides them until `tool_search` loads them.
+    pub(crate) fn tools(&self) -> &[Arc<dyn Tool>] {
+        &self.tools
+    }
+
+    /// Close every server.
     pub(crate) async fn close(&self) {
         futures_util::future::join_all(self.servers.values().map(LiveServer::close)).await;
     }
@@ -153,20 +192,16 @@ impl McpBundle {
     }
 }
 
-impl ToolBundle for McpBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
-    /// Servers can export hundreds of tools, so none cost context until
-    /// `tool_search` loads them.
-    fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Hidden
-    }
-
-    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.close())
-    }
+/// The servers `config` enables that `kept` does not hold, which a start
+/// connects.
+fn to_start<'a>(
+    config: &'a McpConfig,
+    kept: &'a BTreeMap<String, LiveServer>,
+) -> impl Iterator<Item = (&'a String, &'a McpServerConfig)> {
+    config
+        .servers
+        .iter()
+        .filter(|(identity, server)| server.enabled && !kept.contains_key(*identity))
 }
 
 /// Starts every server `config` enables that `kept` does not hold, beside
@@ -197,11 +232,7 @@ async fn start(
         }
     }
 
-    let to_start = config
-        .servers
-        .iter()
-        .filter(|(identity, server)| server.enabled && !kept.contains_key(*identity))
-        .collect::<Vec<_>>();
+    let to_start = to_start(config, &kept).collect::<Vec<_>>();
     if to_start.is_empty() && kept.is_empty() {
         servers.sort_by(|left, right| left.identity.cmp(&right.identity));
         return McpConnectOutcome {

@@ -469,8 +469,10 @@ impl AppToolSet {
         self.mcp_report = outcome.report;
         self.mcp_catalog = outcome.catalog;
         if let Some(bundle) = &outcome.bundle {
+            // Servers can export hundreds of tools, so none cost context
+            // until `tool_search` loads them.
             self.inventory
-                .extend(bundle.tools(), bundle.context_exposure());
+                .extend(bundle.tools(), ContextExposure::Hidden);
         }
         self.mcp = outcome.bundle;
     }
@@ -490,38 +492,20 @@ impl AppToolSet {
         config: &super::mcp::config::McpConfig,
     ) -> Option<super::mcp::McpReloadChanges> {
         let options = self.mcp_reload.clone()?;
-        let before = self
-            .mcp
-            .as_ref()
-            .map(|bundle| bundle.tools().to_vec())
-            .unwrap_or_default();
-        let (outcome, changes) = super::mcp::McpBundle::reload(
+        let super::mcp::McpReload {
+            outcome,
+            changes,
+            retired,
+            added,
+        } = super::mcp::McpBundle::reload(
             self.mcp.take(),
             self.mcp_catalog.clone(),
             config,
             &options,
         )
         .await;
-        let after = outcome
-            .bundle
-            .as_ref()
-            .map(|bundle| bundle.tools().to_vec())
-            .unwrap_or_default();
-        let kept = |tool: &Arc<dyn Tool>, among: &[Arc<dyn Tool>]| {
-            among.iter().any(|other| Arc::ptr_eq(other, tool))
-        };
-        let gone = before
-            .iter()
-            .filter(|tool| !kept(tool, &after))
-            .cloned()
-            .collect::<Vec<_>>();
-        let new = after
-            .iter()
-            .filter(|tool| !kept(tool, &before))
-            .cloned()
-            .collect::<Vec<_>>();
-        self.inventory.remove(&gone);
-        self.inventory.extend(&new, ContextExposure::Hidden);
+        self.inventory.remove(&retired);
+        self.inventory.extend(&added, ContextExposure::Hidden);
         self.mcp_report = outcome.report;
         self.mcp_catalog = outcome.catalog;
         self.mcp = outcome.bundle;

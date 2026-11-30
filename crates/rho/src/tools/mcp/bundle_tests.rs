@@ -3,19 +3,19 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use pretty_assertions::assert_eq;
 use rho_providers::credentials::MemoryCredentialStore;
 
-use super::{McpBundle, McpReloadChanges};
-use crate::tools::{
-    mcp::{
-        config::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
-        exported_name::namespaced_tool_name,
-        secrets, McpAuthorizationMode, McpCatalog, McpRoots, McpServerStatus, McpSessionOptions,
-        MCP_CONNECT_TEST_LOCK,
-    },
-    sdk_registry::ToolBundle,
+use rho_sdk::tool::Tool;
+
+use super::{McpBundle, McpReload, McpReloadChanges};
+use crate::tools::mcp::{
+    config::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
+    exported_name::namespaced_tool_name,
+    secrets, McpAuthorizationMode, McpCatalog, McpRoots, McpServerStatus, McpSessionOptions,
+    MCP_CONNECT_TEST_LOCK,
 };
 
 /// A stdio server that appends `<tool> <TOKEN>` to `log` when it starts,
-/// exporting one tool named by its argument.
+/// exporting one tool named by its argument. `crash_tool`'s exits once it
+/// has listed its tools.
 const SERVER: &str = r#"import json, os, sys
 log, tool = sys.argv[1], sys.argv[2]
 with open(log, "a") as f:
@@ -36,6 +36,8 @@ for line in sys.stdin:
     else:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    if method == "tools/list" and tool == "crash_tool":
+        sys.exit(0)
 "#;
 
 fn server(script: &Path, log: &Path, tool: &str, secrets: &[&str]) -> McpServerConfig {
@@ -88,7 +90,7 @@ fn starts(log: &Path) -> Vec<String> {
 // Failure mode: a reload restarts servers that did not change (dropping
 // their state), keeps one whose config or stored secret changed (so the
 // change never reaches it), or leaves a removed server running with its
-// tools still registered.
+// tools still registered, or keeps one whose process died.
 // Owner layer: MCP bundle reconciliation.
 #[tokio::test]
 async fn a_reload_restarts_only_the_servers_whose_start_changed() {
@@ -110,6 +112,7 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
     let first = McpBundle::connect(
         &config([
             ("same", server("same_tool", &[])),
+            ("crashed", server("crash_tool", &[])),
             ("edited", server("old_tool", &[])),
             ("keyed", server("keyed_tool", &["TOKEN"])),
             ("removed", server("removed_tool", &[])),
@@ -128,6 +131,7 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
     assert_eq!(
         statuses(&first),
         vec![
+            ("crashed".to_owned(), McpServerStatus::Connected),
             ("edited".to_owned(), McpServerStatus::Connected),
             ("keyed".to_owned(), McpServerStatus::NeedsSecret),
             ("removed".to_owned(), McpServerStatus::Connected),
@@ -135,12 +139,27 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
         ]
     );
 
+    let crashed = first.bundle.as_ref().unwrap().peer("crashed").await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !crashed.is_transport_closed() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "crash_tool never exited"
+        );
+        tokio::task::yield_now().await;
+    }
     secrets::store(store.as_ref(), "keyed", "TOKEN", "token-1").unwrap();
-    let (second, changes) = McpBundle::reload(
+    let McpReload {
+        outcome: second,
+        changes,
+        retired,
+        added,
+    } = McpBundle::reload(
         first.bundle,
         McpCatalog::default(),
         &config([
             ("same", server("same_tool", &[])),
+            ("crashed", server("crash_tool", &[])),
             ("edited", server("new_tool", &[])),
             ("keyed", server("keyed_tool", &["TOKEN"])),
             ("added", server("added_tool", &[])),
@@ -151,13 +170,21 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
     let bundle = second.bundle.as_ref().expect("servers connected");
     let names = tool_names(bundle);
     bundle.close().await;
+    let named = |tools: &[Arc<dyn Tool>]| {
+        let mut names: Vec<String> = tools.iter().map(|tool| tool.spec().name).collect();
+        names.sort();
+        names
+    };
 
     assert_eq!(
-        (starts(&log), changes, names),
+        (starts(&log), changes, names, named(&retired), named(&added)),
         (
-            // `same` started once, and `keyed` once it had its secret.
+            // `same` started once, `crashed` again, and `keyed` once it had
+            // its secret.
             vec![
                 "added_tool -".to_owned(),
+                "crash_tool -".to_owned(),
+                "crash_tool -".to_owned(),
                 "keyed_tool token-1".to_owned(),
                 "new_tool -".to_owned(),
                 "old_tool -".to_owned(),
@@ -166,14 +193,31 @@ async fn a_reload_restarts_only_the_servers_whose_start_changed() {
             ],
             McpReloadChanges {
                 kept: vec!["same".to_owned()],
-                started: vec!["added".to_owned(), "edited".to_owned(), "keyed".to_owned()],
+                started: vec![
+                    "added".to_owned(),
+                    "crashed".to_owned(),
+                    "edited".to_owned(),
+                    "keyed".to_owned(),
+                ],
                 stopped: vec!["removed".to_owned()],
             },
             vec![
                 namespaced_tool_name("added", "added_tool"),
+                namespaced_tool_name("crashed", "crash_tool"),
                 namespaced_tool_name("edited", "new_tool"),
                 namespaced_tool_name("keyed", "keyed_tool"),
                 namespaced_tool_name("same", "same_tool"),
+            ],
+            vec![
+                namespaced_tool_name("crashed", "crash_tool"),
+                namespaced_tool_name("edited", "old_tool"),
+                namespaced_tool_name("removed", "removed_tool"),
+            ],
+            vec![
+                namespaced_tool_name("added", "added_tool"),
+                namespaced_tool_name("crashed", "crash_tool"),
+                namespaced_tool_name("edited", "new_tool"),
+                namespaced_tool_name("keyed", "keyed_tool"),
             ],
         )
     );
