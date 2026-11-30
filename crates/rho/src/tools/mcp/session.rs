@@ -122,8 +122,9 @@ impl McpLaunch {
     }
 
     /// What `server` would start from now under `options`. An error, such
-    /// as an unreadable credential store, means it cannot be known, which a
-    /// reload takes as changed.
+    /// as an unreadable credential store, means it cannot be known; a reload
+    /// then keeps the running server, since a restart would fail the same
+    /// way.
     pub(super) async fn now(
         identity: &str,
         server: &McpServerConfig,
