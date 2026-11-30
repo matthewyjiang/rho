@@ -9364,7 +9364,7 @@
           "type": "object"
         },
         {
-          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].",
+          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].\n\nIt takes the turns on the branch when it applies, so a turn that\nended after a client's preview is undone too: send\n[`Self::RewindWorkspaceAt`] to undo only what the preview showed.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.\n\nA field cannot be added to a shipped variant in a minor, so the\nguarded rewind is a variant of its own until then.",
           "properties": {
             "checkpoint": {
               "type": "string"
@@ -9377,6 +9377,27 @@
           "required": [
             "kind",
             "checkpoint"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "[`Self::RewindWorkspace`] of `checkpoint`, only while the\nconversation's current node is still `tip`, the\n[`super::SessionRewindPreviewResponse::tip`] its preview reported.\nOnce the conversation moved on, as when a turn ended, it is\n[`crate::ErrorCode::ConversationMoved`] and changes nothing.",
+          "properties": {
+            "checkpoint": {
+              "$ref": "#/$defs/TreeNodeId"
+            },
+            "kind": {
+              "const": "rewind_workspace_at",
+              "type": "string"
+            },
+            "tip": {
+              "$ref": "#/$defs/TreeNodeId"
+            }
+          },
+          "required": [
+            "kind",
+            "checkpoint",
+            "tip"
           ],
           "type": "object"
         }
@@ -12027,6 +12048,17 @@
             "$ref": "#/$defs/RewindFile"
           },
           "type": "array"
+        },
+        "tip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The conversation's current node, which the plan was made against:\nwhat [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so\nthe rewind undoes only what this preview shows. A daemon before it\nsends none."
         },
         "turns": {
           "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. The rewind takes them again when it runs, so a turn\nthat ends in between is undone too. A daemon before rewinds undid\nlater turns sends none, and undoes the one asked about alone.",
@@ -14947,6 +14979,9 @@
     },
     "-32030": {
       "name": "SyncNotFound"
+    },
+    "-32031": {
+      "name": "ConversationMoved"
     },
     "-32600": {
       "name": "InvalidRequest"

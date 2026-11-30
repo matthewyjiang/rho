@@ -308,6 +308,12 @@ pub struct SessionRewindPreviewResponse {
     /// later turns sends none, and undoes the one asked about alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<TreeNodeId>,
+    /// The conversation's current node, which the plan was made against:
+    /// what [`super::SessionChange::RewindWorkspaceAt`] takes as `tip`, so
+    /// the rewind undoes only what this preview shows. A daemon before it
+    /// sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<TreeNodeId>,
     /// How many later turns on the branch took no checkpoint, as when
     /// capture paused at the session's checkpoint budget: what they wrote
     /// stays, though the conversation moves back past them. A daemon before
@@ -325,6 +331,7 @@ impl SessionRewindPreviewResponse {
     /// Builds it from each of its fields.
     pub fn new(
         turns: Vec<TreeNodeId>,
+        tip: Option<TreeNodeId>,
         uncaptured_turns: u32,
         files: Vec<RewindFile>,
         untracked: Vec<UntrackedEffect>,
@@ -332,6 +339,7 @@ impl SessionRewindPreviewResponse {
     ) -> Self {
         Self {
             turns,
+            tip,
             uncaptured_turns,
             files,
             untracked,

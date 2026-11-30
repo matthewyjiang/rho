@@ -47,6 +47,9 @@ pub(crate) enum RewoundConversation {
 /// [`SessionRuntime::preview_rewind`] planned it.
 #[derive(Debug)]
 pub(crate) struct RewindPreview {
+    /// The conversation's current node the plan was made against, which
+    /// [`SessionRuntime::rewind_workspace`] may be held to.
+    pub(crate) tip: NodeId,
     /// The checkpoints the rewind undoes, oldest first: the picked one, then
     /// every later one on the conversation's current path.
     pub(crate) turns: Vec<NodeId>,
@@ -76,6 +79,13 @@ pub(crate) enum RewindError {
     /// The checkpoints or the workspace could not be read or written.
     #[error("{0:#}")]
     Failed(anyhow::Error),
+    /// The conversation moved on from the node the requester planned the
+    /// rewind at, so it would undo what the requester did not see.
+    #[error(
+        "the conversation moved on from '{expected}' to '{now}' since the rewind was previewed; \
+         preview it again"
+    )]
+    Moved { expected: NodeId, now: NodeId },
 }
 
 impl SessionRuntime {
@@ -190,26 +200,32 @@ impl SessionRuntime {
         let PlannedWorkspaceRewind {
             planned, before, ..
         } = self.plan_rewind(target)?;
+        let tip = planned.tip.clone();
         let returns_to = plans_full_restore(&planned.plan)
             .then(|| self.tree_row_of(&before))
             .transpose()
             .map_err(RewindError::Failed)?;
         Ok(RewindPreview {
             turns: planned.turns.turns().to_vec(),
+            tip,
             plan: planned.plan,
             returns_to,
         })
     }
 
     /// Restores the files checkpoint `target`'s turn and every later turn
-    /// on the conversation's current path changed, as one plan, and, when every one was restored, continues the conversation
-    /// from before `target`'s turn. A session or checkpoint that cannot
-    /// rewind, one off the current path included, is refused before a file
-    /// is written; moving the conversation can still fail after, which
-    /// [`RewoundConversation::Failed`] says.
+    /// on the conversation's current path changed, as one plan, and, when
+    /// every one was restored, continues the conversation from before
+    /// `target`'s turn. A session or checkpoint that cannot rewind, one off
+    /// the current path included, is refused before a file is written;
+    /// moving the conversation can still fail after, which
+    /// [`RewoundConversation::Failed`] says. With `tip`, the node a preview
+    /// was planned at, a conversation that moved on since is
+    /// [`RewindError::Moved`], before a file is written.
     pub(crate) async fn rewind_workspace(
         &mut self,
         target: &NodeId,
+        tip: Option<&NodeId>,
         process_config: &Config,
     ) -> Result<WorkspaceRewind, RewindError> {
         let PlannedWorkspaceRewind {
@@ -218,6 +234,12 @@ impl SessionRuntime {
             planned,
             before,
         } = self.plan_rewind(target)?;
+        if let Some(expected) = tip.filter(|&expected| *expected != planned.tip) {
+            return Err(RewindError::Moved {
+                expected: expected.clone(),
+                now: planned.tip,
+            });
+        }
         let audit = planned
             .restore(&store, &workspace)
             .map_err(RewindError::Failed)?;

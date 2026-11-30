@@ -32,7 +32,7 @@
 use std::path::PathBuf;
 
 use rho_protocol::{
-    self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse,
+    self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse, TreeNodeId,
 };
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
@@ -76,7 +76,12 @@ enum Change {
     AddDirectory(PathBuf),
     ModelCatalog,
     SelectNode(NodeId),
-    RewindWorkspace(NodeId),
+    RewindWorkspace {
+        checkpoint: NodeId,
+        /// The node the requester's preview was planned at, which the
+        /// conversation must still be at.
+        tip: Option<NodeId>,
+    },
 }
 
 impl Sessions {
@@ -284,8 +289,20 @@ impl Change {
                 .map(Self::SelectNode)
                 .map_err(|error| invalid(format!("{error:#}"))),
             wire::SessionChange::RewindWorkspace { checkpoint } => NodeId::from_string(checkpoint)
-                .map(Self::RewindWorkspace)
+                .map(|checkpoint| Self::RewindWorkspace {
+                    checkpoint,
+                    tip: None,
+                })
                 .map_err(|error| invalid(format!("{error:#}"))),
+            wire::SessionChange::RewindWorkspaceAt { checkpoint, tip } => {
+                let node = |id: TreeNodeId| {
+                    NodeId::from_string(id.as_str()).map_err(|error| invalid(format!("{error:#}")))
+                };
+                Ok(Self::RewindWorkspace {
+                    checkpoint: node(checkpoint)?,
+                    tip: Some(node(tip)?),
+                })
+            }
             // A change of a later protocol minor fails to decode before it
             // gets here; the arm keeps the match open to new variants.
             _ => Err(invalid("unknown change")),
@@ -356,9 +373,9 @@ impl Change {
                     }
                 };
             }
-            Self::RewindWorkspace(checkpoint) => {
+            Self::RewindWorkspace { checkpoint, tip } => {
                 let rewind = runtime
-                    .rewind_workspace(&checkpoint, config)
+                    .rewind_workspace(&checkpoint, tip.as_ref(), config)
                     .await
                     .map_err(|error| match error {
                         RewindError::Refused(error) => invalid(format!("{error:#}")),
@@ -366,6 +383,9 @@ impl Change {
                             ErrorCode::InternalError,
                             format!("could not rewind the workspace: {error:#}"),
                         ),
+                        moved @ RewindError::Moved { .. } => {
+                            RpcError::new(ErrorCode::ConversationMoved, moved.to_string())
+                        }
                     })?;
                 let audit = |restored| rewind_audit_text(&rewind.audit, runtime.cwd(), restored);
                 return Ok(match rewind.conversation {

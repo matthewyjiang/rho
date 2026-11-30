@@ -27,6 +27,9 @@ use crate::session::{
 /// path, planned against the workspace as it is.
 pub(crate) struct PlannedRewind {
     pub(crate) turns: RewoundTurns,
+    /// The conversation's current node, the branch's tip, that the plan was
+    /// made against.
+    pub(crate) tip: NodeId,
     /// What each of the turns' paths held when the plan was made.
     current: BTreeMap<PathBuf, ObservedFileState>,
     pub(crate) plan: RestorePlan,
@@ -123,6 +126,10 @@ impl PlannedRewind {
         let plan = plan_restore(&turns, &current)?;
         Ok(Self {
             turns,
+            // The target is on the path, so it has a tip.
+            tip: path
+                .last()
+                .map_or_else(|| target.clone(), |tip| tip.id().clone()),
             current,
             plan,
         })

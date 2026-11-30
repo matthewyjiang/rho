@@ -88,7 +88,10 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     let told = runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
     let preview = planned(runtime.preview_rewind(&turn).unwrap());
 
-    let rewind = runtime.rewind_workspace(&turn, &config).await.unwrap();
+    let rewind = runtime
+        .rewind_workspace(&turn, None, &config)
+        .await
+        .unwrap();
     let read = |path: &std::path::Path| fs::read_to_string(path).ok();
     let RewoundConversation::Restored = rewind.conversation else {
         panic!("the conversation stayed: {:?}", rewind.conversation);
@@ -149,13 +152,16 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
     runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
 
     let mode = std::mem::replace(&mut runtime.permission.mode, PermissionMode::Plan);
-    let planning = runtime.rewind_workspace(&turn, &config).await;
+    let planning = runtime.rewind_workspace(&turn, None, &config).await;
     let previewed_planning = runtime.preview_rewind(&turn);
     let after_refusal = fs::read_to_string(&file).unwrap();
     runtime.permission.mode = mode;
     fs::write(&file, "a later edit").unwrap();
     let preview = planned(runtime.preview_rewind(&turn).unwrap());
-    let conflicted = runtime.rewind_workspace(&turn, &config).await.unwrap();
+    let conflicted = runtime
+        .rewind_workspace(&turn, None, &config)
+        .await
+        .unwrap();
 
     assert!(
         matches!(
@@ -226,14 +232,17 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
 
     let preview = runtime.preview_rewind(&first).unwrap();
     let turns = preview.turns.clone();
-    let rewind = runtime.rewind_workspace(&first, &config).await.unwrap();
+    let rewind = runtime
+        .rewind_workspace(&first, None, &config)
+        .await
+        .unwrap();
     let after_rewind = (
         fs::read_to_string(&edited).ok(),
         fs::read_to_string(&created).ok(),
         leaf(&runtime),
     );
     fs::write(&edited, "a later edit").unwrap();
-    let off_branch = runtime.rewind_workspace(&second, &config).await;
+    let off_branch = runtime.rewind_workspace(&second, None, &config).await;
 
     let RewoundConversation::Restored = rewind.conversation else {
         panic!("the conversation stayed: {:?}", rewind.conversation);
@@ -302,5 +311,66 @@ async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
     let preview = runtime.preview_rewind(&first).unwrap();
 
     assert_eq!((preview.turns.len(), preview.plan.uncaptured_turns), (2, 1));
+    runtime.shutdown().await;
+}
+
+// Covers: a rewind held to the node its preview was planned at refuses once
+// the conversation moved on, as when a turn ended in between, before a file
+// is written, and undoes the turns once held to the node it now is at.
+// Owner: session runtime workspace rewind
+#[tokio::test]
+async fn a_rewind_held_to_its_previewed_tip_refuses_once_the_conversation_moved() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config {
+        provider: "test".into(),
+        model: "model".into(),
+        ..Config::default()
+    };
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    runtime.built.tools.take_checkpoints_for_tests();
+    let file = fs::canonicalize(home.path()).unwrap().join("file.txt");
+    fs::write(&file, "original").unwrap();
+    add(&mut runtime, "before");
+    let turn = |runtime: &mut SessionRuntime, prompt: &str| {
+        runtime.begin_workspace_checkpoint().unwrap();
+        let node = add(runtime, prompt);
+        runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+        node
+    };
+    let first = turn(&mut runtime, "first");
+    let previewed = runtime.preview_rewind(&first).unwrap().tip;
+    // A turn ends after the preview, writing the file.
+    runtime.begin_workspace_checkpoint().unwrap();
+    let tracker = runtime.built.tools.checkpoint_tracker().clone();
+    tracker.before_mutation(&[file.as_path()]).await.unwrap();
+    fs::write(&file, "unseen").unwrap();
+    tracker.after_mutation(&[file.as_path()]).await.unwrap();
+    let unseen = add(&mut runtime, "unseen");
+    runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+
+    let refused = runtime
+        .rewind_workspace(&first, Some(&previewed), &config)
+        .await;
+    let after_refusal = fs::read_to_string(&file).unwrap();
+    let held = runtime
+        .rewind_workspace(&first, Some(&unseen), &config)
+        .await;
+
+    let Err(RewindError::Moved { expected, now }) = refused else {
+        panic!("the rewind was not held: {refused:?}");
+    };
+    assert!(held.is_ok(), "{held:?}");
+    assert_eq!(
+        (
+            (expected, now),
+            after_refusal,
+            fs::read_to_string(&file).unwrap()
+        ),
+        (
+            (previewed, unseen),
+            "unseen".to_owned(),
+            "original".to_owned()
+        )
+    );
     runtime.shutdown().await;
 }

@@ -67,6 +67,7 @@ impl Sessions {
         let runtime = session.runtime.lock().await;
         let runtime = runtime.as_ref().ok_or_else(super::inspect::not_loaded)?;
         let RewindPreview {
+            tip,
             turns,
             plan,
             returns_to,
@@ -80,9 +81,14 @@ impl Sessions {
                     ErrorCode::InternalError,
                     format!("could not plan the workspace rewind: {error:#}"),
                 ),
+                // A preview holds the rewind to no node.
+                moved @ RewindError::Moved { .. } => {
+                    RpcError::new(ErrorCode::InternalError, moved.to_string())
+                }
             })?;
         Ok(SessionRewindPreviewResponse::new(
             turns.iter().map(node_to_wire).collect(),
+            Some(node_to_wire(&tip)),
             u32::try_from(plan.uncaptured_turns).unwrap_or(u32::MAX),
             plan.entries.into_iter().map(file_to_wire).collect(),
             plan.limitations.iter().map(untracked_to_wire).collect(),

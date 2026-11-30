@@ -180,7 +180,27 @@ pub enum SessionChange {
     /// [`super::SessionEvent::Notice`]. A checkpoint the session does not
     /// have, one off the current branch, a session in plan mode, or one with
     /// nothing saved is [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// It takes the turns on the branch when it applies, so a turn that
+    /// ended after a client's preview is undone too: send
+    /// [`Self::RewindWorkspaceAt`] to undo only what the preview showed.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold RewindWorkspaceAt into RewindWorkspace, with checkpoint and a required tip typed TreeNodeId.
+    ///
+    /// A field cannot be added to a shipped variant in a minor, so the
+    /// guarded rewind is a variant of its own until then.
     RewindWorkspace { checkpoint: String },
+    /// [`Self::RewindWorkspace`] of `checkpoint`, only while the
+    /// conversation's current node is still `tip`, the
+    /// [`super::SessionRewindPreviewResponse::tip`] its preview reported.
+    /// Once the conversation moved on, as when a turn ended, it is
+    /// [`crate::ErrorCode::ConversationMoved`] and changes nothing.
+    RewindWorkspaceAt {
+        checkpoint: super::TreeNodeId,
+        tip: super::TreeNodeId,
+    },
 }
 
 /// Result of [`SESSION_CONFIGURE`], once the change applied, after the turn

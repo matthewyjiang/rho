@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rho_protocol::SessionChange;
+use rho_protocol::{SessionChange, TreeNodeId};
 
 use crate::tui::DefaultTerminal;
 
@@ -180,7 +180,8 @@ impl App {
                 } else {
                     "Confirm workspace rewind".into()
                 },
-                value.to_string(),
+                // The rewind is held to the node this preview was planned at.
+                format!("{node_id} {}", planned.tip),
             )
         };
         let picker = UiPicker::confirm_rewind("Confirm workspace rewind", vec![item])
@@ -203,10 +204,13 @@ impl App {
         value: &str,
         _terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let node_id = NodeId::from_string(value)?;
+        let (checkpoint, tip) = value
+            .split_once(' ')
+            .ok_or_else(|| anyhow::anyhow!("the rewind confirmation names no tip"))?;
         self.input_ui.set_composer(ComposerMode::Input);
-        self.configure_daemon(SessionChange::RewindWorkspace {
-            checkpoint: node_id.to_string(),
+        self.configure_daemon(SessionChange::RewindWorkspaceAt {
+            checkpoint: TreeNodeId::new(checkpoint),
+            tip: TreeNodeId::new(tip),
         })
     }
 }
