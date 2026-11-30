@@ -25,6 +25,9 @@ const RUST_ICON: char = '\u{e7a8}';
 /// The complete OSC 52 write of `src/linked.rs:3`: a drag over the icon and
 /// the path copies the path alone.
 const PATH_COPY: &[u8] = b"\x1b]52;c;c3JjL2xpbmtlZC5yczoz\x1b\\";
+/// A remote session copies through OSC 52 only. A local one tries the host
+/// clipboard first, which accepts on a macOS runner, so no OSC 52 is written.
+const OSC52_CLIPBOARD: &[(&str, &str)] = &[("SSH_TTY", "rho-pty-clipboard")];
 
 const STEPS_SHOWN: &[Step] = &[
     Step::WaitText {
@@ -55,7 +58,8 @@ pub(super) const PATH_ICONS_NERD_SCENARIO: Scenario = Scenario::new(
     STEPS_SHOWN,
     /* smoke */ false,
 )
-.with_setup(setup_nerd);
+.with_setup(setup_nerd)
+.with_env(OSC52_CLIPBOARD);
 
 // Covers: `icons = "plain"` draws no icon, even in a terminal that ships
 // Nerd Font symbols; the path still links.
@@ -82,6 +86,7 @@ pub(super) const PATH_ICONS_AUTO_SCENARIO: Scenario = Scenario::new(
     /* smoke */ false,
 )
 .with_setup(setup_auto)
+.with_env(OSC52_CLIPBOARD)
 .with_xtversion("kitty(0.36.0)");
 
 // Covers: minimal mode draws no icons even with `icons = "nerd"`: rows it
