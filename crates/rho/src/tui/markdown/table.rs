@@ -30,8 +30,11 @@ pub(super) fn markdown_table_lines(
     linker: &mut PathLinker<'_>,
 ) -> Option<(LinkedLines, usize)> {
     let (table, consumed_lines) = parse_markdown_table(lines)?;
-    let column_widths = column_widths_for(&table, width)?;
-    Some((paint_table(&table, &column_widths, linker), consumed_lines))
+    // Columns fit the cells as painted, linked paths' icons included.
+    let styled_rows = styled_table_rows(&table, linker);
+    let column_widths = column_widths_for(&styled_rows, width)?;
+    let painted = paint_table(&styled_rows, &table.alignments, &column_widths);
+    Some((painted, consumed_lines))
 }
 
 pub(super) fn markdown_table_line_count(lines: &[&str]) -> Option<usize> {
@@ -217,8 +220,8 @@ fn markdown_table_alignment(cell: &str) -> Option<TableAlignment> {
     })
 }
 
-fn column_widths_for(table: &MarkdownTable, width: usize) -> Option<Vec<usize>> {
-    let column_count = table.alignments.len();
+fn column_widths_for(styled_rows: &[Vec<Vec<LinkedRun>>], width: usize) -> Option<Vec<usize>> {
+    let column_count = styled_rows.first()?.len();
     let border_width = column_count + 1;
     let padding_width = column_count * 2;
     let available_content_width = width.checked_sub(border_width + padding_width)?;
@@ -226,7 +229,6 @@ fn column_widths_for(table: &MarkdownTable, width: usize) -> Option<Vec<usize>> 
         return None;
     }
 
-    let styled_rows = styled_table_rows(table, &mut PathLinker::off());
     let mut column_widths = (0..column_count)
         .map(|column| {
             styled_rows
@@ -264,15 +266,14 @@ fn styled_table_rows(
 }
 
 fn paint_table(
-    table: &MarkdownTable,
+    styled_rows: &[Vec<Vec<LinkedRun>>],
+    alignments: &[TableAlignment],
     column_widths: &[usize],
-    linker: &mut PathLinker<'_>,
 ) -> LinkedLines {
-    let styled_rows = styled_table_rows(table, linker);
     let mut lines = vec![table_border(column_widths, '┌', '┬', '┐')];
     let mut links = Vec::new();
     for (row_index, row) in styled_rows.iter().enumerate() {
-        paint_table_row(row, column_widths, &table.alignments, row_index == 0)
+        paint_table_row(row, column_widths, alignments, row_index == 0)
             .push_into(&mut lines, &mut links);
         if row_index == 0 {
             lines.push(table_border(column_widths, '├', '┼', '┤'));
@@ -350,7 +351,9 @@ pub(in crate::tui) struct StreamingTable {
 
 pub(in crate::tui) fn streaming_table(source: &str, width: usize) -> Option<StreamingTable> {
     let (table, consumed_source_len) = parse_table_from_source(source)?;
-    let column_widths = column_widths_for(&table, width)?;
+    // A streaming table links nothing, so its cells have no icons.
+    let styled_rows = styled_table_rows(&table, &mut PathLinker::off());
+    let column_widths = column_widths_for(&styled_rows, width)?;
     Some(StreamingTable {
         column_widths,
         alignments: table.alignments,

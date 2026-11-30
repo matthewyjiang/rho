@@ -728,6 +728,35 @@ fn transcript_path_links() {
     assert_pass("transcript_path_links");
 }
 
+// Covers: `icons = "nerd"` draws file-type icons before linked paths, and a
+// drag copies the path without its icon.
+// Owner: interactive TUI.
+#[test]
+fn path_icons_nerd() {
+    assert_pass("path_icons_nerd");
+}
+
+// Covers: `icons = "plain"` draws no icons, even in Ghostty.
+// Owner: interactive TUI.
+#[test]
+fn path_icons_plain() {
+    assert_pass("path_icons_plain");
+}
+
+// Covers: `icons = "auto"` draws icons when XTVERSION names kitty 0.36.
+// Owner: interactive TUI.
+#[test]
+fn path_icons_auto() {
+    assert_pass("path_icons_auto");
+}
+
+// Covers: minimal mode draws no icons, even with `icons = "nerd"`.
+// Owner: interactive TUI (minimal mode).
+#[test]
+fn path_icons_minimal() {
+    assert_pass("path_icons_minimal");
+}
+
 #[test]
 fn streaming_markdown_stability() {
     assert_pass("streaming_markdown_stability");

@@ -8,20 +8,30 @@ use super::theme_terminal::{
     matrix_fixture_palette, parse_palette_response, write_palette_queries, TerminalPalette,
 };
 
+#[cfg(test)]
+#[path = "terminal_probe_tests.rs"]
+mod tests;
+
 /// Primary device attributes: its reply ends earlier capability replies.
 const DEVICE_ATTRIBUTES_QUERY: &[u8] = b"\x1b[c";
+
+/// XTVERSION: the terminal's name and version, as `DCS > | text ST`.
+const XTVERSION_QUERY: &[u8] = b"\x1b[>0q";
 
 /// What the startup probe learned about the host terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TerminalProbe {
     pub palette: Option<TerminalPalette>,
     pub program_status: ProgramStatusSupport,
+    /// The text of the terminal's XTVERSION reply, such as `kitty(0.36.0)`.
+    pub xtversion: Option<String>,
 }
 
 impl TerminalProbe {
     const UNANSWERED: Self = Self {
         palette: None,
         program_status: ProgramStatusSupport::Unsupported,
+        xtversion: None,
     };
 }
 
@@ -31,7 +41,7 @@ pub(super) fn probe_terminal() -> TerminalProbe {
     if std::env::var_os("RHO_TUI_MATRIX_PALETTE").is_some_and(|value| value == "github-dark") {
         return TerminalProbe {
             palette: Some(matrix_fixture_palette()),
-            program_status: ProgramStatusSupport::Unsupported,
+            ..TerminalProbe::UNANSWERED
         };
     }
     probe_terminal_impl().unwrap_or(TerminalProbe::UNANSWERED)
@@ -40,6 +50,7 @@ pub(super) fn probe_terminal() -> TerminalProbe {
 fn write_probe_queries(output: &mut impl std::io::Write) -> std::io::Result<()> {
     // Support replies must precede the final device attributes sentinel.
     output.write_all(program_status::QUERY)?;
+    output.write_all(XTVERSION_QUERY)?;
     write_palette_queries(output)?;
     output.write_all(DEVICE_ATTRIBUTES_QUERY)?;
     output.flush()
@@ -102,7 +113,7 @@ fn probe_terminal_impl() -> std::io::Result<TerminalProbe> {
         // to native Windows applications. Use the console palette directly.
         return Ok(TerminalProbe {
             palette: query_windows_console_palette().ok().flatten(),
-            program_status: ProgramStatusSupport::Unsupported,
+            ..TerminalProbe::UNANSWERED
         });
     }
 
@@ -243,7 +254,15 @@ pub(super) fn parse_probe_response(response: &str) -> TerminalProbe {
     TerminalProbe {
         palette: parse_palette_response(response),
         program_status,
+        xtversion: xtversion_reply(response),
     }
+}
+
+/// The text of an XTVERSION reply (`ESC P > | text ESC \`) in `response`.
+fn xtversion_reply(response: &str) -> Option<String> {
+    let start = response.find("\x1bP>|")? + "\x1bP>|".len();
+    let end = response[start..].find("\x1b\\")?;
+    Some(response[start..start + end].to_owned())
 }
 
 /// Whether `response` holds a primary device attributes reply (`CSI ? Ps c`).

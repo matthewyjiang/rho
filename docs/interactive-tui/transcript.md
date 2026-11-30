@@ -149,6 +149,28 @@ scrollback keep the links they had when written. Rho never redraws
 scrollback, so a path that scrolls up before its check finishes, such as one
 near the top of a long reply that is still streaming, stays plain.
 
+### File-type icons
+
+With icons on, a Nerd Font icon for the file's type comes before each
+linked path. Rust, TypeScript, JavaScript, Python, Markdown, JSON, config
+files (TOML, YAML, INI), shell scripts, lockfiles, images, and git files each
+have one, and any other file gets a generic file icon. Set `icons` in
+`~/.rho/clients/tui.toml`, or in `/config` → Display → Icons:
+
+| Value | Icons |
+| --- | --- |
+| `auto` (default) | On in terminals that bundle Nerd Font symbols, so they draw whatever font you use: Ghostty, WezTerm 20220319 or later, kitty 0.36 or later, and rho-ui. Off inside tmux or screen, and in any other terminal |
+| `nerd` | On outside minimal mode. Use it when your terminal font is a Nerd Font, or inside tmux in one of the terminals above |
+| `plain` | Off |
+
+`auto` asks the terminal its name and version with the XTVERSION query
+(`CSI > q`) as Rho starts, which works over SSH too, and otherwise reads
+`TERM_PROGRAM`. The icon is one cell wide and sits outside the link, followed
+by a no-break space, so it wraps with its path. Drag-selecting in the
+transcript copies the path without its icon, and transcript search reads
+past it. [Minimal mode](#minimal-mode) draws no icons: an icon arriving once
+a path check finishes would rewrap rows already written to scrollback.
+
 ## Copy
 
 - `/copy` opens a tree-style picker of assistant outputs in the current

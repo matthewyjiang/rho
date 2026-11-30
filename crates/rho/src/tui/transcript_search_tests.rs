@@ -14,7 +14,8 @@ fn line_matches(line: &Line<'_>, needle: &Needle) -> Vec<(usize, usize)> {
 
 // Covers: hits land on the painted display columns, case-insensitively,
 // across span boundaries, wide glyphs, and multi-scalar graphemes, without
-// matching code-block COPY chrome or overlapping a previous hit.
+// matching code-block COPY chrome or path icons, or overlapping a previous
+// hit.
 // Owner: transcript search matcher (pure).
 #[test]
 fn line_matches_report_display_columns() {
@@ -80,6 +81,16 @@ fn line_matches_report_display_columns() {
             Line::from(vec![Span::raw("─"), copy(), Span::raw("─")]),
             "copy",
             vec![],
+        ),
+        (
+            "a path's icon is skipped but keeps its columns",
+            Line::from(vec![
+                Span::raw("see "),
+                Span::raw("\u{e7a8}\u{a0}"),
+                Span::raw("src/a.rs"),
+            ]),
+            "see src",
+            vec![(0, 9)],
         ),
     ];
     for (case, line, query, expected) in cases {

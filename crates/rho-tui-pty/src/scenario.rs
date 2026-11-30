@@ -63,6 +63,9 @@ pub struct Scenario {
     pub env: &'static [(&'static str, &'static str)],
     /// Extra CLI args for the matrix launch plan.
     pub args: &'static [&'static str],
+    /// What the terminal answers an XTVERSION query (`CSI > q`) with, such
+    /// as `kitty(0.36.0)`; `None` leaves it unanswered.
+    pub xtversion: Option<&'static str>,
     pub steps: &'static [Step],
     pub smoke: bool,
 }
@@ -83,9 +86,15 @@ impl Scenario {
             setup: None,
             env: &[],
             args: &[],
+            xtversion: None,
             steps,
             smoke,
         }
+    }
+
+    pub const fn with_xtversion(mut self, reply: &'static str) -> Self {
+        self.xtversion = Some(reply);
+        self
     }
 
     pub const fn with_setup(mut self, setup: fn(&IsolatedHome) -> Result<()>) -> Self {
@@ -155,6 +164,9 @@ impl ScenarioRunner {
         }
         for arg in scenario.args {
             plan = plan.with_arg(*arg);
+        }
+        if let Some(reply) = scenario.xtversion {
+            plan = plan.with_xtversion(reply);
         }
         let mut harness = PtyHarness::spawn_named(&plan, scenario.id)?;
         harness.enable_timing(self.record_timing);

@@ -45,6 +45,9 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
     while start < line.len() {
         let mut count = 0usize;
         let mut last_fitting_split = None;
+        // The last fitting split not right before a no-break space, which
+        // glues to what precedes it too.
+        let mut last_glued_split = None;
         let mut whitespace_break = None;
         let mut saw_non_whitespace = false;
         let mut overflow = false;
@@ -52,7 +55,7 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
 
         for (relative_index, grapheme) in line[start..].grapheme_indices(true) {
             let grapheme_width = display_width(grapheme);
-            let is_whitespace = grapheme.chars().all(char::is_whitespace);
+            let is_whitespace = is_break_space(grapheme);
             if count > 0 && count + grapheme_width > width {
                 overflow = true;
                 prefer_width_split = is_whitespace;
@@ -62,6 +65,9 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
             count += grapheme_width;
             let next = start + relative_index + grapheme.len();
             last_fitting_split = Some(next);
+            if !line[next..].starts_with('\u{a0}') {
+                last_glued_split = Some(next);
+            }
             if is_whitespace {
                 if saw_non_whitespace {
                     whitespace_break = Some(next);
@@ -76,20 +82,29 @@ pub(in crate::tui) fn wrap_line_at_whitespace_ranges_with_protected_prefix(
             break;
         }
 
+        let width_split = last_glued_split
+            .or(last_fitting_split)
+            .expect("overflow requires a fitting split");
         let split = if prefer_width_split
             || (start == 0 && whitespace_break.is_some_and(|split| split <= protected_prefix_end))
         {
-            last_fitting_split.expect("overflow requires a fitting split")
+            width_split
         } else {
             whitespace_break
                 .filter(|split| *split > start)
-                .unwrap_or_else(|| last_fitting_split.expect("overflow requires a fitting split"))
+                .unwrap_or(width_split)
         };
         ranges.push(start..split);
         start = split;
     }
 
     ranges
+}
+
+/// Whether a row may break at, and drop, `grapheme`. A no-break space glues
+/// its neighbours, as UAX #14 says.
+fn is_break_space(grapheme: &str) -> bool {
+    grapheme != "\u{a0}" && grapheme.chars().all(char::is_whitespace)
 }
 
 /// Collapse break-boundary whitespace from covering soft-wrap ranges for display.
@@ -107,7 +122,7 @@ pub(in crate::tui) fn soft_wrap_visible_ranges<'a>(
         let mut start = range.start;
         if prev_had_non_whitespace {
             for grapheme in line[start..end].graphemes(true) {
-                if !grapheme.chars().all(char::is_whitespace) {
+                if !is_break_space(grapheme) {
                     break;
                 }
                 start += grapheme.len();
@@ -116,7 +131,9 @@ pub(in crate::tui) fn soft_wrap_visible_ranges<'a>(
                 return None;
             }
         }
-        prev_had_non_whitespace = line[start..end].chars().any(|ch| !ch.is_whitespace());
+        prev_had_non_whitespace = line[start..end]
+            .graphemes(true)
+            .any(|grapheme| !is_break_space(grapheme));
         Some(start..end)
     })
 }

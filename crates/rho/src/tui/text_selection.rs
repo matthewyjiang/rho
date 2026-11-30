@@ -15,7 +15,7 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{clipboard::CopyOutcome, theme::Theme};
+use super::{clipboard::CopyOutcome, path_links::is_icon_run, theme::Theme};
 
 const COPY_NOTICE_DURATION: Duration = Duration::from_secs(2);
 
@@ -291,7 +291,8 @@ fn selectable_text_for_display_columns(line: &Line<'_>, columns: Range<usize>) -
             .collect();
         let width = UnicodeWidthStr::width(text.as_str());
         let span_columns = column..column.saturating_add(width);
-        if !is_code_block_copy_span(span) {
+        // The COPY control and path icons are chrome, not text.
+        if !is_code_block_copy_span(span) && !is_icon_run(&text) {
             let relative_columns =
                 columns.start.saturating_sub(column)..columns.end.saturating_sub(column);
             selected.push_str(&text_for_display_columns(&text, relative_columns));

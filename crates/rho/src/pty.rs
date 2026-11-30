@@ -17,12 +17,67 @@ impl PtySize {
     }
 }
 
+/// A terminal query the PTY answers by itself, from its reader thread, the
+/// moment the child writes it: for children that wait for a reply only
+/// briefly, which a reply relayed by a busy caller could miss.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryReply {
+    pub query: Vec<u8>,
+    pub reply: Vec<u8>,
+}
+
+/// Finds [`QueryReply`] queries in output that arrives in chunks, including
+/// a query split across two chunks.
+#[derive(Debug, Default)]
+pub struct QueryWatch {
+    replies: Vec<QueryReply>,
+    /// The end of the output seen so far, as long as a query split across
+    /// chunks could reach back.
+    tail: Vec<u8>,
+}
+
+impl QueryWatch {
+    pub fn new(replies: Vec<QueryReply>) -> Self {
+        Self {
+            replies,
+            tail: Vec::new(),
+        }
+    }
+
+    /// The replies owed for the queries `chunk` completes, in order.
+    pub fn replies_for(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let longest = self
+            .replies
+            .iter()
+            .map(|r| r.query.len())
+            .max()
+            .unwrap_or(0);
+        if longest == 0 {
+            return Vec::new();
+        }
+        let seen = self.tail.len();
+        let mut window = std::mem::take(&mut self.tail);
+        window.extend_from_slice(chunk);
+        let mut owed = Vec::new();
+        for end in seen + 1..=window.len() {
+            for QueryReply { query, reply } in &self.replies {
+                if window[..end].ends_with(query) {
+                    owed.extend_from_slice(reply);
+                }
+            }
+        }
+        let keep = window.len().min(longest - 1);
+        self.tail = window.split_off(window.len() - keep);
+        owed
+    }
+}
+
 #[cfg(any(unix, windows))]
 mod native {
     use std::{
         io::{Read, Write},
         path::Path,
-        sync::mpsc,
+        sync::{mpsc, Arc, Mutex},
         thread,
         time::{Duration, Instant},
     };
@@ -30,7 +85,9 @@ mod native {
     use anyhow::{Context, Result};
     use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize as PortablePtySize};
 
-    use super::PtySize;
+    use super::{PtySize, QueryReply, QueryWatch};
+
+    type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
     impl From<PtySize> for PortablePtySize {
         fn from(value: PtySize) -> Self {
@@ -46,7 +103,8 @@ mod native {
     /// Spawn and control a child process inside a pseudo-terminal.
     pub struct PtyController {
         child: Box<dyn portable_pty::Child + Send + Sync>,
-        writer: Box<dyn Write + Send>,
+        /// Shared with the reader thread, which writes [`QueryReply`] replies.
+        writer: SharedWriter,
         // ClosePseudoConsole can block while flushing output. Drop the master
         // while the reader and its receiver are still alive to drain that output.
         master: Box<dyn MasterPty + Send>,
@@ -68,6 +126,18 @@ mod native {
             args: &[impl AsRef<str>],
             env: &[(impl AsRef<str>, impl AsRef<str>)],
             cwd: Option<&Path>,
+        ) -> Result<Self> {
+            Self::spawn_answering(binary, size, args, env, cwd, Vec::new())
+        }
+
+        /// [`Self::spawn`], with `replies` answered from the reader thread.
+        pub fn spawn_answering(
+            binary: &Path,
+            size: PtySize,
+            args: &[impl AsRef<str>],
+            env: &[(impl AsRef<str>, impl AsRef<str>)],
+            cwd: Option<&Path>,
+            replies: Vec<QueryReply>,
         ) -> Result<Self> {
             let pty_system = native_pty_system();
             let pair = pty_system
@@ -93,11 +163,12 @@ mod native {
                 .master
                 .try_clone_reader()
                 .context("failed to clone PTY reader")?;
-            let writer = pair
-                .master
-                .take_writer()
-                .context("failed to take PTY writer")?;
-            let reader_rx = spawn_reader(reader)?;
+            let writer: SharedWriter = Arc::new(Mutex::new(
+                pair.master
+                    .take_writer()
+                    .context("failed to take PTY writer")?,
+            ));
+            let reader_rx = spawn_reader(reader, Arc::clone(&writer), QueryWatch::new(replies))?;
 
             Ok(Self {
                 child,
@@ -114,11 +185,7 @@ mod native {
         }
 
         pub fn inject_bytes(&mut self, bytes: &[u8]) -> Result<()> {
-            self.writer
-                .write_all(bytes)
-                .context("failed to write to PTY stdin")?;
-            self.writer.flush().ok();
-            Ok(())
+            write_input(&self.writer, bytes)
         }
 
         pub fn resize(&mut self, rows: u16, cols: u16) -> Result<()> {
@@ -219,7 +286,23 @@ mod native {
         }
     }
 
-    fn spawn_reader(mut reader: Box<dyn Read + Send>) -> Result<mpsc::Receiver<Vec<u8>>> {
+    fn write_input(writer: &SharedWriter, bytes: &[u8]) -> Result<()> {
+        // A poisoned lock still holds a usable writer.
+        let mut writer = writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writer
+            .write_all(bytes)
+            .context("failed to write to PTY stdin")?;
+        writer.flush().ok();
+        Ok(())
+    }
+
+    fn spawn_reader(
+        mut reader: Box<dyn Read + Send>,
+        writer: SharedWriter,
+        mut watch: QueryWatch,
+    ) -> Result<mpsc::Receiver<Vec<u8>>> {
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("rho-pty-reader".into())
@@ -229,6 +312,11 @@ mod native {
                     match reader.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
+                            let owed = watch.replies_for(&buf[..n]);
+                            // Best effort: a child that exited reads nothing.
+                            if !owed.is_empty() {
+                                let _ = write_input(&writer, &owed);
+                            }
                             // ConPTY shutdown waits for its output pipe to drain,
                             // even after the consumer disappears. Unix can stop.
                             if tx.send(buf[..n].to_vec()).is_err() && !cfg!(windows) {

@@ -65,6 +65,8 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             internal_agents: Default::default(),
             favorite_models: Vec::new(),
             max_tool_output_lines: 10,
+            icons: crate::config::IconMode::Plain,
+            icon_screen: crate::tui::IconScreen::FontDependent,
             keybindings: Keybindings::default(),
             config_prompt_templates: Default::default(),
             prompt_template_home: None,

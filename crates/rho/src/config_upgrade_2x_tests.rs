@@ -135,6 +135,7 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
                 theme: "nord".into(),
                 keybindings,
                 minimal_mode: false,
+                icons: crate::config::IconMode::Auto,
             },
             PermissionMode::Plan,
             Some(CredentialStoreBackend::File),

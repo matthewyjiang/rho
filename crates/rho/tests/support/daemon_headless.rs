@@ -90,6 +90,7 @@ async fn rho_login_from_a_headless_shell_signs_in_the_daemons_next_session() {
         args: vec!["login".into(), "mock".into()],
         env: headless_environment(&fixture).into_iter().collect(),
         cwd: fixture.sandbox.workspace.clone(),
+        query_replies: Vec::new(),
     };
     let mut login = PtyHarness::spawn_named(&plan, "rho_login_headless_session").unwrap();
     // The harness waits on the terminal, which blocks this worker.

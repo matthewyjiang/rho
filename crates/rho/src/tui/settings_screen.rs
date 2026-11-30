@@ -555,6 +555,9 @@ impl App {
             keybindings,
             // Read once at startup; the settings page marks it restart-only.
             minimal_mode: _,
+            // Read by every frame's render settings, which rebuild history
+            // when it changes what shows.
+            icons,
         } = next.clone();
         let runtime = &mut self.info.runtime;
         // Each changes how history renders.
@@ -567,6 +570,7 @@ impl App {
         runtime.show_header_hints = show_header_hints;
         runtime.notifications = notifications;
         runtime.cache_miss_notices = cache_miss_notices;
+        runtime.icons = icons;
         let vim_changed = runtime.keybindings.editing_mode != keybindings.editing_mode;
         runtime.keybindings.editing_mode = keybindings.editing_mode;
         if rerender {

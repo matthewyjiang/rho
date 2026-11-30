@@ -19,6 +19,7 @@ fn settings(width: usize) -> HistoryRenderSettings {
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
+        path_icons: false,
     }
 }
 
@@ -34,6 +35,7 @@ fn settings_with(
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
+        path_icons: false,
     }
 }
 
@@ -454,6 +456,66 @@ fn appends_to_a_linked_entry_link_like_a_fresh_render() {
     let appended = checked_links(&mut cache, &entries);
     assert_eq!(appended, checked_links(&mut fresh_cache(), &entries));
     assert_eq!(appended.len(), 2);
+}
+
+// Covers: turning `icons` on or off mid-session redraws cached rows, so a
+// linked path gains or loses its icon and its link moves with it.
+// Owner: history line cache (settings invalidation)
+#[test]
+fn toggling_path_icons_redraws_cached_rows() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(workspace.path().join("src")).expect("mkdir");
+    std::fs::write(workspace.path().join("src/a.rs"), "").expect("write");
+    let mut cache = HistoryLineCache::default();
+    cache.set_path_workspace(workspace.path());
+    let entries = vec![Entry::Assistant("Read src/a.rs first.".into())];
+    checked_links(&mut cache, &entries);
+
+    let all = HistoryLineSlice {
+        start: 0,
+        count: usize::MAX,
+    };
+    let mut painted = |path_icons| {
+        let settings = HistoryRenderSettings {
+            path_icons,
+            ..settings(40)
+        };
+        let mut lines = Vec::new();
+        cache.extend_visible_lines(&entries, settings, all, &mut lines, &no_images);
+        let text: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .filter(|row: &String| row.contains("src/a.rs"))
+            .collect();
+        let columns: Vec<_> = cache
+            .visible_links(&entries, settings, all, &no_images)
+            .into_iter()
+            .map(|link| link.columns)
+            .collect();
+        (text, columns)
+    };
+    let (plain_rows, plain_columns) = painted(false);
+    let (icon_rows, icon_columns) = painted(true);
+    assert_eq!(
+        icon_rows,
+        plain_rows
+            .iter()
+            .map(|row| row.replace("src/a.rs", "\u{e7a8}\u{a0}src/a.rs"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        icon_columns,
+        plain_columns
+            .iter()
+            .map(|columns| columns.start + 2..columns.end + 2)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(painted(false), (plain_rows, plain_columns));
 }
 
 #[path = "history_cache_copy_tests.rs"]

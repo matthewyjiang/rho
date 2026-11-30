@@ -12,7 +12,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use tempfile::TempDir;
 
-use crate::pty::PtySize;
+use crate::pty::{PtySize, QueryReply};
 
 /// Proxy that refuses every connection (TCP discard port on loopback).
 const OFFLINE_PROXY: &str = "http://127.0.0.1:9";
@@ -254,6 +254,8 @@ pub struct RhoLaunchPlan {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
+    /// Queries the PTY answers the moment rho writes them.
+    pub query_replies: Vec<QueryReply>,
 }
 
 impl RhoLaunchPlan {
@@ -277,7 +279,20 @@ impl RhoLaunchPlan {
             args: Vec::new(),
             env,
             cwd: home.workspace.clone(),
+            query_replies: Vec::new(),
         }
+    }
+
+    /// Answers XTVERSION (`CSI > 0 q`, as rho's startup probe asks it) with
+    /// `name`, such as `kitty(0.36.0)`. The reply comes from the PTY's reader
+    /// thread, so it lands within the probe's short deadline however busy
+    /// the test thread is.
+    pub fn with_xtversion(mut self, name: &str) -> Self {
+        self.query_replies.push(QueryReply {
+            query: b"\x1b[>0q".to_vec(),
+            reply: format!("\x1bP>|{name}\x1b\\").into_bytes(),
+        });
+        self
     }
 
     pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {

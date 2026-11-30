@@ -43,6 +43,7 @@ mod daemon_options;
 mod daemon_prompt;
 mod daemon_reports;
 mod daemon_restart;
+mod path_icons;
 mod path_links;
 // Unix: it gates its MCP server on a FIFO.
 #[cfg(unix)]
@@ -440,6 +441,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
     code_wrap::CODE_WRAP_GRAPHEME_SCENARIO,
     path_links::PATH_LINKS_SCENARIO,
+    path_icons::PATH_ICONS_NERD_SCENARIO,
+    path_icons::PATH_ICONS_PLAIN_SCENARIO,
+    path_icons::PATH_ICONS_AUTO_SCENARIO,
+    path_icons::PATH_ICONS_MINIMAL_SCENARIO,
     MARKDOWN_HEADINGS_SCENARIO,
     STREAMING_MARKDOWN_STABILITY_SCENARIO,
     SPINNER_ACTIVITY_ANCHOR_SCENARIO,

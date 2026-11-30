@@ -8,10 +8,23 @@ use super::{
     CachedEntry, EntryImageResolver, HistoryLineCache, HistoryLineSlice, HistoryRenderSettings,
 };
 use crate::tui::{
-    path_links::{CheckedPaths, PathCheck, PathIndex},
+    path_links::{CheckedPaths, PathCheck, PathIndex, PathLinker},
     text_links::RowLink,
     Entry,
 };
+
+/// The linker an entry renders with: linking into `paths`, with icons when
+/// `settings` show them, or off without `paths`.
+pub(super) fn entry_linker(
+    paths: Option<&PathIndex>,
+    settings: HistoryRenderSettings,
+) -> PathLinker<'_> {
+    match paths {
+        Some(paths) if settings.path_icons => PathLinker::new(paths).with_icons(),
+        Some(paths) => PathLinker::new(paths),
+        None => PathLinker::off(),
+    }
+}
 
 impl CachedEntry {
     /// Whether rendering linked paths in this entry, or queued some for a

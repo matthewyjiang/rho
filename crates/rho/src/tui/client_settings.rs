@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use crate::config::{
     any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
-    ConfigError, IntegerSpec, Setting, SettingMeta, StreamingMode,
+    ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
 use crate::keybindings::{EditingMode, Keybindings};
 
@@ -52,6 +52,8 @@ pub(crate) struct TuiSettings {
     /// Draw on the terminal's main screen and keep the transcript in its
     /// native scrollback. Read once at startup.
     pub(crate) minimal_mode: bool,
+    /// Whether Nerd Font icons show.
+    pub(crate) icons: IconMode,
 }
 
 impl Default for TuiSettings {
@@ -69,6 +71,7 @@ impl Default for TuiSettings {
             theme: "terminal".into(),
             keybindings: Keybindings::default(),
             minimal_mode: false,
+            icons: IconMode::default(),
         }
     }
 }
@@ -179,6 +182,7 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
     &EDITING_MODE,
     &CHECK_FOR_UPDATES,
     &MINIMAL_MODE,
+    &ICONS,
 ];
 
 const fn meta(label: &'static str, help: &'static str) -> SettingMeta {
@@ -335,6 +339,18 @@ static MINIMAL_MODE: Setting<TuiSettings, bool> = Setting {
     spec: (),
     get: |settings| settings.minimal_mode,
     set: |settings, enabled| settings.minimal_mode = enabled,
+    validate: any_value,
+};
+
+static ICONS: Setting<TuiSettings, IconMode> = Setting {
+    key: "icons",
+    meta: meta(
+        "Icons",
+        "Nerd Font file-type icons before linked file paths. Auto shows them in terminals known to ship Nerd Font symbols. Off in minimal mode.",
+    ),
+    spec: (),
+    get: |settings| settings.icons,
+    set: |settings, mode| settings.icons = mode,
     validate: any_value,
 };
 

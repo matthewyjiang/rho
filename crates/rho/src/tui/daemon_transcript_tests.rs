@@ -113,6 +113,7 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
+        path_icons: false,
     };
     let all = crate::tui::history_cache::HistoryLineSlice {
         start: 0,

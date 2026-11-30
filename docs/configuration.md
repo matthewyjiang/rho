@@ -72,6 +72,7 @@ prompt_history_limit = 1000
 editing_mode = "default"
 check_for_updates = true
 minimal_mode = false
+icons = "auto"
 ```
 
 `~/.rho/tui.toml` holds the theme and keybindings. Restart the TUI after you edit it:
