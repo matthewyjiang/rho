@@ -147,39 +147,49 @@ pub(crate) fn validate_stdio_environment(
     env_from_env: &BTreeMap<String, String>,
     env_from_secret: &[String],
 ) -> anyhow::Result<()> {
-    // Windows matches variable names in any casing, so a pair that differs
-    // only in case would set one variable twice.
-    let child = |name: &str| {
-        if cfg!(windows) {
-            name.to_ascii_uppercase()
-        } else {
-            name.to_owned()
-        }
-    };
     let mut child_names = HashSet::new();
     for (name, value) in env {
         validate_process_env_name(name, "env")?;
         validate_process_env_value(value, name)?;
-        if !child_names.insert(child(name)) {
+        if !child_names.insert(child_variable(name)) {
             bail!("stdio env repeats child variable `{name}`");
         }
     }
     for (name, source) in env_from_env {
         validate_process_env_name(name, "env_from_env")?;
         validate_process_env_name(source, "env_from_env source")?;
-        if !child_names.insert(child(name)) {
+        if !child_names.insert(child_variable(name)) {
             bail!("stdio env repeats child variable `{name}` across env and env_from_env");
         }
     }
     for name in env_from_secret {
         validate_secret_name(name)?;
-        if !child_names.insert(child(name)) {
+        if !child_names.insert(child_variable(name)) {
             bail!(
                 "stdio env repeats child variable `{name}` across env, env_from_env, and env_from_secret"
             );
         }
     }
     Ok(())
+}
+
+/// The variable `name` sets in a child: on Windows, which matches names in
+/// any casing, each character mapped to its single-character uppercase, as
+/// its ordinal case-insensitive comparison does, so a pair that differs
+/// only in case is found to set one variable twice.
+fn child_variable(name: &str) -> String {
+    if !cfg!(windows) {
+        return name.to_owned();
+    }
+    name.chars()
+        .map(|character| {
+            let mut upper = character.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(single), None) => single,
+                _ => character,
+            }
+        })
+        .collect()
 }
 
 /// Reject `headers_from_secret` names that are not stored-secret names, and
@@ -252,3 +262,7 @@ fn validate_header_names<'a>(names: impl IntoIterator<Item = &'a String>) -> any
     }
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+#[path = "validate_tests.rs"]
+mod tests;

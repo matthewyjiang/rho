@@ -51,3 +51,61 @@ async fn a_server_resolves_only_its_own_stored_secrets() {
         StoredSecrets::Missing(names(&["EXA_API_KEY"]))
     );
 }
+
+/// A store whose reads wait until `release` is dropped, as a keyring that
+/// stops answering does.
+struct StuckStore {
+    released: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl CredentialStore for StuckStore {
+    fn get_secret(
+        &self,
+        _account: &str,
+    ) -> rho_providers::credentials::CredentialResult<Option<String>> {
+        let _ = self.released.lock().unwrap().recv();
+        Ok(None)
+    }
+
+    fn set_secret(
+        &self,
+        _account: &str,
+        _secret: &str,
+    ) -> rho_providers::credentials::CredentialResult<()> {
+        Ok(())
+    }
+
+    fn delete_secret(&self, _account: &str) -> rho_providers::credentials::CredentialResult<bool> {
+        Ok(false)
+    }
+}
+
+// Failure mode: a store read that never returns holds the runtime's
+// shutdown, so `rho mcp list --connect` reports the timed-out server and
+// then never exits.
+// Owner layer: MCP secret resolution.
+#[test]
+fn a_stuck_store_read_does_not_hold_runtime_shutdown() {
+    let (release, released) = std::sync::mpsc::channel();
+    let store: Arc<dyn CredentialStore> = Arc::new(StuckStore {
+        released: std::sync::Mutex::new(released),
+    });
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let waited = runtime.block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            resolve(store, "exa", &names(&["EXA_API_KEY"])),
+        )
+        .await
+    });
+    assert!(waited.is_err(), "the stuck read answered");
+
+    let (dropped, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(runtime);
+        let _ = dropped.send(());
+    });
+    let shut_down = done.recv_timeout(std::time::Duration::from_secs(10));
+    drop(release);
+    assert!(shut_down.is_ok(), "the runtime waited for the stuck read");
+}

@@ -35,7 +35,10 @@ pub(crate) enum StoredSecrets {
 }
 
 /// Reads the secrets `names` of server `identity` from `store`, off the async
-/// workers, since an OS keyring may block its reader.
+/// workers, since an OS keyring may block its reader. The read runs on a
+/// detached thread rather than tokio's blocking pool, whose threads a
+/// runtime waits for as it shuts down: a store that never answers would hold
+/// a CLI's exit after its caller gave up waiting.
 pub(crate) async fn resolve(
     store: Arc<dyn CredentialStore>,
     identity: &str,
@@ -46,7 +49,8 @@ pub(crate) async fn resolve(
     }
     let identity = identity.to_owned();
     let names = names.to_vec();
-    tokio::task::spawn_blocking(move || {
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let read = move || -> anyhow::Result<StoredSecrets> {
         let mut values = BTreeMap::new();
         let mut missing = Vec::new();
         for name in names {
@@ -66,9 +70,14 @@ pub(crate) async fn resolve(
         } else {
             StoredSecrets::Missing(missing)
         })
-    })
-    .await
-    .context("MCP secret lookup panicked")?
+    };
+    std::thread::Builder::new()
+        .name("rho-mcp-secrets".into())
+        .spawn(move || {
+            let _ = answer.send(read());
+        })
+        .context("could not start the MCP secret reader")?;
+    answered.await.context("MCP secret lookup panicked")?
 }
 
 /// Stores `value` as secret `name` of server `identity`, replacing any.

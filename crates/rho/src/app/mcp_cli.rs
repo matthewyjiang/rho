@@ -68,21 +68,18 @@ async fn inventory(view: Inventory<'_>, connect: bool, cli: &Cli) -> anyhow::Res
     // `--connect` reports reachability; it never starts a browser login, so
     // an unauthorized server is reported as failed rather than blocking the
     // command on a person.
-    let mut options = McpSessionOptions::new(
+    let options = McpSessionOptions::new(
         config.max_output_bytes,
         McpRoots::for_workspace(&cwd),
         McpAuthorizationMode::NonInteractive,
         // The command runs in the shell that started it (#1659).
         SessionEnvironment::new(Ambient::ThisProcess),
-    );
-    if connect {
-        // Secrets are stored through the daemon, so the probe reads its
-        // store, whatever this shell's `RHO_CREDENTIAL_STORE` says.
-        let store = crate::credential_store::daemon_store().map_err(|error| {
-            error.context("could not open the credential store MCP secrets are kept in")
-        })?;
-        options = options.with_secret_store(store);
-    }
+    )
+    // Secrets are stored through the daemon, so the probe reads its store,
+    // whatever this shell's `RHO_CREDENTIAL_STORE` says.
+    .with_secret_store(std::sync::Arc::new(
+        crate::credential_store::DaemonCredentialStore,
+    ));
     let outcome = McpConnectOutcome::run(plan, &mcp_config, options).await;
     let result = match view {
         Inventory::List { json } => print_list(&outcome.report, json),
