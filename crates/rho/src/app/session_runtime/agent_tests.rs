@@ -51,6 +51,7 @@ fn mcp_server(name: &str) -> McpConfig {
                     cwd: None,
                     env: Default::default(),
                     env_from_env: Default::default(),
+                    env_from_secret: Vec::new(),
                 },
                 filesystem: None,
             },

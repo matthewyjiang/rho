@@ -14,8 +14,9 @@ use crate::{
         ConfigTableGet, ConfigTableGetParams, ConfigTableSet, ConfigTableSetParams, HooksFileGet,
         HooksFileGetParams, HooksFileSet, HooksFileSetParams, HooksList, HooksListParams, JobList,
         JobListParams, McpConfigGet, McpConfigGetParams, McpConfigSet, McpConfigSetParams, McpList,
-        McpListParams, ModelRefresh, ModelRefreshParams, Restart, RestartParams, RestartResponse,
-        SessionAnswer, SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionParams,
+        McpListParams, McpSecretDelete, McpSecretDeleteParams, McpSecretSet, McpSecretSetParams,
+        ModelRefresh, ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
+        SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionParams,
         SessionBackgroundHold, SessionBackgroundHoldParams, SessionBackgroundList,
         SessionBackgroundListParams, SessionBackgroundStop, SessionBackgroundStopParams,
         SessionCancel, SessionCancelParams, SessionConfigure, SessionConfigureParams,
@@ -36,14 +37,15 @@ use crate::{
         AUTH_LOGIN_CANCEL, AUTH_LOGOUT, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP,
         HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, JOB_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET,
-        MCP_LIST, MODEL_REFRESH, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_BACKGROUND_HOLD,
-        SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE,
-        SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
-        SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
-        SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT,
-        SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST,
-        SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT,
-        SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        MCP_LIST, MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER,
+        SESSION_ANSWER_QUESTION, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST,
+        SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK,
+        SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED,
+        SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE,
+        SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
+        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
+        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
+        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     methods::{
         PluginsInstall, PluginsInstallParams, PluginsList, PluginsListParams, PluginsRemove,
@@ -104,6 +106,8 @@ pub(crate) enum ServiceCall {
     ListMcpServers(McpListParams),
     GetMcpConfig(McpConfigGetParams),
     SetMcpConfig(McpConfigSetParams),
+    SetMcpSecret(McpSecretSetParams),
+    DeleteMcpSecret(McpSecretDeleteParams),
     ListHooks(HooksListParams),
     ReadHooksFile(HooksFileGetParams),
     WriteHooksFile(HooksFileSetParams),
@@ -208,6 +212,10 @@ impl ServiceCall {
             MCP_LIST => decode_params::<McpList>(params).map(Self::ListMcpServers),
             MCP_CONFIG_GET => decode_params::<McpConfigGet>(params).map(Self::GetMcpConfig),
             MCP_CONFIG_SET => decode_params::<McpConfigSet>(params).map(Self::SetMcpConfig),
+            MCP_SECRET_SET => decode_params::<McpSecretSet>(params).map(Self::SetMcpSecret),
+            MCP_SECRET_DELETE => {
+                decode_params::<McpSecretDelete>(params).map(Self::DeleteMcpSecret)
+            }
             HOOKS_LIST => decode_params::<HooksList>(params).map(Self::ListHooks),
             HOOKS_FILE_GET => decode_params::<HooksFileGet>(params).map(Self::ReadHooksFile),
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
@@ -300,6 +308,8 @@ impl ServiceCall {
             | Self::SetConfigTable(_)
             | Self::GetMcpConfig(_)
             | Self::SetMcpConfig(_)
+            | Self::SetMcpSecret(_)
+            | Self::DeleteMcpSecret(_)
             | Self::RefreshModels(_)
             | Self::Sync(_) => None,
         }
@@ -477,6 +487,12 @@ impl ServiceCall {
             }
             Self::SetMcpConfig(params) => {
                 encode_result::<McpConfigSet>(&service.mcp_config_set(params).await?)
+            }
+            Self::SetMcpSecret(params) => {
+                encode_result::<McpSecretSet>(&service.mcp_secret_set(params).await?)
+            }
+            Self::DeleteMcpSecret(params) => {
+                encode_result::<McpSecretDelete>(&service.mcp_secret_delete(params).await?)
             }
             Self::GetConfigTable(params) => {
                 encode_result::<ConfigTableGet>(&service.get_config_table(params).await?)

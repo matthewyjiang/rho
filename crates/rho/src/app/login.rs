@@ -9,7 +9,6 @@
 mod daemon_client;
 pub(super) mod drive;
 pub(super) mod relay_wire;
-mod secret;
 pub(super) mod store_choice;
 
 use rho_providers::{

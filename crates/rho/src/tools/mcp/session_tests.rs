@@ -280,7 +280,8 @@ async fn refreshed_output_schema_replaces_validator_atomically() {
 // session's, such as a daemon client's (#1659): a stdio server's base set,
 // where the session's daemon is, caller context (#1672, #1765), and
 // `env_from_env` on top of its config `env`, nothing else of it, and a
-// remote server's `headers_from_env`.
+// remote server's `headers_from_env`; then the server's stored secrets
+// (#2103), which no session environment supplies.
 // Owner: MCP server environment
 #[cfg(unix)]
 #[test]
@@ -321,6 +322,7 @@ fn a_server_reads_its_sessions_environment() {
         &mut command,
         &strings(&[("MODE", "fast")]),
         &strings(&[("GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN")]),
+        &strings(&[("EXA_API_KEY", "stored-key")]),
         &session,
         Some(std::path::Path::new("/srv/rho")),
     )
@@ -329,6 +331,7 @@ fn a_server_reads_its_sessions_environment() {
         &strings(&[("x-mode", "fast")]),
         &strings(&[("authorization", "API_TOKEN")]),
         &session,
+        &strings(&[("x-api-key", "stored-key")]),
     )
     .unwrap();
 
@@ -349,6 +352,7 @@ fn a_server_reads_its_sessions_environment() {
         ),
         ("MODE", "fast"),
         ("GITHUB_PERSONAL_ACCESS_TOKEN", "token"),
+        ("EXA_API_KEY", "stored-key"),
     ]
     .map(|(name, value)| (OsString::from(name), Some(OsString::from(value))));
     let expected_headers = HashMap::from([
@@ -359,6 +363,10 @@ fn a_server_reads_its_sessions_environment() {
         (
             HeaderName::from_static("authorization"),
             HeaderValue::from_static("Bearer client"),
+        ),
+        (
+            HeaderName::from_static("x-api-key"),
+            HeaderValue::from_static("stored-key"),
         ),
     ]);
     assert_eq!(

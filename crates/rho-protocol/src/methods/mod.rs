@@ -120,6 +120,7 @@ mod mark;
 mod mcp;
 mod mcp_config;
 mod mcp_list;
+mod mcp_secret;
 mod models;
 mod options;
 mod outcome;
@@ -231,6 +232,10 @@ pub use mcp_config::{
 };
 pub use mcp_list::{
     ConfiguredMcpServer, McpListParams, McpListResponse, McpServerSource, McpTransport, MCP_LIST,
+};
+pub use mcp_secret::{
+    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
+    MCP_SECRET_DELETE, MCP_SECRET_SET,
 };
 pub use models::{
     ClaudeCliModel, ModelList, ModelListKind, ModelListParams, ModelListRefresh,
@@ -475,6 +480,8 @@ protocol! {
         McpList = MCP_LIST: McpListParams => McpListResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,
         McpConfigSet = MCP_CONFIG_SET: McpConfigSetParams => McpConfigSetResponse,
+        McpSecretSet = MCP_SECRET_SET: McpSecretSetParams => McpSecretSetResponse,
+        McpSecretDelete = MCP_SECRET_DELETE: McpSecretDeleteParams => McpSecretDeleteResponse,
         HooksList = HOOKS_LIST: HooksListParams => HooksListResponse,
         HooksFileGet = HOOKS_FILE_GET: HooksFileGetParams => HooksFileGetResponse,
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,

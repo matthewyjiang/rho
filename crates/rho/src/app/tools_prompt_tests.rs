@@ -257,6 +257,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
                         cwd: None,
                         env: BTreeMap::new(),
                         env_from_env: BTreeMap::new(),
+                        env_from_secret: Vec::new(),
                     },
                     filesystem: None,
                 },
@@ -450,6 +451,7 @@ fn stdio_server(command: &str, args: Vec<String>) -> crate::tools::mcp::config::
             cwd: None,
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: None,
     }

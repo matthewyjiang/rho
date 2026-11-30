@@ -24,7 +24,8 @@ use crate::{
     },
     methods::{
         McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse,
-        MCP_CONFIG_GET, MCP_CONFIG_SET,
+        McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
+        MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_SECRET_DELETE, MCP_SECRET_SET,
     },
     methods::{
         PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
@@ -309,6 +310,25 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<McpConfigSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(MCP_CONFIG_SET)
+    }
+
+    /// Handles `rho/mcp/secret/set`: store a server's secret in the
+    /// daemon's own credential store.
+    fn mcp_secret_set(
+        &self,
+        params: McpSecretSetParams,
+    ) -> impl Future<Output = Result<McpSecretSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_SECRET_SET)
+    }
+
+    /// Handles `rho/mcp/secret/delete`: delete a server's stored secret.
+    fn mcp_secret_delete(
+        &self,
+        params: McpSecretDeleteParams,
+    ) -> impl Future<Output = Result<McpSecretDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_SECRET_DELETE)
     }
 }
 

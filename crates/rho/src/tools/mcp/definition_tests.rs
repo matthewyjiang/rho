@@ -32,6 +32,7 @@ fn stdio() -> McpTransport {
         cwd: None,
         env: Default::default(),
         env_from_env: Default::default(),
+        env_from_secret: Vec::new(),
     }
 }
 

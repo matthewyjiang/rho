@@ -190,6 +190,8 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 env: BTreeMap<String, String>,
                 #[serde(default)]
                 env_from_env: BTreeMap<String, String>,
+                #[serde(default)]
+                env_from_secret: Vec<String>,
             },
             StreamableHttp {
                 #[serde(default = "enabled_by_default")]
@@ -205,6 +207,8 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 headers: BTreeMap<String, String>,
                 #[serde(default)]
                 headers_from_env: BTreeMap<String, String>,
+                #[serde(default)]
+                headers_from_secret: Vec<String>,
                 #[serde(default)]
                 oauth: Option<McpOAuthConfig>,
                 /// Permit plain HTTP to a non-loopback host. Credentials on
@@ -226,11 +230,12 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     cwd,
                     env,
                     env_from_env,
+                    env_from_secret,
                 } => {
                     if command.trim().is_empty() {
                         return Err(serde::de::Error::custom("stdio command must not be empty"));
                     }
-                    super::validate_stdio_environment(&env, &env_from_env)
+                    super::validate_stdio_environment(&env, &env_from_env, &env_from_secret)
                         .map_err(serde::de::Error::custom)?;
                     (
                         enabled,
@@ -243,6 +248,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                             cwd,
                             env,
                             env_from_env,
+                            env_from_secret,
                         },
                     )
                 }
@@ -254,6 +260,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     url,
                     headers,
                     headers_from_env,
+                    headers_from_secret,
                     oauth,
                     allow_insecure_http,
                 } => {
@@ -265,6 +272,12 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     super::validate_literal_headers(&headers).map_err(serde::de::Error::custom)?;
                     super::validate_environment_header_names(&headers_from_env)
                         .map_err(serde::de::Error::custom)?;
+                    super::validate_secret_header_names(
+                        &headers,
+                        &headers_from_env,
+                        &headers_from_secret,
+                    )
+                    .map_err(serde::de::Error::custom)?;
                     if let Some(oauth) = &oauth {
                         super::validate_oauth_client(oauth.client_id.as_deref(), &oauth.scopes)
                             .map_err(serde::de::Error::custom)?;
@@ -278,6 +291,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                             url,
                             headers,
                             headers_from_env,
+                            headers_from_secret,
                             oauth,
                             allow_insecure_http,
                         },
@@ -309,6 +323,10 @@ pub(crate) enum McpTransport {
         env: BTreeMap<String, String>,
         /// Child variable names mapped to ambient variable names.
         env_from_env: BTreeMap<String, String>,
+        /// Child variables read from this server's stored secrets
+        /// ([`super::secrets`]), each under its own name.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        env_from_secret: Vec<String>,
     },
     StreamableHttp {
         url: String,
@@ -318,6 +336,10 @@ pub(crate) enum McpTransport {
         headers: BTreeMap<String, String>,
         /// Header names mapped to environment variable names. Values never live in config.
         headers_from_env: BTreeMap<String, String>,
+        /// Headers read from this server's stored secrets
+        /// ([`super::secrets`]), each under its own name.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        headers_from_secret: Vec<String>,
         /// OAuth 2.1 authorization, opted into by declaring the table. A
         /// configured `Authorization` header suppresses it: the user already
         /// said which credential to send.
@@ -328,6 +350,23 @@ pub(crate) enum McpTransport {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         allow_insecure_http: bool,
     },
+}
+
+impl McpTransport {
+    /// The stored secrets ([`super::secrets`]) the server reads when it
+    /// connects: a stdio server's `env_from_secret`, a Streamable HTTP
+    /// server's `headers_from_secret`.
+    pub(crate) fn secret_names(&self) -> &[String] {
+        match self {
+            Self::Stdio {
+                env_from_secret, ..
+            } => env_from_secret,
+            Self::StreamableHttp {
+                headers_from_secret,
+                ..
+            } => headers_from_secret,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

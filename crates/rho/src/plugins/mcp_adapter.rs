@@ -231,6 +231,7 @@ fn translate_stdio(
             cwd: Some(cwd),
             env: expanded_env,
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         McpFilesystemPolicy {
             directory_root: paths.storage_root.to_path_buf(),
@@ -306,6 +307,7 @@ fn translate_remote(
         url,
         headers,
         headers_from_env: BTreeMap::new(),
+        headers_from_secret: Vec::new(),
         // A plugin manifest declares literal headers only. OAuth is a user
         // decision in Rho's own config, not something a package can request.
         oauth: None,

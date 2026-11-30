@@ -27,6 +27,7 @@ fn stdio_server(enabled: bool) -> McpServerConfig {
             cwd: None,
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: None,
     }

@@ -36,19 +36,21 @@ use rho_protocol::{
     ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
     HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
-    McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams,
-    ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion,
-    ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service, SessionAnswerParams,
-    SessionAnswerResponse, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
-    SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
-    SessionDeleteResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
-    SessionHoldResponse, SessionListDetailedResponse, SessionListParams, SessionListResponse,
-    SessionMarkParams, SessionMarkResponse, SessionNewParams, SessionNewResponse,
-    SessionObserveParams, SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams,
-    SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse, SessionSearchParams,
-    SessionSearchResponse, SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
-    Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
+    McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
+    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
+    ModelListParams, ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade,
+    ProtocolVersion, ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service,
+    SessionAnswerParams, SessionAnswerResponse, SessionAttachParams, SessionAttachResponse,
+    SessionCancelParams, SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse,
+    SessionDeleteParams, SessionDeleteResponse, SessionForkParams, SessionForkResponse,
+    SessionHoldParams, SessionHoldResponse, SessionListDetailedResponse, SessionListParams,
+    SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionNewParams,
+    SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
+    SessionPromptSentParams, SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse,
+    SessionSearchParams, SessionSearchResponse, SessionSteerParams, SessionSteerResponse,
+    SessionSurfaceActionParams, SessionSurfaceActionResponse, SessionUnsteerParams,
+    SessionUnsteerResponse, SettingsService, Subscription, WorktreePruneParams,
+    WorktreePruneResponse, PROTOCOL_VERSION,
 };
 use rho_protocol::{
     PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
@@ -73,6 +75,7 @@ mod configured;
 mod hooks_file;
 mod jobs;
 mod logins;
+mod mcp_secrets;
 mod models;
 mod plugins;
 mod sessions;
@@ -946,5 +949,19 @@ impl SettingsService for DaemonHost {
         params: McpConfigSetParams,
     ) -> Result<McpConfigSetResponse, RpcError> {
         self.sync.set_mcp(params, self.sessions.settings()).await
+    }
+
+    async fn mcp_secret_set(
+        &self,
+        params: McpSecretSetParams,
+    ) -> Result<McpSecretSetResponse, RpcError> {
+        mcp_secrets::set(params).await
+    }
+
+    async fn mcp_secret_delete(
+        &self,
+        params: McpSecretDeleteParams,
+    ) -> Result<McpSecretDeleteResponse, RpcError> {
+        mcp_secrets::delete(params).await
     }
 }

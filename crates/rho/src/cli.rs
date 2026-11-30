@@ -647,6 +647,37 @@ pub enum McpCommand {
         #[command(subcommand)]
         command: McpRemoteCommand,
     },
+    /// Store or delete the secrets MCP servers read through
+    /// `env_from_secret` and `headers_from_secret`, kept in the rho
+    /// daemon's credential store.
+    Secret {
+        #[command(subcommand)]
+        command: McpSecretCommand,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug)]
+pub enum McpSecretCommand {
+    /// Store secret NAME of server ID, replacing any. The value is read
+    /// hidden from the terminal, or from standard input when it is not one.
+    /// Sessions' servers read it when they next connect.
+    Set {
+        /// Server table key from `[mcp.servers.<id>]`.
+        #[arg(value_name = "ID")]
+        id: String,
+        /// The secret's name, as `env_from_secret` or
+        /// `headers_from_secret` lists it.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// Delete secret NAME of server ID.
+    #[command(visible_alias = "rm")]
+    Delete {
+        #[arg(value_name = "ID")]
+        id: String,
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
 }
 
 #[derive(clap::Args, Clone, Debug)]

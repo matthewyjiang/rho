@@ -54,6 +54,7 @@ pub(crate) mod quiet_notice_signal;
 mod read_only_session;
 mod runtime_builder;
 pub(crate) mod sdk_config;
+mod secret_input;
 mod session_assembly;
 mod session_commands;
 pub(crate) mod workspace_rewind;

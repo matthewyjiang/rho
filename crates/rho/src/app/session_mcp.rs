@@ -149,6 +149,7 @@ pub(crate) fn session_mcp_inventory(
                         McpServerStatus::Failed => SessionMcpStatus::Failed,
                         McpServerStatus::TimedOut => SessionMcpStatus::TimedOut,
                         McpServerStatus::NotLoaded => SessionMcpStatus::NotLoaded,
+                        McpServerStatus::NeedsSecret => SessionMcpStatus::NeedsSecret,
                     },
                     tool_count: server.tool_count() as u64,
                     detail,

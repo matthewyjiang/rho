@@ -140,10 +140,12 @@ pub(crate) fn validate_environment_header_names(
 }
 
 /// Reject blank/invalid env names, NULs, and duplicate child variable names
-/// across `env` and `env_from_env` before a stdio server is constructed.
+/// across `env`, `env_from_env`, and `env_from_secret` before a stdio server
+/// is constructed.
 pub(crate) fn validate_stdio_environment(
     env: &BTreeMap<String, String>,
     env_from_env: &BTreeMap<String, String>,
+    env_from_secret: &[String],
 ) -> anyhow::Result<()> {
     let mut child_names = HashSet::new();
     for (name, value) in env {
@@ -159,6 +161,54 @@ pub(crate) fn validate_stdio_environment(
         if !child_names.insert(name.as_str()) {
             bail!("stdio env repeats child variable `{name}` across env and env_from_env");
         }
+    }
+    for name in env_from_secret {
+        validate_secret_name(name)?;
+        if !child_names.insert(name.as_str()) {
+            bail!(
+                "stdio env repeats child variable `{name}` across env, env_from_env, and env_from_secret"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Reject `headers_from_secret` names that are not stored-secret names, and
+/// any header it sets that `headers` or `headers_from_env` also sets: each
+/// header has one source.
+pub(crate) fn validate_secret_header_names(
+    headers: &BTreeMap<String, String>,
+    headers_from_env: &BTreeMap<String, String>,
+    headers_from_secret: &[String],
+) -> anyhow::Result<()> {
+    for name in headers_from_secret {
+        validate_secret_name(name)?;
+    }
+    validate_header_names(headers_from_secret)?;
+    let others = headers
+        .keys()
+        .chain(headers_from_env.keys())
+        .map(HeaderName::try_from)
+        .collect::<Result<HashSet<_>, _>>()
+        .context("invalid MCP header name")?;
+    for name in headers_from_secret {
+        if others.contains(&HeaderName::try_from(name).context("invalid MCP header name")?) {
+            bail!("MCP header `{name}` is set by headers_from_secret and by headers or headers_from_env");
+        }
+    }
+    Ok(())
+}
+
+/// A stored secret's name ([`super::secrets`]): what config lists in
+/// `env_from_secret` or `headers_from_secret`, and `rho mcp secret` takes.
+/// It is also the child variable or header the value is sent as.
+pub(crate) fn validate_secret_name(name: &str) -> anyhow::Result<()> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        bail!("MCP secret name `{name}` must contain only ASCII letters, digits, '-' or '_'");
     }
     Ok(())
 }

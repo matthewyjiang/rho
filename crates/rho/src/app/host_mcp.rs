@@ -76,13 +76,14 @@ fn stdio_server(
     }
     let env = owned(env);
     let env_from_env = BTreeMap::new();
-    validate_stdio_environment(&env, &env_from_env)?;
+    validate_stdio_environment(&env, &env_from_env, &[])?;
     Ok(host_server(McpTransport::Stdio {
         command,
         args: args.to_vec(),
         cwd: None,
         env,
         env_from_env,
+        env_from_secret: Vec::new(),
     }))
 }
 
@@ -97,6 +98,7 @@ fn http_server(url: &str, headers: &SecretMap) -> anyhow::Result<McpServerConfig
         url: url.to_owned(),
         headers,
         headers_from_env: BTreeMap::new(),
+        headers_from_secret: Vec::new(),
         oauth: None,
         allow_insecure_http: false,
     }))

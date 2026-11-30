@@ -4802,6 +4802,37 @@
       ],
       "type": "object"
     },
+    "McpSecretDeleteParams": {
+      "description": "Params of [`MCP_SECRET_DELETE`].",
+      "properties": {
+        "name": {
+          "description": "The secret's name.",
+          "type": "string"
+        },
+        "server": {
+          "description": "The server's identity.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "name"
+      ],
+      "type": "object"
+    },
+    "McpSecretDeleteResponse": {
+      "description": "Result of [`MCP_SECRET_DELETE`].",
+      "properties": {
+        "deleted": {
+          "description": "Whether a value was stored.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
     "McpSecretKind": {
       "anyOf": [
         {
@@ -4821,6 +4852,33 @@
         }
       ],
       "description": "Which map of a server a secret sits in. Protocol minors may add kinds."
+    },
+    "McpSecretSetParams": {
+      "description": "Params of [`MCP_SECRET_SET`].\n\nThe value travels only over the daemon's connection and the daemon never\nlogs it. `Debug` shows `[redacted]` in its place.",
+      "properties": {
+        "name": {
+          "description": "The secret's name, as the server's `env_from_secret` or\n`headers_from_secret` lists it: ASCII letters, digits, `-` and `_`.",
+          "type": "string"
+        },
+        "server": {
+          "description": "The server's identity, its name under `[mcp.servers]`.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value. Must not be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "McpSecretSetResponse": {
+      "description": "Result of [`MCP_SECRET_SET`].",
+      "type": "object"
     },
     "McpSecretSlot": {
       "description": "One secret of a server, named without its value.",
@@ -10951,7 +11009,7 @@
           "type": "boolean"
         },
         "error": {
-          "description": "Why the server failed, timed out, or has an invalid configuration, in\none line of plain text, for a client to lead with; `detail` also\nshows it. Absent for every other status, when rho has no words for\nit, and from a daemon that predates it.",
+          "description": "Why the server failed, timed out, needs a secret, or has an invalid configuration, in\none line of plain text, for a client to lead with; `detail` also\nshows it. Absent for every other status, when rho has no words for\nit, and from a daemon that predates it.",
           "type": [
             "string",
             "null"
@@ -11016,6 +11074,11 @@
         {
           "const": "not_loaded",
           "description": "Configured but not loaded by this session.",
+          "type": "string"
+        },
+        {
+          "const": "needs_secret",
+          "description": "Not started because stored secrets it reads hold no value; `error`\nnames them. [`crate::MCP_SECRET_SET`] stores one.",
           "type": "string"
         },
         {
@@ -14642,6 +14705,22 @@
       },
       "result": {
         "$ref": "#/$defs/McpListResponse"
+      }
+    },
+    "rho/mcp/secret/delete": {
+      "params": {
+        "$ref": "#/$defs/McpSecretDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpSecretDeleteResponse"
+      }
+    },
+    "rho/mcp/secret/set": {
+      "params": {
+        "$ref": "#/$defs/McpSecretSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpSecretSetResponse"
       }
     },
     "rho/model/list": {

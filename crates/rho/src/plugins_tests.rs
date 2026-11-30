@@ -697,7 +697,10 @@ fn translates_stdio_server_with_placeholders() {
             cwd,
             env,
             env_from_env,
+            env_from_secret,
         } => {
+            // A plugin cannot read the user's stored secrets.
+            assert!(env_from_secret.is_empty());
             // The client-provided reserved variables are the runtime's view
             // of the plugin root and data directory.
             let root = env
@@ -927,9 +930,11 @@ fn translates_streamable_http_server_with_literal_headers() {
             url,
             headers,
             headers_from_env,
+            headers_from_secret,
             oauth: None,
             allow_insecure_http: false,
         } => {
+            assert!(headers_from_secret.is_empty());
             assert_eq!(url, "https://deploy.example.com/mcp");
             assert_eq!(headers.get("X-Tenant").unwrap(), "public-tenant");
             assert!(headers_from_env.is_empty());

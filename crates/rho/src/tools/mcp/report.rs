@@ -86,6 +86,7 @@ pub(crate) enum McpServerStatus {
     Failed,
     TimedOut,
     NotLoaded,
+    NeedsSecret,
 }
 
 impl McpServerStatus {
@@ -98,6 +99,7 @@ impl McpServerStatus {
             Self::Failed => "failed",
             Self::TimedOut => "timeout",
             Self::NotLoaded => "not loaded",
+            Self::NeedsSecret => "needs secret",
         }
     }
 }
@@ -165,6 +167,10 @@ enum McpServerState {
         error: McpServerError,
     },
     NotLoaded,
+    /// The stored secrets it reads that hold no value, so it was not started.
+    NeedsSecrets {
+        error: McpServerError,
+    },
 }
 
 /// Why a server is not usable, as every report shows it: on one line, since
@@ -189,6 +195,7 @@ impl McpServerState {
             Self::Failed { .. } => McpServerStatus::Failed,
             Self::TimedOut { .. } => McpServerStatus::TimedOut,
             Self::NotLoaded => McpServerStatus::NotLoaded,
+            Self::NeedsSecrets { .. } => McpServerStatus::NeedsSecret,
         }
     }
 
@@ -198,16 +205,18 @@ impl McpServerState {
             | Self::Connecting
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => true,
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => true,
             Self::Disabled | Self::InvalidConfig { .. } => false,
         }
     }
 
     fn error(&self) -> Option<&str> {
         match self {
-            Self::InvalidConfig { error } | Self::Failed { error } | Self::TimedOut { error } => {
-                Some(&error.0)
-            }
+            Self::InvalidConfig { error }
+            | Self::Failed { error }
+            | Self::TimedOut { error }
+            | Self::NeedsSecrets { error } => Some(&error.0),
             Self::Connected { .. } | Self::Connecting | Self::Disabled | Self::NotLoaded => None,
         }
     }
@@ -220,7 +229,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => &[],
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => &[],
         }
     }
 
@@ -234,7 +244,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => 0,
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => 0,
         }
     }
 
@@ -249,7 +260,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => 0,
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => 0,
         }
     }
 
@@ -261,7 +273,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => None,
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => None,
         }
     }
 
@@ -273,7 +286,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => LiveServerFacts::default(),
+            | Self::NotLoaded
+            | Self::NeedsSecrets { .. } => LiveServerFacts::default(),
         }
     }
 }
@@ -395,6 +409,29 @@ impl McpServerReport {
         }
     }
 
+    /// A server not started because the stored secrets `names` hold no
+    /// value; its error says how to store them.
+    pub(crate) fn needs_secrets(
+        identity: impl Into<String>,
+        transport: McpTransportSummary,
+        names: &[String],
+    ) -> Self {
+        let identity = identity.into();
+        let error = McpServerError::new(&format!(
+            "needs stored secret {}; store each with `rho mcp secret set {identity} <name>`",
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        Self {
+            identity,
+            transport: Some(transport),
+            state: McpServerState::NeedsSecrets { error },
+        }
+    }
+
     pub(crate) fn failed(
         identity: impl Into<String>,
         transport: McpTransportSummary,
@@ -506,7 +543,8 @@ impl McpServerReport {
             }
             McpServerStatus::InvalidConfig
             | McpServerStatus::Failed
-            | McpServerStatus::TimedOut => {}
+            | McpServerStatus::TimedOut
+            | McpServerStatus::NeedsSecret => {}
         }
         if self.filtered_out_count() > 0 {
             lines.push(format!(
@@ -584,7 +622,8 @@ impl McpSessionSummary {
             McpServerStatus::Connecting => self.connecting += 1,
             McpServerStatus::InvalidConfig
             | McpServerStatus::Failed
-            | McpServerStatus::TimedOut => {
+            | McpServerStatus::TimedOut
+            | McpServerStatus::NeedsSecret => {
                 self.problems += 1;
             }
             McpServerStatus::Disabled | McpServerStatus::NotLoaded => {}
@@ -610,6 +649,7 @@ impl McpSessionSummary {
                 SessionMcpStatus::Failed => McpServerStatus::Failed,
                 SessionMcpStatus::TimedOut => McpServerStatus::TimedOut,
                 SessionMcpStatus::NotLoaded => McpServerStatus::NotLoaded,
+                SessionMcpStatus::NeedsSecret => McpServerStatus::NeedsSecret,
                 // A status a newer daemon sends counts as a problem, as in
                 // `/mcp`, so the row points there.
                 _ => McpServerStatus::Failed,
