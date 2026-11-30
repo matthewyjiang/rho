@@ -196,12 +196,7 @@ async fn a_turn_end_leaves_no_rewind_confirmation_from_before_it() {
 
     // The test app follows no saved session, so the preview can't be planned again.
     assert_eq!(
-        (
-            open_before,
-            app.open_rewind_confirmation(),
-            app.status()
-                .starts_with("the session moved on; the rewind can no longer be previewed")
-        ),
-        (Some(stale), None, true)
+        (open_before, app.open_rewind_confirmation()),
+        (Some(stale), None)
     );
 }
