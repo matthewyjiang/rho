@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.7.0...rho-protocol-v1.8.0) (2026-11-30)
+
+
+### Features
+
+* **protocol:** start a queued timed questionnaire's clock when it reaches the front ([#2096](https://github.com/matthewyjiang/rho/issues/2096)) ([898d988](https://github.com/matthewyjiang/rho/commit/898d9888593ddd32d9fd7f5fd30c041a00705797))
+* **protocol:** tell every client when the daemon stops or restarts ([#2099](https://github.com/matthewyjiang/rho/issues/2099)) ([1a44d6a](https://github.com/matthewyjiang/rho/commit/1a44d6a5edefc7ad4c9fface9f3836bfb840dad2))
+
 ## [1.7.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.6.0...rho-protocol-v1.7.0) (2026-11-29)
 
 
