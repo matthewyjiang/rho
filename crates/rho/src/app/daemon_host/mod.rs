@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rho_protocol::DaemonStatusAnswer;
 use rho_protocol::{
     AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse, AuthListParams,
     AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginParams,
@@ -379,6 +380,12 @@ impl Service for DaemonHost {
                 waiting_for: self.in_progress(),
             }),
         }
+    }
+
+    async fn answer_status(&self) -> DaemonStatusAnswer {
+        // The asking connection is one of them.
+        let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
+        DaemonStatusAnswer::new(self.status().await, Some(others))
     }
 
     fn hello(&self, client: &ClientInfo) {

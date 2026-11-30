@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::methods::{Replace, ReplaceParams, DAEMON_REPLACE};
+use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
 use crate::{
     methods::{
         AuthChooseStore, AuthChooseStoreParams, AuthKey, AuthKeyParams, AuthList, AuthListParams,
@@ -308,7 +308,7 @@ impl ServiceCall {
     /// Runs the call, returning its answer.
     pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
         match self {
-            Self::Status => encode_result::<Status>(&service.status().await),
+            Self::Status => encode_result::<StatusAnswered>(&service.answer_status().await),
             Self::Stop => {
                 service.stop().await;
                 encode_result::<Stop>(&StopResponse {})

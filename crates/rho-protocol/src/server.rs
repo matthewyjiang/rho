@@ -10,7 +10,7 @@ use tokio::{
     task::JoinSet,
 };
 
-use crate::methods::{ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
+use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
 use crate::server_codec::{encode_result, unsupported};
 use crate::server_outbox::{Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
@@ -143,8 +143,25 @@ pub trait Service: SettingsService + Send + Sync {
         None
     }
 
-    /// Answers `rho/daemon/status`.
+    /// Answers `rho/daemon/status` unless [`Self::answer_status`] is
+    /// overridden.
     fn status(&self) -> impl Future<Output = DaemonStatus> + Send;
+
+    /// Answers `rho/daemon/status` as [`Self::status`] does, also counting
+    /// the other connected clients ([`DaemonStatusAnswer`]). By default, the
+    /// answer of [`Self::status`], which counts none. It is called after
+    /// [`Self::hello`] for the asking connection, which a service counting
+    /// with [`Self::hello`] and [`Self::left`] has counted, so it leaves that
+    /// one out of `clients`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
+        async move {
+            DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
+        }
+    }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
     /// resolving the `shutdown` future passed to [`serve_connection`]. The

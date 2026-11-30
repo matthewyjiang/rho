@@ -168,10 +168,10 @@ pub use config_table::{
 };
 pub use daemon::{
     ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonEnding, DaemonFeature, DaemonInfo,
-    DaemonStatus, DaemonStoppingParams, HelloAnswer, HelloParams, HelloResponse, PendingUpgrade,
-    ReplaceParams, ReplaceResponse, RestartParams, RestartResponse, StatusParams, StopParams,
-    StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, DAEMON_STOPPING,
-    HELLO,
+    DaemonStatus, DaemonStatusAnswer, DaemonStoppingParams, HelloAnswer, HelloParams,
+    HelloResponse, PendingUpgrade, ReplaceParams, ReplaceResponse, RestartParams, RestartResponse,
+    StatusParams, StopParams, StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS,
+    DAEMON_STOP, DAEMON_STOPPING, HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -333,6 +333,18 @@ impl Method for HelloAnswered {
     type Result = HelloAnswer;
 }
 
+/// [`DAEMON_STATUS`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`DaemonStatusAnswer`], where
+/// [`Status`] reads its [`DaemonStatus`] alone. The schema publishes the
+/// method once, under [`Status`].
+pub struct StatusAnswered;
+
+impl Method for StatusAnswered {
+    const NAME: &'static str = DAEMON_STATUS;
+    type Params = StatusParams;
+    type Result = DaemonStatusAnswer;
+}
+
 /// [`SESSION_PROMPT`] as the daemon answers it, which
 /// [`crate::Client::request`] decodes whole: [`SessionPromptAnswer`], where
 /// [`SessionPrompt`] reads its [`SessionPromptResponse`] alone. The schema
@@ -415,7 +427,8 @@ protocol! {
     methods {
         // NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
         Hello = HELLO: HelloParams => HelloResponse as HelloAnswer,
-        Status = DAEMON_STATUS: StatusParams => DaemonStatus,
+        // NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
