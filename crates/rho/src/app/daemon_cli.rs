@@ -23,8 +23,8 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonFeature, DaemonStatus, JobListParams, JobSummary,
-        PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
+        methods, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer, JobListParams,
+        JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
     },
     std::{ffi::OsString, sync::Arc, time::Duration},
 };
@@ -436,7 +436,9 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
     let client = daemon::connect(paths, ConnectAs::Command.hello())
         .await?
         .client;
-    let status = client.request::<methods::Status>(&StatusParams {}).await?;
+    let status = client
+        .request::<methods::StatusAnswered>(&StatusParams {})
+        .await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
@@ -466,7 +468,7 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
 /// The status text, with the worktrees of `worktree_jobs`, the jobs of the
 /// daemon's sessions whose worktree is still there, flagging stale ones
 /// (#1673).
-fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
+fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> String {
     let DaemonStatus {
         pid,
         version,
@@ -478,8 +480,13 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
         credential_store,
         upgrade,
         started_at: _,
-    } = status;
+    } = &answer.status;
     let uptime = humantime::format_duration(Duration::from_secs(*uptime_secs));
+    // Other than this command's connection.
+    let clients = match answer.clients {
+        None => String::new(),
+        Some(clients) => format!("\n  clients      {clients}"),
+    };
     let upgrade = match upgrade {
         None => String::new(),
         Some(PendingUpgrade {
@@ -509,7 +516,7 @@ fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
         })
         .collect();
     format!(
-        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
         socket.display()
     )
 }

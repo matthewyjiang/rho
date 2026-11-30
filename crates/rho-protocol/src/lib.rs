@@ -126,6 +126,7 @@ pub use jsonrpc::{
 #[cfg(not(target_family = "wasm"))]
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
+pub use methods::DaemonStatusAnswer;
 pub use methods::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, AuthKeyParams, AuthKeyResponse, AuthLogoutParams,
     AuthLogoutResponse, Budget, CacheWarmProgress, CardTone, Choice, ClientCapability,

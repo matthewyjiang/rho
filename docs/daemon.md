@@ -8,7 +8,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 | Command | What it does |
 | --- | --- |
-| `rho daemon status` | Show whether the daemon runs, its version, its jobs, and a pending update. Add `--json` for JSON. |
+| `rho daemon status` | Show whether the daemon runs, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |

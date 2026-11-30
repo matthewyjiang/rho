@@ -237,6 +237,40 @@ async fn daemon_lifecycle_through_the_cli() {
     );
 }
 
+// Covers: `rho/daemon/status` counts the other clients a stop or restart
+// would disconnect, never the one asking (#1998), as `rho daemon status
+// --json` reports them.
+// Owner: CLI process (daemon status).
+#[tokio::test]
+async fn daemon_status_counts_the_other_clients() {
+    let sandbox = Sandbox::new();
+    let _first = sandbox.start_daemon("fixed").await;
+    let clients = || {
+        let output = sandbox
+            .rho("fixed")
+            .args(["daemon", "status", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+        status["clients"].clone()
+    };
+
+    // The daemon notices a connection leave on its own time, as that of
+    // the last `rho daemon status`, so each count is awaited. One that
+    // counts the asker never reaches it.
+    let counts = async |others: u64, what: &str| {
+        sandbox
+            .poll_until(what, async || (clients() == others).then_some(()))
+            .await;
+    };
+    counts(1, "the daemon to count one other client").await;
+    let _second = sandbox.connect().await;
+    counts(2, "the daemon to count two other clients").await;
+}
+
 // Covers: `rho daemon start` starts a daemon when none runs and exits once
 // it answers; run again, it exits 0 and leaves that daemon the only one
 // (#1730).
