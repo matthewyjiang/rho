@@ -180,8 +180,8 @@ impl DaemonHost {
     /// `started_at` (Unix seconds), keeping its jobs in `jobs`, with
     /// `store_environment` its parsed `RHO_CREDENTIAL_STORE`.
     /// `rho/daemon/stop` calls [`Self::begin_stop`], `rho/daemon/restart`
-    /// [`Self::begin_restart`], and `rho/daemon/replace` a stop told as a
-    /// replacement, which request `shutdown`, the transport's;
+    /// [`Self::begin_restart`], and `rho/daemon/replace`
+    /// [`Self::begin_replace`], which request `shutdown`, the transport's;
     /// once the transport stopped serving, call [`Self::stop_sessions`].
     pub(super) fn new(
         JobRecords {
@@ -230,6 +230,12 @@ impl DaemonHost {
     /// `sessions/restart_resume.rs`).
     pub(super) fn begin_restart(&self) {
         self.begin(Ending::Restart);
+    }
+
+    /// Starts the daemon's stop for a client that has another daemon take
+    /// its place, as [`Self::begin_stop`] does but telling clients so.
+    fn begin_replace(&self) {
+        self.begin(Ending::Replace);
     }
 
     fn begin(&self, ending: Ending) {
@@ -425,7 +431,7 @@ impl Service for DaemonHost {
     // place, which every client is told.
     async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {
         tracing::info!("replacement requested");
-        self.begin(Ending::Replace);
+        self.begin_replace();
         Ok(ReplaceResponse::default())
     }
 

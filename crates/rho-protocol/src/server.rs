@@ -137,7 +137,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// once per such connection, after its forwarders ended. `None`, the
     /// default, tells nothing. A service that returns `Some` names
     /// [`DaemonFeature::StoppingNotice`] in [`Self::features`], so its
-    /// clients know to expect it. It must return without waiting.
+    /// clients know to expect it, and serves [`Self::replace`]. It must
+    /// return without waiting.
     fn ending(&self) -> Option<DaemonEnding> {
         None
     }
@@ -160,8 +161,10 @@ pub trait Service: SettingsService + Send + Sync {
     /// Handles `rho/daemon/replace`: begin a graceful shutdown as
     /// [`Self::stop`] does, for a client that has another daemon take this
     /// one's place, which [`Self::ending`] then reports as
-    /// [`DaemonEnding::Replace`]. The acknowledgement is written once this
-    /// resolves, and that shutdown does not cancel it.
+    /// [`DaemonEnding::Replace`]. A service that names
+    /// [`DaemonFeature::StoppingNotice`] must serve it: clients send it only
+    /// to such a daemon. The acknowledgement is written once this resolves,
+    /// and that shutdown does not cancel it.
     fn replace(
         &self,
         params: ReplaceParams,

@@ -291,15 +291,6 @@ pub struct RestartParams {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RestartResponse {}
 
-impl DaemonEnding {
-    /// [`Self::Upgrade`] into the replacement that reported `version`.
-    pub fn upgrade(version: impl Into<String>) -> Self {
-        Self::Upgrade {
-            version: version.into(),
-        }
-    }
-}
-
 /// Params of [`DAEMON_REPLACE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -372,4 +363,13 @@ pub enum DaemonEnding {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+impl DaemonEnding {
+    /// [`Self::Upgrade`] into the replacement that reported `version`.
+    pub fn upgrade(version: impl Into<String>) -> Self {
+        Self::Upgrade {
+            version: version.into(),
+        }
+    }
 }

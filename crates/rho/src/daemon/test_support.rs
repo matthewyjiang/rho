@@ -49,9 +49,9 @@ impl RefusingListener {
 }
 
 /// Answers `status` with [`test_status`] and, like the real host, ends the
-/// daemon on `rho/daemon/stop`, `rho/daemon/restart`, and, once it names
-/// [`DaemonFeature::StoppingNotice`], `rho/daemon/replace` by requesting
-/// its shutdown. It hosts no sessions, and leaves every other method to
+/// daemon on `rho/daemon/stop`, `rho/daemon/restart`, and
+/// `rho/daemon/replace` by requesting its shutdown, naming the features it
+/// was made with. It hosts no sessions, and leaves every other method to
 /// [`Service`]'s defaults.
 pub(crate) struct StubHost {
     shutdown: Shutdown,
@@ -124,12 +124,6 @@ impl Service for StubHost {
     }
 
     async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {
-        if !self.features.contains(&DaemonFeature::StoppingNotice) {
-            return Err(RpcError::new(
-                ErrorCode::MethodNotFound,
-                "rho/daemon/replace",
-            ));
-        }
         self.shutdown.request(Ending::Replace, |_| {});
         Ok(ReplaceResponse::default())
     }

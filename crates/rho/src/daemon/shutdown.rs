@@ -1,6 +1,7 @@
-//! How the daemon's serving ends: a stop, after which the process exits, or
-//! a restart, after which it re-executes its executable as the same process
-//! (#1713).
+//! How the daemon's serving ends: a stop, after which the process exits; a
+//! restart, after which it re-executes its executable as the same process
+//! (#1713); or a replacement, which exits as a stop does for a client that
+//! has another daemon take its place (#1995).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,9 +25,11 @@ pub(crate) enum Ending {
 /// A stop wins over a restart: a restart asked for once a stop was never
 /// replaces it, while a stop asked for during a restart turns it into a
 /// stop, which leaves clients told the daemon is restarting to start a new
-/// one. A stop wins over a replacement too, since a client that heard
+/// one. A stop wins over a replacement too, since a client that hears
 /// `replace` may start the daemon the user stopped; a replacement wins over
-/// a restart, whose daemon would be the one replaced.
+/// a restart, whose daemon would be the one replaced. Each rule holds for
+/// the connections still open when the later request comes: one already
+/// closed keeps what it was told.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Shutdown {
     requested: CancellationToken,
