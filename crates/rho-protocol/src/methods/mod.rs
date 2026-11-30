@@ -89,6 +89,7 @@
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
+//! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //!
 //! [`crate::schema`] publishes every method and notification as JSON Schema.
 //! Enums that read values they do not know as `Unknown`, so a protocol minor
@@ -165,9 +166,10 @@ pub use config_table::{
     ConfigTableSetResponse, TableChange, TableEntry, CONFIG_TABLE_GET, CONFIG_TABLE_SET,
 };
 pub use daemon::{
-    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonFeature, DaemonInfo, DaemonStatus,
-    HelloAnswer, HelloParams, HelloResponse, PendingUpgrade, RestartParams, RestartResponse,
-    StatusParams, StopParams, StopResponse, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP, HELLO,
+    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonEnding, DaemonFeature, DaemonInfo,
+    DaemonStatus, DaemonStoppingParams, HelloAnswer, HelloParams, HelloResponse, PendingUpgrade,
+    RestartParams, RestartResponse, StatusParams, StopParams, StopResponse, DAEMON_RESTART,
+    DAEMON_STATUS, DAEMON_STOP, DAEMON_STOPPING, HELLO,
 };
 pub use event::{
     CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
@@ -494,5 +496,6 @@ protocol! {
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
+        DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
     }
 }

@@ -377,6 +377,9 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             }
             return;
         }
+        // Each session's route hears why from its own `rho/session/detached`,
+        // which comes first, and the connection's end follows.
+        DaemonNotification::DaemonStopping(_) => return,
         // `Unknown`, or a notification a newer protocol adds.
         _ => {
             tracing::debug!("skipping a daemon notification this rho does not know");

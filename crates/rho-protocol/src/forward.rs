@@ -412,7 +412,7 @@ fn login_notification(login: &LoginId, event: LoginEvent) -> jsonrpc::Notificati
 }
 
 /// Encodes `N` with its params, the type [`crate::Client`] decodes.
-fn notification<N: Notification>(
+pub(crate) fn notification<N: Notification>(
     params: &N::Params,
 ) -> Result<jsonrpc::Notification, serde_json::Error> {
     encode(N::NAME, params)

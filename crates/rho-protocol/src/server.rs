@@ -16,29 +16,30 @@ use crate::server_route::{Connection, Route};
 use crate::server_settings::{self, SettingsService};
 use crate::server_streams::{attach, login};
 use crate::{
-    forward::Forwarders,
+    forward::{notification, Forwarders},
     login_relay::LoginStream,
     methods::{
         AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
         AuthListParams, AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse,
         AuthLoginParams, AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, ClientInfo,
-        JobListResponse, SessionAnswerParams, SessionAnswerQuestionParams,
-        SessionAnswerQuestionResponse, SessionAnswerResponse, SessionAttachParams,
-        SessionAttachResponse, SessionBackgroundHoldParams, SessionBackgroundHoldResponse,
-        SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-        SessionCancelParams, SessionCancelResponse, SessionConfigureParams,
-        SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse, SessionDetach,
-        SessionDetachParams, SessionDetachResponse, SessionForkParams, SessionForkResponse,
-        SessionHoldParams, SessionHoldResponse, SessionHooksReloadParams,
-        SessionHooksReloadResponse, SessionInspectParams, SessionInspectResponse,
-        SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-        SessionMarkResponse, SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
-        SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams,
-        SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
-        SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
-        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
-        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
-        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
+        DaemonStoppingNotification, DaemonStoppingParams, JobListResponse, SessionAnswerParams,
+        SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
+        SessionAttachParams, SessionAttachResponse, SessionBackgroundHoldParams,
+        SessionBackgroundHoldResponse, SessionBackgroundListResponse, SessionBackgroundStopParams,
+        SessionBackgroundStopResponse, SessionCancelParams, SessionCancelResponse,
+        SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
+        SessionDeleteResponse, SessionDetach, SessionDetachParams, SessionDetachResponse,
+        SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
+        SessionHooksReloadParams, SessionHooksReloadResponse, SessionInspectParams,
+        SessionInspectResponse, SessionListDetailedResponse, SessionListParams,
+        SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionMcpCatalog,
+        SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpCompleteResponse,
+        SessionMcpInventory, SessionMcpParams, SessionMcpResourceParams,
+        SessionMcpResourceResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
+        SessionProcessesParams, SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams,
+        SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
+        SessionPullRequestLinkParams, SessionPullRequestLinkResponse, SessionPullRequestListParams,
+        SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionSearchParams, SessionSearchResponse,
@@ -56,7 +57,7 @@ use crate::{
         SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
-    BuildId, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
+    BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
     MessageReader, MessageWriter, ProtocolVersion, Request, Response, RestartCost, RpcError,
 };
 
@@ -127,6 +128,18 @@ pub trait Service: SettingsService + Send + Sync {
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
+    }
+
+    /// How the daemon ends, which every connection whose hello was accepted
+    /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
+    /// `shutdown` future
+    /// passed to [`serve_connection`] resolved; called once per such
+    /// connection then. `None`, the default, tells nothing. A service that
+    /// answers names [`DaemonFeature::StoppingNotice`] in
+    /// [`Self::features`]. It runs in the connection's read loop, so it must
+    /// return without waiting.
+    fn ending(&self) -> Option<DaemonEnding> {
+        None
     }
 
     /// Answers `rho/daemon/status`.
@@ -645,9 +658,12 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 /// publishers have already published, and the reason of each publisher
 /// already closed, then end; they never wait for more, so a service that
 /// closes its publishers before `shutdown` resolves tells every attached
-/// client why it was detached. Once it is closing, each write must finish
-/// within [`CLOSE_GRACE`]; a peer that stops reading loses the rest, and the
-/// connection ends with [`FrameError::Stalled`].
+/// client why it was detached. Once they ended, a connection that
+/// `shutdown` closes, whose hello was accepted, sends `rho/daemon/stopping`
+/// with the service's [`Service::ending`], if it has one, after them and
+/// before only the responses still to come. Once it is closing, each write
+/// must finish within [`CLOSE_GRACE`]; a peer that stops reading loses the
+/// rest, and the connection ends with [`FrameError::Stalled`].
 ///
 /// Recoverable protocol errors (bad JSON, invalid messages, unknown methods)
 /// get an error response and the connection continues; framing errors end it
@@ -671,16 +687,16 @@ where
     let mut calls = JoinSet::new();
     let forwarders = Arc::new(Forwarders::new());
     let closing = watch::Sender::new(false);
-    // The writer ends once every sender is gone (the reader's when it stops
-    // reading, each forwarder's when the reader stops them, and each call's
-    // when that call has answered) or a write fails.
+    // The writer ends once every sender is gone (the reader's once its
+    // forwarders ended, each forwarder's when the reader stops them, and
+    // each call's when that call has answered) or a write fails.
     let (read, write) = tokio::join!(
         async {
             let read = read_requests(
                 MessageReader::new(reader),
                 info,
                 service,
-                outbox,
+                &outbox,
                 shutdown,
                 &mut calls,
                 &forwarders,
@@ -691,7 +707,17 @@ where
             // waiting for queue room is freed once the writer gives up,
             // which drops the queued messages and their permits.
             forwarders.end_all().await;
-            read
+            // After every notification the forwarders queued, such as each
+            // session's detach reason. A send fails only once the writer
+            // gave up; then nobody can hear it.
+            if let Ok(Some(ending)) = &read {
+                let params = DaemonStoppingParams::new(ending.clone());
+                let notice = notification::<DaemonStoppingNotification>(&params)
+                    .expect("a stopping notice holds only JSON data");
+                let _ = outbox.send(Outgoing::Stopping(notice));
+            }
+            drop(outbox);
+            read.map(drop)
         },
         write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
     );
@@ -702,17 +728,19 @@ where
 }
 
 /// Reads requests and routes each one until the peer stops sending,
-/// `shutdown` resolves, the writer is gone, or the framing breaks. Dropping
-/// `outbox` on return lets the writer finish.
+/// `shutdown` resolves, the writer is gone, or the framing breaks. Returns
+/// the service's [`Service::ending`] once `shutdown` closed a connection
+/// whose hello was accepted, which the client is then told; `None`
+/// otherwise.
 async fn read_requests<R, Svc>(
     mut reader: MessageReader<R>,
     info: &DaemonInfo,
     service: Arc<Svc>,
-    outbox: Outbox,
+    outbox: &Outbox,
     shutdown: impl Future<Output = ()>,
     calls: &mut JoinSet<()>,
     forwarders: &Arc<Forwarders>,
-) -> Result<(), FrameError>
+) -> Result<Option<DaemonEnding>, FrameError>
 where
     R: AsyncRead + Unpin,
     Svc: Service + 'static,
@@ -726,14 +754,16 @@ where
         // connection may race it.
         let line = tokio::select! {
             biased;
-            () = &mut shutdown => return Ok(()),
+            () = &mut shutdown => {
+                return Ok(accepted.as_ref().and_then(|_| service.ending()));
+            }
             // The writer stops early only when a write failed.
-            () = outbox.closed() => return Ok(()),
+            () = outbox.closed() => return Ok(None),
             line = reader.read_line() => line,
         };
         let line = match line {
             Ok(Some(line)) => line,
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(None),
             Err(error @ FrameError::LineTooLong { .. }) => {
                 // Best effort: tell the peer why the connection is closing.
                 let _ = outbox.send(Outgoing::Response(Response {
@@ -757,7 +787,7 @@ where
                         }
                     }
                     Ok(Route::Call(call)) => {
-                        let responder = Responder::new(id, &outbox);
+                        let responder = Responder::new(id, outbox);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
@@ -775,7 +805,7 @@ where
                         continue;
                     }
                     Ok(Route::Attach(request)) => {
-                        let responder = Responder::new(id, &outbox);
+                        let responder = Responder::new(id, outbox);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
@@ -785,7 +815,7 @@ where
                         continue;
                     }
                     Ok(Route::Login(params)) => {
-                        let responder = Responder::new(id, &outbox);
+                        let responder = Responder::new(id, outbox);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
@@ -795,7 +825,7 @@ where
                         continue;
                     }
                     Ok(Route::Watch(request)) => {
-                        let responder = Responder::new(id, &outbox);
+                        let responder = Responder::new(id, outbox);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
@@ -844,6 +874,7 @@ async fn write_messages<W: AsyncWrite + Unpin>(
             Outgoing::Notification(notification, permit) => {
                 (Message::Notification(notification), Some(permit))
             }
+            Outgoing::Stopping(notification) => (Message::Notification(notification), None),
         };
         let mut closing = closing.clone();
         let stalled = async {

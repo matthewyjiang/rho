@@ -15,16 +15,16 @@ use crate::{
     },
     jsonrpc, login_relay,
     methods::{
-        AuthLoginFinishedParams, AuthLoginPromptParams, ClientEnvironment, DetachReason, JobState,
-        LoginId, LoginOutcome, LoginPrompt, ModelChoice, ModelList, ModelListKind, ModelListParams,
-        ModelListRefresh, ModelOptions, ModelRef, ModelRefreshOutcome, PermissionMode,
-        PermissionModeOptions, Replay, Seq, SessionAttach, SessionAttachParams,
-        SessionDetachedParams, SessionEvent, SessionEventEnvelope, SessionEventParams, SessionId,
-        SessionOptions, StreamId, AUTH_LOGIN_FINISHED, AUTH_LOGIN_PROMPT, CONFIG_CHANGED,
-        CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_STATUS, DAEMON_STOP, MCP_CONFIG_SET,
-        MODEL_CHANGED, MODEL_LIST, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_DETACHED,
-        SESSION_EVENT, SESSION_FORK, SESSION_HOLD, SESSION_LIST, SESSION_NEW, SESSION_PROMPT,
-        SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
+        AuthLoginFinishedParams, AuthLoginPromptParams, ClientEnvironment, DaemonStoppingParams,
+        DetachReason, JobState, LoginId, LoginOutcome, LoginPrompt, ModelChoice, ModelList,
+        ModelListKind, ModelListParams, ModelListRefresh, ModelOptions, ModelRef,
+        ModelRefreshOutcome, PermissionMode, PermissionModeOptions, Replay, Seq, SessionAttach,
+        SessionAttachParams, SessionDetachedParams, SessionEvent, SessionEventEnvelope,
+        SessionEventParams, SessionId, SessionOptions, StreamId, AUTH_LOGIN_FINISHED,
+        AUTH_LOGIN_PROMPT, CONFIG_CHANGED, CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_STATUS,
+        DAEMON_STOP, DAEMON_STOPPING, MCP_CONFIG_SET, MODEL_CHANGED, MODEL_LIST, SESSION_ANSWER,
+        SESSION_ANSWER_QUESTION, SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_HOLD,
+        SESSION_LIST, SESSION_NEW, SESSION_PROMPT, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
     },
     methods::{CONFIG_GET, HELLO, SESSION_DETACH},
     subscription, BuildSkew, Client, ClientRole, ConfigChangedParams, ConfigGetParams,
@@ -872,22 +872,33 @@ fn notice(seq: u64) -> SessionEvent {
 
 /// Hosts every session. An attach publishes events 1 to `early` into a
 /// subscription of `backlog` events, hands its publisher to the test, and
-/// answers. `status` answers once the test releases it.
+/// answers. `status` answers once the test releases it. Its connections
+/// tell their clients it ends as `ending` says.
 struct AttachService {
     backlog: usize,
     early: u64,
     publishers: mpsc::UnboundedSender<Publisher>,
     release_status: Notify,
+    ending: Option<DaemonEnding>,
 }
 
 impl AttachService {
     fn new(backlog: usize, early: u64) -> (Arc<Self>, mpsc::UnboundedReceiver<Publisher>) {
+        Self::ending_as(backlog, early, None)
+    }
+
+    fn ending_as(
+        backlog: usize,
+        early: u64,
+        ending: Option<DaemonEnding>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<Publisher>) {
         let (publishers, receiver) = mpsc::unbounded_channel();
         let service = Self {
             backlog,
             early,
             publishers,
             release_status: Notify::new(),
+            ending,
         };
         (Arc::new(service), receiver)
     }
@@ -895,6 +906,10 @@ impl AttachService {
 
 impl Service for AttachService {
     nobody_uses_it!();
+
+    fn ending(&self) -> Option<DaemonEnding> {
+        self.ending.clone()
+    }
 
     async fn status(&self) -> DaemonStatus {
         self.release_status.notified().await;
@@ -961,6 +976,7 @@ enum Seen {
     LoginFinished(AuthLoginFinishedParams),
     ConfigChanged(ConfigChangedParams),
     ModelsChanged(ModelList),
+    Stopping(DaemonStoppingParams),
 }
 
 fn answered(id: i64) -> Seen {
@@ -1001,10 +1017,18 @@ struct Peer {
 
 impl Peer {
     fn connect<Svc: Service + 'static>(service: Arc<Svc>) -> Self {
+        Self::connect_until(service, std::future::pending())
+    }
+
+    /// A connection the daemon closes once `shutdown` resolves.
+    fn connect_until<Svc: Service + 'static>(
+        service: Arc<Svc>,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+    ) -> Self {
         let (client, server) = duplex(64 * 1024);
         let server = tokio::spawn(async move {
             let info = test_info();
-            serve_connection(server, &info, service, std::future::pending()).await
+            serve_connection(server, &info, service, shutdown).await
         });
         let (read, writer) = tokio::io::split(client);
         Self {
@@ -1039,6 +1063,7 @@ impl Peer {
                     }
                     CONFIG_CHANGED => Seen::ConfigChanged(serde_json::from_value(params).unwrap()),
                     MODEL_CHANGED => Seen::ModelsChanged(serde_json::from_value(params).unwrap()),
+                    DAEMON_STOPPING => Seen::Stopping(serde_json::from_value(params).unwrap()),
                     other => panic!("unexpected notification {other}"),
                 }
             }
@@ -1328,14 +1353,61 @@ async fn ending_sends_what_was_published_and_why_the_publisher_closed() {
     );
 }
 
+// Covers: a connection the daemon's shutdown closes tells a client whose
+// hello it accepted how the daemon ends (#1995), as its last notification,
+// after each session's detach reason, so a client that follows no session
+// can tell a restart from a stop; one still awaiting its hello hears
+// nothing, as it may speak another protocol.
+// Owner: protocol server shutdown.
+#[tokio::test]
+async fn shutdown_tells_each_accepted_client_how_the_daemon_ends() {
+    let upgrade = DaemonEnding::Upgrade {
+        version: "9.9.9".into(),
+    };
+    let (service, mut publishers) = AttachService::ending_as(8, 0, Some(upgrade.clone()));
+    let (stop, stopped) = oneshot::channel::<()>();
+    let (stop_waiting, waiting_stopped) = oneshot::channel::<()>();
+    let mut accepted = Peer::connect_until(Arc::clone(&service), async {
+        let _ = stopped.await;
+    });
+    let waiting = Peer::connect_until(service, async {
+        let _ = waiting_stopped.await;
+    });
+    accepted.send(hello_line(1, PROTOCOL_VERSION)).await;
+    accepted.send(session_line(2, SESSION_ATTACH)).await;
+    assert_eq!(accepted.take(2).await, vec![answered(1), answered(2)]);
+    // As the daemon detaches every client before it closes connections.
+    publishers
+        .recv()
+        .await
+        .unwrap()
+        .close(DetachReason::Restarting);
+
+    stop.send(()).unwrap();
+    stop_waiting.send(()).unwrap();
+
+    assert_eq!(
+        (accepted.remaining().await, waiting.remaining().await),
+        (
+            vec![
+                detached(DetachReason::Restarting),
+                Seen::Stopping(DaemonStoppingParams::new(upgrade)),
+            ],
+            vec![],
+        )
+    );
+}
+
 // Covers: a closing connection whose peer stopped reading, with its socket
 // and notification queue full, ends with `Stalled` once a write has waited
-// CLOSE_GRACE, instead of holding the daemon's stop open forever.
+// CLOSE_GRACE, instead of holding the daemon's stop open forever, also
+// with the stopping notice still to send.
 // Owner: protocol server forwarding.
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_stops_reading_cannot_hold_a_closing_connection_open() {
     let events = 4 * crate::forward::NOTIFICATION_QUEUE as u64;
-    let (service, mut publishers) = AttachService::new(events as usize, 0);
+    let (service, mut publishers) =
+        AttachService::ending_as(events as usize, 0, Some(DaemonEnding::Stop));
     let (client, server) = duplex(1024);
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(async move {

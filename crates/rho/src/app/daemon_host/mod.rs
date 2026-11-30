@@ -33,7 +33,7 @@ use rho_protocol::{
     AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, BuildId, ClientInfo, ConfigGetParams,
     ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema, ConfigSetParams, ConfigSetResponse,
     ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
-    ConfigWatch, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
+    ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
     HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
     McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse, ModelListParams,
@@ -215,8 +215,9 @@ impl DaemonHost {
 
     /// Starts the daemon's stop: refuses new sessions and prompts, detaches
     /// every attached client as `daemon_stopping`, then requests the
-    /// transport's `shutdown`, which closes the connections. How every stop
-    /// begins, from `rho/daemon/stop` or a signal.
+    /// transport's `shutdown`, which closes the connections, each told how
+    /// the daemon ends (`rho/daemon/stopping`). How every stop begins, from
+    /// `rho/daemon/stop` or a signal.
     pub(super) fn begin_stop(&self) {
         self.begin(Ending::Stop);
     }
@@ -438,7 +439,24 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([DaemonFeature::PromptRetries, DaemonFeature::SystemPrompts])
+        BTreeSet::from([
+            DaemonFeature::PromptRetries,
+            DaemonFeature::SystemPrompts,
+            DaemonFeature::StoppingNotice,
+        ])
+    }
+
+    // Asked once per connection as the transport closes them, by when the
+    // ending is decided. A restart re-executes the executable at its path,
+    // so one whose replacement the upgrade watch already probed runs that.
+    fn ending(&self) -> Option<DaemonEnding> {
+        Some(match self.shutdown.ending() {
+            Ending::Stop => DaemonEnding::Stop,
+            Ending::Restart => match self.upgrades.pending() {
+                Some(version) => DaemonEnding::Upgrade { version },
+                None => DaemonEnding::Restart,
+            },
+        })
     }
 
     async fn prompt_sent(

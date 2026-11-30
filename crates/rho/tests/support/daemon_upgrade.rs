@@ -18,10 +18,10 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionAttach, SessionCancel, Status},
-    AnswerStop, Client, ClientHello, ClientInfo, Cursor, DaemonNotification, DetachReason,
-    IdleWake, JobState, Notifications, PendingUpgrade, Replay, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionEvent, SessionId, SessionSetup,
-    StatusParams, TurnId, TurnOutcome,
+    AnswerStop, Client, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
+    DaemonNotification, DaemonStoppingParams, DetachReason, IdleWake, JobState, Notifications,
+    PendingUpgrade, Replay, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionEvent, SessionId, SessionSetup, StatusParams, TurnId, TurnOutcome,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -412,10 +412,11 @@ async fn an_upgrade_waits_while_a_client_follows_an_unsaved_session() {
 }
 
 // Covers: an idle daemon whose executable is replaced re-executes it as the
-// same process and keeps its socket: the connections it had are closed, and
-// a client that connects while the new binary starts waits in the socket's
-// backlog until that binary answers, instead of failing, with no upgrade
-// left pending.
+// same process and keeps its socket: the connections it had are closed,
+// each told last that the daemon upgrades to the replacement's version
+// (#1995), even one that follows no session, and a client that connects
+// while the new binary starts waits in the socket's backlog until that
+// binary answers, instead of failing, with no upgrade left pending.
 // Owner: daemon upgrade in place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
@@ -424,11 +425,11 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
     let (daemon, _client) = sandbox
         .spawn_daemon(sandbox.rho_at(&install.path, "fixed"), &[])
         .await;
-    let (_before, mut notifications) = sandbox.connect_following().await;
+    let (before, mut notifications) = sandbox.connect_following().await;
     let gate = fifo(install.dir.path().join("gate"));
 
     install.upgrade(Some(&gate));
-    until_closed(&mut notifications).await;
+    let heard = until_closed(&mut notifications).await;
     // The new binary waits on the gate, so this connection lands in the
     // socket's backlog before anything can accept it.
     let stream = UnixStream::connect(sandbox.isolated.daemon_socket().unwrap())
@@ -450,8 +451,25 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
     let status = client.request::<Status>(&StatusParams {}).await.unwrap();
 
     assert_eq!(
-        (hello.daemon.pid, status.upgrade),
-        (daemon.id(), None),
+        (
+            before
+                .daemon_features()
+                .contains(&DaemonFeature::StoppingNotice),
+            heard,
+            hello.daemon.pid,
+            status.upgrade,
+        ),
+        (
+            true,
+            // The replacement runs the binary under test.
+            vec![DaemonNotification::DaemonStopping(
+                DaemonStoppingParams::new(DaemonEnding::Upgrade {
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                })
+            )],
+            daemon.id(),
+            None,
+        ),
         "daemon log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -459,7 +477,7 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
 
 // Covers: `rho daemon restart` during turns re-executes the daemon as the
 // same process: the client following a session is detached as restarting,
-// and the job lists the turn interrupted until a client that takes the
+// then told last that the daemon restarts (#1995), and the job lists the turn interrupted until a client that takes the
 // daemon's turns, as the TUI does, attaches again. That attach finds a new
 // turn running, which continues the interrupted one, streams to that
 // client, shown as the daemon's notice rather than a message the user
@@ -524,6 +542,7 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
         (
             restarted.success(),
             seen(&heard).last(),
+            heard.last(),
             interrupted,
             kept,
             reattached.state,
@@ -534,6 +553,9 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
         (
             true,
             Some(&Seen::Detached(DetachReason::Restarting)),
+            Some(&DaemonNotification::DaemonStopping(
+                DaemonStoppingParams::new(DaemonEnding::Restart)
+            )),
             JobState::Interrupted,
             vec![JobState::Interrupted, JobState::Interrupted],
             JobState::Running,
