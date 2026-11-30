@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.8.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.7.0...rho-coding-agent-v3.8.0) (2026-11-30)
+
+
+### Features
+
+* **prompt:** ask models to name files by path ([#2098](https://github.com/matthewyjiang/rho/issues/2098)) ([6ee3e39](https://github.com/matthewyjiang/rho/commit/6ee3e3960902c81c0b75368366889e7046ca1145))
+* **protocol:** start a queued timed questionnaire's clock when it reaches the front ([#2096](https://github.com/matthewyjiang/rho/issues/2096)) ([898d988](https://github.com/matthewyjiang/rho/commit/898d9888593ddd32d9fd7f5fd30c041a00705797))
+* **protocol:** tell every client when the daemon stops or restarts ([#2099](https://github.com/matthewyjiang/rho/issues/2099)) ([1a44d6a](https://github.com/matthewyjiang/rho/commit/1a44d6a5edefc7ad4c9fface9f3836bfb840dad2))
+* **tui:** link file paths in the transcript to their files ([#2100](https://github.com/matthewyjiang/rho/issues/2100)) ([5cd88b1](https://github.com/matthewyjiang/rho/commit/5cd88b181d8f8e328b719a3207f62a1bcb871d35))
+* **tui:** show nerd font file-type icons before linked paths ([#2101](https://github.com/matthewyjiang/rho/issues/2101)) ([c7db566](https://github.com/matthewyjiang/rho/commit/c7db5667ab8203fe5f2596efd1b36a810a9182f6))
+
 ## [3.7.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.6.0...rho-coding-agent-v3.7.0) (2026-11-29)
 
 
