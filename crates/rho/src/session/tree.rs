@@ -437,6 +437,15 @@ impl SessionTree {
         self.path_to(id)
     }
 
+    /// The ids of [`Self::active_path`]'s nodes, from the root to the leaf.
+    pub(crate) fn active_path_ids(&self) -> anyhow::Result<Vec<NodeId>> {
+        Ok(self
+            .active_path()?
+            .into_iter()
+            .map(|node| node.id().clone())
+            .collect())
+    }
+
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();

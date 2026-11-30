@@ -8450,22 +8450,22 @@
       "anyOf": [
         {
           "const": "restore",
-          "description": "Put back what it held before the turn changed it.",
+          "description": "Put back what it held before the first rewound turn changed it.",
           "type": "string"
         },
         {
           "const": "recreate",
-          "description": "Make it again, as the turn deleted it.",
+          "description": "Make it again, as the turns deleted it.",
           "type": "string"
         },
         {
           "const": "delete",
-          "description": "Delete it, as the turn created it.",
+          "description": "Delete it, as the turns created it.",
           "type": "string"
         },
         {
           "const": "conflict",
-          "description": "Leave it: it changed since the turn.",
+          "description": "Leave it: it changed since the last turn that changed it, or between\ntwo of the rewound turns, outside them.",
           "type": "string"
         },
         {
@@ -8475,7 +8475,7 @@
         },
         {
           "const": "unchanged",
-          "description": "Leave it: it already holds what it held before the turn.",
+          "description": "Leave it: it already holds what it held before the turns.",
           "type": "string"
         },
         {
@@ -8489,7 +8489,7 @@
     "RewindConversation": {
       "anyOf": [
         {
-          "description": "Every file would go back, so the conversation would continue from\nbefore the turn, in row `to`: the row before the turn's row, or,\nfor a checkpoint of a turn that carried a row on without a prompt,\nthat row, part way along it.",
+          "description": "Every file would go back, so the conversation would continue from\nbefore the first rewound turn, in row `to`: the row before that\nturn's row, or,\nfor a checkpoint of a turn that carried a row on without a prompt,\nthat row, part way along it.",
           "properties": {
             "kind": {
               "const": "moves",
@@ -9364,7 +9364,7 @@
           "type": "object"
         },
         {
-          "description": "Put back the files the turn of workspace checkpoint `checkpoint`\n([`super::TurnCheckpoint::id`], which [`super::SESSION_TREE`] lists,\nand [`super::SESSION_REWIND_PREVIEW`] previews) changed, as far as\nthey still hold what that turn left, and, when\nevery one was put back, continue the conversation from before that\nturn, as [`Self::SelectNode`] does. Clients see what became of each\nfile as a [`super::SessionEvent::Notice`]. A checkpoint the session\ndoes not have, a session in plan mode, or one with nothing saved is\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Put back the files that the turn of workspace checkpoint\n`checkpoint` ([`super::TurnCheckpoint::id`], which\n[`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]\npreviews) and every later turn on the conversation's current branch\nchanged, as one plan, as far as they still hold what the last of\nthose turns left, and, when every one was put back,\ncontinue the conversation from before that turn, as\n[`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.\nClients see what became of each file as a\n[`super::SessionEvent::Notice`]. A checkpoint the session does not\nhave, one off the current branch, a session in plan mode, or one with\nnothing saved is [`crate::ErrorCode::InvalidParams`].",
           "properties": {
             "checkpoint": {
               "type": "string"
@@ -12022,14 +12022,27 @@
           "$ref": "#/$defs/RewindConversation"
         },
         "files": {
-          "description": "Each file the checkpoint captured, in path order.",
+          "description": "Each file those turns' checkpoints captured, in path order, once.",
           "items": {
             "$ref": "#/$defs/RewindFile"
           },
           "type": "array"
         },
+        "turns": {
+          "description": "The checkpoints the rewind would undo, oldest first: the one asked\nabout, then every later one on the conversation's current branch, as\nthey are now. The rewind takes them again when it runs, so a turn\nthat ends in between is undone too. A daemon before rewinds undid\nlater turns sends none, and undoes the one asked about alone.",
+          "items": {
+            "$ref": "#/$defs/TreeNodeId"
+          },
+          "type": "array"
+        },
+        "uncaptured_turns": {
+          "description": "How many later turns on the branch took no checkpoint, as when\ncapture paused at the session's checkpoint budget: what they wrote\nstays, though the conversation moves back past them. A daemon before\nit sends none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "untracked": {
-          "description": "What the turn ran that the rewind would not undo.",
+          "description": "What those turns ran that the rewind would not undo.",
           "items": {
             "$ref": "#/$defs/UntrackedEffect"
           },

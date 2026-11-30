@@ -66,19 +66,24 @@ impl Sessions {
         let session = self.between_turns(&params.session).await?;
         let runtime = session.runtime.lock().await;
         let runtime = runtime.as_ref().ok_or_else(super::inspect::not_loaded)?;
-        let RewindPreview { plan, returns_to } =
-            runtime
-                .preview_rewind(&target)
-                .map_err(|error| match error {
-                    RewindError::Refused(error) => {
-                        RpcError::new(ErrorCode::InvalidParams, format!("{error:#}"))
-                    }
-                    RewindError::Failed(error) => RpcError::new(
-                        ErrorCode::InternalError,
-                        format!("could not plan the workspace rewind: {error:#}"),
-                    ),
-                })?;
+        let RewindPreview {
+            turns,
+            plan,
+            returns_to,
+        } = runtime
+            .preview_rewind(&target)
+            .map_err(|error| match error {
+                RewindError::Refused(error) => {
+                    RpcError::new(ErrorCode::InvalidParams, format!("{error:#}"))
+                }
+                RewindError::Failed(error) => RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("could not plan the workspace rewind: {error:#}"),
+                ),
+            })?;
         Ok(SessionRewindPreviewResponse::new(
+            turns.iter().map(node_to_wire).collect(),
+            u32::try_from(plan.uncaptured_turns).unwrap_or(u32::MAX),
             plan.entries.into_iter().map(file_to_wire).collect(),
             plan.limitations.iter().map(untracked_to_wire).collect(),
             match returns_to {

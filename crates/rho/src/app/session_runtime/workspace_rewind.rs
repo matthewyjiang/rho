@@ -11,7 +11,7 @@ use super::{build::SessionRole, SelectNodeError, SessionRuntime};
 use crate::{
     app::{
         sdk_config::WorkspaceOptions,
-        workspace_rewind::{plans_full_restore, restored_fully, rewind_boundary, PlannedRewind},
+        workspace_rewind::{plans_full_restore, restored_fully, PlannedRewind},
     },
     config::Config,
     permission::PermissionMode,
@@ -47,6 +47,9 @@ pub(crate) enum RewoundConversation {
 /// [`SessionRuntime::preview_rewind`] planned it.
 #[derive(Debug)]
 pub(crate) struct RewindPreview {
+    /// The checkpoints the rewind undoes, oldest first: the picked one, then
+    /// every later one on the conversation's current path.
+    pub(crate) turns: Vec<NodeId>,
     pub(crate) plan: RestorePlan,
     /// The row of the session's tree holding the node the conversation
     /// would continue from, when every file would go back; `None` when it
@@ -192,15 +195,17 @@ impl SessionRuntime {
             .transpose()
             .map_err(RewindError::Failed)?;
         Ok(RewindPreview {
+            turns: planned.turns.turns().to_vec(),
             plan: planned.plan,
             returns_to,
         })
     }
 
-    /// Restores the files checkpoint `target`'s turn changed and, when
-    /// every one was restored, continues the conversation from before that
-    /// turn. A session or checkpoint that cannot rewind is refused before a
-    /// file is written; moving the conversation can still fail after, which
+    /// Restores the files checkpoint `target`'s turn and every later turn
+    /// on the conversation's current path changed, as one plan, and, when every one was restored, continues the conversation
+    /// from before `target`'s turn. A session or checkpoint that cannot
+    /// rewind, one off the current path included, is refused before a file
+    /// is written; moving the conversation can still fail after, which
     /// [`RewoundConversation::Failed`] says.
     pub(crate) async fn rewind_workspace(
         &mut self,
@@ -256,17 +261,19 @@ impl SessionRuntime {
         }
         .build_workspace(&self.added_dirs)
         .map_err(|error| Failed(error.into()))?;
-        // A journal that cannot be read is a failure, not a checkpoint the
-        // session does not have.
-        store.get(target).map_err(Failed)?.ok_or_else(|| {
-            Refused(anyhow::anyhow!(
-                "workspace checkpoint '{target}' was not found"
-            ))
-        })?;
-        let planned = PlannedRewind::new(&store, &workspace, target).map_err(Refused)?;
-        let before = rewind_boundary(&planned.checkpoint)
-            .map_err(Refused)?
-            .clone();
+        // A journal or tree that cannot be read is a failure, not a
+        // checkpoint the session does not have.
+        let planned = stored
+            .with_session_tree(|tree| Ok(PlannedRewind::new(&store, &workspace, target, tree)))
+            .map_err(Failed)?
+            .map_err(|error| {
+                if error.refused() {
+                    Refused(error.into())
+                } else {
+                    Failed(error.into())
+                }
+            })?;
+        let before = planned.turns.before().clone();
         // The node must still be there to return to once files changed.
         stored.history_for_node(&before).map_err(Refused)?;
         Ok(PlannedWorkspaceRewind {

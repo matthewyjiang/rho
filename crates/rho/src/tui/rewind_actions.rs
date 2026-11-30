@@ -8,15 +8,15 @@ use crate::{
     app::{
         sdk_config::WorkspaceOptions,
         workspace_rewind::{
-            classification_label, limitation_label, plans_full_restore, PlannedRewind,
+            classification_label, limitation_label, plans_full_restore, uncaptured_line,
+            PlannedRewind,
         },
     },
     commands::CommandInvocation,
     session::{
-        tree::NodeId,
+        tree::{NodeId, SessionTree},
         workspace_checkpoint::{
-            CheckpointFileBudgetExceeded, RestorePlan, WorkspaceCheckpoint,
-            WorkspaceCheckpointStore,
+            CheckpointFileBudgetExceeded, RestorePlan, RewoundTurns, WorkspaceCheckpointStore,
         },
     },
 };
@@ -39,6 +39,13 @@ impl App {
         }
     }
 
+    /// The followed session's saved tree, or `None` when it has none.
+    fn session_tree(&self) -> anyhow::Result<Option<SessionTree>> {
+        self.current_session_id()
+            .map(|id| crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id))
+            .transpose()
+    }
+
     pub(super) fn execute_rewind_command(
         &mut self,
         invocation: CommandInvocation,
@@ -48,23 +55,30 @@ impl App {
             return Ok(());
         }
         // The daemon holds the session open; its checkpoints and tree are
-        // read from the files both share.
-        let checkpoints = match self.checkpoint_store()? {
-            Some(store) => store.list()?,
+        // read from the files both share. A rewind undoes the turns of the
+        // conversation's current branch, so only its checkpoints are listed.
+        let tree = self.session_tree()?;
+        let path = match &tree {
+            Some(tree) => tree.active_path_ids()?,
+            None => Vec::new(),
+        };
+        let checkpoints: Vec<_> = match self.checkpoint_store()? {
+            Some(store) => store
+                .list()?
+                .into_iter()
+                .filter(|checkpoint| path.contains(&checkpoint.node_id))
+                .collect(),
             None => Vec::new(),
         };
         // A turn's checkpoint names the node the turn ended on, which later
         // saves, such as a settings change, may follow.
-        let prompts = match self.current_session_id() {
-            Some(id) => crate::session::Session::turn_prompts_by_id(
-                &self.info.runtime.cwd,
-                &id,
-                checkpoints
-                    .iter()
-                    .map(|checkpoint| checkpoint.node_id.clone()),
-            )?,
-            None => HashMap::new(),
-        };
+        let prompts: HashMap<_, _> = checkpoints
+            .iter()
+            .filter_map(|checkpoint| {
+                let prompt = tree.as_ref()?.turn_prompt(&checkpoint.node_id)?;
+                Some((checkpoint.node_id.clone(), prompt))
+            })
+            .collect();
         // The session takes the setting when it opens, so one opened after
         // a change may have checkpoints the configured setting would not
         // expect: the setting only explains an empty list. A config that
@@ -83,7 +97,7 @@ impl App {
             return Ok(());
         }
         if checkpoints.is_empty() {
-            self.set_status("this session has no workspace checkpoints");
+            self.set_status("this branch of the session has no workspace checkpoints");
             return Ok(());
         }
         if !invocation.args.is_empty() {
@@ -148,8 +162,11 @@ impl App {
         let root = self.info.runtime.cwd.clone();
         let workspace = WorkspaceOptions { root: root.clone() }
             .build_workspace(&self.info.runtime.added_dirs)?;
-        let planned = PlannedRewind::new(&store, &workspace, &node_id)?;
-        let detail = rewind_preview_text(&planned.checkpoint, &planned.plan, &root);
+        let tree = self
+            .session_tree()?
+            .ok_or_else(|| anyhow::anyhow!("the session has no saved conversation yet"))?;
+        let planned = PlannedRewind::new(&store, &workspace, &node_id, &tree)?;
+        let detail = rewind_preview_text(&planned.turns, &planned.plan, &root);
         let blocked = !plans_full_restore(&planned.plan);
         let item = PickerItem {
             detail: Some(detail.into()),
@@ -195,14 +212,19 @@ impl App {
 }
 
 fn rewind_preview_text(
-    checkpoint: &WorkspaceCheckpoint,
+    turns: &RewoundTurns,
     plan: &RestorePlan,
     workspace: &std::path::Path,
 ) -> String {
-    let short_id = &checkpoint.node_id.as_str()[..checkpoint.node_id.as_str().len().min(8)];
+    let target = turns.turns()[0].as_str();
+    let short_id = &target[..target.len().min(8)];
     let mut lines = vec![
         format!("target turn: {short_id}"),
-        format!("timestamp: {}", checkpoint.finalized_at),
+        format!("timestamp: {}", turns.finalized_at()),
+        match turns.turns().len() - 1 {
+            0 => "turns undone: this one".into(),
+            later => format!("turns undone: this one and {later} later on this branch"),
+        },
         "conversation: return to before this turn and preserve the existing branch".into(),
     ];
     for entry in &plan.entries {
@@ -223,6 +245,7 @@ fn rewind_preview_text(
     if plan.entries.is_empty() {
         lines.push("skip  no native file changes were captured".into());
     }
+    lines.extend(uncaptured_line(plan.uncaptured_turns));
     for limitation in &plan.limitations {
         lines.push(format!(
             "warning  {} effects from '{}' cannot be restored",

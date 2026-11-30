@@ -180,3 +180,127 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
     );
     runtime.shutdown().await;
 }
+
+// Covers: rewinding a turn undoes it and every later turn on the branch,
+// as one plan its preview names, and returns the conversation
+// to before the turn; the turns it left behind are off the branch now, so a
+// rewind of one of them is refused before a file is written.
+// Owner: session runtime workspace rewind
+#[tokio::test]
+async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config {
+        provider: "test".into(),
+        model: "model".into(),
+        ..Config::default()
+    };
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    runtime.built.tools.take_checkpoints_for_tests();
+    let workspace = fs::canonicalize(home.path()).unwrap();
+    let (edited, created) = (workspace.join("edited.txt"), workspace.join("created.txt"));
+    fs::write(&edited, "original").unwrap();
+    let before = add(&mut runtime, "before");
+    // Each turn writes `paths` as `write` does, between its checkpoint's
+    // open and close.
+    let turn =
+        async |runtime: &mut SessionRuntime, prompt: &str, write: &[(&std::path::Path, &str)]| {
+            runtime.begin_workspace_checkpoint().unwrap();
+            let tracker = runtime.built.tools.checkpoint_tracker().clone();
+            let paths = write.iter().map(|(path, _)| *path).collect::<Vec<_>>();
+            tracker.before_mutation(&paths).await.unwrap();
+            for (path, text) in write {
+                fs::write(path, text).unwrap();
+            }
+            tracker.after_mutation(&paths).await.unwrap();
+            let node = add(runtime, prompt);
+            runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+            node
+        };
+    let first = turn(&mut runtime, "first", &[(&edited, "first")]).await;
+    let second = turn(
+        &mut runtime,
+        "second",
+        &[(&edited, "second"), (&created, "new")],
+    )
+    .await;
+
+    let preview = runtime.preview_rewind(&first).unwrap();
+    let turns = preview.turns.clone();
+    let rewind = runtime.rewind_workspace(&first, &config).await.unwrap();
+    let after_rewind = (
+        fs::read_to_string(&edited).ok(),
+        fs::read_to_string(&created).ok(),
+        leaf(&runtime),
+    );
+    fs::write(&edited, "a later edit").unwrap();
+    let off_branch = runtime.rewind_workspace(&second, &config).await;
+
+    let RewoundConversation::Restored = rewind.conversation else {
+        panic!("the conversation stayed: {:?}", rewind.conversation);
+    };
+    assert!(
+        matches!(off_branch, Err(RewindError::Refused(_))),
+        "{off_branch:?}"
+    );
+    assert_eq!(
+        (
+            turns,
+            planned(preview),
+            after_rewind,
+            fs::read_to_string(&edited).ok()
+        ),
+        (
+            vec![first, second],
+            (
+                vec![RestoreClassification::Delete, RestoreClassification::Modify],
+                Some(before.clone())
+            ),
+            (Some("original".to_owned()), None, before),
+            Some("a later edit".to_owned()),
+        ),
+        "audit: {:?}",
+        rewind.audit
+    );
+    runtime.shutdown().await;
+}
+
+// Covers: a later turn on the branch that took no checkpoint, as when
+// capture paused, is counted in the rewind's plan, so its preview can warn
+// that what the turn wrote stays; turns that took one are not.
+// Owner: session runtime workspace rewind
+#[tokio::test]
+async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config {
+        provider: "test".into(),
+        model: "model".into(),
+        ..Config::default()
+    };
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    runtime.built.tools.take_checkpoints_for_tests();
+    add(&mut runtime, "before");
+    // A turn ends with a save that records how, as a run's last save does.
+    let end = |runtime: &mut SessionRuntime| {
+        let checkpoint = runtime.install_continuation_checkpoint().unwrap();
+        runtime.persist_failed_turn(&checkpoint);
+        runtime.built.session.set_checkpoint_store(None).unwrap();
+    };
+    runtime.begin_workspace_checkpoint().unwrap();
+    add(&mut runtime, "first");
+    end(&mut runtime);
+    // The checkpoint names the node the turn ended on.
+    let first = leaf(&runtime);
+    runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+    runtime.begin_workspace_checkpoint().unwrap();
+    add(&mut runtime, "second");
+    end(&mut runtime);
+    runtime.finalize_workspace_checkpoint(CheckpointOutcome::Completed);
+    // Capture paused: this turn takes none.
+    add(&mut runtime, "third");
+    end(&mut runtime);
+
+    let preview = runtime.preview_rewind(&first).unwrap();
+
+    assert_eq!((preview.turns.len(), preview.plan.uncaptured_turns), (2, 1));
+    runtime.shutdown().await;
+}

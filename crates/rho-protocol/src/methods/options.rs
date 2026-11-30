@@ -168,15 +168,18 @@ pub enum SessionChange {
     /// Both shipped as strings before [`super::TreeNodeId`], and a field of
     /// a variant cannot be retyped in a minor; send `id.as_str()` until then.
     SelectNode { node: String },
-    /// Put back the files the turn of workspace checkpoint `checkpoint`
-    /// ([`super::TurnCheckpoint::id`], which [`super::SESSION_TREE`] lists,
-    /// and [`super::SESSION_REWIND_PREVIEW`] previews) changed, as far as
-    /// they still hold what that turn left, and, when
-    /// every one was put back, continue the conversation from before that
-    /// turn, as [`Self::SelectNode`] does. Clients see what became of each
-    /// file as a [`super::SessionEvent::Notice`]. A checkpoint the session
-    /// does not have, a session in plan mode, or one with nothing saved is
-    /// [`crate::ErrorCode::InvalidParams`].
+    /// Put back the files that the turn of workspace checkpoint
+    /// `checkpoint` ([`super::TurnCheckpoint::id`], which
+    /// [`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]
+    /// previews) and every later turn on the conversation's current branch
+    /// changed, as one plan, as far as they still hold what the last of
+    /// those turns left, and, when every one was put back,
+    /// continue the conversation from before that turn, as
+    /// [`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.
+    /// Clients see what became of each file as a
+    /// [`super::SessionEvent::Notice`]. A checkpoint the session does not
+    /// have, one off the current branch, a session in plan mode, or one with
+    /// nothing saved is [`crate::ErrorCode::InvalidParams`].
     RewindWorkspace { checkpoint: String },
 }
 

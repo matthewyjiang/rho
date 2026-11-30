@@ -84,7 +84,12 @@ alongside the transcript at
 `<session>/workspace-checkpoints/checkpoints.jsonl`. Sessions without saving and
 legacy flat sessions do not create checkpoint journals.
 
-`/rewind` previews restore actions before confirmation. A successful restore
+`/rewind` lists the turns of the current branch and previews restore actions
+before confirmation. A rewind undoes the selected turn **and every turn after
+it** on that branch, as one restore: each file goes back to what it held before
+the first of those turns changed it. A file someone changed between two of the
+turns, outside them, stays unchanged, as one changed since the last turn does.
+A successful restore
 returns files and conversation state to **before the selected turn**; continuing
 creates a new branch, and the original conversation branch stays available in
 `/tree`. Conversation selection clears the composer, as `/tree` does; it does
@@ -111,7 +116,8 @@ Serialization also stops at the remaining budget rather than allocating an
 oversized record. An append that would exceed it is rejected without losing
 earlier checkpoints. Rho reports the budget,
 limit, requested total, and minimum requested turn bytes once, and pauses further capture for that running
-session. Earlier turns remain rewindable; restarting can attempt capture again
+session. Earlier turns remain rewindable, though a rewind leaves what the
+uncaptured turns wrote, and its preview says how many there were; restarting can attempt capture again
 but does not clear the journal or its budget.
 
 If checkpoint storage cannot be initialized, Rho reports the failure and pauses

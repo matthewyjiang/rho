@@ -25,8 +25,9 @@ pub const SESSION_TREE: &str = "rho/session/tree";
 /// Say what [`super::SessionChange::RewindWorkspace`] of a checkpoint would
 /// do to the files as they are now, writing nothing. It is refused as
 /// [`SESSION_TREE`] is, and as that change would be: a checkpoint the
-/// session does not have, a session in plan mode, or one with nothing saved
-/// is [`crate::ErrorCode::InvalidParams`]. A daemon that predates it answers
+/// session does not have, one off the conversation's current branch, a
+/// session in plan mode, or one with nothing saved is
+/// [`crate::ErrorCode::InvalidParams`]. A daemon that predates it answers
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_REWIND_PREVIEW: &str = "rho/session/rewind/preview";
 
@@ -300,9 +301,22 @@ impl SessionRewindPreviewParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionRewindPreviewResponse {
-    /// Each file the checkpoint captured, in path order.
+    /// The checkpoints the rewind would undo, oldest first: the one asked
+    /// about, then every later one on the conversation's current branch, as
+    /// they are now. The rewind takes them again when it runs, so a turn
+    /// that ends in between is undone too. A daemon before rewinds undid
+    /// later turns sends none, and undoes the one asked about alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TreeNodeId>,
+    /// How many later turns on the branch took no checkpoint, as when
+    /// capture paused at the session's checkpoint budget: what they wrote
+    /// stays, though the conversation moves back past them. A daemon before
+    /// it sends none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncaptured_turns: u32,
+    /// Each file those turns' checkpoints captured, in path order, once.
     pub files: Vec<RewindFile>,
-    /// What the turn ran that the rewind would not undo.
+    /// What those turns ran that the rewind would not undo.
     pub untracked: Vec<UntrackedEffect>,
     pub conversation: RewindConversation,
 }
@@ -310,11 +324,15 @@ pub struct SessionRewindPreviewResponse {
 impl SessionRewindPreviewResponse {
     /// Builds it from each of its fields.
     pub fn new(
+        turns: Vec<TreeNodeId>,
+        uncaptured_turns: u32,
         files: Vec<RewindFile>,
         untracked: Vec<UntrackedEffect>,
         conversation: RewindConversation,
     ) -> Self {
         Self {
+            turns,
+            uncaptured_turns,
             files,
             untracked,
             conversation,
@@ -368,18 +386,19 @@ impl CaptureBudget {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum RewindAction {
-    /// Put back what it held before the turn changed it.
+    /// Put back what it held before the first rewound turn changed it.
     Restore,
-    /// Make it again, as the turn deleted it.
+    /// Make it again, as the turns deleted it.
     Recreate,
-    /// Delete it, as the turn created it.
+    /// Delete it, as the turns created it.
     Delete,
-    /// Leave it: it changed since the turn.
+    /// Leave it: it changed since the last turn that changed it, or between
+    /// two of the rewound turns, outside them.
     Conflict,
     /// Leave it: the checkpoint could not capture it, such as a symlink or
     /// a file over the capture budget.
     Unsupported,
-    /// Leave it: it already holds what it held before the turn.
+    /// Leave it: it already holds what it held before the turns.
     Unchanged,
     /// An action a newer daemon sends that this crate does not know;
     /// daemons never send it.
@@ -394,7 +413,8 @@ pub enum RewindAction {
 #[non_exhaustive]
 pub enum RewindConversation {
     /// Every file would go back, so the conversation would continue from
-    /// before the turn, in row `to`: the row before the turn's row, or,
+    /// before the first rewound turn, in row `to`: the row before that
+    /// turn's row, or,
     /// for a checkpoint of a turn that carried a row on without a prompt,
     /// that row, part way along it.
     Moves { to: TreeNodeId },
@@ -407,4 +427,8 @@ pub enum RewindConversation {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

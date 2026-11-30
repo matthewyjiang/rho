@@ -78,7 +78,8 @@ impl App {
             self.set_status("no active session tree; send a message first");
             return Ok(());
         };
-        let items = crate::session::Session::tree_turn_items_by_id(&self.info.runtime.cwd, &id)?;
+        let items =
+            crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?.turn_items()?;
         if items.is_empty() {
             self.set_status("this session tree has no turns");
             return Ok(());
