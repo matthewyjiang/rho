@@ -4,7 +4,7 @@
 //! reaches it without opening it again.
 
 use rho_protocol::{
-    RpcError, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse,
+    RpcError, SessionMcpReloadAnswer, SessionMcpReloadOutcome, SessionMcpReloadParams,
 };
 
 use super::{inspect::not_loaded, Sessions};
@@ -17,7 +17,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn reload_mcp(
         &self,
         params: SessionMcpReloadParams,
-    ) -> Result<SessionMcpReloadResponse, RpcError> {
+    ) -> Result<SessionMcpReloadAnswer, RpcError> {
         let session = self.between_turns(&params.session).await?;
         let global = self.settings.config_to_open().await;
         let mut runtime = session.runtime.lock().await;
@@ -45,6 +45,6 @@ impl Sessions {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .snapshot();
-        Ok(SessionMcpReloadResponse::new(outcome, inventory))
+        Ok(SessionMcpReloadAnswer::new(outcome, inventory))
     }
 }

@@ -6,10 +6,14 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload},
-    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretSetParams, SecretAsk, SecretAsks,
-    SecretDestination, SecretValue, SessionAnswerParams, SessionId, SessionMcpParams,
-    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus, SessionSetup,
+    methods::{
+        JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload,
+        SessionMcpReloadAnswered,
+    },
+    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretKind, McpSecretSetParams,
+    McpSecretSlot, SecretAsk, SecretAsks, SecretDestination, SecretValue, SessionAnswerParams,
+    SessionId, SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus,
+    SessionSetup,
 };
 use serde_json::json;
 
@@ -86,7 +90,8 @@ fn bash_true() -> serde_json::Value {
 
 // Covers: a running daemon session's MCP server that waited for its stored
 // secret starts with it on `rho/session/mcp/reload`, and its tools join the
-// session, without opening the session again.
+// session, without opening the session again; a reload before the secret is
+// stored answers with the server still naming the secret it waits for.
 // Owner: daemon session MCP reload.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reload_starts_the_server_whose_secret_was_stored() {
@@ -96,6 +101,10 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     run(&sandbox, &client, &session, bash_true()).await;
+    let waiting = client
+        .request::<SessionMcpReloadAnswered>(&SessionMcpReloadParams::new(session.clone()))
+        .await
+        .unwrap();
 
     client
         .request::<McpSecretSet>(&McpSecretSetParams::new("probe", "TOKEN", "token-reload"))
@@ -108,6 +117,12 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
 
     assert_eq!(
         (
+            waiting
+                .inventory
+                .servers
+                .iter()
+                .map(|row| (row.server.status, row.missing_secrets.as_slice()))
+                .collect::<Vec<_>>(),
             reloaded.outcome,
             reloaded
                 .inventory
@@ -118,6 +133,10 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
             probe.starts(),
         ),
         (
+            vec![(
+                SessionMcpStatus::NeedsSecret,
+                &[McpSecretSlot::new(McpSecretKind::Env, "TOKEN")][..],
+            )],
             SessionMcpReloadOutcome::Reloaded {
                 kept: Vec::new(),
                 started: vec!["probe".to_owned()],

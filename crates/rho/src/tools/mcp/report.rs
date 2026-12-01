@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use rho_protocol::{SessionMcpInventory, SessionMcpMode, SessionMcpStatus};
+use rho_protocol::{McpSecretSlot, SessionMcpInventory, SessionMcpMode, SessionMcpStatus};
 use serde::Serialize;
 
 use super::{
@@ -170,6 +170,7 @@ enum McpServerState {
     /// The stored secrets it reads that hold no value, so it was not started.
     NeedsSecrets {
         error: McpServerError,
+        missing: Vec<McpSecretSlot>,
     },
 }
 
@@ -216,8 +217,21 @@ impl McpServerState {
             Self::InvalidConfig { error }
             | Self::Failed { error }
             | Self::TimedOut { error }
-            | Self::NeedsSecrets { error } => Some(&error.0),
+            | Self::NeedsSecrets { error, .. } => Some(&error.0),
             Self::Connected { .. } | Self::Connecting | Self::Disabled | Self::NotLoaded => None,
+        }
+    }
+
+    fn missing_secrets(&self) -> &[McpSecretSlot] {
+        match self {
+            Self::NeedsSecrets { missing, .. } => missing,
+            Self::Connected { .. }
+            | Self::Connecting
+            | Self::Disabled
+            | Self::InvalidConfig { .. }
+            | Self::Failed { .. }
+            | Self::TimedOut { .. }
+            | Self::NotLoaded => &[],
         }
     }
 
@@ -327,6 +341,8 @@ impl Serialize for McpServerReport {
             status: McpServerStatus,
             #[serde(skip_serializing_if = "Option::is_none")]
             error: Option<&'a str>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            missing_secrets: &'a [McpSecretSlot],
             tools: &'a [McpToolReport],
             filtered_out_count: usize,
             collision_skipped_count: usize,
@@ -342,6 +358,7 @@ impl Serialize for McpServerReport {
             transport: self.transport.as_ref(),
             status: self.status(),
             error: self.error(),
+            missing_secrets: self.missing_secrets(),
             tools: self.tools(),
             filtered_out_count: self.filtered_out_count(),
             collision_skipped_count: self.collision_skipped_count(),
@@ -409,26 +426,27 @@ impl McpServerReport {
         }
     }
 
-    /// A server not started because the stored secrets `names` hold no
-    /// value; its error says how to store them.
+    /// A server not started because the stored secrets `missing` hold no
+    /// value: the report names each slot, and its error says how to store
+    /// them.
     pub(crate) fn needs_secrets(
         identity: impl Into<String>,
         transport: McpTransportSummary,
-        names: &[String],
+        missing: Vec<McpSecretSlot>,
     ) -> Self {
         let identity = identity.into();
         let error = McpServerError::new(&format!(
             "needs stored secret {}; store each with `rho mcp secret set {identity} <name>`",
-            names
+            missing
                 .iter()
-                .map(|name| format!("`{name}`"))
+                .map(|slot| format!("`{}`", slot.name))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
         Self {
             identity,
             transport: Some(transport),
-            state: McpServerState::NeedsSecrets { error },
+            state: McpServerState::NeedsSecrets { error, missing },
         }
     }
 
@@ -479,6 +497,12 @@ impl McpServerReport {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.state.error()
+    }
+
+    /// The stored secrets it waits for, each with where it goes; empty
+    /// unless its status is `NeedsSecret`.
+    pub(crate) fn missing_secrets(&self) -> &[McpSecretSlot] {
+        self.state.missing_secrets()
     }
 
     pub(crate) fn tools(&self) -> &[McpToolReport] {

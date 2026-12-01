@@ -9,11 +9,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcp,
+        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcpAnswered,
     },
-    BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretSetParams,
-    SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
-    SessionCancelParams, SessionDeleteParams, SessionMcpParams, SessionMcpStatus, SessionSetup,
+    BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
+    McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
+    SessionBackgroundStopParams, SessionCancelParams, SessionDeleteParams, SessionMcpParams,
+    SessionMcpStatus, SessionSetup,
 };
 use serde_json::json;
 
@@ -597,7 +598,8 @@ timeout = "10s"
 // Covers: a daemon session's stdio MCP server takes `env_from_secret` from
 // the daemon's own credential store, stored over `rho/mcp/secret/set`, and
 // from no client's environment; until one is stored the server is not
-// started and reads `needs_secret` (#2103).
+// started and reads `needs_secret` (#2103), naming the variable it waits for
+// so a client can offer a field for it.
 // Owner: MCP stored secrets, daemon user path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
@@ -648,7 +650,7 @@ env_from_secret = ["TOKEN"]
 
     let unkeyed = run_session().await;
     let inventory = client
-        .request::<SessionMcp>(&SessionMcpParams { session: unkeyed })
+        .request::<SessionMcpAnswered>(&SessionMcpParams { session: unkeyed })
         .await
         .unwrap();
     client
@@ -662,12 +664,22 @@ env_from_secret = ["TOKEN"]
             inventory
                 .servers
                 .iter()
-                .map(|server| (server.identity.as_str(), server.status))
+                .map(|row| {
+                    (
+                        row.server.identity.as_str(),
+                        row.server.status,
+                        row.missing_secrets.as_slice(),
+                    )
+                })
                 .collect::<Vec<_>>(),
             std::fs::read_to_string(&log).unwrap_or_default(),
         ),
         (
-            vec![("probe", SessionMcpStatus::NeedsSecret)],
+            vec![(
+                "probe",
+                SessionMcpStatus::NeedsSecret,
+                &[McpSecretSlot::new(McpSecretKind::Env, "TOKEN")][..],
+            )],
             "token-2103\n".to_owned(),
         ),
         "log:\n{}",

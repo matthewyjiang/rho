@@ -11203,8 +11203,8 @@
       ],
       "type": "object"
     },
-    "SessionMcpInventory": {
-      "description": "Result of [`SESSION_MCP`]: a point-in-time inventory, not a subscription.",
+    "SessionMcpInventoryAnswer": {
+      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "config_path": {
           "description": "The configuration file the session was opened with, not the client's.",
@@ -11217,12 +11217,12 @@
         "servers": {
           "description": "Configured servers in inventory order, including disabled and failed ones.",
           "items": {
-            "$ref": "#/$defs/SessionMcpServer"
+            "$ref": "#/$defs/SessionMcpServerAnswer"
           },
           "type": "array"
         },
         "tool_sources_loading": {
-          "description": "Whether the session still loads the tool sources it opened with, its\nMCP servers and OpenAPI sources. Its prompts wait until it has. No\nserver reads [`SessionMcpStatus::Connecting`] for an OpenAPI source,\nso this is the only sign that one loads.",
+          "description": "Whether the session still loads the tool sources it opened with, its\nMCP servers and OpenAPI sources. Its prompts wait until it has. No\nserver reads [`super::SessionMcpStatus::Connecting`] for an OpenAPI source,\nso this is the only sign that one loads.",
           "type": "boolean"
         }
       },
@@ -11332,6 +11332,24 @@
       ],
       "type": "object"
     },
+    "SessionMcpReloadAnswer": {
+      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "properties": {
+        "inventory": {
+          "$ref": "#/$defs/SessionMcpInventoryAnswer",
+          "description": "The session's MCP inventory afterwards, as [`super::SESSION_MCP`] reads it."
+        },
+        "outcome": {
+          "$ref": "#/$defs/SessionMcpReloadOutcome",
+          "description": "What the reload did, or why it did nothing."
+        }
+      },
+      "required": [
+        "outcome",
+        "inventory"
+      ],
+      "type": "object"
+    },
     "SessionMcpReloadOutcome": {
       "anyOf": [
         {
@@ -11412,24 +11430,6 @@
       },
       "required": [
         "session"
-      ],
-      "type": "object"
-    },
-    "SessionMcpReloadResponse": {
-      "description": "Result of [`SESSION_MCP_RELOAD`].",
-      "properties": {
-        "inventory": {
-          "$ref": "#/$defs/SessionMcpInventory",
-          "description": "The session's MCP inventory afterwards, as [`SESSION_MCP`] reads it."
-        },
-        "outcome": {
-          "$ref": "#/$defs/SessionMcpReloadOutcome",
-          "description": "What the reload did, or why it did nothing."
-        }
-      },
-      "required": [
-        "outcome",
-        "inventory"
       ],
       "type": "object"
     },
@@ -11595,8 +11595,8 @@
       ],
       "type": "object"
     },
-    "SessionMcpServer": {
-      "description": "One configured MCP server and its session-owned status.",
+    "SessionMcpServerAnswer": {
+      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, and the stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "detail": {
           "description": "Human-readable transport, errors, exported tools, live changes, prompts\nand resources. Presentation only: clients must not parse this text.",
@@ -11616,6 +11616,13 @@
         "identity": {
           "description": "Qualified server identity, including its plugin namespace when present.",
           "type": "string"
+        },
+        "missing_secrets": {
+          "description": "The stored secrets the server reads that hold no value, so it was\nnot started, in the order its config lists them: what a client\noffers a field for and stores with [`crate::MCP_SECRET_SET`], under\nthe server's identity and each slot's name. Its `kind` says where\nthe value goes: `env` for a stdio server's variable, `header` for a\nStreamable HTTP server's. Empty unless the server's status is\n[`super::SessionMcpStatus::NeedsSecret`], and from a daemon that predates\nit, whose `error` alone names them.",
+          "items": {
+            "$ref": "#/$defs/McpSecretSlot"
+          },
+          "type": "array"
         },
         "status": {
           "$ref": "#/$defs/SessionMcpStatus",
@@ -11676,7 +11683,7 @@
         },
         {
           "const": "needs_secret",
-          "description": "Not started because stored secrets it reads hold no value; `error`\nnames them. [`crate::MCP_SECRET_SET`] stores one.",
+          "description": "Not started because stored secrets it reads hold no value;\n[`super::SessionMcpServerAnswer::missing_secrets`] names them, and\n`error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.",
           "type": "string"
         },
         {
@@ -15935,7 +15942,7 @@
         "$ref": "#/$defs/SessionMcpParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionMcpInventory"
+        "$ref": "#/$defs/SessionMcpInventoryAnswer"
       }
     },
     "rho/session/mcp/catalog": {
@@ -15959,7 +15966,7 @@
         "$ref": "#/$defs/SessionMcpReloadParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionMcpReloadResponse"
+        "$ref": "#/$defs/SessionMcpReloadAnswer"
       }
     },
     "rho/session/mcp/resource": {

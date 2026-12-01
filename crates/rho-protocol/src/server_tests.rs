@@ -34,6 +34,7 @@ use crate::{
     SettingValue, StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch,
     PROTOCOL_VERSION,
 };
+use crate::{ErrorCode, Message, Response};
 
 /// Failure bound for each response a test waits for. The tests synchronize
 /// on the responses themselves, never on time.

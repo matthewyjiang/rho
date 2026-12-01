@@ -104,6 +104,7 @@ mod server;
 mod server_calls;
 mod server_codec;
 mod server_outbox;
+mod server_read;
 mod server_route;
 mod server_settings;
 mod server_streams;
@@ -289,6 +290,7 @@ pub use methods::{
     SessionMcpInventory, SessionMcpMode, SessionMcpParams, SessionMcpServer, SessionMcpStatus,
     SESSION_MCP,
 };
+pub use methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer, SessionMcpServerAnswer};
 pub use methods::{
     SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse, SESSION_MCP_RELOAD,
 };

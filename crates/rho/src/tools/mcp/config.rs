@@ -367,6 +367,15 @@ impl McpTransport {
             } => headers_from_secret,
         }
     }
+
+    /// Where each of [`Self::secret_names`] goes: a stdio server's
+    /// variables, a Streamable HTTP server's headers.
+    pub(crate) const fn secret_kind(&self) -> rho_protocol::McpSecretKind {
+        match self {
+            Self::Stdio { .. } => rho_protocol::McpSecretKind::Env,
+            Self::StreamableHttp { .. } => rho_protocol::McpSecretKind::Header,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
