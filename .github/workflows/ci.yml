@@ -15,6 +15,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: platform-relevant changes
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.paths.outputs.platform }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          # The merge commit and its first parent, the base. Trees only.
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Skip the platform jobs for docs-only pull requests
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        # Nothing under docs/, no top-level Markdown file and neither npm
+        # manifest (the docs site's) is compiled into a crate. The docs
+        # workflow and the quality job's docs proof plate still run.
+        run: |
+          if [[ "$EVENT_NAME" != pull_request ]] ||
+            git diff --name-only HEAD^1 HEAD | grep -qvE '^(docs/|[^/]+\.md$|package(-lock)?\.json$)'; then
+            echo platform=true >> "$GITHUB_OUTPUT"
+          else
+            echo platform=false >> "$GITHUB_OUTPUT"
+          fi
+
   quality:
     name: quality and workspace tests
     runs-on: ubuntu-latest
@@ -44,6 +73,8 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - name: Test validation scripts
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Check protocol compatibility with the last release
@@ -97,6 +128,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: sdk-features
+          save-if: ${{ github.event_name == 'push' }}
       - name: Test SDK feature modes
         run: python3 scripts/check_sdk_compatibility.py --test-features
       - name: Compile downstream-only fixtures
@@ -131,6 +163,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: msrv-${{ matrix.package }}-${{ steps.msrv.outputs.version }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -140,13 +173,18 @@ jobs:
 
   platform:
     name: ${{ matrix.os }} workspace
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # Linux runs the workspace tests in the quality job; a Linux leg here
-        # repeated that suite on the same OS.
-        os: [macos-latest, windows-latest]
+        # repeated that suite on the same OS. Pull requests run macOS in
+        # macos-pr instead: GitHub allows an account 5 concurrent macOS jobs,
+        # shared with rho-ui, so a pull request takes one only after quality
+        # passes and only for the platform-sensitive tests.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -155,10 +193,18 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: platform-${{ matrix.os }}
+          # Pull requests restore main's cache. Saving one per pull request
+          # pushed the repository past its 10 GB cache limit and evicted it.
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      - name: Run Clippy
+        # Lints the macOS-only code Linux's Clippy never compiles. Main runs
+        # it too, so the cache macos-pr restores holds Clippy's dependencies.
+        if: runner.os == 'macOS'
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Compile and test the workspace
         # tui_pty_native runs startup, multiline Unicode paste, navigation and
         # clean exit through portable-pty's ConPTY backend on Windows.
@@ -173,6 +219,50 @@ jobs:
           path: ${{ runner.temp }}/rho-pty-native-artifacts/
           if-no-files-found: ignore
 
+  macos-pr:
+    name: macos-latest platform tests
+    # A pull request that fails quality never takes one of the 5 macOS slots.
+    needs: [changes, quality]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.platform == 'true'
+    runs-on: macos-latest
+    env:
+      # The test binaries that failed on macOS while Linux passed: the PTY and
+      # daemon suites, the ACP server, and the libraries' unit tests (process
+      # groups, paths, file locks, rho-browser's pipes). Process and symlink
+      # suites that kill or install rho ride along. Main runs everything.
+      PLATFORM_TESTS: >-
+        --lib
+        --test tui_pty --test tui_pty_native --test tui_external_editor_pty
+        --test daemon_cli --test acp_server_cli
+        --test uninstall_cli --test workflow_recovery_cli
+        --test harness_self
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: platform-macos-latest
+          save-if: false
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Compile and test the platform-sensitive suites
+        env:
+          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
+        run: cargo nextest run --workspace $PLATFORM_TESTS --locked --build-jobs 8 --no-fail-fast
+      - name: Upload native PTY failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-pty-macos-latest-artifacts
+          path: ${{ runner.temp }}/rho-pty-native-artifacts/
+          if-no-files-found: ignore
+
   package:
     name: release package checks
     runs-on: ubuntu-latest
@@ -184,6 +274,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: package
+          save-if: ${{ github.event_name == 'push' }}
       - name: Check the release binary compiles
         run: cargo check --release --locked --bin rho
       - name: Test crate publish prep fixture
