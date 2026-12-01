@@ -55,19 +55,24 @@ impl Drop for IsolatedRhoHome {
 
 struct ManagerFixture {
     manager: SubagentManager,
+    /// Where this fixture's runs add their worktrees.
+    worktrees: tempfile::TempDir,
     _rho_home: IsolatedRhoHome,
 }
 
 impl ManagerFixture {
     fn new(root: &Path) -> Self {
         let rho_home = IsolatedRhoHome::new();
+        let worktrees = tempfile::tempdir().expect("worktree root tempdir");
         Self {
             manager: SubagentManager::new(
                 Config::default(),
                 root.join("rho.toml"),
                 root.to_path_buf(),
                 crate::app::subagent_pool::SubagentPool::Own,
-            ),
+            )
+            .with_worktree_root(worktrees.path().to_path_buf()),
+            worktrees,
             _rho_home: rho_home,
         }
     }
@@ -463,8 +468,9 @@ async fn a_run_that_cannot_start_discards_its_worktree() {
                 .lines()
                 .filter(|line| line.starts_with("worktree "))
                 .count(),
+            std::fs::read_dir(fixture.worktrees.path()).unwrap().count(),
         ),
-        (ToolErrorKind::Execution, 0, "main".to_owned(), 1),
+        (ToolErrorKind::Execution, 0, "main".to_owned(), 1, 0),
         "{error}"
     );
 }
@@ -505,17 +511,16 @@ async fn a_launch_that_cannot_bind_adds_no_worktree() {
         .await
         .unwrap_err();
 
-    let worktrees = crate::worktree::root(&crate::paths::rho_dir().unwrap());
     assert_eq!(
         (
             error.kind(),
             manager.list().len(),
-            worktrees.exists(),
+            std::fs::read_dir(fixture.worktrees.path()).unwrap().count(),
             git(&["branch", "--format=%(refname:short)"])
                 .trim()
                 .to_owned(),
         ),
-        (ToolErrorKind::Execution, 0, false, "main".to_owned()),
+        (ToolErrorKind::Execution, 0, 0, "main".to_owned()),
         "{error}"
     );
 }

@@ -166,6 +166,10 @@ pub struct SubagentManager {
     /// Hears of each run this manager starts, when the host shares its
     /// pool (see `subagent_pool`).
     observer: Option<Arc<dyn ChildObserver>>,
+    /// Where worktrees for `worktree: true` runs go in place of the rho
+    /// home's `worktrees` directory, where session worktrees go and the
+    /// daemon's cleanup looks: a directory a test gives one of its own.
+    worktree_root: Option<PathBuf>,
 }
 
 /// The session a manager's subagents report to.
@@ -210,7 +214,15 @@ impl SubagentManager {
                 persistence: SessionPersistence::Saved,
             })),
             observer,
+            worktree_root: None,
         }
+    }
+
+    /// Adds runs' worktrees under `root` instead of the rho home's.
+    #[cfg(test)]
+    pub(crate) fn with_worktree_root(mut self, root: PathBuf) -> Self {
+        self.worktree_root = Some(root);
+        self
     }
 
     /// Delegated agents run in the parent's environment.
@@ -313,8 +325,12 @@ impl SubagentManager {
     /// config says.
     pub(crate) fn add_worktree(&self) -> AddingWorktree {
         let executor = self.executor.clone();
+        let root = self.worktree_root.clone();
         AddingWorktree(Some(tokio::spawn(async move {
-            let root = crate::worktree::root(&crate::paths::rho_dir()?);
+            let root = match root {
+                Some(root) => root,
+                None => crate::worktree::root(&crate::paths::rho_dir()?),
+            };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
             Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
         })))
