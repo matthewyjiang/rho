@@ -489,10 +489,13 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
             Ok(jobs) => jobs
                 .jobs
                 .into_iter()
+                // A subagent run's worktree is not a session's to report.
                 .filter(|job| {
-                    job.worktree
-                        .as_ref()
-                        .is_some_and(|worktree| worktree.path.exists())
+                    job.kind == rho_protocol::JobKind::Session
+                        && job
+                            .worktree
+                            .as_ref()
+                            .is_some_and(|worktree| worktree.path.exists())
                 })
                 .collect(),
             Err(error) => {
@@ -505,9 +508,8 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The status text, with the worktrees of `worktree_jobs`, the jobs of the
-/// daemon's sessions whose worktree is still there, flagging stale ones
-/// (#1673).
+/// The status text, with the worktrees of `worktree_jobs`, the session
+/// jobs whose worktree is still there, flagging stale ones (#1673).
 fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> String {
     let DaemonStatus {
         pid,

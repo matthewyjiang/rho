@@ -94,12 +94,23 @@ pub(super) enum JobSubject {
     /// parent. `session` is the Rho session it writes; `None` for a run on
     /// another runtime (Claude, Antigravity), which keeps its own.
     /// `run` is the run's id, which names its artifact directory; `None`
-    /// in a record written before jobs kept it.
+    /// in a record written before jobs kept it. `worktree` is the git
+    /// worktree the run works in, for a run the `agent` tool started with
+    /// `worktree: true`. A session job's worktree, which the daemon owns,
+    /// prunes and restores, is the record's own; the daemon cleans up a
+    /// run's as one no session owns. Stored as `run_worktree`: the subject
+    /// is flattened into the record, whose `worktree` key would take it.
     Subagent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<rho_sdk::SessionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run: Option<String>,
+        #[serde(
+            default,
+            rename = "run_worktree",
+            skip_serializing_if = "Option::is_none"
+        )]
+        worktree: Option<rho_protocol::SessionWorktree>,
     },
     /// One drive of workflow run `workflow_run`, started by the session job
     /// that is its parent. The run's agent nodes are its subagent jobs.
@@ -282,12 +293,14 @@ impl JobRecord {
         workspace: PathBuf,
         session: Option<rho_sdk::SessionId>,
         run: String,
+        worktree: Option<rho_protocol::SessionWorktree>,
     ) -> Self {
         Self::new(
             JobId::generate(),
             JobSubject::Subagent {
                 session,
                 run: Some(run),
+                worktree,
             },
             JobState::Queued,
             workspace,

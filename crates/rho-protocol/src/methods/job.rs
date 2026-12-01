@@ -186,14 +186,17 @@ pub struct JobSummary {
     /// opened its session; absent for every other job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<JobLive>,
-    /// The git worktree a [`JobKind::Session`] job's session works in, for
-    /// one opened with [`super::SessionNewParams::worktree`]; `workspace`
-    /// is then in it.
+    /// The git worktree the job works in, which holds `workspace`: a
+    /// [`JobKind::Session`] job's session opened with
+    /// [`super::SessionNewParams::worktree`], or a [`JobKind::Subagent`]
+    /// job's run started in a worktree of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<super::SessionWorktree>,
-    /// Whether `worktree` is stale: still on disk, neither its session
-    /// loaded nor a job in it under way, and no change to this job for 14
-    /// days. The daemon's daily pass removes one that is clean and merged
+    /// Whether a [`JobKind::Session`] job's `worktree` is stale: still on
+    /// disk, neither its session loaded nor a job in it under way, and no
+    /// change to this job for 14 days. A subagent run's never is: the
+    /// daemon cleans it up as a worktree no session owns. The daemon's
+    /// daily pass removes one that is clean and merged
     /// ([`super::WORKTREE_PRUNE`]), so a stale one almost always holds
     /// uncommitted or unmerged work, and stays until a person merges or
     /// removes it.
@@ -202,8 +205,9 @@ pub struct JobSummary {
 }
 
 impl JobSummary {
-    /// The project the job works for: for a session in a worktree, the
-    /// workspace the worktree was added from; else its `workspace`.
+    /// The project the job works for: for a session or subagent run in a
+    /// worktree, the workspace the worktree was added from; else its
+    /// `workspace`.
     pub fn project(&self) -> &Path {
         self.worktree
             .as_ref()

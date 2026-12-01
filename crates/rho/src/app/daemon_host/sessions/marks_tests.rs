@@ -334,6 +334,7 @@ async fn a_merge_marks_nothing_while_a_job_the_session_started_is_in_progress() 
             PathBuf::from("/work"),
             writes,
             "run".into(),
+            /*worktree*/ None,
         );
         let run_id = run.id.clone();
         jobs.register(run).unwrap();

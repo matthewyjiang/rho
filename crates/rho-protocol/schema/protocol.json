@@ -4534,10 +4534,10 @@
               "type": "null"
             }
           ],
-          "description": "The git worktree a [`JobKind::Session`] job's session works in, for\none opened with [`super::SessionNewParams::worktree`]; `workspace`\nis then in it."
+          "description": "The git worktree the job works in, which holds `workspace`: a\n[`JobKind::Session`] job's session opened with\n[`super::SessionNewParams::worktree`], or a [`JobKind::Subagent`]\njob's run started in a worktree of its own."
         },
         "worktree_stale": {
-          "description": "Whether `worktree` is stale: still on disk, neither its session\nloaded nor a job in it under way, and no change to this job for 14\ndays. The daemon's daily pass removes one that is clean and merged\n([`super::WORKTREE_PRUNE`]), so a stale one almost always holds\nuncommitted or unmerged work, and stays until a person merges or\nremoves it.",
+          "description": "Whether a [`JobKind::Session`] job's `worktree` is stale: still on\ndisk, neither its session loaded nor a job in it under way, and no\nchange to this job for 14 days. A subagent run's never is: the\ndaemon cleans it up as a worktree no session owns. The daemon's\ndaily pass removes one that is clean and merged\n([`super::WORKTREE_PRUNE`]), so a stale one almost always holds\nuncommitted or unmerged work, and stays until a person merges or\nremoves it.",
           "type": "boolean"
         }
       },

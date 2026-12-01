@@ -59,6 +59,7 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
             PathBuf::from("/work"),
             Some(subagent.clone()),
             "run".into(),
+            /*worktree*/ None,
         ))
         .unwrap();
 

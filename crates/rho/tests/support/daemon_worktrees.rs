@@ -4,7 +4,8 @@
 //! session uses. A session reopened or read after gets its worktree back
 //! at the commit it was removed at, on the kept branch or the branch made
 //! again; one a person removed stays removed. When the daemon's own pass
-//! runs is unit-tested beside it.
+//! runs is unit-tested beside it. A subagent run in a worktree of its own
+//! is listed under the repository it came from.
 
 use std::{
     path::Path,
@@ -14,13 +15,13 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionObserve},
-    Client, JobListParams, SessionId, SessionObserveParams, SessionWorktree,
+    Client, JobKind, JobListParams, SessionId, SessionObserveParams, SessionWorktree,
 };
 
 use super::{
     detach::{attach, detach, session_of},
     git_repo::{git, init_repo},
-    sessions::{settled_job, Sandbox},
+    sessions::{settled, settled_job, Sandbox},
 };
 
 /// What a daemon these tests start unloads its idle sessions after, so a
@@ -537,6 +538,48 @@ async fn a_checkout_left_by_a_crash_does_not_block_reading() {
             git(&worktree.path, &["branch", "--show-current"]),
         ),
         (Some(0), Ok(()), worktree.branch.clone()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a subagent run started in a worktree of its own lists that
+// worktree on its job, so the job counts as working for the repository the
+// worktree was added from (`JobSummary::project`), as a session in a
+// worktree does.
+// Owner: daemon subagent jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_in_a_worktree_works_for_its_repository() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    // The fixture makes the call the prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let call = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "explorer", "prompt": "Look around.", "worktree": true},
+    });
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    let child = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+
+    // Canonical as the daemon records it: on Windows, without `\\?\`.
+    let repository = sandbox.workspace.clone();
+    let worktree = child
+        .worktree
+        .clone()
+        .expect("the run's job names its worktree");
+    assert_eq!(
+        (
+            child.kind,
+            child.workspace.starts_with(&worktree.path),
+            child.project().to_path_buf(),
+        ),
+        (JobKind::Subagent, true, repository),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

@@ -559,7 +559,7 @@ pub(super) async fn settled_job(
 
 /// Polls `rho/job/list` until the job `pick` picks is in a state other than
 /// queued, running, or waiting for input, and returns the job then.
-async fn settled(
+pub(super) async fn settled(
     sandbox: &Sandbox,
     client: &Client,
     pick: impl Fn(&JobSummary) -> bool,

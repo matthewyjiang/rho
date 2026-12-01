@@ -209,11 +209,14 @@ impl ChildObserver for ChildJobs {
             events,
         } = run;
         let workspace = listed_workspace(workspace);
+        // Set before the run was handed over, as the executor's first status.
+        let worktree = status.borrow().worktree.clone();
         let record = JobRecord::new_subagent(
             self.parent.clone(),
             workspace.clone(),
             session.clone(),
             run_id.clone(),
+            worktree,
         );
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds

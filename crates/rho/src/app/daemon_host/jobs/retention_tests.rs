@@ -35,7 +35,13 @@ fn forgets_only_the_oldest_ended_runs_no_kept_job_needs() {
         at(
             created_at,
             state,
-            JobRecord::new_subagent(parent.id.clone(), workspace.clone(), None, "run".into()),
+            JobRecord::new_subagent(
+                parent.id.clone(),
+                workspace.clone(),
+                /*session*/ None,
+                "run".into(),
+                /*worktree*/ None,
+            ),
         )
     };
     let workflow = |created_at, parent: &JobRecord| {
