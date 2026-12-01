@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use anyhow::Context as _;
 use rho_sdk::{
     model::{ContentBlock, Message},
     SessionId, SessionOptions,
@@ -110,7 +111,10 @@ pub(crate) fn subagent_session(
     id: &SessionId,
     agent: &BoundAgent,
 ) -> anyhow::Result<StoredSession> {
-    let Some((stored, _history)) = StoredSession::open_exact_in_workspace(cwd, id.as_str())? else {
+    // A person's turns in it, in the daemon, hold it alone (see the lease).
+    let opened = StoredSession::open_exact_in_workspace(cwd, id.as_str())
+        .with_context(|| format!("could not reopen subagent session '{id}' to follow it up"))?;
+    let Some((stored, _history)) = opened else {
         anyhow::bail!("subagent session '{id}' is no longer saved");
     };
     anyhow::ensure!(

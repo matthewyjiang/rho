@@ -8,8 +8,8 @@ use tokio::time::timeout;
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
-        test_sessions::{load, Load},
-        Sessions,
+        test_sessions::{load, load_owned, Load},
+        Owner, Sessions,
     },
     wire::session_to_wire,
 };
@@ -54,4 +54,35 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
         (refused, session.feed.followed(), loaded, has_runtime),
         (Err(Some(ErrorCode::SessionInUse)), true, true, true)
     );
+}
+
+// Covers: the loaded sessions a delete takes with a session are those it
+// owns at any depth, as the store deletes them: its forks, its subagents'
+// sessions a person reopened, and theirs, and no other session's.
+// Owner: daemon session delete.
+#[tokio::test]
+async fn a_delete_takes_the_loaded_sessions_its_session_owns_at_any_depth() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let deleted = load(&sessions, &root, Load::Saved).await.id.clone();
+    let other = load(&sessions, &root, Load::Saved).await.id.clone();
+    let fork = load_owned(&sessions, &root, Owner::Forked(deleted.clone())).await;
+    let forks_subagent = load_owned(&sessions, &root, Owner::Delegated(fork.id.clone())).await;
+    let subagent = load_owned(&sessions, &root, Owner::Delegated(deleted.clone())).await;
+    load_owned(&sessions, &root, Owner::Delegated(other)).await;
+
+    let mut owned: Vec<_> = sessions
+        .owned_by(&deleted)
+        .into_iter()
+        .map(|(session, _)| session)
+        .collect();
+    owned.sort();
+    let mut expected = vec![
+        fork.id.clone(),
+        forks_subagent.id.clone(),
+        subagent.id.clone(),
+    ];
+    expected.sort();
+    assert_eq!(owned, expected);
 }

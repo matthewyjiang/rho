@@ -11,8 +11,11 @@
 //! An observe never reopens a session: it reads one it finds unloaded and
 //! leaves it so (see `observe.rs`).
 //!
-//! A session another process has open is refused as in use, and a
-//! subagent's or workflow node's session as its parent's to continue.
+//! A session another process has open is refused as in use, and a workflow
+//! node's session as its workflow's to continue. A finished subagent's
+//! session reopens for a person's turns, held alone in this process so no
+//! follow-up run of the subagent writes beside them; one whose run is under
+//! way is refused as busy, or as in use when the run holds its file.
 
 use std::{
     collections::HashMap,
@@ -36,7 +39,7 @@ use crate::{
         jobs::{JobId, JobRecord, SessionJob},
         wire::session_from_wire,
     },
-    session::{Session as StoredSession, SessionInUse, SessionOrigin},
+    session::{InUseBy, Session as StoredSession, SessionInUse, SessionOrigin},
 };
 
 impl Sessions {
@@ -218,17 +221,17 @@ pub(super) async fn saved_workspace(id: &SessionId) -> Result<PathBuf, RpcError>
     found.ok_or_else(|| not_found(id))
 }
 
-/// What a saved session is opened for.
+/// What a saved session is opened for, besides reading it
+/// ([`saved_to_read`]), which any session allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SavedFor {
-    /// A client's turns, which a child session refuses: only its parent
-    /// continues it, and a client's turns there would interleave with the
-    /// parent's when it resumes the child.
+    /// A client's turns, which a workflow node's session refuses: only its
+    /// workflow continues it, and a client's turns there would interleave
+    /// with the workflow's when it resumes the node. A subagent's session
+    /// takes them while no run of the subagent writes it.
     Turns,
-    /// Reading what it saved, as an observe does, a child session's too.
-    Reading,
-    /// Forking it, which a child session refuses as for turns, and a fork
-    /// or a session rebound to another agent too (see `fork.rs`).
+    /// Forking it, which a workflow node's session refuses as for turns,
+    /// and `fork.rs` refuses for other sessions it cannot run.
     Fork,
 }
 
@@ -244,49 +247,95 @@ pub(super) async fn saved_session(
         .map_err(|error| store_failed(LOOK_UP, &error.into()))?
 }
 
+/// The session saved under `id`, opened in its own workspace to read what
+/// it saved, as an observe does, a child session's too.
+pub(super) async fn saved_to_read(id: &SessionId) -> Result<StoredSession, RpcError> {
+    let cwd = saved_workspace(id).await?;
+    let id = id.clone();
+    tokio::task::spawn_blocking(move || open_exact(&cwd, &id).map_err(RpcError::from))
+        .await
+        .map_err(|error| store_failed(LOOK_UP, &error.into()))?
+}
+
 /// What a failed lookup of a saved session could not do.
 const LOOK_UP: &str = "look the session up";
 
-/// Opens the session saved under `id` in `cwd`'s workspace for `purpose`,
-/// unless another process has it open or `purpose` refuses it (see
+/// Why [`open_exact`] could not open a session.
+enum NotOpened {
+    /// Something else holds it.
+    InUse(SessionInUse),
+    Refused(RpcError),
+}
+
+impl From<NotOpened> for RpcError {
+    fn from(not_opened: NotOpened) -> Self {
+        match not_opened {
+            NotOpened::InUse(in_use) => in_use_error(&in_use),
+            NotOpened::Refused(error) => error,
+        }
+    }
+}
+
+/// Opens the session saved under `id` in `cwd`'s workspace, unless another
+/// process has it open, or this one alone. Blocking.
+fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, NotOpened> {
+    match StoredSession::open_exact_in_workspace(cwd, id.as_str()) {
+        Ok(Some((stored, _history))) => Ok(stored),
+        // Deleted since the index named it.
+        Ok(None) => Err(NotOpened::Refused(not_found(id))),
+        Err(error) => match error.downcast::<SessionInUse>() {
+            Ok(in_use) => Err(NotOpened::InUse(in_use)),
+            Err(error) => Err(NotOpened::Refused(open_failed(error))),
+        },
+    }
+}
+
+/// [`open_exact`], for `purpose`, unless `purpose` refuses it (see
 /// [`SavedFor`]). Blocking.
 fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSession, RpcError> {
-    let stored = match StoredSession::open_exact_in_workspace(cwd, id.as_str()) {
-        Ok(Some((stored, _history))) => stored,
-        // Deleted since the index named it.
-        Ok(None) => return Err(not_found(id)),
-        Err(error) if error.is::<SessionInUse>() => {
-            return Err(RpcError::new(ErrorCode::SessionInUse, format!("{error:#}")))
+    let stored = open_exact(cwd, id).map_err(|not_opened| match (purpose, not_opened) {
+        // Only a subagent's session is held alone (below), which no fork
+        // takes, so the fork is refused as for good, not as for now.
+        (SavedFor::Fork, NotOpened::InUse(in_use)) if in_use.by() == InUseBy::OpenAloneHere => {
+            super::fork::unforkable(id.as_str(), super::fork::SUBAGENTS)
         }
-        Err(error) => return Err(open_failed(error)),
-    };
-    if purpose == SavedFor::Reading {
-        return Ok(stored);
-    }
+        (_, not_opened) => not_opened.into(),
+    })?;
     let origin = stored.origin().map_err(open_failed)?;
-    let child = match origin {
-        Some(SessionOrigin::Subagent) => Some("a subagent run"),
-        Some(SessionOrigin::WorkflowNode) => Some("a workflow node"),
-        Some(
-            SessionOrigin::Interactive
-            | SessionOrigin::Acp
-            | SessionOrigin::Daemon
-            | SessionOrigin::Run
-            | SessionOrigin::Fork
-            | SessionOrigin::Unknown,
-        )
-        | None => None,
-    };
-    if let Some(child) = child {
-        return Err(RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("session {id} is {child}'s; only the session that started it continues it"),
-        ));
-    }
-    if purpose == SavedFor::Fork {
-        super::fork::refuse_unforkable(&stored, origin)?;
+    match (origin, purpose) {
+        (Some(SessionOrigin::WorkflowNode), SavedFor::Turns | SavedFor::Fork) => {
+            return Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "session {id} is a workflow node's; only the workflow that ran it continues it"
+                ),
+            ));
+        }
+        (_, SavedFor::Fork) => super::fork::refuse_unforkable(&stored, origin)?,
+        // A follow-up of the subagent opens the file in this process, which
+        // would share its lock and write beside these turns. A run of it
+        // under way already holds it, so this is refused.
+        (Some(SessionOrigin::Subagent), SavedFor::Turns) => stored
+            .hold_alone()
+            .map_err(|in_use| in_use_error(&in_use))?,
+        (
+            Some(
+                SessionOrigin::Interactive
+                | SessionOrigin::Acp
+                | SessionOrigin::Daemon
+                | SessionOrigin::Run
+                | SessionOrigin::Fork
+                | SessionOrigin::Unknown,
+            )
+            | None,
+            SavedFor::Turns,
+        ) => {}
     }
     Ok(stored)
+}
+
+fn in_use_error(in_use: &SessionInUse) -> RpcError {
+    RpcError::new(ErrorCode::SessionInUse, in_use.to_string())
 }
 
 pub(super) fn parse_session(id: &rho_protocol::SessionId) -> Result<SessionId, RpcError> {

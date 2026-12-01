@@ -392,8 +392,9 @@ pub struct SessionDeleteParams {
 /// What [`SESSION_DELETE`] does with a session's work: its turn under way,
 /// whichever client started it, and its background work, the processes,
 /// workflow runs and subagents its turns started and the results of
-/// finished work no turn took yet. The session's loaded forks, deleted with
-/// it, are treated the same. The daemon reads it, so it has no `Unknown`.
+/// finished work no turn took yet. The loaded sessions it owns, its forks
+/// and its subagents' sessions a person reopened, deleted with it, are
+/// treated the same. The daemon reads it, so it has no `Unknown`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeleteWork {

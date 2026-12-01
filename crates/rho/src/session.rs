@@ -69,7 +69,7 @@ pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
 pub(crate) use id_match::SavedInManyWorkspaces;
-pub(crate) use lease::SessionInUse;
+pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
@@ -84,7 +84,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
-    _active_lease: SessionLease,
+    lease: SessionLease,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -539,6 +539,11 @@ impl Session {
         agent_identity::read_forked_from(&self.path)
     }
 
+    /// [`Self::subagent_parent_by_id`] of this session.
+    pub(crate) fn subagent_parent(&self) -> anyhow::Result<Option<SessionTarget>> {
+        agent_identity::read_subagent_parent(&self.path)
+    }
+
     /// The child agent id when the session was rebound as a delegated agent.
     pub(crate) fn delegated_agent_id(&self) -> anyhow::Result<Option<String>> {
         agent_identity::read_delegated_agent_id(&self.path)
@@ -940,7 +945,7 @@ impl Session {
         cwd: PathBuf,
         id: String,
         path: PathBuf,
-        active_lease: SessionLease,
+        lease: SessionLease,
     ) -> Self {
         Self {
             workspace_key: workspace_key(&cwd),
@@ -949,13 +954,19 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
-            _active_lease: active_lease,
+            lease,
         }
+    }
+
+    /// Holds this session alone in this process from now on (see
+    /// [`SessionLease::hold_alone`]).
+    pub(crate) fn hold_alone(&self) -> Result<(), SessionInUse> {
+        self.lease.hold_alone()
     }
 
     #[cfg(test)]
     pub(crate) fn active_lease_for_tests(&self) -> &SessionLease {
-        &self._active_lease
+        &self.lease
     }
 
     #[cfg(test)]

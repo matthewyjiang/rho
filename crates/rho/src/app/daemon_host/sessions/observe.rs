@@ -22,7 +22,7 @@ use super::{
     open::open_to_read,
     opening_feed,
     options::available_auths,
-    reopen::{parse_session, saved_session, SavedFor},
+    reopen::{parse_session, saved_to_read},
     worktree::{Restore, Restored},
     writing, Sessions,
 };
@@ -102,7 +102,7 @@ impl Sessions {
         after: Option<&Cursor>,
         last: Option<JobRecord>,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let stored = saved_session(id, SavedFor::Reading).await?;
+        let stored = saved_to_read(id).await?;
         // A session no daemon has run is idle, with no last turn. Its job
         // is not registered: reading it records nothing.
         let job = last.unwrap_or_else(|| {

@@ -11,9 +11,10 @@
 //! nothing else refuses, or one with a settings change queued or applying,
 //! or whose delete the store would refuse, holds it from prompts and
 //! changes while it tears it down, and then detaches its clients as
-//! `deleted`. The session's loaded forks, whose
-//! files the store deletes with it, are checked and unloaded with it: one
-//! that refuses refuses the delete, and leaves them all loaded.
+//! `deleted`. The loaded sessions it owns, at any depth, its forks and the
+//! subagents' sessions a person reopened, whose files the store deletes
+//! with it, are checked and unloaded with it: one that refuses refuses the
+//! delete, and leaves them all loaded.
 
 use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 
@@ -31,7 +32,7 @@ use super::{
     stopping,
     store::{store_blocking, store_failed},
     t3_wake::WakeSignal,
-    writing, Held, Hold, LoadedSession, Sessions,
+    writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
     app::{daemon_host::jobs::SessionJob, session_runtime::SessionRuntime},
@@ -124,8 +125,8 @@ impl Sessions {
     }
 
     /// Deletes a saved session and the sessions it owns, its subagents' and
-    /// forks', unloading it and its loaded forks first, and drops what its
-    /// ended external subagents showed.
+    /// forks', unloading it and those of them loaded first, and drops what
+    /// its ended external subagents showed.
     /// The sessions it started through session control stay.
     pub(in crate::app::daemon_host) async fn delete(
         &self,
@@ -137,19 +138,14 @@ impl Sessions {
         // and a request that would reopen the session, or link or unlink a
         // pull request for it, waits for the second, then finds nothing
         // saved. A new fork holds the session's reopen lock until it is
-        // loaded, so it is found here; an unloaded fork reopened meanwhile
+        // loaded, so it is found here; an owned session reopened meanwhile
         // is not, and the store refuses the delete while it holds its file.
         let _unloading = self.unloading.read().await;
         let _reopening = self.reopening.lock(&id).await;
-        let forks: Vec<SessionId> = self
-            .loaded()
-            .values()
-            .filter(|session| session.fork_of.as_ref() == Some(&id))
-            .map(|session| session.id.clone())
-            .collect();
-        let mut _reopening_forks = Vec::with_capacity(forks.len());
-        for fork in &forks {
-            _reopening_forks.push(self.reopening.lock(fork).await);
+        let owned = self.owned_by(&id);
+        let mut _reopening_owned = Vec::with_capacity(owned.len());
+        for (child, _) in &owned {
+            _reopening_owned.push(self.reopening.lock(child).await);
         }
         let loaded = self.loaded().get(&id).cloned();
         if loaded.is_none() {
@@ -157,20 +153,23 @@ impl Sessions {
                 return Err(writing(&job, &id));
             }
         }
-        // Each loaded session the delete reaches, its forks first, is held
-        // and checked before any is let go or has its turn cancelled, so a
-        // refused delete leaves them all loaded and their turns running.
-        let mut holds = Vec::with_capacity(forks.len() + 1);
-        for fork in forks {
+        // Each loaded session the delete reaches, those it owns first, is
+        // held and checked before any is let go or has its turn cancelled,
+        // so a refused delete leaves them all loaded and their turns running.
+        let mut holds = Vec::with_capacity(owned.len() + 1);
+        for (child, owner) in &owned {
             // Unloaded meanwhile, as by its idle unload.
-            let Some(session) = self.loaded().get(&fork).cloned() else {
+            let Some(session) = self.loaded().get(child).cloned() else {
                 continue;
             };
-            let held = self.hold_to_delete(fork, session, &params);
-            holds.push(held.map_err(|error| in_fork(error, &id))?);
+            let held = self.hold_to_delete(child.clone(), session, &params);
+            holds.push((held.map_err(|error| in_owned(error, owner))?, Some(owner)));
         }
         if let Some(session) = &loaded {
-            holds.push(self.hold_to_delete(id.clone(), Arc::clone(session), &params)?);
+            holds.push((
+                self.hold_to_delete(id.clone(), Arc::clone(session), &params)?,
+                None,
+            ));
         }
         // The store's refusals, checked while the sessions are still loaded,
         // whose leases on their files it skips: only those, since another
@@ -178,17 +177,19 @@ impl Sessions {
         // unloaded.
         {
             let id = id.clone();
-            let open: Vec<String> = holds.iter().map(|hold| hold.id.to_string()).collect();
+            let open: Vec<String> = holds.iter().map(|(hold, _)| hold.id.to_string()).collect();
             store_blocking("check the session's delete", move || {
                 StoredSession::check_delete_exact(id.as_str(), &open)
             })
             .await?;
         }
         let mut taken = Vec::with_capacity(holds.len());
-        for hold in holds {
-            let fork = hold.id != id;
+        for (hold, owner) in holds {
             let held = self.take_to_delete(hold, &params).await;
-            taken.push(held.map_err(|error| if fork { in_fork(error, &id) } else { error })?);
+            taken.push(held.map_err(|error| match owner {
+                Some(owner) => in_owned(error, owner),
+                None => error,
+            })?);
         }
         let unloaded = self.unload_to_delete(taken, params.unless_attached).await?;
         let deleted = {
@@ -231,12 +232,12 @@ impl Sessions {
             .collect();
         self.subagents.feeds().forget(&owners);
         // A T3 wake watcher's recorded wait, and the pull requests a session
-        // linked, go with it and its forks.
-        let forks = unloaded
+        // linked, go with it and the sessions it owns.
+        let owned = unloaded
             .iter()
             .map(|session| &session.id)
-            .filter(|fork| **fork != id);
-        for gone in std::iter::once(&id).chain(forks) {
+            .filter(|owned| **owned != id);
+        for gone in std::iter::once(&id).chain(owned) {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
         }
@@ -442,13 +443,43 @@ impl Drop for HeldToDelete {
     }
 }
 
-/// `error`, which a fork of session `id` refused its delete with, said of
-/// that fork: forks are not listed, so the person knows it as a side chat.
-fn in_fork(error: RpcError, id: &SessionId) -> RpcError {
-    RpcError {
-        message: format!("a side chat forked from session {id}: {}", error.message),
-        ..error
+impl Sessions {
+    /// The loaded sessions session `id` owns, at any depth, as the store
+    /// deletes them with it, each with its own owner: its forks, the
+    /// subagents' sessions a person reopened, and theirs.
+    fn owned_by(&self, id: &SessionId) -> Vec<(SessionId, Owner)> {
+        let loaded = self.loaded();
+        let mut owned: Vec<(SessionId, Owner)> = Vec::new();
+        let mut owners = vec![id.clone()];
+        // Each pass takes the sessions the last one found own; a session
+        // owns no session that owns it, so the passes end.
+        while !owners.is_empty() {
+            let found: Vec<(SessionId, Owner)> = loaded
+                .values()
+                .filter_map(|session| {
+                    let owner = session.owner.as_ref()?;
+                    owners
+                        .contains(owner.session())
+                        .then(|| (session.id.clone(), owner.clone()))
+                })
+                .filter(|(child, _)| child != id && owned.iter().all(|(seen, _)| seen != child))
+                .collect();
+            owners = found.iter().map(|(child, _)| child.clone()).collect();
+            owned.extend(found);
+        }
+        owned
     }
+}
+
+/// `error`, which a session the delete reached refused it with, said of
+/// that session by what `owner`, its own owner, makes it: neither forks nor
+/// subagents' sessions are listed, so the person knows them so.
+fn in_owned(error: RpcError, owner: &Owner) -> RpcError {
+    let message = match owner {
+        Owner::Forked(id) => format!("a side chat forked from session {id}: {}", error.message),
+        Owner::Delegated(id) => format!("a subagent's session of session {id}: {}", error.message),
+    };
+    RpcError { message, ..error }
 }
 
 const TURN_UNDER_WAY: &str = "the session has a turn in progress; delete it once the turn ends";

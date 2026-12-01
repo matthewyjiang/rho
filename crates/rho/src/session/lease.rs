@@ -17,6 +17,12 @@
 //! each open has its own append cursor, so a host retires the session it
 //! replaces before the replacement writes.
 //!
+//! A host that cannot retire the other writers in its process holds its
+//! session alone instead ([`SessionLease::hold_alone`]): the daemon running
+//! a person's turns in a finished subagent's session, which a follow-up run
+//! of that subagent in the same process would otherwise write beside. No
+//! other open in this process shares a lock held alone, until it closes.
+//!
 //! Locks go through fs2 rather than `std::fs::File::try_lock`, which std
 //! does not implement on Android.
 
@@ -43,10 +49,22 @@ struct HeldLock {
 /// What this process holds a session's lock for.
 #[derive(Clone, Copy)]
 enum Hold {
-    /// Open, shared by `holders` [`SessionLease`]s.
-    Open { holders: NonZeroUsize },
+    /// Open, by `holders` [`SessionLease`]s.
+    Open {
+        holders: NonZeroUsize,
+        sharing: Sharing,
+    },
     /// Being deleted, by the one lease that never shares it.
     Delete,
+}
+
+/// Whether another open in this process may share an open session's lock.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sharing {
+    /// Any open in this process shares it.
+    Shared,
+    /// Only clones of the lease that holds it alone share it.
+    Alone,
 }
 
 /// What a session lease is taken for.
@@ -66,6 +84,8 @@ pub(super) enum LeasePurpose {
 #[derive(Debug)]
 pub(crate) struct SessionLease {
     path: PathBuf,
+    /// The session's id, for a refusal to name.
+    id: String,
 }
 
 /// Refusal to open or delete a session something else holds. Two writers
@@ -84,12 +104,16 @@ pub(crate) enum InUseBy {
     OtherProcess,
     /// This process has it open; refuses a delete.
     OpenHere,
+    /// This process holds it open alone; refuses any other open.
+    OpenAloneHere,
+    /// Another open in this process shares it; refuses holding it alone.
+    SharedHere,
     /// This process is deleting it.
     DeletingHere,
 }
 
 impl SessionInUse {
-    #[cfg(test)]
+    /// What holds the session.
     pub(crate) fn by(&self) -> InUseBy {
         self.by
     }
@@ -104,6 +128,14 @@ impl fmt::Display for SessionInUse {
                 "session '{id}' is open in another Rho process; close it there first"
             ),
             InUseBy::OpenHere => write!(formatter, "session '{id}' is open; close it first"),
+            InUseBy::OpenAloneHere => write!(
+                formatter,
+                "session '{id}' is open here for one writer only; try again once it closes"
+            ),
+            InUseBy::SharedHere => write!(
+                formatter,
+                "session '{id}' is open here for another writer; try again once it closes"
+            ),
             InUseBy::DeletingHere => write!(
                 formatter,
                 "session '{id}' is being deleted; refresh the session list"
@@ -116,6 +148,23 @@ impl std::error::Error for SessionInUse {}
 
 fn lock_file_name(id: &str) -> String {
     format!(".{id}.active.lock")
+}
+
+/// Whether this process holds session `id`, saved under `cwd`'s workspace,
+/// alone (see [`SessionLease::hold_alone`]), so no other open here would
+/// get it.
+pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
+    let path = lock_path(&layout::session_root()?, cwd, id);
+    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok(held.get(&path).is_some_and(|lock| {
+        matches!(
+            lock.hold,
+            Hold::Open {
+                sharing: Sharing::Alone,
+                ..
+            }
+        )
+    }))
 }
 
 /// The lock file of session `id` saved under `cwd`'s workspace.
@@ -140,12 +189,29 @@ pub(super) fn acquire(
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(lock) = held.get_mut(&path) {
         return match (lock.hold, purpose) {
-            (Hold::Open { holders }, LeasePurpose::Open) => {
+            (
+                Hold::Open {
+                    holders,
+                    sharing: Sharing::Shared,
+                },
+                LeasePurpose::Open,
+            ) => {
                 lock.hold = Hold::Open {
                     holders: holders.saturating_add(1),
+                    sharing: Sharing::Shared,
                 };
-                Ok(SessionLease { path })
+                Ok(SessionLease {
+                    path,
+                    id: id.to_owned(),
+                })
             }
+            (
+                Hold::Open {
+                    sharing: Sharing::Alone,
+                    ..
+                },
+                LeasePurpose::Open,
+            ) => Err(in_use(InUseBy::OpenAloneHere).into()),
             (Hold::Open { .. }, LeasePurpose::Delete) => Err(in_use(InUseBy::OpenHere).into()),
             (Hold::Delete, _) => Err(in_use(InUseBy::DeletingHere).into()),
         };
@@ -172,14 +238,44 @@ pub(super) fn acquire(
     let hold = match purpose {
         LeasePurpose::Open => Hold::Open {
             holders: NonZeroUsize::MIN,
+            sharing: Sharing::Shared,
         },
         LeasePurpose::Delete => Hold::Delete,
     };
     held.insert(path.clone(), HeldLock { file, hold });
-    Ok(SessionLease { path })
+    Ok(SessionLease {
+        path,
+        id: id.to_owned(),
+    })
 }
 
 impl SessionLease {
+    /// Holds the session alone from now on: no other open in this process
+    /// shares its lock until this lease and its clones close. Refused while
+    /// another open here shares it, which an open that raced this lease's
+    /// own is: whichever comes second is refused. Clones of this lease count
+    /// as other opens, so hold it alone before cloning it.
+    pub(crate) fn hold_alone(&self) -> Result<(), SessionInUse> {
+        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock = held
+            .get_mut(&self.path)
+            .expect("a live lease's lock is held");
+        match lock.hold {
+            Hold::Open { holders, .. } if holders == NonZeroUsize::MIN => {
+                lock.hold = Hold::Open {
+                    holders,
+                    sharing: Sharing::Alone,
+                };
+                Ok(())
+            }
+            Hold::Open { .. } => Err(SessionInUse {
+                id: self.id.clone(),
+                by: InUseBy::SharedHere,
+            }),
+            Hold::Delete => unreachable!("a delete lease is never held alone"),
+        }
+    }
+
     /// A duplicate of the leased handle, standing in for one a child process
     /// inherits between fork and exec.
     #[cfg(test)]
@@ -196,15 +292,17 @@ impl Clone for SessionLease {
             .get_mut(&self.path)
             .expect("a live lease's lock is held");
         match lock.hold {
-            Hold::Open { holders } => {
+            Hold::Open { holders, sharing } => {
                 lock.hold = Hold::Open {
                     holders: holders.saturating_add(1),
+                    sharing,
                 };
             }
             Hold::Delete => unreachable!("a delete lease is never cloned"),
         }
         Self {
             path: self.path.clone(),
+            id: self.id.clone(),
         }
     }
 }
@@ -217,11 +315,13 @@ impl Drop for SessionLease {
             return;
         };
         let remaining = match lock.get().hold {
-            Hold::Open { holders } => NonZeroUsize::new(holders.get() - 1),
+            Hold::Open { holders, sharing } => {
+                NonZeroUsize::new(holders.get() - 1).map(|holders| (holders, sharing))
+            }
             Hold::Delete => None,
         };
         match remaining {
-            Some(holders) => lock.get_mut().hold = Hold::Open { holders },
+            Some((holders, sharing)) => lock.get_mut().hold = Hold::Open { holders, sharing },
             None => {
                 let _ = fs2::FileExt::unlock(&lock.remove().file);
             }

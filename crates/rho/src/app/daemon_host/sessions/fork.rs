@@ -120,20 +120,39 @@ impl Sessions {
     }
 }
 
+/// Why a subagent's session is not forked.
+pub(super) const SUBAGENTS: &str = "it is a subagent's session; prompt it instead";
+
+/// The refusal to fork session `id`, for `why`.
+pub(super) fn unforkable(id: &str, why: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("could not fork session {id}: {why}"),
+    )
+}
+
 /// Refuses to fork `stored`, whose origin is `origin`, when it is a fork
-/// itself or was rebound to another agent (see the module docs). Blocking.
+/// itself, a subagent's, or was rebound to another agent (see the module
+/// docs). Blocking.
 pub(super) fn refuse_unforkable(
     stored: &StoredSession,
     origin: Option<SessionOrigin>,
 ) -> Result<(), RpcError> {
-    let refused = |why: String| {
-        Err(RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("could not fork session {}: {why}", stored.id()),
-        ))
-    };
-    if origin == Some(SessionOrigin::Fork) {
-        return refused("it is a fork itself; fork the session it forks".to_owned());
+    let refused = |why: String| Err(unforkable(stored.id(), &why));
+    match origin {
+        Some(SessionOrigin::Fork) => {
+            return refused("it is a fork itself; fork the session it forks".to_owned());
+        }
+        Some(SessionOrigin::Subagent) => return refused(SUBAGENTS.to_owned()),
+        Some(
+            SessionOrigin::Interactive
+            | SessionOrigin::Acp
+            | SessionOrigin::Daemon
+            | SessionOrigin::Run
+            | SessionOrigin::WorkflowNode
+            | SessionOrigin::Unknown,
+        )
+        | None => {}
     }
     match stored.delegated_agent_id() {
         Ok(None) => Ok(()),

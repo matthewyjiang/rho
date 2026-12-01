@@ -49,6 +49,7 @@ use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
     pull_request_wake::PullRequestWake,
     setup::{Base, Setup},
+    Owner,
 };
 use crate::{
     agent::{AgentCapabilities, AgentCatalog, AgentDefinition, DEFAULT_AGENT_ID},
@@ -166,8 +167,9 @@ pub(super) struct OpenedSession {
     /// the session's file keeps: what the session reopens with when pull
     /// request news wakes it unloaded (see `pull_request_wake.rs`).
     pub(super) setup: SessionSetup,
-    /// The session it forks, for a fork, new or reopened.
-    pub(super) fork_of: Option<rho_sdk::SessionId>,
+    /// The session whose delete takes it: the one it forks, for a fork, new
+    /// or reopened, or the one that started it, for a subagent's.
+    pub(super) owner: Option<Owner>,
     /// Prompt context its next model turn sends (see `held_context.rs`):
     /// none from here; a new fork's opener sets its word to the model
     /// before adding it.
@@ -526,12 +528,15 @@ async fn open_runtime(
         cwd,
         added_dirs,
     };
-    let fork_of = match &opening {
-        Opening::Fork(parent) => Some(rho_sdk::SessionId::from_string(parent.id())?),
-        Opening::Saved(stored) => stored
-            .forked_from()?
-            .map(|parent| rho_sdk::SessionId::from_string(&parent.id))
-            .transpose()?,
+    let owner = match &opening {
+        Opening::Fork(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(parent.id())?)),
+        Opening::Saved(stored) => match stored.forked_from()? {
+            Some(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(&parent.id)?)),
+            None => stored
+                .subagent_parent()?
+                .map(|parent| rho_sdk::SessionId::from_string(&parent.id).map(Owner::Delegated))
+                .transpose()?,
+        },
         Opening::New { .. } => None,
     };
     // Opening a session builds a large future; keep it on the heap.
@@ -579,7 +584,7 @@ async fn open_runtime(
             system_prompt: None,
             ..requested
         },
-        fork_of,
+        owner,
         held_context: PromptContext::default(),
     })
 }
