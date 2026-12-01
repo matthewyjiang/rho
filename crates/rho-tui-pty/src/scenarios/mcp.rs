@@ -110,6 +110,19 @@ const MCP_RELOAD_STEPS: &[Step] = &[
         text: "gpt-5.5",
         timeout: STARTUP,
     },
+    // A reload while servers still connect is refused, so wait for the
+    // failed server to settle in the inventory first.
+    Step::Phase("settle"),
+    Step::SubmitText("/mcp"),
+    Step::WaitText {
+        text: "1 problem",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "1 problem",
+        timeout: SETTLE,
+    },
     Step::Phase("reload"),
     Step::SubmitText("/mcp reload"),
     // The failed server restarts; the disabled one stays off.

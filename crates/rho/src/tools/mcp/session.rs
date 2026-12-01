@@ -90,13 +90,15 @@ pub(super) struct ConnectedServer {
 
 /// Everything a server's start reads: its config, the variables its
 /// `env_from_env` and `headers_from_env` name as the session's environment
-/// held them, and its stored secrets. A reload keeps a running server only
-/// while all of it is unchanged, so a changed config, variable, or secret
-/// reaches the server. Not `Debug`: it holds secret values.
+/// held them, the `PATH` a stdio command is looked up on, and its stored
+/// secrets. A reload keeps a running server only while all of it is
+/// unchanged, so a changed config, variable, executable, or secret reaches
+/// the server. Not `Debug`: it holds secret values.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct McpLaunch {
     server: McpServerConfig,
     variables: BTreeMap<String, Option<String>>,
+    path: Option<std::ffi::OsString>,
     secrets: BTreeMap<String, String>,
 }
 
@@ -106,36 +108,44 @@ impl McpLaunch {
         environment: &Ambient,
         secrets: BTreeMap<String, String>,
     ) -> Self {
-        let named = match &server.transport {
-            McpTransport::Stdio { env_from_env, .. } => env_from_env.values(),
+        let (named, path) = match &server.transport {
+            McpTransport::Stdio { env_from_env, .. } => (env_from_env.values(), environment.path()),
             McpTransport::StreamableHttp {
                 headers_from_env, ..
-            } => headers_from_env.values(),
+            } => (headers_from_env.values(), None),
         };
         Self {
             server: server.clone(),
             variables: named
                 .map(|variable| (variable.clone(), environment.read(variable)))
                 .collect(),
+            path,
             secrets,
         }
     }
 
     /// What `server` would start from now under `options`. An error, such
-    /// as an unreadable credential store, means it cannot be known; a reload
-    /// then keeps the running server, since a restart would fail the same
-    /// way.
+    /// as a credential store that fails or does not answer within the
+    /// startup budget, means it cannot be known; a reload then keeps the
+    /// running server, since a restart would fail the same way.
     pub(super) async fn now(
         identity: &str,
         server: &McpServerConfig,
         options: &McpSessionOptions,
     ) -> anyhow::Result<Self> {
-        let secrets = match secrets::resolve(
+        let read = secrets::resolve(
             Arc::clone(&options.secrets),
             identity,
             server.transport.secret_names(),
-        )
-        .await?
+        );
+        let secrets = match tokio::time::timeout(MCP_SERVER_STARTUP_BUDGET, read)
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
+                    MCP_SERVER_STARTUP_BUDGET.as_secs()
+                )
+            })??
         {
             StoredSecrets::Ready(values) => values,
             // Its start would differ: it would not start at all.
