@@ -34,6 +34,10 @@ on:
         description: Existing rho-a2ui tag to resume
         required: false
         type: string
+      browser-tag:
+        description: Existing rho-browser tag to resume
+        required: false
+        type: string
 
 permissions:
   actions: write
@@ -62,13 +66,15 @@ jobs:
       providers_release_created: ${{ steps.release.outputs['crates/rho-providers--release_created'] || steps.recovery.outputs.providers_release_created }}
       protocol_release_created: ${{ steps.release.outputs['crates/rho-protocol--release_created'] || steps.recovery.outputs.protocol_release_created }}
       a2ui_release_created: ${{ steps.release.outputs['crates/rho-a2ui--release_created'] || steps.recovery.outputs.a2ui_release_created }}
-      candidate_sha: ${{ steps.release.outputs['crates/rho--sha'] || steps.release.outputs['crates/rho-sdk--sha'] || steps.release.outputs['crates/rho-tools--sha'] || steps.release.outputs['crates/rho-providers--sha'] || steps.release.outputs['crates/rho-protocol--sha'] || steps.release.outputs['crates/rho-a2ui--sha'] || steps.recovery.outputs.candidate_sha }}
+      browser_release_created: ${{ steps.release.outputs['crates/rho-browser--release_created'] || steps.recovery.outputs.browser_release_created }}
+      candidate_sha: ${{ steps.release.outputs['crates/rho--sha'] || steps.release.outputs['crates/rho-sdk--sha'] || steps.release.outputs['crates/rho-tools--sha'] || steps.release.outputs['crates/rho-providers--sha'] || steps.release.outputs['crates/rho-protocol--sha'] || steps.release.outputs['crates/rho-a2ui--sha'] || steps.release.outputs['crates/rho-browser--sha'] || steps.recovery.outputs.candidate_sha }}
       tag_name: ${{ steps.release.outputs['crates/rho--tag_name'] || steps.recovery.outputs.tag_name }}
       sdk_tag_name: ${{ steps.release.outputs['crates/rho-sdk--tag_name'] || steps.recovery.outputs.sdk_tag_name }}
       tools_tag_name: ${{ steps.release.outputs['crates/rho-tools--tag_name'] || steps.recovery.outputs.tools_tag_name }}
       providers_tag_name: ${{ steps.release.outputs['crates/rho-providers--tag_name'] || steps.recovery.outputs.providers_tag_name }}
       protocol_tag_name: ${{ steps.release.outputs['crates/rho-protocol--tag_name'] || steps.recovery.outputs.protocol_tag_name }}
       a2ui_tag_name: ${{ steps.release.outputs['crates/rho-a2ui--tag_name'] || steps.recovery.outputs.a2ui_tag_name }}
+      browser_tag_name: ${{ steps.release.outputs['crates/rho-browser--tag_name'] || steps.recovery.outputs.browser_tag_name }}
     steps:
       - id: release
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.candidate-sha == '' }}
@@ -87,6 +93,7 @@ jobs:
         env:
           A2UI_TAG: ${{ inputs.a2ui-tag }}
           APP_TAG: ${{ inputs.app-tag }}
+          BROWSER_TAG: ${{ inputs.browser-tag }}
           CANDIDATE_SHA: ${{ inputs.candidate-sha }}
           GH_TOKEN: ${{ github.token }}
           PROVIDERS_TAG: ${{ inputs.providers-tag }}
@@ -99,7 +106,7 @@ jobs:
             echo "Candidate SHA must be a full lowercase commit SHA" >&2
             exit 1
           fi
-          if [[ -z "$APP_TAG" && -z "$SDK_TAG" && -z "$TOOLS_TAG" && -z "$PROVIDERS_TAG" && -z "$PROTOCOL_TAG" && -z "$A2UI_TAG" ]]; then
+          if [[ -z "$APP_TAG" && -z "$SDK_TAG" && -z "$TOOLS_TAG" && -z "$PROVIDERS_TAG" && -z "$PROTOCOL_TAG" && -z "$A2UI_TAG" && -z "$BROWSER_TAG" ]]; then
             echo "At least one existing release tag is required" >&2
             exit 1
           fi
@@ -145,6 +152,11 @@ jobs:
           if [[ -n "$A2UI_TAG" ]]; then
             verify_tag "$A2UI_TAG" "rho-a2ui-v$a2ui_version"
           fi
+          if [[ -n "$BROWSER_TAG" ]]; then
+            # Read only here: a candidate from before rho-browser has no manifest.
+            browser_version="$(python3 -c 'import tomllib; print(tomllib.load(open("crates/rho-browser/Cargo.toml", "rb"))["package"]["version"])')"
+            verify_tag "$BROWSER_TAG" "rho-browser-v$browser_version"
+          fi
           {
             echo "releases_created=true"
             echo "release_created=$([[ -n "$APP_TAG" ]] && echo true || echo false)"
@@ -153,6 +165,7 @@ jobs:
             echo "providers_release_created=$([[ -n "$PROVIDERS_TAG" ]] && echo true || echo false)"
             echo "protocol_release_created=$([[ -n "$PROTOCOL_TAG" ]] && echo true || echo false)"
             echo "a2ui_release_created=$([[ -n "$A2UI_TAG" ]] && echo true || echo false)"
+            echo "browser_release_created=$([[ -n "$BROWSER_TAG" ]] && echo true || echo false)"
             echo "candidate_sha=$CANDIDATE_SHA"
             echo "tag_name=$APP_TAG"
             echo "sdk_tag_name=$SDK_TAG"
@@ -160,6 +173,7 @@ jobs:
             echo "providers_tag_name=$PROVIDERS_TAG"
             echo "protocol_tag_name=$PROTOCOL_TAG"
             echo "a2ui_tag_name=$A2UI_TAG"
+            echo "browser_tag_name=$BROWSER_TAG"
           } >> "$GITHUB_OUTPUT"
       # The downstream fixture is a deliberately separate workspace, so the
       # cargo-workspace plugin cannot update its lockfile when rho-sdk changes.
@@ -261,6 +275,7 @@ jobs:
           PUBLISH_PROVIDERS: ${{ needs.release.outputs.providers_release_created }}
           PUBLISH_PROTOCOL: ${{ needs.release.outputs.protocol_release_created }}
           PUBLISH_A2UI: ${{ needs.release.outputs.a2ui_release_created }}
+          PUBLISH_BROWSER: ${{ needs.release.outputs.browser_release_created }}
           PUBLISH_APP: ${{ needs.release.outputs.release_created }}
         run: |
           set -euo pipefail
@@ -279,6 +294,9 @@ jobs:
           fi
           if [[ "$PUBLISH_A2UI" == "true" ]]; then
             args+=(--a2ui)
+          fi
+          if [[ "$PUBLISH_BROWSER" == "true" ]]; then
+            args+=(--browser)
           fi
           if [[ "$PUBLISH_APP" == "true" ]]; then
             args+=(--app)
@@ -314,6 +332,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           A2UI_TAG: ${{ needs.release.outputs.a2ui_tag_name }}
         run: gh release edit "$A2UI_TAG" --draft=false
+      - name: Publish draft rho-browser release after crates.io success
+        if: ${{ needs.release.outputs.browser_release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BROWSER_TAG: ${{ needs.release.outputs.browser_tag_name }}
+        run: gh release edit "$BROWSER_TAG" --draft=false
 
   # Binary assets upload to the draft app release. They do not need crates.io.
   # Start beside publish-crates; publish-app-release still waits on both.

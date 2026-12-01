@@ -55,6 +55,15 @@
       "draft": true,
       "bump-minor-pre-major": true,
       "release-as": "0.1.0"
+    },
+    "crates/rho-browser": {
+      "release-type": "rust",
+      "package-name": "rho-browser",
+      "component": "rho-browser",
+      "changelog-path": "CHANGELOG.md",
+      "draft": true,
+      "bump-minor-pre-major": true,
+      "release-as": "0.1.0"
     }
   },
   "plugins": ["cargo-workspace"]

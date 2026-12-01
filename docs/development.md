@@ -141,6 +141,25 @@ symbol that exists only on the workspace copy of a dependency. Without a
 workspace path patch, verification fails the same way a real crates.io publish
 would.
 
+
+### Publishing a new crate
+
+The release workflows publish with crates.io trusted publishing, which cannot
+create a crate: crates.io refuses a trusted publishing token for a crate that
+does not exist yet. An owner publishes a new crate's first version by hand,
+and `publish_workspace_crates.sh` then finds that version on crates.io and
+reuses it. rho-a2ui 0.1.0 went out this way.
+
+1. When the release PR that first releases the crate is open, check out its
+   head, where the crate's `Cargo.toml` has the version the release will tag.
+2. Publish it with a personal crates.io token that has the `publish-new`
+   scope: `cargo publish --locked -p <crate>`.
+3. On crates.io, in the crate's settings, add GitHub trusted publishers for
+   `matthewyjiang/rho` with the workflows `release-please.yml` and
+   `publish-crates.yml`, as the other rho crates have.
+4. Merge the release PR without other changes to the crate in between, so the
+   tag and the published crate match.
+
 ## Thermo-nuclear review workflow
 
 The repository includes `.rho/workflows/thermo-nuclear-review/` for a deep

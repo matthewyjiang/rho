@@ -39,6 +39,7 @@ PUBLISH_CRATES = (
     "rho-sdk",
     "rho-protocol",
     "rho-a2ui",
+    "rho-browser",
     "rho-agent-tools",
     "rho-providers",
     "rho-coding-agent",
