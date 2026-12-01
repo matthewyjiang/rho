@@ -4,5 +4,6 @@
   "crates/rho-providers": "3.5.0",
   "crates/rho-tools": "2.9.0",
   "crates/rho-protocol": "1.9.0",
-  "crates/rho-a2ui": "0.1.0"
+  "crates/rho-a2ui": "0.1.0",
+  "crates/rho-browser": "0.0.0"
 }

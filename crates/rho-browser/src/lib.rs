@@ -1,0 +1,30 @@
+//! rho's browser engine driver: it launches chrome-headless-shell and speaks
+//! the Chrome DevTools Protocol (CDP) to it over `--remote-debugging-pipe`.
+//!
+//! The pipe means the browser opens no debug port, so no other local process
+//! can attach to it, and the browser exits when rho closes its end of the pipe
+//! or dies.
+//!
+//! [`Browser::launch`] starts a browser and returns once it answers CDP.
+//! [`Connection`] multiplexes one pipe: overlapping [`Connection::call`]s pair
+//! with their responses by id, and events reach subscribers by session.
+//! [`Connection::attach`] attaches to a target, such as a tab, in flattened
+//! mode, and returns the [`PageSession`] whose calls and events are scoped to
+//! it.
+//!
+//! [`cdp`] holds the typed subset of the protocol that rho uses. A command
+//! outside it can still be sent with [`Connection::call_raw`].
+//!
+//! This crate knows nothing about agent tools, permissions or rho sessions;
+//! the rho daemon builds those on top.
+
+pub mod cdp;
+mod connection;
+mod error;
+mod launch;
+mod pipe;
+mod process;
+
+pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};
+pub use error::{CdpError, CloseReason, LaunchError};
+pub use launch::{Browser, LaunchOptions, Sandbox};
