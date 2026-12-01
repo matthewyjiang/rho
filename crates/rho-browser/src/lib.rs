@@ -15,12 +15,18 @@
 //! [`cdp`] holds the typed subset of the protocol that rho uses. A command
 //! outside it can still be sent with [`Connection::call_raw`].
 //!
+//! [`install::Install`] downloads the chrome-headless-shell build this
+//! release pins, checks it against the pinned sha256 and unpacks it.
+//! [`diagnose::diagnose`] explains a browser that will not start.
+//!
 //! This crate knows nothing about agent tools, permissions or rho sessions;
 //! the rho daemon builds those on top.
 
 pub mod cdp;
 mod connection;
+pub mod diagnose;
 mod error;
+pub mod install;
 mod launch;
 mod pipe;
 mod process;
