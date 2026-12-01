@@ -16,6 +16,7 @@ use rho_sdk::{
     tool::ToolMetadata,
 };
 
+use self::finished::{FinishedCalls, JoinedEvents};
 use super::{
     card,
     message_ids::{keyed_message_id, KeyedPart},
@@ -62,7 +63,8 @@ use crate::{
 /// start, from the saved call alone (`InteractiveToolPresenter::for_saved_calls`),
 /// and a result brings the card the TUI restores from history. The call an
 /// aborted response was still writing gets none: the wire replays no
-/// partial calls.
+/// partial calls. A finished call is usually sent as one event, its open
+/// and its result together ([`FinishedCalls`]).
 #[derive(Debug)]
 pub(crate) struct SavedTurn {
     rows: Vec<ProjectedMessage>,
@@ -81,6 +83,8 @@ pub(crate) struct SavedTurn {
     /// with a non-UTF-8 path, which no client is sent: its connection would
     /// fail on it. Ascending.
     unencodable: Vec<usize>,
+    /// How many events replay renders, those no client is sent included.
+    rendered: usize,
     /// How many events a client is sent.
     sent: usize,
 }
@@ -142,19 +146,27 @@ impl SavedTurn {
             succeeded,
             opened: Vec::new(),
         };
-        // Rendering once, a row at a time, records the calls and finds the
-        // events no client can be sent, without holding the events.
+        // Rendering once, a row at a time, records the calls, finds the
+        // events no client can be sent and counts those it is, through
+        // `FinishedCalls`, without holding the events.
         let processes = calls.tools.processes().cloned();
         let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
         let mut unencodable = Vec::new();
         let mut rendered = 0;
+        let mut finished_calls = FinishedCalls::default();
+        let mut ready = VecDeque::new();
+        let mut sent = 0;
         let mut check = |events: Vec<FeedEvent>| {
             for event in events {
                 if event.encoded_len().is_none() {
                     unencodable.push(rendered);
+                } else {
+                    finished_calls.push(event, &mut ready);
                 }
                 rendered += 1;
             }
+            sent += ready.len();
+            ready.clear();
         };
         for row in rows {
             replay.row(row, &mut calls);
@@ -162,6 +174,8 @@ impl SavedTurn {
         }
         replay.finish(&plan);
         check(replay.take_events());
+        finished_calls.finish(&mut ready);
+        sent += ready.len();
         Self {
             rows: rows.to_vec(),
             workspace: workspace.to_owned(),
@@ -169,14 +183,16 @@ impl SavedTurn {
             calls: calls.opened,
             processes,
             plan,
-            sent: rendered - unencodable.len(),
+            rendered,
+            sent,
             unencodable,
         }
     }
 }
 
-/// The events a client is sent to replay one [`SavedTurn`], rendered a row
-/// at a time as it takes them.
+/// The events replay renders of one [`SavedTurn`], those no client can be
+/// sent dropped, a row at a time as they are taken. [`JoinedEvents`] sends
+/// them on.
 struct TurnEvents {
     turn: Arc<SavedTurn>,
     replay: Replay,
@@ -235,7 +251,7 @@ impl Iterator for TurnEvents {
                     // Rendering from the rows alone, the replay opens the
                     // calls capture recorded and sends what it counted.
                     debug_assert_eq!(self.call, self.turn.calls.len());
-                    debug_assert_eq!(self.rendered, self.turn.sent + self.turn.unencodable.len());
+                    debug_assert_eq!(self.rendered, self.turn.rendered);
                     return None;
                 }
             }
@@ -271,7 +287,10 @@ impl SavedTranscript {
     /// They render a row at a time as the replay is taken, so a reset never
     /// holds a long session's events at once.
     pub(crate) fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.turns.clone().into_iter().flat_map(TurnEvents::new)
+        self.turns.clone().into_iter().flat_map(|turn| {
+            let sent = turn.sent;
+            JoinedEvents::new(TurnEvents::new(turn), sent)
+        })
     }
 }
 
@@ -473,6 +492,7 @@ struct ReplayedCall {
 }
 
 impl ReplayedCall {
+    /// Without a card, so [`FinishedCalls`] keeps it apart from its open.
     fn closed(self) -> WireEvent {
         WireEvent::tool_call(status_update(self.id, Some(ToolStatus::Failed)))
     }
@@ -677,7 +697,8 @@ impl Replay {
         self.presenter.forget(&call.id);
         let opened = ToolCallUpdate {
             display: Some(Presentation::Card(card)),
-            // A call that waited showed its surface before it had a result.
+            // A call that waited showed its surface before it had a result,
+            // so [`FinishedCalls`] does not hold its open.
             content: surface
                 .as_deref()
                 .map(|surface| vec![SurfaceContent::wire(surface)]),
@@ -882,6 +903,9 @@ impl MessageIds {
         CompactionId::new(format!("saved-compaction-{}", self.saved))
     }
 }
+
+#[path = "replay_finished.rs"]
+mod finished;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

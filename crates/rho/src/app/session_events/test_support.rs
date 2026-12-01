@@ -47,6 +47,24 @@ pub(super) fn updated(id: &str, status: ToolStatus, content: Vec<ToolContent>) -
     })
 }
 
+/// Call `id`, a [`shell_call`] of `command`, sent once finished: what
+/// [`opened`] and [`updated`] send, together.
+pub(super) fn finished(
+    id: &str,
+    command: &str,
+    status: ToolStatus,
+    content: Vec<ToolContent>,
+) -> WireEvent {
+    let WireEvent::ToolCall(opened) = opened(id, command) else {
+        unreachable!("opened sends a tool call")
+    };
+    WireEvent::tool_call(ToolCallUpdate {
+        status: Some(status),
+        content: Some(content),
+        ..*opened
+    })
+}
+
 /// Call `id` closed `failed` without a result.
 pub(super) fn closed(id: &str) -> WireEvent {
     WireEvent::tool_call(closed_update(id))
@@ -108,6 +126,75 @@ pub(super) fn without_display(events: Vec<WireEvent>) -> Vec<WireEvent> {
                 update.display = None;
             }
             event
+        })
+        .collect()
+}
+
+/// Where a client places a tool call's card in its transcript.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Placement {
+    /// At the call's first event, as `rho acp`, `rho attach` and rho-ui do.
+    FirstEvent,
+    /// Where the call closes, as the TUI does.
+    Close,
+}
+
+/// What a client shows of `events`: each tool call once, as one update
+/// carrying every field its updates set (absent fields leave a call as it
+/// was), placed as `placement` says; any other event as it is.
+pub(super) fn rendered(events: Vec<WireEvent>, placement: Placement) -> Vec<WireEvent> {
+    enum Slot {
+        Event(WireEvent),
+        Call(ToolCallId),
+        Moved,
+    }
+    let mut slots = Vec::new();
+    let mut calls: HashMap<ToolCallId, (usize, ToolCallUpdate)> = HashMap::new();
+    for event in events {
+        let WireEvent::ToolCall(update) = event else {
+            slots.push(Slot::Event(event));
+            continue;
+        };
+        let closes = matches!(
+            update.status,
+            Some(ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled)
+        );
+        let Some((slot, card)) = calls.get_mut(&update.id) else {
+            slots.push(Slot::Call(update.id.clone()));
+            calls.insert(update.id.clone(), (slots.len() - 1, *update));
+            continue;
+        };
+        let ToolCallUpdate {
+            id: _,
+            title,
+            kind,
+            status,
+            raw_input,
+            content,
+            locations,
+            display,
+        } = *update;
+        card.title = title.or(card.title.take());
+        card.kind = kind.or(card.kind.take());
+        card.status = status.or(card.status.take());
+        card.raw_input = raw_input.or(card.raw_input.take());
+        card.content = content.or(card.content.take());
+        card.locations = locations.or(card.locations.take());
+        card.display = display.or(card.display.take());
+        if closes && matches!(placement, Placement::Close) {
+            slots[*slot] = Slot::Moved;
+            slots.push(Slot::Call(card.id.clone()));
+            *slot = slots.len() - 1;
+        }
+    }
+    slots
+        .into_iter()
+        .filter_map(|slot| match slot {
+            Slot::Event(event) => Some(event),
+            Slot::Call(id) => calls
+                .remove(&id)
+                .map(|(_, card)| WireEvent::tool_call(card)),
+            Slot::Moved => None,
         })
         .collect()
 }

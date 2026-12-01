@@ -13,16 +13,17 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{SavedTranscript, SavedTurn};
+use super::{SavedTranscript, SavedTurn, TurnEvents};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
+        attach::TextView,
         session_events::{
             test_support::{
-                canonical_messages, closed, opened, origin, shell_call, text, updated,
-                without_display,
+                canonical_messages, closed, finished, opened, origin, rendered, shell_call, text,
+                updated, without_display, Placement,
             },
-            CallIds, LiveEvents,
+            CallIds, FeedEvent, LiveEvents,
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
@@ -66,6 +67,36 @@ fn replay_with(tool_set: &AppToolSet, messages: &[Message]) -> Vec<WireEvent> {
 
 fn replay_messages(messages: &[Message]) -> Vec<WireEvent> {
     replay_with(&AppToolSet::disabled(), messages)
+}
+
+/// What a replay renders of `messages` saved as one turn, and what it
+/// sends: before and after [`FinishedCalls`] joins each finished call's open
+/// and result. Before, each open goes as its call opens, as live sends it.
+fn replay_stages(messages: &[Message]) -> (Vec<FeedEvent>, Vec<FeedEvent>) {
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    transcript.push(SavedTurn::capture(
+        &saved_rows(messages),
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    let joined: Vec<_> = transcript.events().collect();
+    assert_eq!(joined.len(), transcript.len());
+    (
+        TurnEvents::new(Arc::clone(&transcript.turns[0])).collect(),
+        joined,
+    )
+}
+
+/// What a replay renders of `messages` saved as one turn, before
+/// [`FinishedCalls`] joins each finished call's open and result.
+fn rendered_rows(messages: &[Message]) -> Vec<FeedEvent> {
+    replay_stages(messages).0
+}
+
+fn wire(events: Vec<FeedEvent>) -> Vec<WireEvent> {
+    events.into_iter().map(|event| event.event).collect()
 }
 
 fn call_block(id: &str) -> model::ContentBlock {
@@ -127,9 +158,9 @@ fn saved_conversation() -> Vec<Message> {
 }
 
 // Covers: a saved conversation replays whole messages with ids from the
-// rows they were saved in, a call with its provider id that opens with its
-// card and finishes with its result, and a background result's rows as
-// cards, in saved order.
+// rows they were saved in, a finished call with its provider id as one
+// event at its result, and a background result's rows as cards, in saved
+// order.
 // Owner: session event replay
 #[test]
 fn a_saved_conversation_replays_messages_calls_and_cards() {
@@ -138,8 +169,7 @@ fn a_saved_conversation_replays_messages_calls_and_cards() {
         vec![
             user(saved_id(0, 0), "list files"),
             saved_agent(saved_id(1, 0), "Let me look."),
-            opened("call-1", "ls"),
-            updated("call-1", ToolStatus::Completed, vec![text("a.rs")]),
+            finished("call-1", "ls", ToolStatus::Completed, vec![text("a.rs")]),
             WireEvent::Card {
                 title: "Background done".into(),
                 markdown: "all good".into(),
@@ -186,7 +216,8 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
 // Covers: a client sees the same conversation live and replayed: the same
 // messages (the user message under the same id), the same cards and the
 // same calls, drawn with the same TUI cards, apart from how live text was
-// chunked and the usage only live steps report.
+// chunked, the usage only live steps report, and the finished calls a
+// replay joins (`held_opens_show_as_the_opens_and_results_did`).
 // Owner: session event live and replay mapping
 #[test]
 fn live_and_replayed_turns_agree() {
@@ -242,7 +273,7 @@ fn live_and_replayed_turns_agree() {
         .flat_map(|event| live.map(event))
         .map(|event| event.event)
         .collect();
-    let replayed = replay_messages(&saved_conversation());
+    let replayed = wire(rendered_rows(&saved_conversation()));
 
     let users = |events: &[WireEvent]| -> Vec<WireEvent> {
         events
@@ -260,6 +291,100 @@ fn live_and_replayed_turns_agree() {
         canonical_messages(merged_chunks(live_conversation)),
         canonical_messages(replayed)
     );
+}
+
+/// What `rho attach` prints of `events`.
+fn attach_text(events: &[WireEvent]) -> String {
+    let mut out = Vec::new();
+    let mut view = TextView::new(&mut out, std::io::sink());
+    for event in events {
+        view.show(event).unwrap();
+    }
+    drop(view);
+    String::from_utf8(out).unwrap()
+}
+
+// Covers: a finished call replays as one event, and every client shows the
+// replay as it showed the one that sent each open as its call opened:
+// wherever it places a call (its first event, where it closes), and in
+// `rho attach`'s text, which prints a title line at the first and a
+// failure line at the close.
+// Owner: session event replay
+#[test]
+fn held_opens_show_as_the_opens_and_results_did() {
+    let ok = |id: &str| Message::ToolResult(ToolResult::succeeded(id, format!("{id}.rs")).into());
+    let failed = |id: &str| Message::ToolResult(ToolResult::failed(id, "denied").into());
+    let assistant = |blocks: Vec<model::ContentBlock>| Message::Assistant(blocks.into());
+    let said = |text: &str| model::ContentBlock::Text(text.into());
+    let reasoned = Message::assistant(AssistantMessage {
+        reasoning_summary: Some("why".into()),
+        ..AssistantMessage::from_content(vec![said("before"), call_block("a"), said("after")])
+    });
+    // Each conversation, and how many of its calls go as one event.
+    let cases = [
+        (
+            vec![
+                Message::user_text("look"),
+                assistant(vec![said("Both."), call_block("a"), call_block("b")]),
+                ok("a"),
+                failed("b"),
+                assistant(vec![call_block("c"), model::ContentBlock::Image(image())]),
+                ok("c"),
+            ],
+            3,
+        ),
+        // A failure line printed before the next call's title would pass it.
+        (
+            vec![
+                assistant(vec![call_block("a"), call_block("b")]),
+                failed("a"),
+                ok("b"),
+            ],
+            0,
+        ),
+        // A call placed where it closes would pass the call opened before it.
+        (
+            vec![
+                assistant(vec![call_block("a"), call_block("b")]),
+                ok("b"),
+                ok("a"),
+            ],
+            0,
+        ),
+        (
+            vec![
+                assistant(vec![call_block("a"), said("between"), call_block("b")]),
+                failed("b"),
+                ok("a"),
+            ],
+            1,
+        ),
+        (vec![reasoned, ok("a")], 0),
+        (
+            vec![
+                assistant(vec![call_block("reused")]),
+                assistant(vec![call_block("reused")]),
+                failed("reused"),
+                assistant(vec![call_block("left")]),
+                ok("orphan"),
+            ],
+            1,
+        ),
+    ];
+    for (messages, merged) in cases {
+        let (before, joined) = replay_stages(&messages);
+        let sent = wire(before);
+        let held = wire(joined);
+        for placement in [Placement::FirstEvent, Placement::Close] {
+            assert_eq!(
+                rendered(held.clone(), placement),
+                rendered(sent.clone(), placement),
+                "{placement:?} {messages:?}"
+            );
+        }
+        assert_eq!(attach_text(&held), attach_text(&sent), "{messages:?}");
+        assert_eq!(sent.len() - held.len(), merged, "{messages:?}");
+    }
 }
 
 // Covers: a message keeps its id live and replayed: the reasoning, each
@@ -475,8 +600,7 @@ fn replay_pairs_out_of_order_results_with_their_images() {
                 user(saved_id(0, 0), "read images"),
                 opened("a", "ls"),
                 saved_agent(saved_id(1, 0), "between"),
-                opened("b", "ls"),
-                updated("b", status, vec![text("output"), image_content()]),
+                finished("b", "ls", status, vec![text("output"), image_content()]),
                 updated("a", ToolStatus::Completed, Vec::new()),
             ]
         );
@@ -563,12 +687,19 @@ fn a_saved_result_replays_how_its_call_ended() {
             SessionTools::of_tool_set_for_tests(&AppToolSet::disabled()),
             &mut CallIds::default(),
         ));
-        assert_eq!(
-            without_display(transcript.events().map(|event| event.event).collect()),
+        // A cancelled call stays opened, then updated: rho-ui shows
+        // `cancelled` only on a call it saw running.
+        let sent = if status == ToolStatus::Cancelled {
             vec![
                 opened("a", "ls"),
-                updated("a", status, vec![text(&result.content)])
-            ],
+                updated("a", status, vec![text(&result.content)]),
+            ]
+        } else {
+            vec![finished("a", "ls", status, vec![text(&result.content)])]
+        };
+        assert_eq!(
+            without_display(transcript.events().map(|event| event.event).collect()),
+            sent,
             "{turn_end:?} {result:?}"
         );
     }
@@ -642,9 +773,9 @@ fn replay_gives_reused_provider_ids_their_own_calls() {
         vec![
             opened("reused", "ls"),
             closed("reused"),
-            opened("reused#2", "ls"),
-            updated(
+            finished(
                 "reused#2",
+                "ls",
                 ToolStatus::Failed,
                 vec![text("second output"), image_content()]
             ),
@@ -868,7 +999,7 @@ fn live_calls_continue_the_numbering_of_the_saved_transcript() {
         Message::Assistant(vec![call_block("reused")].into()),
         Message::ToolResult(ToolResult::succeeded("reused", "b.rs").into()),
     ]);
-    let replayed_tail = replay_messages(&whole).split_off(2);
+    let replayed_tail = wire(rendered_rows(&whole)).split_off(2);
     assert_eq!(
         without_display(live_calls.clone()),
         vec![
@@ -913,7 +1044,7 @@ fn a_transcript_saved_turn_by_turn_replays_as_one_and_the_same_each_time() {
             _ => None,
         })
         .collect();
-    assert_eq!(ids, ["reused", "reused", "reused#2", "reused#2"]);
+    assert_eq!(ids, ["reused", "reused#2"]);
     assert_eq!(rendered, replay_messages(&whole));
     assert_eq!(
         rendered,

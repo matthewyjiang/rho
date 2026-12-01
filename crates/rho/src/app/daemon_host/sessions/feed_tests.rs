@@ -503,11 +503,20 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         )),
     );
     let workspace = PathBuf::from(OsStr::from_bytes(b"/work/\xff"));
-    let read = rho_sdk::model::ToolCall::new(
-        "read".into(),
-        "read_file".into(),
-        serde_json::json!({ "path": "src/lib.rs" }),
-    );
+    let read = |id: &str| {
+        rho_sdk::model::ToolCall::new(
+            id.into(),
+            "read_file".into(),
+            serde_json::json!({ "path": "src/lib.rs" }),
+        )
+    };
+    let unsaved = |message| ProjectedMessage {
+        origin: None,
+        message,
+        saved_at: None,
+        key: None,
+        turn_end: None,
+    };
     let rows = [
         ProjectedMessage {
             origin: Some(DisplayRowOrigin {
@@ -519,21 +528,37 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
             key: None,
             turn_end: None,
         },
-        ProjectedMessage {
-            origin: None,
-            message: Message::Assistant(vec![rho_sdk::model::ContentBlock::ToolCall(read)].into()),
-            saved_at: None,
-            key: None,
-            turn_end: None,
-        },
+        unsaved(Message::Assistant(
+            vec![rho_sdk::model::ContentBlock::ToolCall(read("read"))].into(),
+        )),
+        unsaved(Message::Assistant(
+            vec![rho_sdk::model::ContentBlock::ToolCall(read("finished"))].into(),
+        )),
+        unsaved(Message::ToolResult(
+            rho_sdk::model::ToolResult::succeeded("finished", "fn main() {}").into(),
+        )),
     ];
     let tools = SessionTools::of_tool_set_for_tests(&tool_set);
     let turn = LiveEvents::new(&workspace, tools, /*configured_window*/ None)
         .replay(&rows, &workspace, tools)
         .unwrap();
     feed.end_turn(turn);
-    // The read opens with that location, so its opening is dropped; the
-    // replay still closes the call it left without a result.
+    // Each read opens with that location, so its opening is dropped. The
+    // replay still sends a finished read's result, which the opening does
+    // not go with, and closes the call it left without one.
+    let (reset, events) = replay(&feed, None);
+    let [(0, saved), (0, wire::SessionEvent::ToolCall(result)), (1, last)] = &events[..] else {
+        panic!("{events:#?}");
+    };
+    assert_eq!(
+        (&result.id, result.status, &result.title, &result.locations),
+        (
+            &wire::ToolCallId::new("finished"),
+            Some(wire::ToolStatus::Completed),
+            &None,
+            &None
+        )
+    );
     let closed = wire::SessionEvent::tool_call(wire::ToolCallUpdate {
         id: wire::ToolCallId::new("read"),
         title: None,
@@ -545,8 +570,8 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         display: None,
     });
     assert_eq!(
-        replay(&feed, None),
-        (Replay::Reset, vec![(0, shown("saved")), (1, closed)])
+        (reset, saved, last),
+        (Replay::Reset, &shown("saved"), &closed)
     );
 }
 

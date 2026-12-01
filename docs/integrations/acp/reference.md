@@ -176,6 +176,7 @@ Listing and deleting saved history do not start a model or require provider cred
 - Each saved message replays as one chunk carrying a `messageId` (see [Message IDs](#message-ids)). IDs are derived from where the message was saved, so loading the same session again replays the same IDs.
 - Each replayed call gets an ACP identity of its own, so provider IDs reused across turns do not collapse distinct cards.
 - A call without a saved result, such as an interrupted one, is marked failed rather than left running.
+- A finished call may arrive as one `tool_call`, already `completed` or `failed`, with its output. Others, such as a cancelled call, arrive `in_progress`, then update.
 - The checklist, if any, closes the replay as a `plan`. When the history holds no title update, the session's stored title follows as `session_info_update`.
 
 Nothing beyond the replay is sent while `session/load` is in flight, because hosts such as T3 Code discard live updates for a session until its load completes. After the response, Rho sends the command list, then puts any approvals and questions still open in the session to the host.
