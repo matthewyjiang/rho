@@ -244,17 +244,24 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: platform-macos-latest
-          save-if: false
+          save-if: true
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: TEMP measure - build integration suites only
+        run: cargo nextest run --workspace $(echo $PLATFORM_TESTS | sed 's/--lib//') --locked --build-jobs 8 --no-run
+      - name: TEMP measure - build platform suites
+        run: cargo nextest run --workspace $PLATFORM_TESTS --locked --build-jobs 8 --no-run
       - name: Compile and test the platform-sensitive suites
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
         run: cargo nextest run --workspace $PLATFORM_TESTS --locked --build-jobs 8 --no-fail-fast
+      - name: TEMP measure - build the rest of the workspace
+        if: always()
+        run: cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-run
       - name: Upload native PTY failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
