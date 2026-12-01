@@ -25,8 +25,12 @@ fn an_external_runs_session_opens_once_with_its_binding() {
             reasoning: None,
         };
         let (events, mut told) = mpsc::unbounded_channel();
-        let mut feed = ExternalRunFeed::of(Some(events), &identity, PermissionMode::AllowEdits)
-            .expect("a followed run has a feed");
+        let mut feed = ExternalRunFeed::new(
+            events,
+            &identity,
+            PermissionMode::AllowEdits,
+            /*file*/ None,
+        );
         feed.recorded(&AttachmentEvent::Prompt("Go.".into()));
         feed.recorded(&AttachmentEvent::Notice("acp: note".into()));
         std::iter::from_fn(|| told.try_recv().ok())
@@ -58,4 +62,39 @@ fn an_external_runs_session_opens_once_with_its_binding() {
             vec![opened("default"), None, None],
         ]
     );
+}
+
+// Covers: a run whose session file could not be created says so in its
+// session once it opens, after its prompt, so a client learns it will not
+// replay once the run ends.
+#[test]
+fn an_unsaved_runs_session_says_so_once_it_opens() {
+    let identity = RunArtifactIdentity {
+        agent_id: "worker".into(),
+        agent_fingerprint: "fingerprint".into(),
+        provider: "antigravity".into(),
+        model: None,
+        runtime: AgentRuntime::Antigravity,
+        reasoning: None,
+    };
+    let (events, mut told) = mpsc::unbounded_channel();
+    let mut feed = ExternalRunFeed::new(
+        events,
+        &identity,
+        PermissionMode::Bypass,
+        /*file*/ None,
+    );
+    feed.pending = Some(AttachmentEvent::Notice("unsaved".into()));
+    feed.recorded(&AttachmentEvent::Prompt("Go.".into()));
+    feed.recorded(&AttachmentEvent::AssistantTextDelta("Done.".into()));
+
+    let kinds: Vec<_> = std::iter::from_fn(|| told.try_recv().ok())
+        .map(|event| match event {
+            ChildEvent::Opened { .. } => "opened".to_owned(),
+            ChildEvent::Session(rho_protocol::SessionEvent::Notice { text }) => text,
+            ChildEvent::Session(rho_protocol::SessionEvent::UserMessage { .. }) => "prompt".into(),
+            ChildEvent::Session(_) => "other".into(),
+        })
+        .collect();
+    assert_eq!(kinds, ["opened", "prompt", "unsaved", "other"]);
 }

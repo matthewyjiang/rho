@@ -21,7 +21,7 @@ use super::{
         NoticePostError, NoticePoster, SteeringSlot, SubagentNotice, SubagentNoticeBridge,
         ValidatedMessage,
     },
-    subagent_pool::{ChildEventSender, ExternalRunFeed, ExternalRunRecord, RunSession},
+    subagent_pool::{ChildEventSender, ExternalRun, RunSession},
     title_agent::{generate_title, TitleRequest},
 };
 
@@ -561,18 +561,23 @@ impl AgentExecutor {
         let queued = self.concurrency.join(capacity_class);
         let queue = queued.watch();
         // A Rho child writes the session it was given; a run on another
-        // runtime keeps its runtime's own, and shows its events under the
-        // given one to a host that follows it.
-        let child_session = match (bound.rho_config(), &events) {
-            (Some(_), _) => Some(RunSession::Rho(session.id().clone())),
-            (None, Some(_)) => Some(RunSession::External(session.id().clone())),
-            (None, None) => None,
-        };
-        let record = ExternalRunRecord {
-            session: session.id().clone(),
-            cwd: cwd.clone(),
-            provenance: role.provenance(),
-            run: run_id.clone(),
+        // runtime keeps its runtime's own, and is recorded under the given
+        // one for a host that follows it.
+        let (child_session, events, external) = match (bound.rho_config(), events) {
+            (Some(_), events) => (Some(RunSession::Rho(session.id().clone())), events, None),
+            (None, Some(events)) => {
+                let external = ExternalRun {
+                    events,
+                    session: session.id().clone(),
+                    cwd: cwd.clone(),
+                    provenance: role.provenance(),
+                    run: run_id.clone(),
+                    prompt: prompt.clone(),
+                };
+                let child_session = RunSession::External(session.id().clone());
+                (Some(child_session), None, Some(external))
+            }
+            (None, None) => (None, None, None),
         };
         // The run's title counts toward the session it works for, as the
         // run's own usage does; a run nobody delegated keeps it.
@@ -665,11 +670,8 @@ impl AgentExecutor {
             }) {
                 Launch::ClaudeCli(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer =
-                        ExternalRunFeed::of(events, &session.identity, session.permission_mode)
-                            .map(|feed| {
-                                feed.saved_as(&record, &session.identity, session.permission_mode)
-                            });
+                    session.overrides.observer = external
+                        .map(|run| run.observer(&session.identity, session.permission_mode));
                     session.parent_messages = parent_rx;
                     session.persistence = persistence;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
@@ -680,11 +682,8 @@ impl AgentExecutor {
                 }
                 Launch::Antigravity(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer =
-                        ExternalRunFeed::of(events, &session.identity, session.permission_mode)
-                            .map(|feed| {
-                                feed.saved_as(&record, &session.identity, session.permission_mode)
-                            });
+                    session.overrides.observer = external
+                        .map(|run| run.observer(&session.identity, session.permission_mode));
                     session.parent_messages = parent_rx;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
                     if let Some(frozen) = frozen_cli {

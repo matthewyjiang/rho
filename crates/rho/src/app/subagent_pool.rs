@@ -13,7 +13,6 @@ mod external_run_file;
 use std::{path::PathBuf, sync::Arc};
 
 use external_run_file::ExternalRunFile;
-pub(crate) use external_run_file::ExternalRunRecord;
 
 use rho_protocol::{SessionEvent as WireEvent, SessionOptions};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -27,6 +26,7 @@ use crate::{
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    session::SessionProvenance,
     subagent::RunStatus,
     workflow::RunId,
 };
@@ -140,32 +140,76 @@ pub(crate) type ChildEventSender = UnboundedSender<ChildEvent>;
 /// The observer's end of a [`ChildEventSender`].
 pub(crate) type ChildEvents = UnboundedReceiver<ChildEvent>;
 
+/// A run on an external agent runtime that a host follows: where it sends
+/// its session's events, and where it records that session.
+pub(crate) struct ExternalRun {
+    pub(crate) events: ChildEventSender,
+    /// The session the run is recorded under.
+    pub(crate) session: rho_sdk::SessionId,
+    /// The workspace the run works in.
+    pub(crate) cwd: PathBuf,
+    pub(crate) provenance: SessionProvenance,
+    /// The run's id, which names its artifacts and attach journal.
+    pub(crate) run: String,
+    pub(crate) prompt: String,
+}
+
+impl ExternalRun {
+    /// What hears the run of the agent bound as `identity`, in permission
+    /// mode `mode`: it tells the host the run's session's events, and
+    /// records that session in a file, created now, which gets the run's
+    /// prompt and reply once it ends, beside the run's attach journal.
+    pub(crate) fn observer(
+        self,
+        identity: &RunArtifactIdentity,
+        mode: PermissionMode,
+    ) -> Box<dyn RunObserver> {
+        let (file, pending) = match ExternalRunFile::create(&self, identity, mode) {
+            Ok(file) => (Some(file), None),
+            // The run goes on; its session shows only while it runs.
+            Err(error) => {
+                tracing::warn!(
+                    session = %self.session,
+                    run = %self.run,
+                    error = format!("{error:#}"),
+                    "could not create an external run's session file"
+                );
+                let notice = "could not save this run's session: it shows only while it runs";
+                (None, Some(AttachmentEvent::Notice(notice.into())))
+            }
+        };
+        let mut feed = ExternalRunFeed::new(self.events, identity, mode, file);
+        feed.pending = pending;
+        Box::new(feed)
+    }
+}
+
 /// Tells a run's observer what a run on an external agent runtime records,
-/// as the events of the session it is followed under: opens that session
+/// as the events of the session it is recorded under: opens that session
 /// with the run's first recorded event, its prompt, once the run has
 /// capacity and starts.
-pub(crate) struct ExternalRunFeed {
+struct ExternalRunFeed {
     events: ChildEventSender,
     /// The session's opening, until it is sent.
     opening: Option<ChildEvent>,
+    /// What the host is told once the session opens, besides what the run
+    /// records.
+    pending: Option<AttachmentEvent>,
     mapped: ExternalEvents,
-    /// The session's file, until the run ends ([`Self::saved_as`]).
+    /// The session's file, until the run ends.
     file: Option<ExternalRunFile>,
-    /// The run's prompt, its first recorded event.
-    prompt: Option<String>,
 }
 
 impl ExternalRunFeed {
-    /// What follows a run of the agent bound as `identity`, in permission
-    /// mode `mode`, for an observer that hears its events on `events`;
-    /// `None` when nobody follows the run.
-    pub(crate) fn of(
-        events: Option<ChildEventSender>,
+    /// Follows a run of the agent bound as `identity`, in permission mode
+    /// `mode`, telling the host on `events`, and saving to `file`, if any.
+    fn new(
+        events: ChildEventSender,
         identity: &RunArtifactIdentity,
         mode: PermissionMode,
-    ) -> Option<Self> {
-        let events = events?;
-        Some(Self {
+        file: Option<ExternalRunFile>,
+    ) -> Self {
+        Self {
             events,
             opening: Some(ChildEvent::Opened {
                 options: Box::new(external_options(
@@ -175,33 +219,22 @@ impl ExternalRunFeed {
                 )),
                 agent: identity.agent_id.clone(),
             }),
+            pending: None,
             mapped: ExternalEvents::default(),
-            file: None,
-            prompt: None,
-        })
-    }
-
-    /// The feed, which also records the run's session in a file, as
-    /// `record` says, created now: the run's prompt and reply once it ends,
-    /// beside its attach journal, which holds what it showed.
-    pub(crate) fn saved_as(
-        mut self,
-        record: &ExternalRunRecord,
-        identity: &RunArtifactIdentity,
-        mode: PermissionMode,
-    ) -> Box<dyn RunObserver> {
-        self.file = ExternalRunFile::create(record, identity, mode);
-        Box::new(self)
+            file,
+        }
     }
 }
 
 impl RunObserver for ExternalRunFeed {
     fn recorded(&mut self, event: &AttachmentEvent) {
-        if let (None, AttachmentEvent::Prompt(prompt)) = (&self.prompt, event) {
-            self.prompt = Some(prompt.clone());
-        }
         let opening = self.opening.take();
-        let events = self.mapped.map(event).into_iter().map(ChildEvent::Session);
+        let pending = opening.as_ref().and(self.pending.take());
+        let mapped = &mut self.mapped;
+        let events = std::iter::once(event)
+            .chain(pending.as_ref())
+            .flat_map(|event| mapped.map(event))
+            .map(ChildEvent::Session);
         for event in opening.into_iter().chain(events) {
             // The observer went away: nobody follows the run any more.
             let _ = self.events.send(event);
@@ -210,7 +243,7 @@ impl RunObserver for ExternalRunFeed {
 
     fn ended(&mut self, reply: Option<&str>) {
         if let Some(file) = self.file.take() {
-            file.finish(self.prompt.as_deref().unwrap_or_default(), reply);
+            file.finish(reply);
         }
     }
 }

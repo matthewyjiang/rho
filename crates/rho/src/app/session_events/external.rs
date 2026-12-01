@@ -25,7 +25,13 @@ use crate::{
 
 /// The model an external run shows when its agent pins none: the runtime
 /// chooses, and reports which only as the run goes.
-pub(crate) const RUNTIME_DEFAULT_MODEL: &str = "default";
+const RUNTIME_DEFAULT_MODEL: &str = "default";
+
+/// The model an external run whose agent pins `model`, if any, runs on, as
+/// its session shows it.
+pub(crate) fn runtime_model(model: Option<&str>) -> &str {
+    model.unwrap_or(RUNTIME_DEFAULT_MODEL)
+}
 
 /// Maps one external run's recorded events, in order, to its session's.
 #[derive(Default)]
@@ -179,7 +185,7 @@ pub(crate) fn external_options(
     model: Option<&str>,
     mode: rho_protocol::PermissionMode,
 ) -> SessionOptions {
-    let model = model.unwrap_or(RUNTIME_DEFAULT_MODEL).to_owned();
+    let model = runtime_model(model).to_owned();
     let current = ModelRef {
         provider: provider.to_owned(),
         model: model.clone(),

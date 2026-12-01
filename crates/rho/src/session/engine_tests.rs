@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::model::{Message, ModelIdentity};
 
-use super::{AcpRuntime, SessionEngine};
+use super::SessionEngine;
 use crate::session::{agent_identity, Session, SessionOrigin, SessionProvenance, SessionTarget};
 
 // Covers: an external run's session file names its engine in its header,
@@ -14,7 +14,6 @@ fn an_engine_sessions_file_keeps_its_engine_and_its_one_turn() {
     let sessions = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let engine = SessionEngine::Acp {
-        runtime: AcpRuntime::Antigravity,
         run: "run-1".into(),
         permission_mode: rho_protocol::PermissionMode::Bypass,
     };
@@ -56,24 +55,13 @@ fn an_engine_sessions_file_keeps_its_engine_and_its_one_turn() {
     );
 }
 
-// Covers: an engine or runtime a later Rho records reads as unknown, so
-// the header, and with it the session, still reads.
+// Covers: an engine a later Rho records reads as unknown, so the header,
+// and with it the session, still reads.
 // Owner: session persistence (engine).
 #[test]
 fn a_later_engine_reads_as_unknown() {
-    let read = |json: &str| serde_json::from_str::<SessionEngine>(json).unwrap();
     assert_eq!(
-        [
-            read(r#"{"kind":"wasm","module":"x"}"#),
-            read(r#"{"kind":"acp","runtime":"gemini-cli","run":"r","permission_mode":"bypass"}"#),
-        ],
-        [
-            SessionEngine::Unknown,
-            SessionEngine::Acp {
-                runtime: AcpRuntime::Unknown,
-                run: "r".into(),
-                permission_mode: rho_protocol::PermissionMode::Bypass,
-            },
-        ]
+        serde_json::from_str::<SessionEngine>(r#"{"kind":"wasm","module":"x"}"#).unwrap(),
+        SessionEngine::Unknown
     );
 }

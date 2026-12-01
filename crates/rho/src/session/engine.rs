@@ -27,26 +27,15 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum SessionEngine {
-    /// A subagent run on an external agent runtime over ACP, the one
-    /// `runtime` names, in `permission_mode`. What it showed is the attach
-    /// journal of run `run`. Nothing continues, forks or resumes it.
+    /// A subagent run on an external agent runtime over ACP, in
+    /// `permission_mode`. What it showed is the attach journal of run
+    /// `run`, whose status names the runtime. Nothing continues, forks or
+    /// resumes it.
     Acp {
-        runtime: AcpRuntime,
         run: String,
         permission_mode: rho_protocol::PermissionMode,
     },
     /// An engine a later Rho records that this one does not know.
-    #[serde(other)]
-    Unknown,
-}
-
-/// The external agent runtime an [`SessionEngine::Acp`] session ran on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum AcpRuntime {
-    ClaudeCli,
-    Antigravity,
-    /// A runtime a later Rho records that this one does not know.
     #[serde(other)]
     Unknown,
 }
