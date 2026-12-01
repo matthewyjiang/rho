@@ -374,9 +374,9 @@ API-key providers are usually easier to configure interactively with `/login` in
 - Scoop installs show `scoop update; scoop update rho`, or `scoop update; scoop update -g rho` for global installs, so Scoop refreshes buckets before updating the package.
 - install-script installs download the official install script to a temporary file and run it with `RHO_INSTALL_DIR` set to the current executable directory.
 
-On Windows, `rho update` prints the detected update command instead of running it automatically.
+On Windows, `rho update` runs no command and starts no shell. For an `install.ps1` install it updates itself: it downloads the release's `rho-x86_64-pc-windows-msvc.zip`, checks it against the published SHA-256 as `install.ps1` does, checks that the new `rho.exe` runs, and swaps it in. Windows won't overwrite a running program's file but lets it be renamed, so the running `rho.exe` is renamed to `rho.old-<n>.exe` in the same directory and the new one takes its name. If the new file can't be put in place, the old one is renamed back. A later `rho` command deletes the old file once nothing runs it. For Cargo, mise, and Scoop installs, `rho update` prints the update command for you to run.
 
-A running [daemon](/daemon) moves to the new version without interrupting work. After a Cargo, pacman, dnf, or install-script update, the daemon restarts itself once nothing would be cut short. `rho update` reports the restart, or says what a busy daemon is waiting for. After a mise update, or on Windows, `rho update` stops an idle daemon, so the next `rho` command starts the new one. For a busy daemon, it tells you what to run. See [The daemon and services](/installation#the-daemon-and-services).
+A running [daemon](/daemon) moves to the new version without interrupting work. After a Cargo, pacman, dnf, or install-script update, on Windows too, the daemon restarts itself once nothing would be cut short. `rho update` reports the restart, or says what a busy daemon is waiting for. After a mise update, or before printing a Windows update command, `rho update` stops an idle daemon, so the next `rho` command starts the new one. For a busy daemon, it tells you what to run. See [The daemon and services](/installation#the-daemon-and-services).
 
 Set `RHO_INSTALL_METHOD` to `cargo`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script` to override detection.
 
@@ -386,7 +386,7 @@ Set `RHO_INSTALL_METHOD` to `cargo`, `pacman`, `dnf`, `scoop`, `scoop-global`, o
 {"current":"3.1.0","latest":"3.1.1","update_available":true,"method":"script","command":"RHO_INSTALL_DIR=... sh -c '...'","needs_terminal":false}
 ```
 
-`method` is `cargo`, `mise`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script`. `command` is `null` when no update is available. `needs_terminal` is `true` when `rho update` cannot finish unattended: pacman and dnf ask for your sudo password, and on Windows it only prints the command. Unlike `rho update`, which goes on when the release lookup fails, `--check` exits with status 1.
+`method` is `cargo`, `mise`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script`. `command` is `null` when no update is available. `needs_terminal` is `true` when `rho update` cannot finish unattended: pacman and dnf ask for your sudo password, and on Windows, for every method but `script`, it only prints the command. For a Windows `script` install, `command` is the `install.ps1` command that updates by hand. Unlike `rho update`, which goes on when the release lookup fails, `--check` exits with status 1.
 
 ## `rho uninstall`
 

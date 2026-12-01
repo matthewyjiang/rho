@@ -5,7 +5,9 @@
 use anyhow::Context;
 use serde::Serialize;
 
-use super::{detect_install_method, install_script_ref, latest_release, InstallMethod, UpdateInfo};
+use super::{
+    detect_install_method, install_script_ref, latest_release, InstallMethod, UpdateInfo, Updater,
+};
 
 /// How `rho update --check` prints its report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +27,9 @@ struct UpdateCheck {
     latest: String,
     update_available: bool,
     method: InstallMethod,
-    /// The command `rho update` runs (on Windows, prints) for `method`;
+    /// The command `rho update` runs for `method`. On Windows, where
+    /// `rho update` replaces an install script's rho itself and prints the
+    /// command for the other methods, the command that updates by hand.
     /// `null` with no update, as `rho update` then resolves none either.
     command: Option<String>,
     /// `rho update` cannot finish unattended, so a client should run it in
@@ -84,12 +88,12 @@ fn print_summary(check: &UpdateCheck) {
         check.latest, check.current
     );
     println!("update command: {command}");
-    if cfg!(windows) {
-        println!("run the update command to install it.");
-    } else if check.needs_terminal {
-        println!("run `rho update` in a terminal to install it.");
-    } else {
-        println!("run `rho update` to install it.");
+    match check.method.updater() {
+        Updater::PrintsCommand => println!("run the update command to install it."),
+        Updater::Command if check.needs_terminal => {
+            println!("run `rho update` in a terminal to install it.")
+        }
+        Updater::Command | Updater::InPlace => println!("run `rho update` to install it."),
     }
 }
 
