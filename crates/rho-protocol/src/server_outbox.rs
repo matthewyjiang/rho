@@ -1,10 +1,19 @@
-//! The connection's outgoing queue, which its one writer drains, and the
+//! The connection's outgoing queue, the one writer that drains it, and the
 //! duty to answer each request handed to the service through it.
 
 use serde_json::Value;
-use tokio::sync::{mpsc, OwnedSemaphorePermit};
+use tokio::{
+    io::AsyncWrite,
+    sync::{mpsc, watch, OwnedSemaphorePermit},
+};
 
-use crate::{jsonrpc, DaemonEnding, ErrorCode, RequestId, Response, RpcError};
+use crate::forward::notification;
+use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
+use crate::server::CLOSE_GRACE;
+use crate::{
+    jsonrpc, DaemonEnding, ErrorCode, FrameError, Message, MessageWriter, RequestId, Response,
+    RpcError,
+};
 
 /// Messages queued for the connection's writer, written in queue order.
 ///
@@ -73,4 +82,40 @@ impl Drop for Responder {
             "the daemon failed while handling this request",
         )));
     }
+}
+
+/// Writes queued messages in order until every sender is gone or a write
+/// fails, or, once `closing` is set, a write does not finish within
+/// [`CLOSE_GRACE`]. Returning drops `inbox`, which tells the reader to stop.
+pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
+    mut writer: MessageWriter<W>,
+    mut inbox: mpsc::UnboundedReceiver<Outgoing>,
+    closing: watch::Receiver<bool>,
+) -> Result<(), FrameError> {
+    while let Some(outgoing) = inbox.recv().await {
+        // The permit returns to the queue once the line is written.
+        let (message, _permit) = match outgoing {
+            Outgoing::Response(response) => (Message::Response(response), None),
+            Outgoing::Notification(notification, permit) => {
+                (Message::Notification(notification), Some(permit))
+            }
+            Outgoing::Stopping(ending) => {
+                let params = DaemonStoppingParams::new(ending);
+                let notice = notification::<DaemonStoppingNotification>(&params)
+                    .expect("a stopping notice holds only JSON data");
+                (Message::Notification(notice), None)
+            }
+        };
+        let mut closing = closing.clone();
+        let stalled = async {
+            // The sender outlives the writer, so this only waits.
+            let _ = closing.wait_for(|closing| *closing).await;
+            tokio::time::sleep(CLOSE_GRACE).await;
+        };
+        tokio::select! {
+            written = writer.write(&message) => written?,
+            () = stalled => return Err(FrameError::Stalled { grace: CLOSE_GRACE }),
+        }
+    }
+    Ok(())
 }
