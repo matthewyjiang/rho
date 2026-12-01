@@ -27,43 +27,49 @@ pub(super) fn settings_loaded(settings: anyhow::Result<DaemonSettings>) -> Daemo
     DaemonView::SettingsLoaded(settings.map(Box::new).map_err(|error| format!("{error:#}")))
 }
 
-/// Registers the `tui` client's settings, then reads the agent schema,
+/// Registers the `tui` client's settings, and reads the agent schema,
 /// both namespaces' values, and the models a model setting may take,
 /// which subscribes this connection to their changes. Models the daemon
 /// cannot list leave the other settings readable.
+///
+/// The daemon answers a connection's requests concurrently, so the reads
+/// go together: one round trip for all of them, but the `tui` namespace's,
+/// which waits for the registration it reads. A failed registration is
+/// the error reported, then the schema's, then the agent namespace's.
 pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings> {
     let tui_specs = crate::tui::client_settings::tui_setting_specs();
-    link.request::<ConfigRegister>(&ConfigRegisterParams {
-        client: tui_client(),
-        settings: tui_specs.clone(),
-    })
-    .await?;
-    let schema = link
-        .request::<ConfigSchemaMethod>(&ConfigSchemaParams {})
-        .await?;
-    let agent = link
-        .request::<ConfigGet>(&ConfigGetParams {
-            namespace: SettingsNamespace::Agent.wire(),
+    let tui = async {
+        link.request::<ConfigRegister>(&ConfigRegisterParams {
+            client: tui_client(),
+            settings: tui_specs.clone(),
         })
         .await?;
-    let tui = link
-        .request::<ConfigGet>(&ConfigGetParams {
+        link.request::<ConfigGet>(&ConfigGetParams {
             namespace: SettingsNamespace::Tui.wire(),
         })
-        .await?;
-    let models = match link
-        .request::<ModelListMethod>(&ModelListParams {
-            environment: ClientEnvironment::of_this_process(),
-        })
         .await
-    {
+    };
+    let agent_get = ConfigGetParams {
+        namespace: SettingsNamespace::Agent.wire(),
+    };
+    let model_list = ModelListParams {
+        environment: ClientEnvironment::of_this_process(),
+    };
+    let (tui, schema, agent, models) = tokio::join!(
+        tui,
+        link.request::<ConfigSchemaMethod>(&ConfigSchemaParams {}),
+        link.request::<ConfigGet>(&agent_get),
+        link.request::<ModelListMethod>(&model_list),
+    );
+    let tui = tui?;
+    let models = match models {
         Ok(list) => ListedModels::Listed(list),
         Err(error) => ListedModels::Unlisted(format!("{error:#}")),
     };
     Ok(DaemonSettings::new(
-        schema,
+        schema?,
         tui_specs,
-        agent.into(),
+        agent?.into(),
         tui.into(),
         models,
     ))

@@ -25,37 +25,33 @@ use crate::{
         daemon_events::{DaemonEvents, DaemonView},
         daemon_launch::{DaemonLaunch, InitialSettings},
         daemon_options::setting_name,
-        daemon_settings::DaemonSettings,
-        daemon_settings_read::{load_settings, route_settings},
+        daemon_settings_read::route_settings,
     },
 };
 
-/// A daemon connection a session is followed on, and the settings read
-/// on it.
+/// A daemon connection a session is followed on, with its settings
+/// changes routed, so a settings read on it
+/// ([`load_settings`](crate::tui::daemon_settings_read::load_settings))
+/// drops none.
 pub(super) struct Connection {
     pub(super) daemon: Arc<Daemon>,
     pub(super) link: Arc<Link>,
     pub(super) settings_changes: mpsc::UnboundedReceiver<SettingsChange>,
-    pub(super) settings: anyhow::Result<DaemonSettings>,
 }
 
 impl Connection {
-    /// A connection of its own, which starts the daemon when none runs,
-    /// with the settings read on it.
+    /// A connection of its own, which starts the daemon when none runs.
     pub(super) async fn open() -> anyhow::Result<Self> {
         let daemon = Arc::new(Daemon::for_frontend());
         let link = daemon
             .link()
             .await
             .context("could not reach the rho daemon")?;
-        // Routed before the reads, so no change after them is dropped.
         let settings_changes = route_settings(&daemon);
-        let settings = load_settings(&link).await;
         Ok(Self {
             daemon,
             link,
             settings_changes,
-            settings,
         })
     }
 }

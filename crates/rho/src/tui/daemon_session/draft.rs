@@ -47,8 +47,8 @@ impl DaemonSession {
             daemon,
             link,
             settings_changes,
-            settings,
         } = Connection::open().await?;
+        let settings = load_settings(&link).await;
         let (target, requests) = watch::channel(Target::Unopened);
         let pending = vec![
             settings_loaded(settings),

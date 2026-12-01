@@ -14,7 +14,10 @@
 //! restarted daemon without running twice (#1777). Cancel and answers
 //! deliberately bypass this queue, since they may unblock that change. MCP
 //! inventory reads, renames, and settings writes use an independent control
-//! worker to stay usable during the turn.
+//! worker to stay usable during the turn. Its reads (`reads`) go at once,
+//! beside those still unanswered, so a slow link costs them one round trip
+//! together; its other requests wait for the reads before them, and the
+//! reads after them wait for them.
 //!
 //! A change still queued here when the TUI quits is not sent: context from a
 //! `!` command that finished behind a change waiting for the turn is lost
@@ -30,19 +33,18 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, JobList, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
-        SessionMcp, SessionMcpReload, SessionProcesses, SessionPrompt, SessionRename,
-        SessionRewind,
+        ConfigSet, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
+        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
     },
     ClientEnvironment, ClientError, ConfigSetParams, ConfigWriter, ContentBlock, ErrorCode,
-    HooksReloadOutcome, IdempotencyKey, JobListParams, ProcessOutputParams, PromptAuthor,
-    SessionChange, SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams,
-    SessionId, SessionInspectParams, SessionInspectResponse, SessionMcpParams,
-    SessionMcpReloadParams, SessionProcessesParams, SessionPromptParams, SessionRenameParams,
-    SessionReport, SessionRewindParams, SessionRewindResponse, TreeNodeId,
+    HooksReloadOutcome, IdempotencyKey, ProcessOutputParams, PromptAuthor, SessionChange,
+    SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
+    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
+    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
+use self::reads::{Read, Reads};
 use super::{
     daemon_events::{DaemonView, ReportRefusal},
     daemon_options::change_failure,
@@ -52,6 +54,8 @@ use crate::app::{
     SettingOrigins,
 };
 use crate::config::Config;
+
+mod reads;
 
 enum Request {
     Configure(SessionChange, Asked),
@@ -204,14 +208,19 @@ fn report_answer(
 
 /// A request that must not wait behind a queued change.
 enum Control {
-    Mcp,
+    /// Goes at once, beside the reads still unanswered.
+    Read(Read),
+    /// Goes once the reads sent before it are answered; reads sent after
+    /// it wait for it, but for a reload of MCP servers, which runs beside
+    /// them.
+    Change(Change),
+}
+
+/// A control request that may change something, or reads what one may.
+enum Change {
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     Rename(String),
-    Jobs,
-    /// The session's processes, and the output named, if any.
-    Processes(Option<ProcessOutputParams>),
-    Inspect(SessionReport),
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
     ReloadHooks,
@@ -238,7 +247,11 @@ impl SessionDeleter {
     pub(super) async fn delete(&self, sessions: Vec<String>) -> Vec<Result<(), String>> {
         let lost = vec![Err(LOST.to_owned()); sessions.len()];
         let (result, answers) = oneshot::channel();
-        if self.0.send(Control::Delete { sessions, result }).is_err() {
+        if self
+            .0
+            .send(Control::Change(Change::Delete { sessions, result }))
+            .is_err()
+        {
             return lost;
         }
         answers.await.unwrap_or(lost)
@@ -274,27 +287,18 @@ impl DaemonRequests {
         let control_views = views.clone();
         // Control requests bypass configure, which can wait for a turn to end.
         let control_task = tokio::spawn(async move {
-            while let Some(request) = control_requests.recv().await {
-                match request {
-                    Control::Mcp => {
-                        let answer =
-                            on_attachment(&mut control_target, |link, session| async move {
-                                link.request::<SessionMcp>(&SessionMcpParams { session })
-                                    .await
-                            })
-                            .await;
-                        let result = match answer {
-                            Some((_, answer)) => answer.map(Box::new).map_err(|error| {
-                                format!("could not read session MCP inventory: {error}")
-                            }),
-                            None => Err(LOST.to_owned()),
-                        };
-                        let _ = control_views.send(DaemonView::McpInventory(result));
-                    }
+            let mut reads = Reads::new();
+            while let Some(change) = reads
+                .next_change(&mut control_requests, |read| {
+                    read.answer(control_target.clone(), &daemon, &control_views)
+                })
+                .await
+            {
+                match change {
                     // Starting servers can take minutes, so the reload runs
                     // beside the other control requests rather than ahead of
                     // them.
-                    Control::ReloadMcp => {
+                    Change::ReloadMcp => {
                         let mut target = control_target.clone();
                         let views = control_views.clone();
                         tokio::spawn(async move {
@@ -314,55 +318,7 @@ impl DaemonRequests {
                             let _ = views.send(DaemonView::McpReloaded(result));
                         });
                     }
-                    Control::Jobs => {
-                        let answer =
-                            on_connection(&mut control_target, &daemon, |link| async move {
-                                link.request::<JobList>(&JobListParams {}).await
-                            })
-                            .await;
-                        let jobs = match answer {
-                            Some(answer) => answer
-                                .map(|answer| answer.jobs)
-                                .map_err(|error| error.to_string()),
-                            None => Err(LOST.to_owned()),
-                        };
-                        let _ = control_views.send(DaemonView::Jobs(jobs));
-                    }
-                    Control::Processes(output) => {
-                        let answer = on_attachment(&mut control_target, |link, session| {
-                            let output = output.clone();
-                            async move {
-                                link.request::<SessionProcesses>(&SessionProcessesParams {
-                                    session,
-                                    output,
-                                })
-                                .await
-                            }
-                        })
-                        .await;
-                        let result = match answer {
-                            Some((_, answer)) => answer.map_err(|error| error.to_string()),
-                            None => Err(LOST.to_owned()),
-                        };
-                        let _ = control_views.send(DaemonView::Processes {
-                            asked: output,
-                            result,
-                        });
-                    }
-                    Control::Inspect(report) => {
-                        let answer =
-                            on_attachment(&mut control_target, |link, session| async move {
-                                link.request::<SessionInspect>(&SessionInspectParams {
-                                    session,
-                                    report,
-                                })
-                                .await
-                            })
-                            .await;
-                        let result = report_answer(answer);
-                        let _ = control_views.send(DaemonView::Report { report, result });
-                    }
-                    Control::ReloadHooks => {
+                    Change::ReloadHooks => {
                         let answer =
                             on_attachment(&mut control_target, |link, session| async move {
                                 let reload = link
@@ -413,7 +369,7 @@ impl DaemonRequests {
                             result: report_answer(answer),
                         });
                     }
-                    Control::Rename(title) => {
+                    Change::Rename(title) => {
                         let answer = on_attachment(&mut control_target, |link, session| {
                             let title = title.clone();
                             async move {
@@ -435,7 +391,7 @@ impl DaemonRequests {
                             "could not rename session: {error}"
                         )));
                     }
-                    Control::Delete { sessions, result } => {
+                    Change::Delete { sessions, result } => {
                         let mut answers = Vec::with_capacity(sessions.len());
                         for session in sessions {
                             // A session this TUI left is no longer attached;
@@ -462,7 +418,7 @@ impl DaemonRequests {
                         }
                         let _ = result.send(answers);
                     }
-                    Control::SetConfig { mut params, label } => {
+                    Change::SetConfig { mut params, label } => {
                         params.writer = Some(writer.clone());
                         let answer = on_connection(&mut control_target, &daemon, |link| {
                             let params = params.clone();
@@ -624,31 +580,31 @@ impl DaemonRequests {
 
     pub(super) fn request_mcp(&self) -> anyhow::Result<()> {
         self.control
-            .send(Control::Mcp)
+            .send(Control::Read(Read::Mcp))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn reload_mcp(&self) -> anyhow::Result<()> {
         self.control
-            .send(Control::ReloadMcp)
+            .send(Control::Change(Change::ReloadMcp))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn inspect(&self, report: SessionReport) -> anyhow::Result<()> {
         self.control
-            .send(Control::Inspect(report))
+            .send(Control::Read(Read::Inspect(report)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn reload_hooks(&self) -> anyhow::Result<()> {
         self.control
-            .send(Control::ReloadHooks)
+            .send(Control::Change(Change::ReloadHooks))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn request_jobs(&self) -> anyhow::Result<()> {
         self.control
-            .send(Control::Jobs)
+            .send(Control::Read(Read::Jobs))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -657,13 +613,13 @@ impl DaemonRequests {
         output: Option<ProcessOutputParams>,
     ) -> anyhow::Result<()> {
         self.control
-            .send(Control::Processes(output))
+            .send(Control::Read(Read::Processes(output)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
     pub(super) fn rename(&self, title: String) -> anyhow::Result<()> {
         self.control
-            .send(Control::Rename(title))
+            .send(Control::Change(Change::Rename(title)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -676,7 +632,7 @@ impl DaemonRequests {
     /// Writes settings without waiting for the active turn.
     pub(super) fn set_config(&self, params: ConfigSetParams, label: String) -> anyhow::Result<()> {
         self.control
-            .send(Control::SetConfig { params, label })
+            .send(Control::Change(Change::SetConfig { params, label }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
