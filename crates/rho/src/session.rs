@@ -423,6 +423,14 @@ impl Session {
             .map(str::to_owned))
     }
 
+    /// Whether a session is saved under exactly `id` in `cwd`'s workspace,
+    /// looked up in that workspace alone, without opening it.
+    pub(crate) fn is_saved_in_workspace(cwd: &Path, id: &str) -> anyhow::Result<bool> {
+        Ok(SessionStore::new(&session_root()?, cwd)
+            .resolve_exact_local(id)?
+            .is_some())
+    }
+
     /// The session that started the subagent saved under exactly `id` in
     /// `cwd`'s workspace, as its header records it, read without opening
     /// it, which another process may hold. `None` when it is no subagent's

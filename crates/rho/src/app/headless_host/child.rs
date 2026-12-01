@@ -17,7 +17,7 @@ use rho_tools::cancellation::RunCancellation;
 use super::{run_prompt, HeadlessView, ParentQuestions, PromptEnd, RunReporter, Stops};
 use crate::{
     app::{
-        agent_binding::BoundAgent,
+        agent_binding::{narrower_permission_mode, BoundAgent},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         session_runtime::{
             subagent_session, HostCapabilities, LeftOut, NodeSession, QuestionSupport, RunShape,
@@ -45,15 +45,20 @@ pub(crate) enum ChildSession {
     /// saved yet, or reports the final reply saved there.
     Reopen(rho_sdk::SessionId),
     /// The session a finished subagent run of the agent the child is bound
-    /// to saved under exactly this id, in the child's workspace. The child
-    /// sends its prompt there as the conversation's next turn.
-    FollowUp(rho_sdk::SessionId),
+    /// to saved under exactly `id`, in the child's workspace. The child sends
+    /// its prompt there as the conversation's next turn, in the mode its
+    /// first run ran in (or one a host saved on its session) or `ceiling`,
+    /// the parent's now, whichever is narrower.
+    FollowUp {
+        id: rho_sdk::SessionId,
+        ceiling: crate::permission::PermissionMode,
+    },
 }
 
 impl ChildSession {
     pub(crate) fn id(&self) -> &rho_sdk::SessionId {
         match self {
-            Self::New(id) | Self::Reopen(id) | Self::FollowUp(id) => id,
+            Self::New(id) | Self::Reopen(id) | Self::FollowUp { id, .. } => id,
         }
     }
 
@@ -62,15 +67,25 @@ impl ChildSession {
     fn journal(&self) -> crate::run_artifacts::JournalStart {
         match self {
             Self::New(_) | Self::Reopen(_) => crate::run_artifacts::JournalStart::New,
-            Self::FollowUp(_) => crate::run_artifacts::JournalStart::Continue,
+            Self::FollowUp { .. } => crate::run_artifacts::JournalStart::Continue,
         }
     }
 
     /// How the child's first turn starts once its session is open.
     fn first_turn(&self) -> FirstTurn {
         match self {
-            Self::New(_) | Self::Reopen(_) => FirstTurn::PromptUnlessSaved,
-            Self::FollowUp(_) => FirstTurn::Prompt,
+            Self::New(_) | Self::Reopen(_) => FirstTurn::PromptUnlessConversation,
+            Self::FollowUp { .. } => FirstTurn::Prompt,
+        }
+    }
+
+    /// The mode the child may run in at most, whatever it was launched or
+    /// saved with: a follow-up's parent may have narrowed its own since the
+    /// run began.
+    fn permission_ceiling(&self) -> Option<crate::permission::PermissionMode> {
+        match self {
+            Self::New(_) | Self::Reopen(_) => None,
+            Self::FollowUp { ceiling, .. } => Some(*ceiling),
         }
     }
 }
@@ -80,7 +95,7 @@ impl ChildSession {
 enum FirstTurn {
     /// Its prompt, unless the session holds a conversation already, as a
     /// reopened workflow node's may, which the turn continues instead.
-    PromptUnlessSaved,
+    PromptUnlessConversation,
     /// Its prompt, as the next turn of whatever conversation the session
     /// holds.
     Prompt,
@@ -168,6 +183,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     )?;
     let mut reporter = RunReporter::continue_into(sink, cwd.clone(), steering_slot.clone());
     let first_turn = session.first_turn();
+    let ceiling = session.permission_ceiling();
     let max_steps = std::num::NonZeroUsize::new(
         bound
             .step_limit()
@@ -193,7 +209,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
                 return Err(error);
             }
         },
-        ChildSession::FollowUp(id) => match subagent_session(&cwd, &id, &bound) {
+        ChildSession::FollowUp { id, .. } => match subagent_session(&cwd, &id, &bound) {
             Ok(stored) => (id, Some(stored)),
             Err(error) => {
                 reporter.finish_error(&error);
@@ -239,16 +255,28 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         added_dirs,
     };
     let open = async {
-        // `NodeSession::find` held a saved session to the agent the child is
-        // bound to, as its root session, which opens as the launch agent;
-        // `subagent_session` held it to that agent as a subagent's, which
-        // opens rebound as that subagent.
-        let runtime = match saved {
+        // `NodeSession::find` and `subagent_session` held a saved session to
+        // the agent the child is bound to, as its root session, which opens
+        // as the launch agent.
+        let mut runtime = match saved {
             None => {
                 SessionRuntime::open_new(opening, id, persistence, /*started_by*/ None).await?
             }
             Some(stored) => SessionRuntime::open_saved(opening, stored).await?,
         };
+        // After any saved settings were restored, so they cannot loosen it.
+        if let Some(ceiling) = ceiling {
+            let mode = narrower_permission_mode(runtime.permission_mode(), ceiling);
+            runtime
+                .set_permission_mode(mode, &config)
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "could not hold the follow-up to permission mode {}: {error}",
+                        mode.as_str()
+                    )
+                })?;
+        }
         // The parent steers the child's model turns through its handle.
         if let Some(slot) = &steering_slot {
             slot.publish(runtime.handle());
@@ -272,8 +300,8 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             // A reopened session saved before its prompt reached the model,
             // or not at all, holds no conversation and still needs it.
             let start = match (first_turn, runtime.has_conversation()) {
-                (FirstTurn::PromptUnlessSaved, true) => TurnStart::Continue,
-                (FirstTurn::PromptUnlessSaved, false) | (FirstTurn::Prompt, _) => {
+                (FirstTurn::PromptUnlessConversation, true) => TurnStart::Continue,
+                (FirstTurn::PromptUnlessConversation, false) | (FirstTurn::Prompt, _) => {
                     let input = UserInput::text(prompt);
                     view.prompt(&input);
                     TurnStart::Prompt(Turn {

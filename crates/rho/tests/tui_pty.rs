@@ -1022,6 +1022,11 @@ fn subagent_rail_mouse_activation_uses_release_and_survives_refresh() {
     assert_pass("subagent_rail_mouse");
 }
 
+#[test]
+fn a_followed_up_subagent_is_back_on_the_rail() {
+    assert_pass("subagent_follow_up_rail");
+}
+
 // Covers: /attach must open a full-screen picker of running subagents by role.
 // Owner: interactive TUI
 #[test]

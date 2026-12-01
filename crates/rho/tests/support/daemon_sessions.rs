@@ -1073,10 +1073,72 @@ async fn a_subagent_is_a_child_job_of_its_session() {
     );
 }
 
+/// Whether `session`'s file mentions `text` anywhere.
+fn mentions(sandbox: &Sandbox, session: &SessionId, text: &str) -> bool {
+    sandbox
+        .session_records(session)
+        .iter()
+        .any(|record| record.to_string().contains(text))
+}
+
+/// Has `session` delegate "Look around." to `agent`, whose `tool-call`
+/// fixture answers [`REPLY`], and waits until that result reached the
+/// parent, in a turn the daemon woke it for, and that turn ended. Returns
+/// the parent's job and the subagent's.
+async fn delegate_and_deliver(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    agent: &str,
+) -> (JobSummary, JobSummary) {
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": agent, "prompt": "Look around."},
+    });
+    sandbox.prompt_tool_call(client, session, &delegate).await;
+    let parent = settled_job(sandbox, client, session).await;
+    let first = settled(sandbox, client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+    sandbox
+        .poll_until("the first result to reach the parent", async || {
+            mentions(sandbox, session, REPLY).then_some(())
+        })
+        .await;
+    settled_job(sandbox, client, session).await;
+    (parent, first)
+}
+
+/// Has `session` follow up the subagent run `first` with `call`, a call its
+/// `tool-call` fixture makes, and returns the follow-up's job once it ended.
+async fn follow_up(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    first: &JobSummary,
+    call: &serde_json::Value,
+) -> JobSummary {
+    let follow_up = serde_json::json!({
+        "id": "follow-up",
+        "name": "agents",
+        "arguments": {"action": "message", "id": first.run, "message": call.to_string()},
+    });
+    sandbox.prompt_tool_call(client, session, &follow_up).await;
+    // The call starts the second run before the parent's turn ends.
+    settled_job(sandbox, client, session).await;
+    settled(sandbox, client, |job| {
+        job.kind == JobKind::Subagent && job.id != first.id
+    })
+    .await
+}
+
 // Covers: `agents message` to a subagent whose run ended follows it up: a
 // second run of it, listed under the same parent job with the same run id,
-// continues the subagent's own session with the message as its next turn,
-// and that run's result reaches the parent as the first run's did.
+// continues the subagent's own session, whose first turn it keeps, with the
+// message as its next turn, and that run's result reaches the parent as the
+// first run's did.
 // Owner: subagent follow-up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_finished_subagent_takes_a_follow_up() {
@@ -1088,58 +1150,21 @@ async fn a_finished_subagent_takes_a_follow_up() {
     let session = sandbox.new_session(&client).await;
     let notes = sandbox.workspace.join("follow-up.txt");
     std::fs::write(&notes, ANSWER).unwrap();
-    let mentions = |session: &SessionId, text: &str| {
-        sandbox
-            .session_records(session)
-            .iter()
-            .any(|record| record.to_string().contains(text))
-    };
-    let delegate = serde_json::json!({
-        "id": "delegate",
-        "name": "agent",
-        "arguments": {"agent_id": "explorer", "prompt": "Look around."},
-    });
-    sandbox.prompt_tool_call(&client, &session, &delegate).await;
-    let parent = settled_job(&sandbox, &client, &session).await;
-    let first = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let (parent, first) = delegate_and_deliver(&sandbox, &client, &session, "explorer").await;
     let child_session = first
         .session
         .clone()
         .expect("a Rho subagent writes a session");
-    // The first result reaches the parent, in a turn the daemon wakes it
-    // for, before the parent follows up.
-    sandbox
-        .poll_until("the first result to reach the parent", async || {
-            mentions(&session, REPLY).then_some(())
-        })
-        .await;
-    settled_job(&sandbox, &client, &session).await;
 
     let read = serde_json::json!({
         "id": "read",
         "name": "read_file",
         "arguments": {"path": notes},
     });
-    let follow_up = serde_json::json!({
-        "id": "follow-up",
-        "name": "agents",
-        "arguments": {"action": "message", "id": first.run, "message": read.to_string()},
-    });
-    sandbox
-        .prompt_tool_call(&client, &session, &follow_up)
-        .await;
-    // The call starts the second run before the parent's turn ends.
-    settled_job(&sandbox, &client, &session).await;
-    let second = settled(&sandbox, &client, |job| {
-        job.kind == JobKind::Subagent && job.id != first.id
-    })
-    .await;
+    let second = follow_up(&sandbox, &client, &session, &first, &read).await;
     sandbox
         .poll_until("the follow-up's result to reach the parent", async || {
-            mentions(&session, ANSWER).then_some(())
+            mentions(&sandbox, &session, ANSWER).then_some(())
         })
         .await;
     assert_eq!(
@@ -1148,7 +1173,8 @@ async fn a_finished_subagent_takes_a_follow_up() {
             second.parent,
             second.session,
             second.run,
-            mentions(&child_session, ANSWER),
+            mentions(&sandbox, &child_session, REPLY),
+            mentions(&sandbox, &child_session, ANSWER),
         ),
         (
             JobState::Completed,
@@ -1156,7 +1182,44 @@ async fn a_finished_subagent_takes_a_follow_up() {
             Some(child_session),
             first.run,
             true,
+            true,
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a follow-up runs no looser than its parent does when it follows
+// up, though its first run ran in a looser mode: a parent narrowed from
+// bypass to plan gets a follow-up whose write is denied.
+// Owner: subagent follow-up permissions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follow_up_runs_in_its_parents_narrower_mode() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (_, first) = delegate_and_deliver(&sandbox, &client, &session, "worker").await;
+    client
+        .request::<rho_protocol::methods::SessionConfigure>(&rho_protocol::SessionConfigureParams {
+            session: session.clone(),
+            change: rho_protocol::SessionChange::PermissionMode {
+                mode: rho_protocol::PermissionMode::Plan,
+            },
+        })
+        .await
+        .unwrap();
+
+    let blocked = sandbox.workspace.join("blocked.txt");
+    let write = serde_json::json!({
+        "id": "write",
+        "name": "write",
+        "arguments": {"path": blocked, "content": "written in plan mode"},
+    });
+    let second = follow_up(&sandbox, &client, &session, &first, &write).await;
+    assert_eq!(
+        (second.state, blocked.exists()),
+        (JobState::Completed, false),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

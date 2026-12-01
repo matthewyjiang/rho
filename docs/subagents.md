@@ -209,18 +209,23 @@ Neither tool waits for a reply. Use `questionnaire` when a human must answer bef
 Once a Rho agent finished and its result reached the parent, `agents` action
 `message` follows it up: the agent continues its own session, with everything
 it already read and did, taking the message as its next turn. The follow-up
-runs under the same run ID, title, and workspace (its worktree, if it had
-one), its turn appends to the run's attach view, and its result is delivered
-like the first. Daemon job lists show it as another run of the same agent
-session.
+runs under the same run ID, title (a new one, if it had none), and workspace
+(its worktree, if it had one), its turn appends to the run's attach view, and
+its result is delivered like the first. Daemon job lists show it as another
+run of the same agent session, and the rail shows it again while it works.
+
+A follow-up runs in the permission mode its first run ran in or the
+parent's mode now, whichever is narrower, so switching the parent to plan or
+supervised also holds its follow-ups to it.
 
 A follow-up is refused, with the reason, when:
 
-- the result has not reached the parent yet: read it with `agents status`
-  first, so the follow-up cannot replace a result nobody saw;
 - the agent ran on another runtime, such as Claude Code or Antigravity;
-- its session was not saved, as under `rho run --no-save`;
-- the directory it worked in, such as a removed worktree, is gone.
+- its session was not saved, as under `rho run --no-save`, or it ended before
+  saving anything;
+- the directory it worked in, such as a removed worktree, is gone;
+- the result has not reached the parent yet: read it with `agents status`
+  first, so the follow-up cannot replace a result nobody saw.
 
 ### Background delivery during a turn
 

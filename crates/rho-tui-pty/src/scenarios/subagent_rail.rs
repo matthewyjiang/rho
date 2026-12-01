@@ -121,3 +121,43 @@ pub(super) const SUBAGENT_RAIL_MOUSE_SCENARIO: Scenario = Scenario::new(
     SUBAGENT_RAIL_MOUSE_STEPS,
     /*smoke*/ false,
 );
+
+fn release_follow_up(harness: &mut PtyHarness) -> Result<()> {
+    super::release_fixture(harness, ".rho-fixture-release-follow-up")
+}
+
+// Covers: a run followed up after its result was delivered, which runs again
+// under the same id as a new daemon job, is back on the rail while the
+// follow-up works, and its new result reaches the parent.
+// Owner: daemon subagent rail.
+const SUBAGENT_FOLLOW_UP_RAIL_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("delegate_then_follow_up"),
+    Step::SubmitText("fixture agent follow-up"),
+    // The first result was delivered, which took its row off the rail, and
+    // the parent followed the run up.
+    Step::WaitText {
+        text: "follow-up sent",
+        timeout: STREAM,
+    },
+    Step::Phase("follow_up_on_the_rail"),
+    Step::Custom(wait_for_worker_row),
+    Step::Custom(release_follow_up),
+    Step::WaitText {
+        text: "follow-up result received",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const SUBAGENT_FOLLOW_UP_RAIL_SCENARIO: Scenario = Scenario::new(
+    "subagent_follow_up_rail",
+    "Show a followed-up run on the rail again while it works",
+    DEFAULT_SIZE,
+    SUBAGENT_FOLLOW_UP_RAIL_STEPS,
+    /*smoke*/ false,
+);

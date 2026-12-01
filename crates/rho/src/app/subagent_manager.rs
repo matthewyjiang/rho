@@ -2,8 +2,8 @@
 //!
 //! Spawn, observe, stop, follow-up, cost accounting, host-input bind, notices,
 //! and rail summaries live here so tools call a manager API instead of
-//! executor internals. A parent's messages to its runs, which follow up a
-//! finished run, are in `follow_up`.
+//! executor internals. A parent's messages to its runs, which steer a
+//! running run and follow up a finished one, are in `message`.
 
 use std::{
     collections::HashMap,
@@ -16,7 +16,8 @@ use {
     crate::agent::AgentDefinition,
     crate::app::{
         agent_executor::{
-            AgentExecutor, AgentRunHandle, ChildConversation, DelegatedBinding, LaunchWorkspace,
+            AgentExecutor, AgentLaunchRequest, AgentRunHandle, ChildConversation, DelegatedBinding,
+            LaunchWorkspace,
         },
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
@@ -28,8 +29,7 @@ use {
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
 
-mod follow_up;
-use follow_up::RunLaunch;
+mod message;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -85,6 +85,45 @@ struct AgentEntry {
     /// What the run launched with, which a follow-up launches with again;
     /// `None` only for a run a test registers without launching it.
     launch: Option<RunLaunch>,
+}
+
+/// What a run launched with, besides its prompt, which a follow-up of the
+/// run launches with again.
+#[derive(Clone)]
+struct RunLaunch {
+    binding: DelegatedBinding,
+    parent_session_id: rho_sdk::SessionId,
+    parent_workspace: Option<PathBuf>,
+    persistence: SessionPersistence,
+    output_file: PathBuf,
+    workspace: LaunchWorkspace,
+    /// Where the run works: its parent's workspace, or its worktree.
+    works_in: PathBuf,
+}
+
+impl RunLaunch {
+    /// The request that launches run `run_id` with `prompt`, holding
+    /// `conversation`.
+    fn request(
+        self,
+        run_id: &str,
+        prompt: &str,
+        events: Option<crate::app::subagent_pool::ChildEventSender>,
+        conversation: ChildConversation,
+    ) -> AgentLaunchRequest {
+        AgentLaunchRequest {
+            binding: self.binding,
+            prompt: prompt.to_owned(),
+            run_id: run_id.to_owned(),
+            parent_session_id: self.parent_session_id,
+            parent_workspace: self.parent_workspace,
+            persistence: self.persistence,
+            output_file: self.output_file,
+            events,
+            workspace: self.workspace,
+            conversation,
+        }
+    }
 }
 
 impl AgentEntry {

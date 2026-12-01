@@ -73,18 +73,8 @@ impl NodeSession {
         else {
             return Ok(Self::Unsaved);
         };
-        let fingerprint = agent.fingerprint().to_string();
-        let bound = match (
-            stored.delegated_agent_id()?,
-            stored.stored_agent_identity()?,
-        ) {
-            (None, Some((stored_id, stored_fingerprint))) => {
-                stored_id == agent.id().as_str() && stored_fingerprint == fingerprint
-            }
-            (Some(_), _) | (None, None) => false,
-        };
         anyhow::ensure!(
-            bound,
+            is_root_session_of(&stored, agent)?,
             "session '{id}' is not a session of workflow agent '{}' as the plan froze it; refusing to continue the node in it",
             agent.id(),
         );
@@ -95,11 +85,26 @@ impl NodeSession {
     }
 }
 
+/// Whether `stored` is `agent`'s root session, saved as `agent` exactly as
+/// it is bound, by id and fingerprint, which opens as that launch agent.
+fn is_root_session_of(stored: &StoredSession, agent: &BoundAgent) -> anyhow::Result<bool> {
+    Ok(
+        match (
+            stored.delegated_agent_id()?,
+            stored.stored_agent_identity()?,
+        ) {
+            (None, Some((stored_id, fingerprint))) => {
+                stored_id == agent.id().as_str() && fingerprint == agent.fingerprint().to_string()
+            }
+            (Some(_), _) | (None, None) => false,
+        },
+    )
+}
+
 /// The session a finished subagent run saved under `id` in `cwd`'s
 /// workspace, for a follow-up of that run to continue: it must be a
-/// subagent's session, saved as `agent` exactly as it is bound, which
-/// [`SessionRuntime::open_saved`] then opens it as, the launch agent of a
-/// subagent's root session.
+/// subagent's session and `agent`'s root session (see
+/// [`is_root_session_of`]).
 pub(crate) fn subagent_session(
     cwd: &Path,
     id: &SessionId,
@@ -108,13 +113,8 @@ pub(crate) fn subagent_session(
     let Some((stored, _history)) = StoredSession::open_exact_in_workspace(cwd, id.as_str())? else {
         anyhow::bail!("subagent session '{id}' is no longer saved");
     };
-    let saved_as = |(saved_id, fingerprint): (String, String)| {
-        saved_id == agent.id().as_str() && fingerprint == agent.fingerprint().to_string()
-    };
     anyhow::ensure!(
-        stored.origin()? == Some(SessionOrigin::Subagent)
-            && stored.delegated_agent_id()?.is_none()
-            && stored.stored_agent_identity()?.is_some_and(saved_as),
+        stored.origin()? == Some(SessionOrigin::Subagent) && is_root_session_of(&stored, agent)?,
         "session '{id}' is not a session of subagent '{}' as it was launched; refusing to follow it up",
         agent.id(),
     );

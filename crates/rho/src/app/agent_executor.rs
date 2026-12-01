@@ -73,7 +73,8 @@ pub(crate) enum ChildConversation {
     New,
     /// A follow-up of a finished Rho run: the session that run saved, which
     /// the follow-up continues with its prompt as the next turn, and the
-    /// title the run had, which it keeps.
+    /// title the run had, which it keeps, or none, when it gets a generated
+    /// one.
     FollowUp {
         session: rho_sdk::SessionId,
         title: Option<String>,
@@ -433,7 +434,16 @@ impl AgentExecutor {
                 RunTitle::Generate,
             ),
             ChildConversation::FollowUp { session, title } => (
-                ChildSession::FollowUp(session),
+                ChildSession::FollowUp {
+                    id: session,
+                    // The parent's mode now, which may be narrower than the
+                    // one the run it follows up was bound under.
+                    ceiling: self
+                        .config
+                        .read()
+                        .expect("delegated config lock")
+                        .permission_mode,
+                },
                 title.map_or(RunTitle::Generate, RunTitle::Keep),
             ),
         };
@@ -559,13 +569,9 @@ impl AgentExecutor {
         let mut initial = bound.artifact_identity().queued_status();
         initial.parent_session_id = role.parent().map(ToString::to_string);
         initial.worktree = worktree;
-        let generate_title = match title {
-            RunTitle::Generate => true,
-            RunTitle::Keep(title) => {
-                initial.title = Some(title);
-                false
-            }
-        };
+        if let RunTitle::Keep(kept) = &title {
+            initial.title = Some(kept.clone());
+        }
         // Executor owns the Queued and Starting boundaries; sinks
         // continue_from Starting. Write Queued here so the handle can observe
         // status before the task runs.
@@ -611,7 +617,7 @@ impl AgentExecutor {
             task_status_tx.send_modify(RunStatus::start_now);
             subagent::write_status(&output_file, &task_status_tx.borrow().clone())?;
 
-            if generate_title {
+            if let RunTitle::Generate = title {
                 spawn_run_title(
                     TitleRequest {
                         config: title_config,
