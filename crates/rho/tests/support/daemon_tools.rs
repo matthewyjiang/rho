@@ -48,19 +48,13 @@ fn recorded_pid(workspace: &Path, file: &str) -> Option<libc::pid_t> {
 fn running(pid: libc::pid_t) -> bool {
     // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
     // exists without sending anything.
-    if unsafe { libc::kill(pid, 0) } != 0 {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        stat.rsplit_once(") ")
-            .is_none_or(|(_, fields)| !fields.starts_with("Z "))
-    }
-    #[cfg(not(target_os = "linux"))]
-    true
+    let exists = unsafe { libc::kill(pid, 0) } == 0;
+    exists
+        && (!cfg!(target_os = "linux")
+            || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(") ")
+                    .is_none_or(|(_, fields)| !fields.starts_with("Z "))
+            }))
 }
 
 /// Kills the process groups of the sleepers still running when dropped, so
