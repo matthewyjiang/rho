@@ -10,9 +10,10 @@
 //! once it is done. `rho uninstall` stops the daemon before it removes
 //! anything.
 //!
-//! Whether a running daemon's file can be replaced comes from the daemon's
-//! platform boundary ([`daemon::REPLACEABLE_WHILE_RUNNING`]); nothing here
-//! branches on the operating system.
+//! Whether an installer can write over a running daemon's file comes from
+//! the daemon's platform boundary ([`daemon::REPLACEABLE_WHILE_RUNNING`]);
+//! an update that moves the running file aside first can on every platform.
+//! Nothing here branches on the operating system.
 
 use std::{io::Write, time::Duration};
 
@@ -42,16 +43,32 @@ const STATUS_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Where an installer put the new rho.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Installed {
-    /// At the path the old one had, as the install script, Cargo, pacman,
-    /// and dnf do.
+    /// At the path the old one had, by writing a new file over it, as the
+    /// install script, Cargo, pacman, and dnf do.
     OverTheExecutable,
+    /// At the path the old one had, after moving the running file aside,
+    /// as `rho update` does itself on Windows, where a running program's
+    /// file can be renamed but not written over.
+    MovingTheRunningAside,
     /// In a directory of its own, as mise and Scoop keep each version.
     AtAnotherPath,
+}
+
+impl Installed {
+    /// Whether the new rho can be put in place while the daemon runs the
+    /// old one, so the daemon can follow it there by itself.
+    fn while_daemon_runs(self) -> bool {
+        match self {
+            Self::MovingTheRunningAside => true,
+            Self::OverTheExecutable | Self::AtAnotherPath => daemon::REPLACEABLE_WHILE_RUNNING,
+        }
+    }
 }
 
 /// The daemon as `rho update` found it before installing, to follow once
 /// the installer ran.
 pub(crate) struct Watched {
+    installed: Installed,
     /// The rho that runs the update, by the path an installer writes over.
     updating: Option<Executable>,
     daemon: Before,
@@ -69,12 +86,16 @@ enum Before {
     OtherProtocol,
 }
 
-/// Finds the running daemon before `rho update` installs. Where the daemon
-/// would keep the installer from replacing the executable, an idle one is
-/// stopped, and `output` says how to stop a busy one.
-pub(crate) async fn before_update(output: &mut impl Write) -> anyhow::Result<Watched> {
+/// Finds the running daemon before `rho update` installs as `installed`
+/// says. Where the daemon would keep the installer from replacing the
+/// executable, an idle one is stopped, and `output` says how to stop a busy
+/// one.
+pub(crate) async fn before_update(
+    installed: Installed,
+    output: &mut impl Write,
+) -> anyhow::Result<Watched> {
     let paths = DaemonPaths::of_this_process()?;
-    let daemon = if daemon::REPLACEABLE_WHILE_RUNNING {
+    let daemon = if installed.while_daemon_runs() {
         match daemon::connect(&paths, ConnectAs::Command.hello()).await {
             Ok(connection) => Before::Running(Box::new(connection)),
             Err(ConnectError::NotRunning) => Before::Nothing,
@@ -86,6 +107,7 @@ pub(crate) async fn before_update(output: &mut impl Write) -> anyhow::Result<Wat
         Before::Nothing
     };
     Ok(Watched {
+        installed,
         updating: Executable::of_this_process().ok(),
         daemon,
     })
@@ -118,21 +140,17 @@ async fn make_way(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Resul
 const IN_PROGRESS: &str = "job(s), login(s), or session task(s) in progress";
 
 impl Watched {
-    /// Moves the daemon to the rho the update `installed`, or says when it
+    /// Moves the daemon to the rho the update installed, or says when it
     /// moves. Nothing is interrupted: a daemon with work in progress is
     /// left to finish it.
-    pub(crate) async fn follow(
-        self,
-        installed: Installed,
-        output: &mut impl Write,
-    ) -> anyhow::Result<()> {
+    pub(crate) async fn follow(self, output: &mut impl Write) -> anyhow::Result<()> {
         // Nothing was installed over a daemon that holds its executable.
-        if !daemon::REPLACEABLE_WHILE_RUNNING {
+        if !self.installed.while_daemon_runs() {
             return Ok(());
         }
         let paths = DaemonPaths::of_this_process()?;
-        match installed {
-            Installed::OverTheExecutable => {}
+        match self.installed {
+            Installed::OverTheExecutable | Installed::MovingTheRunningAside => {}
             Installed::AtAnotherPath => {
                 drop(self.daemon);
                 return retire(&paths, output).await;

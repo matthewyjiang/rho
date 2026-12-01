@@ -26,7 +26,8 @@ use super::platform::{self, FileIdentity};
 // Tripwire. Measured with the debug binary, 20 runs each: `rho --version`
 // exits in 8 ms median (9 ms max) idle, and 32 ms median (45 ms max) with
 // all 12 cores saturated. A binary that takes longer is hung or not rho;
-// the daemon then keeps running as it is.
+// the daemon then keeps running as it is, and `rho update` leaves the
+// installed rho as it was.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The binary the daemon runs, by the path it was started from.
@@ -108,26 +109,32 @@ impl Executable {
     /// Runs the binary at the daemon's path with `--version` and returns
     /// the rho version it prints.
     pub(crate) async fn probe(&self) -> Result<String, ProbeError> {
-        let child = tokio::process::Command::new(&self.path)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(ProbeError::Spawn)?;
-        let output = tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output())
-            .await
-            .map_err(|_| ProbeError::TimedOut)?
-            .map_err(ProbeError::Spawn)?;
-        if !output.status.success() {
-            return Err(ProbeError::Failed(output.status));
-        }
-        let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        match printed.strip_prefix("rho ") {
-            Some(version) if !version.is_empty() => Ok(version.to_owned()),
-            _ => Err(ProbeError::NotRho(printed)),
-        }
+        probe_version(&self.path).await
+    }
+}
+
+/// Runs the binary at `path` with `--version` and returns the rho version it
+/// prints, so a file is known to be a working rho before it is trusted.
+pub(crate) async fn probe_version(path: &Path) -> Result<String, ProbeError> {
+    let child = tokio::process::Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(ProbeError::Spawn)?;
+    let output = tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| ProbeError::TimedOut)?
+        .map_err(ProbeError::Spawn)?;
+    if !output.status.success() {
+        return Err(ProbeError::Failed(output.status));
+    }
+    let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    match printed.strip_prefix("rho ") {
+        Some(version) if !version.is_empty() => Ok(version.to_owned()),
+        _ => Err(ProbeError::NotRho(printed)),
     }
 }
 

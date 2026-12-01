@@ -102,7 +102,9 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
 
 /// Which file a path names: equal identities are the same file, unchanged.
 /// An installer replaces a running binary by renaming it away and writing a
-/// new file, which has its own creation time.
+/// new file. Its write time tells it apart: NTFS name tunneling gives a file
+/// that takes a name within seconds of the old one leaving it the old one's
+/// creation time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileIdentity {
     created: u64,

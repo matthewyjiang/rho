@@ -66,6 +66,8 @@ hmac = "0.13"
 # HPKE (RFC 9180) seals saved secrets copied between daemons (`rho/sync/*`).
 hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
 hex = "0.4"
+# Unpacks the Windows release archive `rho update` installs (`update_in_place.rs`).
+zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 zeroize = { version = "1", features = ["derive"] }
 digest-io = "0.1"
 starlark = "=0.14.3"

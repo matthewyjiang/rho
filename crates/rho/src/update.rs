@@ -11,7 +11,6 @@ use crate::installation::{
     self, cargo_install_root_contains_crate, cargo_update_root_for_exe, InstallHint,
     ManagedInstallation, ScoopInstallScope,
 };
-#[cfg(not(windows))]
 use anyhow::Context;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,11 @@ use tokio::process::Command;
 
 #[path = "update_check.rs"]
 mod check;
+#[path = "update_in_place.rs"]
+mod in_place;
 pub(crate) use check::{run_check, CheckFormat};
+#[cfg(windows)]
+pub(crate) use in_place::remove_update_leftovers;
 
 const RELEASES_URL: &str = "https://api.github.com/repos/matthewyjiang/rho/releases";
 // GitHub documents 100 as the maximum releases page size. Use it so old drafts
@@ -109,9 +112,30 @@ impl InstallMethod {
         }
     }
 
+    /// How `rho update` installs a release for this method on this
+    /// platform.
+    fn updater(self) -> Updater {
+        if !cfg!(windows) {
+            return Updater::Command;
+        }
+        match self {
+            Self::Script => Updater::InPlace,
+            Self::Cargo
+            | Self::Mise
+            | Self::Pacman
+            | Self::Dnf
+            | Self::Scoop
+            | Self::ScoopGlobal => Updater::PrintsCommand,
+        }
+    }
+
     /// Where this method's update puts the new rho, which decides whether
     /// a running daemon can re-execute it in place.
     fn installs(self) -> Installed {
+        match self.updater() {
+            Updater::InPlace => return Installed::MovingTheRunningAside,
+            Updater::Command | Updater::PrintsCommand => {}
+        }
         match self {
             Self::Cargo | Self::Pacman | Self::Dnf | Self::Script => Installed::OverTheExecutable,
             Self::Mise | Self::Scoop | Self::ScoopGlobal => Installed::AtAnotherPath,
@@ -119,14 +143,16 @@ impl InstallMethod {
     }
 
     /// Whether `rho update` needs a person at a terminal to finish: pacman
-    /// and dnf ask for sudo's password, and on Windows rho only prints the
-    /// command.
+    /// and dnf ask for sudo's password, and where rho only prints the
+    /// command, a person runs it.
     fn needs_terminal(self) -> bool {
-        match self {
-            Self::Pacman | Self::Dnf => true,
-            Self::Cargo | Self::Mise | Self::Scoop | Self::ScoopGlobal | Self::Script => {
-                cfg!(windows)
-            }
+        match self.updater() {
+            Updater::PrintsCommand => true,
+            Updater::InPlace => false,
+            Updater::Command => match self {
+                Self::Pacman | Self::Dnf => true,
+                Self::Cargo | Self::Mise | Self::Scoop | Self::ScoopGlobal | Self::Script => false,
+            },
         }
     }
 
@@ -143,6 +169,20 @@ impl InstallMethod {
             Self::Script => script_update_command_display(git_ref),
         })
     }
+}
+
+/// How `rho update` installs a release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Updater {
+    /// Runs the install method's update command.
+    Command,
+    /// Downloads the release and replaces its own executable
+    /// (`update_in_place.rs`): the install script's rho on Windows, where
+    /// running the script meant a hidden PowerShell (rho#106).
+    InPlace,
+    /// Prints the install method's command for a person to run: package
+    /// managers on Windows.
+    PrintsCommand,
 }
 
 #[derive(Deserialize)]
@@ -179,14 +219,54 @@ pub async fn latest_release(current_version: &str) -> anyhow::Result<UpdateInfo>
 
 pub async fn update_notice(current_version: &str) -> Option<String> {
     match tokio::time::timeout(Duration::from_millis(900), latest_release(current_version)).await {
-        Ok(Ok(update)) if update.is_available() => Some(format!(
-            "update available: v{} (current v{}). run `rho update` to {} via {}.",
-            update.latest_version,
-            update.current_version,
-            update_action_label(),
-            detect_install_method().label()
-        )),
+        Ok(Ok(update)) if update.is_available() => {
+            let method = detect_install_method();
+            Some(format!(
+                "update available: v{} (current v{}). run `rho update` to {} via {}.",
+                update.latest_version,
+                update.current_version,
+                update_action_label(method),
+                method.label()
+            ))
+        }
         Ok(Ok(_)) | Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+/// What `rho update` does, once it looked up the latest release.
+enum Plan {
+    /// Runs the install method's command, pinned to `git_ref`.
+    Run { git_ref: String },
+    /// Prints the install method's command, pinned to `git_ref`.
+    Print { git_ref: String },
+    /// Replaces the running rho with the release.
+    InPlace(UpdateInfo),
+}
+
+impl Plan {
+    /// `latest` is the release when one is newer, or why it could not be
+    /// looked up. Only the in-place update fails without it: a command
+    /// goes on, pinned to `main`.
+    fn new(method: InstallMethod, latest: anyhow::Result<UpdateInfo>) -> anyhow::Result<Self> {
+        let git_ref = |latest: anyhow::Result<UpdateInfo>| match latest {
+            Ok(update) => install_script_ref(update.latest_tag),
+            Err(err) => {
+                eprintln!("warning: could not check latest release: {err}");
+                println!("continuing with {} update command.", method.label());
+                "main".to_string()
+            }
+        };
+        Ok(match method.updater() {
+            Updater::Command => Self::Run {
+                git_ref: git_ref(latest),
+            },
+            Updater::PrintsCommand => Self::Print {
+                git_ref: git_ref(latest),
+            },
+            Updater::InPlace => {
+                Self::InPlace(latest.context("could not check the latest rho release")?)
+            }
+        })
     }
 }
 
@@ -194,29 +274,28 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
     let method = detect_install_method();
     println!("detected install method: {}", method.label());
 
-    // Pin the install script to the release tag being installed. If the release
-    // check fails we cannot know the tag, so fall back to `main` rather than
-    // block the update entirely.
-    let git_ref = match latest_release(current_version).await {
+    let latest = match latest_release(current_version).await {
         Ok(update) if update.is_available() => {
             println!(
                 "rho v{} is available (current v{}).",
                 update.latest_version, update.current_version
             );
-            install_script_ref(update.latest_tag)
+            Ok(update)
         }
         Ok(_) => {
             println!("rho is up to date (v{current_version}).");
             return Ok(());
         }
-        Err(err) => {
-            eprintln!("warning: could not check latest release: {err}");
-            println!("continuing with {} update command.", method.label());
-            "main".to_string()
-        }
+        Err(err) => Err(err),
     };
+    let plan = Plan::new(method, latest)?;
 
-    println!("update command: {}", method.update_command(&git_ref)?);
+    match &plan {
+        Plan::Run { git_ref } | Plan::Print { git_ref } => {
+            println!("update command: {}", method.update_command(git_ref)?);
+        }
+        Plan::InPlace(_) => {}
+    }
     match method {
         InstallMethod::Pacman => println!("pacman may prompt for your sudo password."),
         InstallMethod::Dnf => println!("dnf may prompt for your sudo password."),
@@ -232,7 +311,7 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
     let mut output = std::io::stdout();
     // The daemon is a courtesy to the update, never a reason to fail it: one
     // that could not be asked is reported and the update goes on.
-    let watched = daemon_install::before_update(&mut output)
+    let watched = daemon_install::before_update(method.installs(), &mut output)
         .await
         .inspect_err(|error| {
             eprintln!(
@@ -240,9 +319,19 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
             );
         })
         .ok();
-    run_update_command(method, &git_ref).await?;
+    match plan {
+        Plan::Run { git_ref } => run_update_command(method, &git_ref).await?,
+        Plan::Print { git_ref } => {
+            println!(
+                "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
+            );
+            println!("copy and run this command yourself to update:");
+            println!("{}", method.update_command(&git_ref)?);
+        }
+        Plan::InPlace(update) => update_in_place(method, &update).await?,
+    }
     if let Some(watched) = watched {
-        if let Err(error) = watched.follow(method.installs(), &mut output).await {
+        if let Err(error) = watched.follow(&mut output).await {
             eprintln!(
                 "warning: could not follow the running rho daemon: {error:#}; `rho daemon restart` moves it to the updated rho"
             );
@@ -251,42 +340,58 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<()> {
-    #[cfg(windows)]
-    {
-        println!(
-            "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
-        );
-        println!("copy and run this command yourself to update:");
-        println!("{}", method.update_command(git_ref)?);
-        return Ok(());
-    }
-
-    #[cfg(not(windows))]
-    {
-        let status = update_command(method, git_ref)?
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .await
-            .with_context(|| format!("failed to run {} update command", method.label()))?;
-
-        if !status.success() {
-            anyhow::bail!("{} update command exited with {status}", method.label());
-        }
-        Ok(())
-    }
+/// Replaces the running rho, installed by `method`, with `update`'s
+/// release.
+async fn update_in_place(method: InstallMethod, update: &UpdateInfo) -> anyhow::Result<()> {
+    let installed = std::env::current_exe().context("could not find the rho executable")?;
+    let aside = in_place::update(update, &installed).await.with_context(|| {
+        // The daemon still runs the installed rho, which the install script
+        // cannot write over.
+        format!(
+            "could not update rho in place; to update by hand, run `rho daemon stop` once its work is done, then: {}",
+            method
+                .update_command(&install_script_ref(update.latest_tag.clone()))
+                .unwrap_or_default()
+        )
+    })?;
+    println!(
+        "installed rho v{} at {}; rho removes the previous one, now {}, once nothing runs it",
+        update.latest_version,
+        installed.display(),
+        aside.display()
+    );
+    Ok(())
 }
 
 #[cfg(windows)]
-fn update_action_label() -> &'static str {
-    "show the update command"
+async fn run_update_command(method: InstallMethod, _git_ref: &str) -> anyhow::Result<()> {
+    // Unreachable: `InstallMethod::updater` never chooses `Updater::Command`
+    // on Windows, which spawns no update command.
+    anyhow::bail!("rho runs no {} update command on Windows", method.label())
 }
 
 #[cfg(not(windows))]
-fn update_action_label() -> &'static str {
-    "update"
+async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<()> {
+    let status = update_command(method, git_ref)?
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .await
+        .with_context(|| format!("failed to run {} update command", method.label()))?;
+
+    if !status.success() {
+        anyhow::bail!("{} update command exited with {status}", method.label());
+    }
+    Ok(())
+}
+
+/// What `rho update` does for `method`, as the update notice says it.
+fn update_action_label(method: InstallMethod) -> &'static str {
+    match method.updater() {
+        Updater::Command | Updater::InPlace => "update",
+        Updater::PrintsCommand => "show the update command",
+    }
 }
 
 #[cfg(not(windows))]

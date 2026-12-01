@@ -106,7 +106,7 @@ You can delete these leftovers. Rho 3 ignores them:
 When you update Rho, with `rho update`, the install script, Cargo, or pacman, the daemon switches to the new version once nothing is running.
 
 - With mise, run `rho daemon restart` after the update, once your work is done.
-- On Windows, `rho update` asks you to stop the daemon first. Run `rho daemon stop` once your work is done, then the update command it printed.
+- On Windows, `rho update` updates an `install.ps1` install itself, and the daemon switches once nothing is running. For Scoop, it asks you to stop the daemon first: run `rho daemon stop` once your work is done, then the update command it printed.
 
 `rho uninstall` also stops the daemon and interrupts running turns ([The daemon and services](/installation#the-daemon-and-services)).
 

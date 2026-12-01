@@ -6,7 +6,8 @@ use super::{InstallMethod, UpdateCheck, UpdateInfo};
 // Covers: the `rho update --check --json` object rho-ui parses: field and
 // method names, `update_available` from the version order, the command
 // pinned to the latest release tag (and none, so no lookup, without an
-// update), and which methods need a terminal.
+// update), and which methods need a terminal: on Windows, every method but
+// the install script's, whose rho `rho update` replaces itself.
 // Owner: update check report
 #[test]
 fn check_report_is_the_client_contract() {
@@ -65,7 +66,9 @@ fn check_report_is_the_client_contract() {
                 "update_available": true,
                 "method": "script",
                 "command": script_command,
-                "needs_terminal": cfg!(windows),
+                // On Windows `rho update` replaces the install script's
+                // rho itself.
+                "needs_terminal": false,
             }),
         ),
     ];
