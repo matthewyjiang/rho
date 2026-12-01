@@ -8,6 +8,10 @@ use crate::{
     provider::CODEX_TOKENS_ACCOUNT,
 };
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one Auth per OpenAI client; Codex is 225+ bytes on macOS, over the lint's threshold only there"
+)]
 pub enum Auth {
     ApiKey(String),
     Codex {
