@@ -28,6 +28,7 @@ pub mod diagnose;
 mod error;
 pub mod install;
 mod launch;
+pub mod manager;
 mod pipe;
 mod process;
 

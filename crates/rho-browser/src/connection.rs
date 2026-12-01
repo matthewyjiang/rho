@@ -122,6 +122,12 @@ impl Connection {
         self.request(&Scope::Browser, method, params).await
     }
 
+    /// Why the connection closed, such as the browser exiting, or `None`
+    /// while it is open.
+    pub fn closed(&self) -> Option<CloseReason> {
+        self.inner.shared.closed()
+    }
+
     /// Browser-level events, such as `Target.*`, from now on. The stream ends
     /// when the connection closes, or with [`StreamEnd::Lagged`] if it falls
     /// [`EVENT_BUFFER`] events behind.

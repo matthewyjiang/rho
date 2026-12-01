@@ -44,6 +44,27 @@ To move the pin, run `python3 scripts/pin_chrome_headless_shell.py <version>`
 it holds only regular files and the executable where rho looks for it, and
 rewrites `src/install/pin.rs`.
 
+## Sharing one browser
+
+`manager::Manager` keeps one browser for many users, such as Rho's sessions:
+
+- **Started on first use.** Nothing runs until `Manager::context` is first
+  called. Callers that arrive together share one launch. With
+  `Executable::Pinned`, a missing build is downloaded first.
+- **A context per user.** Each user gets its own browser context: its own
+  cookies, storage and cache. `Manager::release` disposes of it and closes its
+  tabs.
+- **A fresh profile per launch,** created under `ManagerOptions::profiles_dir`
+  and removed when that browser closes.
+- **Closed when idle.** The browser stays open while any `Context` is held, and
+  closes once none has been for `ManagerOptions::unload_idle_after`.
+- **Started again when lost.** After the browser closed while idle, or exited,
+  the next call starts a new one. `Context::opened` returns `Opened::Replaced`
+  for a user whose earlier context went with it, so the caller can say its
+  tabs are gone.
+- **Diagnosed when it won't start.** A failed launch carries the problems
+  `diagnose::diagnose` found. The manager never retries without the sandbox.
+
 ## The pipe on each platform
 
 | Platform | How the browser gets its ends |

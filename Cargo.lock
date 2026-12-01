@@ -5105,6 +5105,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "windows-sys 0.61.2",
  "zip",
 ]
@@ -5152,6 +5153,7 @@ dependencies = [
  "reqwest",
  "rho-a2ui",
  "rho-agent-tools",
+ "rho-browser",
  "rho-protocol",
  "rho-providers",
  "rho-sdk",
