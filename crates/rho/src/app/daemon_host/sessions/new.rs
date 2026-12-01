@@ -131,25 +131,33 @@ impl Sessions {
         // the config's.
         let set_up = match &choosing {
             Some(choosing) => match self.chosen_by(choosing).await {
-                Ok(chosen) => {
-                    set_up_started_session(
-                        &mut opened.runtime,
-                        &opened.config,
-                        &choosing.id,
-                        chosen,
-                    )
-                    .await
-                }
+                Ok(chosen) => match opened.engine.as_rho_mut() {
+                    Some(runtime) => {
+                        set_up_started_session(runtime, &opened.config, &choosing.id, chosen)
+                            .await
+                    }
+                    // Its agent runs its own model, in the mode the config
+                    // set as it bound: a mode chosen for it, which may be
+                    // stricter, fails the open rather than go unapplied.
+                    None if chosen.permission_mode.is_some() => Err(RpcError::new(
+                        ErrorCode::SessionOpenFailed,
+                        format!(
+                            "could not open the session in the permission mode chosen for the sessions {} starts: its agent, of another runtime, runs in the mode the config sets",
+                            choosing.id
+                        ),
+                    )),
+                    None => Ok(()),
+                },
                 Err(error) => Err(error),
             },
             None => Ok(()),
         };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
-            opened.runtime.shutdown().await;
+            opened.engine.discard_new().await;
             return Err(worktree::kept(error, worktree.as_ref()));
         }
-        let session = opened.runtime.session_id().clone();
+        let session = opened.engine.session_id().clone();
         let record = JobRecord {
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show.
@@ -158,7 +166,7 @@ impl Sessions {
                 None => Admission::Immediate,
             },
             parent: parent_job,
-            keeping: match opened.runtime.persistence() {
+            keeping: match opened.engine.persistence() {
                 crate::session::SessionPersistence::Saved => Keeping::Stored,
                 crate::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,
             },
@@ -169,7 +177,7 @@ impl Sessions {
             worktree: worktree.clone(),
             ..JobRecord::new_session(
                 job.clone(),
-                opened.runtime.workspace_root().to_path_buf(),
+                opened.engine.workspace_root().to_path_buf(),
                 session.clone(),
             )
         };

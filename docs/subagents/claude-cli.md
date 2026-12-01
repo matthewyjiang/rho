@@ -31,7 +31,7 @@ Use `runtime: claude-cli` when you want that subscription-backed child while the
 
 Skip this feature when you only need "a subagent on Opus" through Rho's normal provider path (API key or another provider). Set `model:` / `provider:` on a `runtime: rho` agent instead. You do not need Claude Code for that.
 
-Claude-cli agents are **delegated only**. The interactive root and `rho run` root cannot bind `runtime: claude-cli`. A Rho parent must launch them through the `agent` tool.
+Claude-cli agents run through the `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of their own, which resumes the Claude session each turn. The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
 
 ## How to use it
 
@@ -118,7 +118,7 @@ flowchart TD
 | Sign in | `/login claude-code` |
 | Define | `runtime: claude-cli` + Claude `tools:` / `model:` |
 | Permission mode | Plan or Bypass. Auto / Allow edits only with proven no-prompt `tools:` for that Rho class and `inherit_claude_config: false`. Unknown names fail closed |
-| Launch | Rho parent `agent` tool, delegated only |
+| Launch | Rho parent `agent` tool, or a [daemon session](/daemon#external-agent-sessions) |
 | Inspect | `/attach`, `/agents`, `/limits` |
 | Messaging | `agents` action `message`; steered into the running turn |
 | Full Claude transcript | `claude-agent-acp --cli --resume <session-id>` |

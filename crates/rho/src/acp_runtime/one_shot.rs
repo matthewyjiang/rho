@@ -140,8 +140,8 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
                 result = async {
-                    handshake::require_mode(&session, &response, &policy).await?;
-                    handshake::require_config(&session, &response, &policy).await
+                    handshake::require_mode(&session, (&response).into(), &policy).await?;
+                    handshake::require_config(&session, (&response).into(), &policy).await
                 } => result?,
             }
                     session.send_prompt(prompt)?;

@@ -96,10 +96,10 @@ impl Sessions {
             held_context: PromptContext::of(MODEL_CONTEXT),
             ..opened
         };
-        let session = opened.runtime.session_id().clone();
+        let session = opened.engine.session_id().clone();
         let record = JobRecord {
             admission: Admission::Immediate,
-            keeping: match opened.runtime.persistence() {
+            keeping: match opened.engine.persistence() {
                 crate::session::SessionPersistence::Saved => Keeping::Stored,
                 crate::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,
             },
@@ -107,7 +107,7 @@ impl Sessions {
             grant: with.grant,
             ..JobRecord::new_session(
                 job.clone(),
-                opened.runtime.workspace_root().to_path_buf(),
+                opened.engine.workspace_root().to_path_buf(),
                 session.clone(),
             )
         };

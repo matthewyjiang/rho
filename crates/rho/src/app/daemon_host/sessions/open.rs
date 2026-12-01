@@ -47,6 +47,8 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
+    acp_turns,
+    engine::Engine,
     pull_request_wake::PullRequestWake,
     setup::{Base, Setup},
     Owner,
@@ -72,7 +74,7 @@ use crate::{
     browser::Browsers,
     caller_context::CallerContext,
     config::Config,
-    session::Session as StoredSession,
+    session::{Session as StoredSession, SessionPersistence},
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
@@ -129,7 +131,7 @@ pub(super) enum Opening {
 }
 
 impl Opening {
-    fn cwd(&self) -> &Path {
+    pub(super) fn cwd(&self) -> &Path {
         match self {
             Self::New {
                 workspace: Workspace(cwd),
@@ -156,7 +158,8 @@ pub(super) struct OpenWith {
 
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
-    pub(super) runtime: SessionRuntime,
+    /// What runs its turns.
+    pub(super) engine: Engine,
     /// The config the session was built with, which every prompt reads.
     pub(super) config: Config,
     /// The global config it was built from, before its agent's own.
@@ -438,8 +441,53 @@ async fn open_runtime(
             bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
         }
     };
+    // An agent on another runtime runs the session's turns itself, with
+    // none of what Rho's loop builds below.
+    let agent = match agent.into_external() {
+        Ok(external) => {
+            // What Rho's loop alone takes, refused rather than left unused.
+            let refused =
+                |what: &str| anyhow::anyhow!("an agent of another runtime takes no {what}");
+            if let SessionUse::Read = session_use {
+                anyhow::bail!("an agent's session is read from its journal, not opened");
+            }
+            // Its agent keeps its own tools and instructions, which a client
+            // that leaves Rho's out must not get instead.
+            if left_out != crate::app::session_runtime::LeftOut::default() {
+                return Err(refused("leaving out tools, subagents or the system prompt"));
+            }
+            if !added_dirs.as_slice().is_empty() {
+                return Err(refused("added directories"));
+            }
+            if !host_mcp.is_empty() {
+                return Err(refused("MCP servers of its client's"));
+            }
+            if host_prompt.is_some() {
+                return Err(refused("system prompt of its client's"));
+            }
+            if let SessionPersistence::Ephemeral = persistence {
+                return Err(refused(
+                    "unsaved session: it keeps its conversation between turns",
+                ));
+            }
+            let turns = acp_turns::open(opening, external)?;
+            return Ok(OpenedSession {
+                engine: Engine::Acp(Box::new(turns)),
+                config,
+                global,
+                environment,
+                setup: SessionSetup {
+                    system_prompt: None,
+                    ..requested
+                },
+                owner: None,
+                held_context: PromptContext::default(),
+            });
+        }
+        Err(rho) => rho,
+    };
     // The agent's own config, which may pin a model and reasoning, replaces
-    // the loaded one; an agent on another runtime keeps it.
+    // the loaded one.
     let config = agent.rho_config().cloned().unwrap_or(config);
     let SettledConfig {
         config,
@@ -589,7 +637,7 @@ async fn open_runtime(
         }
     };
     Ok(OpenedSession {
-        runtime,
+        engine: Engine::Rho(Box::new(runtime)),
         config,
         global,
         environment,
@@ -630,7 +678,7 @@ fn bind_saved_agent(
 
 /// Agent `id` of `cwd`'s catalog as `environment`'s project trust finds it,
 /// its model chosen among those `environment`'s credentials can use, bound as a
-/// person's root session with `available_tools`.
+/// daemon session's root with `available_tools`.
 fn bind_agent(
     cwd: &Path,
     config: &Config,
@@ -643,7 +691,7 @@ fn bind_agent(
     AgentBinder::bind_with_credentials(
         definition,
         AgentInvocation {
-            role: AgentRole::InteractiveRoot,
+            role: AgentRole::DaemonRoot,
             available_tools,
         },
         config,

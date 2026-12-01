@@ -58,7 +58,7 @@ async fn a_prompt_sent_while_a_change_waits_runs_after_it() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = new_sessions(&home);
     let session = load(&sessions, &root, Load::Saved).await;
-    let ended_turn = session.runtime.try_lock().unwrap();
+    let ended_turn = session.engine.try_lock().unwrap();
 
     let configure = sessions.configure(plan_mode(&session));
     tokio::pin!(configure);
@@ -105,7 +105,7 @@ async fn a_prompt_sent_while_a_change_waits_runs_after_it() {
         .collect();
     // The turn's model call waits for a cancel: end it before the test does.
     session.cancel_turn();
-    let _ended = timeout(TEST_BUDGET, session.runtime.lock())
+    let _ended = timeout(TEST_BUDGET, session.engine.lock())
         .await
         .expect("the cancelled turn lets go of the runtime");
     assert_eq!(
@@ -131,7 +131,7 @@ async fn the_stop_answers_a_queued_change() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = new_sessions(&home);
     let session = load(&sessions, &root, Load::Saved).await;
-    let _turn = session.runtime.try_lock().unwrap();
+    let _turn = session.engine.try_lock().unwrap();
     let configure = sessions.configure(plan_mode(&session));
     tokio::pin!(configure);
     assert!(futures_util::poll!(configure.as_mut()).is_pending());
@@ -182,8 +182,8 @@ async fn added_context_reaches_the_model_and_a_later_replay() {
             _ => None,
         })
         .collect();
-    let runtime = session.runtime.try_lock().unwrap();
-    let runtime = runtime.as_ref().unwrap();
+    let runtime = session.engine.try_lock().unwrap();
+    let runtime = runtime.as_ref().unwrap().as_rho().unwrap();
     let read_by_model = runtime
         .history_for_tests()
         .contains(&rho_sdk::model::Message::user_text("Apply it: be brief"));
@@ -322,8 +322,8 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
     let session = load(&sessions, &root, Load::Saved).await;
     // The one model the session surely runs: its own.
     let model = {
-        let runtime = session.runtime.try_lock().unwrap();
-        let current = runtime.as_ref().unwrap().current_model();
+        let runtime = session.engine.try_lock().unwrap();
+        let current = runtime.as_ref().unwrap().as_rho().unwrap().current_model();
         wire::ModelRef {
             provider: current.provider,
             model: current.model,
@@ -360,10 +360,12 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         })
         .collect();
     let follows_config = !session
-        .runtime
+        .engine
         .try_lock()
         .unwrap()
         .as_ref()
+        .unwrap()
+        .as_rho()
         .unwrap()
         .keeps_settings_for_tests();
     let invalid = Err(wire::ErrorCode::InvalidParams.code());

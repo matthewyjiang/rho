@@ -12,7 +12,7 @@ use std::pin::Pin;
 use tokio::sync::watch;
 
 use crate::{
-    run_artifacts::{AttachmentEvent, LiveRunTitle, RunArtifactIdentity, RunArtifactSink},
+    run_artifacts::{AttachmentEvent, RunArtifactIdentity, RunArtifactSink},
     subagent::RunStatus,
 };
 
@@ -88,13 +88,14 @@ impl StatusSink {
         })
     }
 
-    /// Resume after the executor already wrote the Starting boundary.
+    /// Resume after the executor already wrote the Starting boundary, with
+    /// the title and journal start `overrides` set.
     pub(crate) fn continue_from(
         path: PathBuf,
         mut status: RunStatus,
         prompt: &str,
         status_tx: Option<watch::Sender<RunStatus>>,
-        live_title: Option<LiveRunTitle>,
+        overrides: &super::CliSessionOverrides,
         rate_limits: Option<Box<dyn RateLimitRecorder>>,
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
@@ -104,8 +105,8 @@ impl StatusSink {
             status,
             prompt,
             status_tx,
-            live_title,
-            crate::run_artifacts::JournalStart::New,
+            overrides.live_title.clone(),
+            overrides.journal,
         )?;
         inner.publish();
         Ok(Self {

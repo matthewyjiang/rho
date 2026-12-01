@@ -52,10 +52,12 @@ async fn a_context_report_is_read_between_turns() {
         .await
         .map(|answer| answer.report);
     let expected = session
-        .runtime
+        .engine
         .try_lock()
         .unwrap()
         .as_ref()
+        .unwrap()
+        .as_rho()
         .unwrap()
         .context_report();
     let during_turn = sessions

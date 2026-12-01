@@ -1,9 +1,11 @@
 //! Reading a saved session another engine than Rho's own loop ran
 //! ([`SessionEngine`]): a subagent or workflow agent node run on an
-//! external agent runtime, whose file holds only its prompt and reply. Its replay is what the run showed,
-//! from the run's attach journal, mapped as the run's live stream mapped it
-//! ([`ExternalEvents`]), so a client sees the run the same whether it
-//! followed it live or observes it later, after a restart included.
+//! external agent runtime, whose file holds its prompt and reply, or a
+//! daemon session such an agent runs turn by turn, whose file holds every
+//! prompt and reply. Its replay is what the agent showed, from the attach
+//! journal, mapped as the live stream mapped it ([`ExternalEvents`]), so a
+//! client sees it the same whether it followed it live or observes it
+//! later, after a restart included.
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +55,10 @@ pub(super) async fn read(
         SessionEngine::Acp {
             artifacts,
             permission_mode,
+        }
+        | SessionEngine::AcpSession {
+            artifacts,
+            permission_mode,
         } => (artifacts, permission_mode),
         SessionEngine::Unknown => {
             return Err(RpcError::new(
@@ -88,10 +94,12 @@ fn read_run(directory: &Path) -> anyhow::Result<(RunStatus, Vec<AttachmentEvent>
 }
 
 /// The stream of a run whose `status` and recorded `events` the run left,
-/// in permission mode `mode`, as its live stream showed it: one turn, the
-/// run, which ended as `ended` says, or as its status does when the daemon
-/// no longer knows its job. A run whose status never ended was cut short
-/// by a daemon that stopped.
+/// in permission mode `mode`, as its live stream showed it, framed as one
+/// turn, which ended as `ended` says, or as its status does when the daemon
+/// no longer knows its job. A daemon session's journal holds every turn,
+/// each from its prompt, so its replay shows them all, under that one
+/// turn's id, ending as its last turn did. A run whose status never ended
+/// was cut short by a daemon that stopped.
 fn replay(
     status: &RunStatus,
     events: &[AttachmentEvent],
@@ -111,10 +119,7 @@ fn replay(
         options,
         status.agent_id.clone().unwrap_or_default(),
     );
-    let mut mapped = ExternalEvents::default();
-    feed.publish(events.iter().flat_map(|event| mapped.map(event)));
-    // A journal a dying daemon cut off leaves its calls running.
-    feed.publish(mapped.cut_short());
+    publish_journal(&feed, events);
     let end = ended
         .or_else(|| run_end(status, /*stopping*/ false))
         .unwrap_or(TurnEnd::Interrupted);
@@ -123,6 +128,15 @@ fn replay(
     // Nothing of it runs or wakes it: it is settled.
     feed.update_activity(|| false);
     feed
+}
+
+/// Publishes to `feed` what a journal's `events` showed, as the live
+/// stream mapped them. A journal a dying daemon cut off leaves its calls
+/// running, which this closes.
+pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
+    let mut mapped = ExternalEvents::default();
+    feed.publish(events.iter().flat_map(|event| mapped.map(event)));
+    feed.publish(mapped.cut_short());
 }
 
 #[cfg(test)]

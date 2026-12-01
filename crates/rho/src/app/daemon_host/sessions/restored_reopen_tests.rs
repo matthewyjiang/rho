@@ -8,7 +8,7 @@ use rho_sdk::model::Message;
 use tempfile::TempDir;
 
 use super::{
-    opening_feed,
+    opening::opening_feed,
     test_sessions::{load, Load},
     Sessions,
 };
@@ -55,8 +55,8 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let session = load(&sessions, &root, Load::Saved).await;
     let first = {
-        let mut runtime = session.runtime.lock().await;
-        let runtime = runtime.as_mut().unwrap();
+        let mut runtime = session.engine.lock().await;
+        let runtime = runtime.as_mut().unwrap().as_rho_mut().unwrap();
         for text in ["first", "second"] {
             runtime
                 .append_context(
@@ -92,10 +92,10 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         })
         .await
         .unwrap();
-    let runtime = session.runtime.lock().await;
+    let runtime = session.engine.lock().await;
     let (reopened, _, _) = opening_feed(
         &sessions.jobs.get(&session.job).unwrap(),
-        runtime.as_ref().unwrap(),
+        runtime.as_ref().unwrap().as_rho().unwrap(),
         &Config::default(),
         /*auths*/ &[],
     );

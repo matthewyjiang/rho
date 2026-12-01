@@ -27,8 +27,8 @@ use crate::{
 /// Saves `text` as a prompt of `session`'s conversation, under `key` as a
 /// live turn would save it, and has its feed take the saved rows.
 async fn prompt(session: &LoadedSession, text: &str, key: Option<&str>) {
-    let mut runtime = session.runtime.lock().await;
-    let runtime = runtime.as_mut().unwrap();
+    let mut runtime = session.engine.lock().await;
+    let runtime = runtime.as_mut().unwrap().as_rho_mut().unwrap();
     runtime
         .append_context(
             text.into(),

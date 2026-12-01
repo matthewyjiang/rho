@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use rho_protocol as wire;
 
+use super::engine::Engine;
 use super::{turn::DAEMON_COMMANDS, LoadedSession, Sessions};
 pub(super) use crate::app::session_options::available_auths;
 use crate::{
@@ -68,8 +69,15 @@ impl Sessions {
         let sessions: Vec<Arc<LoadedSession>> = self.loaded().values().cloned().collect();
         for session in sessions {
             tokio::spawn(async move {
-                // `None` once the daemon's stop or the idle unload took it.
-                if let Some(runtime) = session.runtime.lock().await.as_mut() {
+                // `None` once the daemon's stop or the idle unload took it,
+                // and for an agent's session, whose agent signs in itself.
+                if let Some(runtime) = session
+                    .engine
+                    .lock()
+                    .await
+                    .as_mut()
+                    .and_then(Engine::as_rho_mut)
+                {
                     // Each session's own: their clients' credentials differ.
                     let auths = available_auths(runtime.credentials()).await;
                     if let Err(error) = runtime.follow_credentials(&session.config(), &auths).await

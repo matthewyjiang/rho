@@ -218,7 +218,7 @@ async fn one_turn_wakes_an_idle_starter_for_the_turns_it_started() {
 
         // Held, so a delivery turn the first end starts takes nothing until
         // every turn ended.
-        let held = fixture.starter.runtime.lock().await;
+        let held = fixture.starter.engine.lock().await;
         for child in &children {
             cancel(&fixture.sessions, child).await;
         }
@@ -442,7 +442,7 @@ async fn a_busy_starter_takes_the_notice_at_its_boundary_and_no_turn_follows() {
 
     // The starter's turn starts, and waits for the runtime held here
     // until the notice waits.
-    let held = fixture.starter.runtime.lock().await;
+    let held = fixture.starter.engine.lock().await;
     let prompted = fixture
         .sessions
         .prompt(prompt_params(&fixture.starter, /*key*/ None));

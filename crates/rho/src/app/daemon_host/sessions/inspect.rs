@@ -9,7 +9,7 @@ use rho_protocol::{
     SessionReportData, SessionReportParams, SessionReportResponse,
 };
 
-use super::{LoadedSession, Sessions};
+use super::{engine::agent_runs_it, LoadedSession, Sessions};
 use crate::app::{
     compaction_report::{session_compaction_report, CompactionReport},
     context_report::ContextReport,
@@ -49,9 +49,13 @@ impl Sessions {
         report: SessionReport,
     ) -> Result<ReadReport, RpcError> {
         let session = self.between_turns(session_id).await?;
-        let runtime = session.runtime.lock().await;
+        let runtime = session.engine.lock().await;
         // `None` once the daemon's stop or the idle unload took it.
-        let runtime = runtime.as_ref().ok_or_else(not_loaded)?;
+        let runtime = runtime
+            .as_ref()
+            .ok_or_else(not_loaded)?
+            .as_rho()
+            .ok_or_else(|| agent_runs_it("context and reports"))?;
         let (shown, typed) = match report {
             SessionReport::Context => {
                 let report = runtime.context_report();

@@ -1,7 +1,8 @@
 //! Bind ACP subagent runtimes (Antigravity).
 //!
-//! Antigravity is delegated-only, takes a pass-through model string, and supports
-//! only Plan and Bypass, which bind checks so launch never reaches spawn.
+//! Antigravity runs as a delegated child or a daemon session's root, takes a
+//! pass-through model string, and supports only Plan and Bypass, which bind
+//! checks so launch never reaches spawn.
 
 use crate::{
     agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},
@@ -35,7 +36,7 @@ pub(super) fn bind_antigravity_runtime(
     })
 }
 
-/// Delegated-only role, and no Rho `@alias` model. Parse already rejects
+/// A delegated or daemon session role, and no Rho `@alias` model. Parse already rejects
 /// aliases; constructed configs (tests, future loaders) must not slip past.
 fn check_delegated_pass_through(
     definition: &AgentDefinition,
@@ -45,10 +46,10 @@ fn check_delegated_pass_through(
     model_example: &str,
 ) -> anyhow::Result<()> {
     match invocation.role {
-        AgentRole::Delegated | AgentRole::Workflow => {}
+        AgentRole::Delegated | AgentRole::Workflow | AgentRole::DaemonRoot => {}
         AgentRole::InteractiveRoot | AgentRole::AutomationRoot => {
             anyhow::bail!(
-                "agent '{}': runtime {runtime} is delegated-only; use it through the agent tool, not as an interactive or automation root",
+                "agent '{}': runtime {runtime} runs through the agent tool or as a daemon session, not as an interactive or automation root",
                 definition.id
             );
         }

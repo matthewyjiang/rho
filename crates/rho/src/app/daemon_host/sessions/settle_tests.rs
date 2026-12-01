@@ -165,7 +165,7 @@ impl Fixture {
     /// runtime held here: it ends before it begins its prompt and leaves the
     /// news, as a delivery turn that fails first does.
     async fn news_left_by_delivery(&self, failed: &[&str], minutes: u64, turn: usize) {
-        let held = self.session.runtime.lock().await;
+        let held = self.session.engine.lock().await;
         self.sessions
             .pull_requests
             .fail_checks_for_tests(&self.forge, failed, minutes)
@@ -462,7 +462,7 @@ async fn a_held_result_starts_no_delivery_turn_until_the_next_turn() {
     fixture.end_turn(turn, TurnEnd::Cancelled);
     let rearmed = activity(&fixture.session);
     // Held here, so the delivery turn ends cancelled before it begins.
-    let runtime = fixture.session.runtime.lock().await;
+    let runtime = fixture.session.engine.lock().await;
     let released = fixture
         .sessions
         .deliver_idle_results(&fixture.session, &work)

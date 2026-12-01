@@ -30,10 +30,8 @@ use std::{sync::Arc, time::Duration};
 use rho_sdk::SessionId;
 use tokio::time::Instant;
 
-use super::{worktree::Prune, LoadedSession, Sessions};
-use crate::app::{
-    daemon_host::jobs::SessionJob, peer_sessions::PeerInbox, session_runtime::SessionRuntime,
-};
+use super::{engine::Engine, worktree::Prune, LoadedSession, Sessions};
+use crate::app::{daemon_host::jobs::SessionJob, peer_sessions::PeerInbox};
 
 /// How long a session sits idle before the daemon unloads or discards it,
 /// unless `rho daemon run --unload-idle-after` says otherwise.
@@ -158,9 +156,9 @@ impl Sessions {
             idle_since
         };
         // Free: no turn runs, and none starts on an unloaded session.
-        let runtime = session.runtime.lock().await.take();
+        let runtime = session.engine.lock().await.take();
         // Evicted, so no turn can save it now. `None`: the stop took it.
-        let saved = runtime.as_ref().is_none_or(SessionRuntime::is_saved);
+        let saved = runtime.as_ref().is_none_or(Engine::is_saved);
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
@@ -241,7 +239,7 @@ impl LoadedSession {
         if self.turn().hold.is_some() {
             return true;
         }
-        match self.runtime.try_lock() {
+        match self.engine.try_lock() {
             Ok(runtime) => runtime.as_ref().is_some_and(|runtime| {
                 (!self.wake_held() && runtime.has_background_work())
                     || (!runtime.is_saved() && self.feed.followed())
@@ -257,7 +255,7 @@ impl LoadedSession {
     /// stopped the session's work does. So does a runtime a turn that just
     /// ended still holds.
     fn runtime_keeps_loaded(&self) -> bool {
-        match self.runtime.try_lock() {
+        match self.engine.try_lock() {
             Ok(runtime) => runtime
                 .as_ref()
                 .is_some_and(|runtime| !self.wake_held() && runtime.has_background_work()),

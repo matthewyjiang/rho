@@ -13,3 +13,9 @@ stdio.
   (kind `execute`; expect `allow` in Bypass), the command result, final text
   `rho-antigravity-acp-e2e-ok`, then `end_turn`. Request shapes and option ids
   follow live `agy acp` 1.5.0 recordings (2026-11-04).
+- `session.json`: a daemon session the agent runs turn by turn, one `agy`
+  process per turn. It advertises `sessionCapabilities.resume`. A process that
+  opens with `session/new` replies `rho-antigravity-session-first`; one that
+  resumes `scripted-session` replies `rho-antigravity-session-resumed`.
+- `session_hang.json`: the same session, whose every turn waits for
+  `session/cancel`.

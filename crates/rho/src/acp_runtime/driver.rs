@@ -18,8 +18,9 @@ use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
-        CancelNotification, NewSessionRequest, RequestPermissionOutcome, RequestPermissionRequest,
-        RequestPermissionResponse, SessionNotification, SessionUpdate, ToolCallContent, ToolCallId,
+        CancelNotification, NewSessionRequest, NewSessionResponse, RequestPermissionOutcome,
+        RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
+        ResumeSessionResponse, SessionNotification, SessionUpdate, ToolCallContent, ToolCallId,
         ToolCallStatus,
     },
     v1::{ActiveSession, SessionMessage, SessionSetup},
@@ -99,6 +100,8 @@ fn answer_extension<P: AcpAgentPolicy, Marker: Protocol>(
 pub(super) struct DriverContext<'a> {
     pub(super) prompt: &'a str,
     pub(super) cwd: &'a Path,
+    /// The agent's session to resume instead of starting one.
+    pub(super) resume: Option<&'a str>,
     pub(super) cancellation: &'a RunCancellation,
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
@@ -113,6 +116,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let DriverContext {
         prompt,
         cwd,
+        resume,
         cancellation,
         inbox,
         renderer,
@@ -146,15 +150,36 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let session_meta = policy.lock().expect("ACP policy").session_meta();
             // Only startup is bounded: once the session exists, turns have
             // no deadline.
-            let SessionSetup { session, response, .. } = tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                setup = bounded(
-                    "session/new",
-                    cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta))
-                        .block_task()
-                        .start_session(),
-                ) => setup?,
+            let (session, response) = match resume {
+                None => {
+                    let SessionSetup { session, response, .. } = tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
+                        setup = bounded(
+                            "session/new",
+                            cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta))
+                                .block_task()
+                                .start_session(),
+                        ) => setup?,
+                    };
+                    (session, SetUpBy::New(response))
+                }
+                Some(_) if !features.resume => {
+                    return Err(error("acp: the agent cannot resume its session: it does not advertise sessionCapabilities.resume"));
+                }
+                Some(id) => {
+                    let SessionSetup { session, response, .. } = tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
+                        setup = bounded(
+                            "session/resume",
+                            cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta))
+                                .block_task()
+                                .start_session(),
+                        ) => setup?,
+                    };
+                    (session, SetUpBy::Resume(response))
+                }
             };
             sink.apply_effect(StreamEffect::Status(StatusPatch {
                 runtime_session_id: Some(session.session_id().to_string()),
@@ -164,11 +189,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 biased;
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, Some(session.session_id().to_string()))),
                 result = async {
-                    handshake::require_mode(&session, &response, &policy).await?;
-                    handshake::require_config(&session, &response, &policy).await
+                    handshake::require_mode(&session, response.set_up(), &policy).await?;
+                    handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, DriverContext { prompt, cwd, cancellation, inbox, renderer, sink }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink }, &events_tx, &mut events_rx).await
         }).await;
     match outcome {
         Ok(outcome) => Ok(outcome),
@@ -184,6 +209,21 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             Ok(DriverOutcome::stopped(renderer, None))
         }
         Err(source) => Err(format!("acp: {source}")),
+    }
+}
+
+/// The answer to the request that set the session up.
+enum SetUpBy {
+    New(NewSessionResponse),
+    Resume(ResumeSessionResponse),
+}
+
+impl SetUpBy {
+    fn set_up(&self) -> handshake::SetUp<'_> {
+        match self {
+            Self::New(response) => response.into(),
+            Self::Resume(response) => response.into(),
+        }
     }
 }
 

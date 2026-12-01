@@ -38,6 +38,17 @@ impl SessionMcp {
         }
     }
 
+    /// The inventory of a session with no MCP servers of Rho's, as one an
+    /// agent of another runtime runs, under the config at `config_path`.
+    pub(super) fn none(config_path: PathBuf) -> Self {
+        Self {
+            report: McpSessionReport::default(),
+            catalog: McpCatalog::default(),
+            config_path,
+            tool_sources: None,
+        }
+    }
+
     pub(super) fn snapshot(&self) -> SessionMcpInventoryAnswer {
         let mut inventory = session_mcp_inventory(&self.report, &self.catalog, &self.config_path);
         inventory.tool_sources_loading = self

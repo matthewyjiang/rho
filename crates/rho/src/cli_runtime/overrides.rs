@@ -15,6 +15,14 @@ pub(crate) struct CliSessionOverrides {
     /// Hears what the run records, as it records it: set when a host
     /// follows the run live.
     pub(crate) observer: Option<Box<dyn super::status_sink::RunObserver>>,
+    /// The agent's own session the run resumes, as a later turn of a
+    /// session the agent runs turn by turn does, instead of starting one.
+    /// The run then sends its prompt alone: the session already has the
+    /// agent's instructions.
+    pub(crate) resume: Option<String>,
+    /// Where the run's attach journal starts, for a run whose launcher
+    /// wrote its starting status: after an earlier turn's, for a later turn.
+    pub(crate) journal: crate::run_artifacts::JournalStart,
 }
 
 pub(crate) type BeforeSpawn =

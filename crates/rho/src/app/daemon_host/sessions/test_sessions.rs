@@ -141,7 +141,7 @@ async fn opened(
         &sessions.jobs.get(&job).unwrap(),
         Arc::clone(&sessions.jobs),
         OpenedSession {
-            runtime,
+            engine: super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::default()),
             environment: SessionEnvironment::default(),

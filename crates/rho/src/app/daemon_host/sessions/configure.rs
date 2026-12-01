@@ -40,6 +40,7 @@ use rho_protocol::{
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
+use super::engine::agent_runs_it;
 use super::{being_deleted, options::available_auths, queued::Queued, stopping, Held, Sessions};
 use crate::{
     app::{
@@ -161,7 +162,7 @@ impl Sessions {
             // that sees the count starts a turn that queues behind it.
             (
                 held,
-                Queued::join(&session.runtime),
+                Queued::join(&session.engine),
                 turn.plan_switches,
                 turn.prompts,
             )
@@ -178,6 +179,9 @@ impl Sessions {
         let Some(runtime) = runtime.as_mut() else {
             return Err(stopping());
         };
+        let runtime = runtime
+            .as_rho_mut()
+            .ok_or_else(|| agent_runs_it("settings"))?;
         // Read under the runtime's lock, which a credential write's refresh
         // waits for (see `Sessions::models_changed`): a refresh queued
         // before this ran first, and one queued after runs once this is

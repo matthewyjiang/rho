@@ -22,6 +22,7 @@ use rho_providers::model::{models_dev::cached_model_metadata, ModelMetadata, Mod
 use rho_sdk::{CancellationToken, ModelCallMetrics};
 use tokio::sync::Notify;
 
+use super::engine::Engine;
 use super::{cost, LoadedSession, Sessions};
 use crate::{
     app::session_runtime::SessionRuntime,
@@ -285,9 +286,13 @@ impl LoadedSession {
         // Asked only for an idle hold, so a session nothing warms never
         // contends for its runtime.
         let runtime = (warms && !turn_under_way)
-            .then(|| self.runtime.try_lock().ok())
+            .then(|| self.engine.try_lock().ok())
             .flatten();
-        let idle_runtime = runtime.as_ref().and_then(|runtime| runtime.as_ref());
+        // Only Rho's loop warms its cache.
+        let idle_runtime = runtime
+            .as_ref()
+            .and_then(|runtime| runtime.as_ref())
+            .and_then(Engine::as_rho);
         if warms && !turn_under_way && (idle_runtime.is_none() || self.turn().hold.is_some()) {
             // Something else has the runtime for a moment: a turn that just
             // ended, a settings change, a client's request. That is no

@@ -90,6 +90,20 @@ impl SessionBackground {
         }
     }
 
+    /// The background work of session `session_id`, which has none: no
+    /// tool of Rho's runs work of its own there, as in a session an agent of
+    /// another runtime runs.
+    pub(super) fn none(session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            wait: BackgroundWait::HoldPrompt,
+            sources: Mutex::new(Sources::default()),
+            workflows: WorkflowRunTracker::new(),
+            replaced: watch::Sender::new(0),
+            dropped: CancellationToken::new(),
+        }
+    }
+
     /// The background work of session `session_id`, which waits for it as
     /// `wait`, from these managers rather than a runtime's tools.
     #[cfg(test)]

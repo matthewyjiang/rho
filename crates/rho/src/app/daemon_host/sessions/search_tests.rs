@@ -516,7 +516,7 @@ async fn a_streamed_reply_keeps_its_id_in_the_replay_and_search() {
         .unwrap();
     // The turn holds the runtime until its end is recorded.
     drop(
-        timeout(TEST_BUDGET, session.runtime.lock())
+        timeout(TEST_BUDGET, session.engine.lock())
             .await
             .expect("the turn ends"),
     );

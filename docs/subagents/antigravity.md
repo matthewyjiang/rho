@@ -22,7 +22,7 @@ Use `runtime: antigravity` when you want a Gemini-backed Antigravity child while
 - Give the child a closed tool allow list that agy itself enforces, and run it as a read-and-plan child (Plan) or a worker (Bypass)
 - Steer a running child with follow-up messages, delivered as its next turn
 
-Antigravity agents are **delegated only**. The interactive root and `rho run` root cannot bind `runtime: antigravity`; a Rho parent launches them through the `agent` tool.
+Antigravity agents run through the `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of their own, which resumes the agy session each turn. The interactive root and `rho run` root cannot bind `runtime: antigravity`.
 
 ## How to use it
 
@@ -99,7 +99,7 @@ agy's `default` mode also honors your agy `toolPermission` setting, which can ap
 | Check | `/doctor` or `rho doctor` (`agy` row), `/info` |
 | Define | `runtime: antigravity` + `tools:` + optional `model:` |
 | Permission mode | Plan or Bypass only |
-| Launch | Rho parent `agent` tool, delegated only |
+| Launch | Rho parent `agent` tool, or a [daemon session](/daemon#external-agent-sessions) |
 | Messaging | `agents` action `message`; delivered as the next turn |
 | Inspect | `/attach` |
 

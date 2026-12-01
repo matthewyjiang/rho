@@ -41,8 +41,12 @@ impl Sessions {
         params: SessionTreeParams,
     ) -> Result<SessionTreeResponse, RpcError> {
         let session = self.between_turns(&params.session).await?;
-        let runtime = session.runtime.lock().await;
-        let runtime = runtime.as_ref().ok_or_else(super::inspect::not_loaded)?;
+        let runtime = session.engine.lock().await;
+        let runtime = runtime
+            .as_ref()
+            .ok_or_else(super::inspect::not_loaded)?
+            .as_rho()
+            .ok_or_else(|| super::engine::agent_runs_it("conversation tree"))?;
         let rows = runtime.tree_rows().map_err(|error| {
             RpcError::new(
                 ErrorCode::InternalError,
@@ -65,8 +69,12 @@ impl Sessions {
     ) -> Result<SessionRewindPreviewResponse, RpcError> {
         let target = node_from_wire(&params.checkpoint)?;
         let session = self.between_turns(&params.session).await?;
-        let runtime = session.runtime.lock().await;
-        let runtime = runtime.as_ref().ok_or_else(super::inspect::not_loaded)?;
+        let runtime = session.engine.lock().await;
+        let runtime = runtime
+            .as_ref()
+            .ok_or_else(super::inspect::not_loaded)?
+            .as_rho()
+            .ok_or_else(|| super::engine::agent_runs_it("conversation tree"))?;
         let RewindPreview {
             tip,
             turns,
