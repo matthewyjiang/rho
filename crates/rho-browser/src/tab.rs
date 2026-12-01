@@ -1,0 +1,389 @@
+//! One tab: opened at a fixed viewport, it loads pages and waits until each
+//! is ready to read.
+//!
+//! A page is ready at its `load` event or once its network is almost idle
+//! (no more than two requests open for 500 ms), whichever comes first, so a
+//! page that keeps loading ads or a stream does not hold the caller until
+//! its limit.
+
+use crate::cdp::emulation::SetDeviceMetricsOverride;
+use crate::cdp::page::{
+    self, DialogKind, GetFrameTree, GetNavigationHistory, HandleJavaScriptDialog,
+    JavascriptDialogOpening, LifecycleEvent, NavigateToHistoryEntry, NavigatedWithinDocument,
+    SetLifecycleEventsEnabled, StopLoading,
+};
+use crate::cdp::target::{CloseTarget, CreateTarget, GetTargetInfo, TargetInfo};
+use crate::cdp::{BrowserContextId, FrameId};
+use crate::{CdpError, Connection, Event, EventStream, PageSession, StreamEnd};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// A tab's size in CSS pixels, whatever the browser's window size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A move through a tab's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Back,
+    Forward,
+    Reload,
+}
+
+/// Why a page did not become ready.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadError {
+    #[error(transparent)]
+    Cdp(#[from] CdpError),
+    /// Chrome could not load the page, such as for
+    /// `net::ERR_NAME_NOT_RESOLVED`. The tab shows Chrome's error page.
+    #[error("the page failed to load: {0}")]
+    Failed(String),
+    /// The page was still loading at the caller's limit. Its loading was
+    /// stopped, so the tab answers other commands again; it shows what it
+    /// had drawn by then.
+    #[error("the page did not finish loading within {} s", .0.as_secs())]
+    TimedOut(Duration),
+    /// There is no earlier page to go back to, or later one to go forward
+    /// to.
+    #[error("there is no page to go {} to in this tab's history", direction(*.0))]
+    NoHistory(Step),
+    /// The tab closed, or the browser exited, while the page loaded.
+    #[error("the tab closed while the page loaded")]
+    Closed,
+}
+
+fn direction(step: Step) -> &'static str {
+    match step {
+        Step::Back => "back",
+        Step::Forward => "forward",
+        Step::Reload => "reload",
+    }
+}
+
+/// An open tab, attached.
+#[derive(Debug, Clone)]
+pub struct Tab {
+    connection: Connection,
+    page: PageSession,
+    frame: FrameId,
+    /// Dialogs the page opened, and the tab answered, since the last
+    /// [`Tab::take_dialogs`].
+    dialogs: Arc<Mutex<Dialogs>>,
+}
+
+/// How many answered dialogs a tab keeps until they are taken; it counts
+/// the rest. A tripwire for a page that opens one after another in a loop,
+/// which would otherwise grow the list without end.
+pub const DIALOGS_KEPT: usize = 10;
+
+/// The dialogs a page opened, each already answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dialogs {
+    /// The first [`DIALOGS_KEPT`] of them.
+    pub kept: Vec<JavascriptDialogOpening>,
+    /// How many more there were.
+    pub dropped: usize,
+}
+
+impl Dialogs {
+    fn push(&mut self, dialog: JavascriptDialogOpening) {
+        if self.kept.len() < DIALOGS_KEPT {
+            self.kept.push(dialog);
+        } else {
+            self.dropped += 1;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+}
+
+impl Tab {
+    /// Opens a blank tab in `context` that renders at `viewport`.
+    pub async fn open(
+        connection: &Connection,
+        context: &BrowserContextId,
+        viewport: Viewport,
+    ) -> Result<Self, CdpError> {
+        let created = connection
+            .call(&CreateTarget {
+                url: "about:blank".to_owned(),
+                browser_context_id: Some(context.clone()),
+            })
+            .await?;
+        let set_up = async {
+            let page = connection.attach(&created.target_id).await?;
+            page.call(&page::Enable {}).await?;
+            page.call(&SetLifecycleEventsEnabled { enabled: true })
+                .await?;
+            page.call(&SetDeviceMetricsOverride {
+                width: viewport.width,
+                height: viewport.height,
+                device_scale_factor: 1.0,
+                mobile: false,
+            })
+            .await?;
+            let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
+            let dialogs = Arc::default();
+            answer_dialogs(page.clone(), Arc::clone(&dialogs));
+            Ok(Self {
+                connection: connection.clone(),
+                page,
+                frame,
+                dialogs,
+            })
+        };
+        match set_up.await {
+            Ok(tab) => Ok(tab),
+            Err(error) => {
+                // Best effort: the error says what went wrong either way.
+                let _ = connection
+                    .call(&CloseTarget {
+                        target_id: created.target_id,
+                    })
+                    .await;
+                Err(error)
+            }
+        }
+    }
+
+    /// The tab's session, for calls this type does not wrap.
+    pub fn page(&self) -> &PageSession {
+        &self.page
+    }
+
+    /// The tab's main frame.
+    pub fn frame(&self) -> &FrameId {
+        &self.frame
+    }
+
+    /// Loads `url` and waits until the page is ready, for at most `limit`
+    /// in all: `Page.navigate` itself answers only once the server does. A
+    /// move within the current document, such as to an anchor, is ready at
+    /// once.
+    pub async fn load(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
+        self.within(limit, async {
+            let events = self.page.events();
+            let navigated = self
+                .page
+                .call(&page::Navigate {
+                    url: url.to_owned(),
+                })
+                .await?;
+            if let Some(error) = navigated.error_text {
+                return Err(LoadError::Failed(error));
+            }
+            match navigated.loader_id {
+                Some(loader) => self.settle(events, Ready::of(loader)).await,
+                None => Ok(()),
+            }
+        })
+        .await
+    }
+
+    /// Takes `step` and waits until the page it lands on is ready, for at
+    /// most `limit` in all.
+    pub async fn go(&self, step: Step, limit: Duration) -> Result<(), LoadError> {
+        self.within(limit, self.step(step)).await
+    }
+
+    async fn step(&self, step: Step) -> Result<(), LoadError> {
+        let events = self.page.events();
+        match step {
+            Step::Reload => {
+                self.page.call(&page::Reload {}).await?;
+            }
+            Step::Back | Step::Forward => {
+                let history = self.page.call(&GetNavigationHistory {}).await?;
+                let index = match step {
+                    Step::Back => history.current_index.checked_sub(1),
+                    Step::Forward | Step::Reload => history.current_index.checked_add(1),
+                };
+                let entry = index
+                    .and_then(|index| history.entries.get(index))
+                    .ok_or(LoadError::NoHistory(step))?;
+                self.page
+                    .call(&NavigateToHistoryEntry { entry_id: entry.id })
+                    .await?;
+            }
+        }
+        self.settle(events, Ready::next_document()).await
+    }
+
+    /// `load`, or [`LoadError::TimedOut`] once `limit` passes. A load
+    /// that times out, or whose caller gives up on it, is stopped: a
+    /// navigation still waiting for its server holds up the page's other
+    /// commands.
+    async fn within(
+        &self,
+        limit: Duration,
+        load: impl std::future::Future<Output = Result<(), LoadError>>,
+    ) -> Result<(), LoadError> {
+        let mut unfinished = StopOnDrop(Some(self.page.clone()));
+        let loaded = tokio::time::timeout(limit, load).await;
+        let page = unfinished.0.take().expect("set above");
+        match loaded {
+            Ok(loaded) => loaded,
+            Err(_) => {
+                stop_loading(&page).await;
+                Err(LoadError::TimedOut(limit))
+            }
+        }
+    }
+
+    async fn settle(&self, mut events: EventStream, mut ready: Ready) -> Result<(), LoadError> {
+        loop {
+            match events.recv().await {
+                Ok(event) if ready.reached(&event, &self.frame) => return Ok(()),
+                Ok(_) => {}
+                // The page sent thousands of events since the load began,
+                // so it is well under way; waiting longer could only end at
+                // the limit.
+                Err(StreamEnd::Lagged) => return Ok(()),
+                Err(StreamEnd::Closed) => return Err(LoadError::Closed),
+            }
+        }
+    }
+
+    /// The dialogs the page opened since the last call, each already
+    /// answered.
+    pub fn take_dialogs(&self) -> Dialogs {
+        std::mem::take(&mut *self.dialogs.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The tab's current title and URL.
+    pub async fn info(&self) -> Result<TargetInfo, CdpError> {
+        Ok(self
+            .connection
+            .call(&GetTargetInfo {
+                target_id: self.page.target_id().clone(),
+            })
+            .await?
+            .target_info)
+    }
+
+    /// Closes the tab.
+    pub async fn close(&self) -> Result<(), CdpError> {
+        self.connection
+            .call(&CloseTarget {
+                target_id: self.page.target_id().clone(),
+            })
+            .await
+            .map(|_| ())
+    }
+}
+
+/// The lifecycle events at which a page is ready to read.
+const READY_AT: [&str; 2] = ["load", "networkAlmostIdle"];
+
+/// Which document a wait is for, and what it has seen of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ready {
+    /// The document of this loader, from a navigation that named it.
+    Loader(String),
+    /// Whatever the frame does next: a new document, whose loader its
+    /// `init` event names, or a move within the current one.
+    NextDocument { loader: Option<String> },
+}
+
+impl Ready {
+    pub(crate) fn of(loader: String) -> Self {
+        Self::Loader(loader)
+    }
+
+    pub(crate) fn next_document() -> Self {
+        Self::NextDocument { loader: None }
+    }
+
+    /// Whether `event` makes `frame`'s page ready. Events of other frames,
+    /// and of the document the frame is leaving, do not.
+    pub(crate) fn reached(&mut self, event: &Event, frame: &FrameId) -> bool {
+        if let Some(Ok(moved)) = event.parse::<NavigatedWithinDocument>() {
+            return moved.frame_id == *frame && matches!(self, Self::NextDocument { loader: None });
+        }
+        let Some(Ok(step)) = event.parse::<LifecycleEvent>() else {
+            return false;
+        };
+        if step.frame_id != *frame {
+            return false;
+        }
+        match self {
+            Self::Loader(loader)
+            | Self::NextDocument {
+                loader: Some(loader),
+            } => *loader == step.loader_id && READY_AT.contains(&step.name.as_str()),
+            Self::NextDocument { loader } => {
+                if step.name == "init" {
+                    *loader = Some(step.loader_id);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// How long stopping a load may take. `Page.stopLoading` answered within
+/// 2 ms while a navigation waited on a silent server; a page too busy to
+/// answer in 500 times that is left as it is.
+const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+async fn stop_loading(page: &PageSession) {
+    let _ = tokio::time::timeout(STOP_LIMIT, page.call(&StopLoading {})).await;
+}
+
+/// Stops the page's load when dropped holding it, as when the caller of
+/// [`Tab::load`] gives up before the load ends.
+struct StopOnDrop(Option<PageSession>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let Some(page) = self.0.take() else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { stop_loading(&page).await });
+        }
+    }
+}
+
+/// Answers each dialog `page` opens, for as long as the tab is open, and
+/// records it in `dialogs`. An open dialog stops the page answering every
+/// other command, so nothing could read it. A leave-page prompt is accepted,
+/// so the navigation that raised it goes ahead; any other dialog is
+/// dismissed, as Cancel would.
+fn answer_dialogs(page: PageSession, dialogs: Arc<Mutex<Dialogs>>) {
+    let mut events = page.events();
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    let Some(Ok(dialog)) = event.parse::<JavascriptDialogOpening>() else {
+                        continue;
+                    };
+                    let accept = dialog.kind == DialogKind::Beforeunload;
+                    // Recorded before it is answered, so a load the dialog
+                    // held up never finishes before its record is there.
+                    dialogs
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(dialog);
+                    // A tab that closed meanwhile has no dialog to answer.
+                    let _ = page.call(&HandleJavaScriptDialog { accept }).await;
+                }
+                // A stream that fell behind is cut off; a dialog among the
+                // events it missed is left open.
+                Err(StreamEnd::Lagged) => events = page.events(),
+                Err(StreamEnd::Closed) => return,
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;

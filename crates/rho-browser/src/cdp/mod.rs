@@ -8,8 +8,15 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod accessibility;
 pub mod browser;
+pub mod dom;
+pub mod dom_snapshot;
+pub mod emulation;
+pub mod fetch;
+pub mod input;
 pub mod page;
+pub mod runtime;
 pub mod target;
 
 /// A CDP command. The implementor holds the command's parameters and
@@ -74,3 +81,14 @@ id_type!(
     /// A frame within a page.
     FrameId
 );
+id_type!(
+    /// A node of a page's accessibility tree.
+    AxNodeId
+);
+
+/// A DOM node, stable for as long as the node exists. A tab that loads a
+/// new document can reuse the numbers, since the new document may render
+/// in a new process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BackendNodeId(pub i64);

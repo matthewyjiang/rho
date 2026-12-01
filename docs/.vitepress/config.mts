@@ -194,6 +194,7 @@ const appSidebar: DefaultTheme.SidebarItem[] = [
           { text: 'Search tools', link: '/tools-workspace/search' },
           { text: 'Documents and images', link: '/tools-workspace/documents-and-images' },
           { text: 'Web access', link: '/tools-workspace/web-access' },
+          { text: 'Browser', link: '/tools-workspace/browser' },
           { text: 'Background processes', link: '/tools-workspace/background-processes' },
           { text: 'Codemode', link: '/tools-workspace/codemode' },
         ],

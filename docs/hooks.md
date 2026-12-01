@@ -160,6 +160,10 @@ contract and do not change with which tools a given run enables:
 `fetch_content`, `get_search_content`, `glob`, `grep`, `list_dir`, `powershell`,
 `process`, `questionnaire`, `read_file`, `rho`, `skill`, `str_replace`, `todo`, `web_search`, `write`.
 
+A build with the default `browser` feature adds the [browser tools](/tools-workspace/browser):
+`close_tab`, `find`, `get_page_text`, `list_tabs`, `navigate`, `new_tab`,
+`read_page`, `screenshot`, `scroll`, `scroll_to`, `switch_tab`, `wait`, `zoom`.
+
 Each session exposes one file edit tool, `str_replace` or `apply_patch`,
 chosen by [`behavior.edit_tool`](/configuration#edit-tool) and the active
 provider. List both in a hook that should see every file edit. A hook that

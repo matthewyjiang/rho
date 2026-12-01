@@ -10,7 +10,7 @@ mod sdk_fetch_content;
 pub(super) mod sdk_get_search_content;
 pub(super) mod sdk_web_search;
 mod search;
-mod ssrf;
+pub(crate) mod ssrf;
 pub(crate) mod storage;
 mod util;
 

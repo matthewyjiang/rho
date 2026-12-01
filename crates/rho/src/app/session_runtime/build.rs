@@ -84,6 +84,9 @@ pub(crate) struct HostCapabilities {
     /// daemon root session whose host starts its turns; `None` leaves the
     /// session without the pull request tools.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's way to the daemon's browser, for a session the daemon
+    /// runs; `None` leaves the session without the browser tools.
+    pub(crate) browser: Option<crate::browser::SessionBrowser>,
     /// Where notices of the sessions this one starts through session
     /// control arrive, for a daemon session whose host starts its turns;
     /// `None` for a session nothing would wake to deliver them.
@@ -140,6 +143,7 @@ impl HostCapabilities {
             secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
             surfaces: None,
             pull_requests: None,
+            browser: None,
             peer_sessions: None,
             children: ChildAgents::InProcess,
             idle_turns: IdleTurns::Never,
@@ -403,6 +407,7 @@ pub(super) async fn build_session(
         questionnaire_enabled: questions,
         surfaces: build.host.surfaces.clone(),
         pull_requests: build.host.pull_requests.clone(),
+        browser: build.host.browser.clone(),
         mcp_elicitation: if questions {
             crate::tools::mcp::McpElicitationSupport::Available
         } else {

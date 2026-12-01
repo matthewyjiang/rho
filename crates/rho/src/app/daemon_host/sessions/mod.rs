@@ -55,10 +55,7 @@ use rho_protocol::{
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    jobs::{
-        Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, RegisterError, SessionJob,
-        TurnEnd,
-    },
+    jobs::{Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd},
     subagents::Subagents,
     wire::state_event,
 };
@@ -93,6 +90,7 @@ mod host_prompt;
 mod idle_wake;
 mod inputs;
 mod inspect;
+mod job_record;
 mod marks;
 mod mcp;
 mod mcp_reload;
@@ -138,6 +136,7 @@ use feed::{attach_response, Feed};
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
+use job_record::SessionJobRecord;
 use open::open_failed;
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
@@ -205,6 +204,9 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// The browser the daemon's sessions share; `None` in a build without
+    /// it.
+    browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
 }
@@ -583,9 +585,25 @@ impl Sessions {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
         crate::tools::share_agent_budget(subagents.concurrency());
+        let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
+        let browsers = crate::browser::Browsers::for_daemon(rho_home, {
+            let settings = Arc::clone(&settings);
+            Box::new(move || {
+                let settings = Arc::clone(&settings);
+                Box::pin(async move {
+                    // A config that never loaded leaves the defaults; one
+                    // that stopped loading keeps its last good values.
+                    settings
+                        .agent_config()
+                        .await
+                        .map(|config| config.browser.clone())
+                        .unwrap_or_default()
+                })
+            })
+        });
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
-            settings: Arc::new(ConfigStore::new(rho_home, subagents.concurrency())),
+            settings,
             subagents,
             jobs,
             loaded: Mutex::default(),
@@ -598,8 +616,17 @@ impl Sessions {
             restart_resumes: RestartResumes::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
+            browsers,
             index_build: search::IndexBuild::default(),
         })
+    }
+
+    /// What a session the daemon runs serves its tools from.
+    fn run_services(&self) -> open::RunServices<'_> {
+        open::RunServices {
+            pull_requests: &self.pull_requests,
+            browsers: self.browsers.as_ref(),
+        }
     }
 
     /// The daemon's settings.
@@ -857,6 +884,10 @@ impl Sessions {
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
         }
+        // After the sessions, which close their contexts as they tear down.
+        if let Some(browsers) = &self.browsers {
+            browsers.close().await;
+        }
         self.jobs.close();
         drained.is_ok()
     }
@@ -897,55 +928,6 @@ impl Sessions {
         // The map is only inserted into, removed from, and drained, so a
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// How a session's turns are recorded once it is added.
-enum SessionJobRecord {
-    /// On a new job, registered as the session is added.
-    Register(JobRecord),
-    /// On the session's last job, which an earlier daemon or an earlier load
-    /// recorded.
-    Reuse(JobRecord),
-}
-
-impl SessionJobRecord {
-    fn job(&self) -> &JobRecord {
-        match self {
-            Self::Register(record) | Self::Reuse(record) => record,
-        }
-    }
-
-    /// Records the job in `jobs` as the one of `session`'s turns, refusing
-    /// it when the registry no longer agrees, as when another job began
-    /// writing the session while it reopened (#1661).
-    fn claim(self, jobs: &JobRegistry, session: &SessionId) -> Result<(), RpcError> {
-        match (self, jobs.session_job(session)) {
-            (Self::Register(record), SessionJob::New) => {
-                jobs.register(record).map_err(|error| match error {
-                    // Stopping, or restarting for an upgrade.
-                    RegisterError::Closed => stopping(),
-                    RegisterError::Io(error) => RpcError::new(
-                        ErrorCode::InternalError,
-                        format!("could not record the session's job: {error}"),
-                    ),
-                })
-            }
-            (Self::Reuse(record), SessionJob::Last(last)) if last.id == record.id => {
-                // The session reopens with the grant its environment
-                // carries, held to the job's limit, so its record says the
-                // same.
-                jobs.set_grant(&record.id, record.grant);
-                Ok(())
-            }
-            (_, SessionJob::Busy(job)) => Err(writing(&job, session)),
-            (Self::Register(_) | Self::Reuse(_), SessionJob::New | SessionJob::Last(_)) => {
-                Err(RpcError::new(
-                    ErrorCode::SessionBusy,
-                    format!("session {session}'s job changed while the daemon opened it"),
-                ))
-            }
-        }
     }
 }
 

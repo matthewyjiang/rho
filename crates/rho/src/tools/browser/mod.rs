@@ -1,0 +1,91 @@
+//! The browser tools: `navigate` and the tools that read pages and manage
+//! tabs, named and shaped after Anthropic's browser toolset.
+//!
+//! They drive the daemon's shared headless browser through the session's
+//! [`SessionBrowser`], in a browser context of the session's own. Only a
+//! daemon session gets one, so only it gets these tools. `navigate` is
+//! declared to the model, and its description names the rest, which load
+//! through `tool_search`: a session that never browses pays for one tool's
+//! schema, not thirteen.
+
+mod calls;
+mod inputs;
+mod reads;
+mod refs;
+mod schema;
+mod snapshot;
+mod tabs;
+mod text;
+mod view;
+
+use super::code_mode::ContextExposure;
+use super::sdk_registry::ToolBundle;
+use crate::browser::SessionBrowser;
+use futures_util::future::BoxFuture;
+use rho_sdk::tool::Tool;
+use schema::Action;
+use std::sync::Arc;
+use tabs::SessionTabs;
+
+/// The names of the browser tools.
+pub(crate) fn tool_names() -> impl Iterator<Item = &'static str> {
+    Action::ALL.into_iter().map(Action::name)
+}
+
+/// The session's browser tools, in two bundles since exposure is per
+/// bundle: `navigate`, declared, and the rest, which `tool_search` loads.
+/// The declared bundle's shutdown closes the session's browser context.
+pub(super) fn bundles(browser: SessionBrowser, max_output_bytes: usize) -> [BrowserBundle; 2] {
+    let tabs = Arc::new(SessionTabs::new(browser));
+    let tools = |declared: bool| -> Vec<Arc<dyn Tool>> {
+        Action::ALL
+            .into_iter()
+            .filter(|action| (*action == Action::Navigate) == declared)
+            .map(|action| {
+                Arc::new(calls::BrowserTool {
+                    tabs: Arc::clone(&tabs),
+                    action,
+                    max_output_bytes,
+                }) as Arc<dyn Tool>
+            })
+            .collect()
+    };
+    [
+        BrowserBundle {
+            tools: tools(/*declared*/ true),
+            releases: Some(Arc::clone(&tabs)),
+            exposure: ContextExposure::Direct,
+        },
+        BrowserBundle {
+            tools: tools(/*declared*/ false),
+            releases: None,
+            exposure: ContextExposure::Hidden,
+        },
+    ]
+}
+
+pub(super) struct BrowserBundle {
+    tools: Vec<Arc<dyn Tool>>,
+    /// The tabs this bundle closes at shutdown: one bundle does, so the
+    /// context is released once.
+    releases: Option<Arc<SessionTabs>>,
+    exposure: ContextExposure,
+}
+
+impl ToolBundle for BrowserBundle {
+    fn tools(&self) -> &[Arc<dyn Tool>] {
+        &self.tools
+    }
+
+    fn context_exposure(&self) -> ContextExposure {
+        self.exposure
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(tabs) = &self.releases {
+                tabs.release().await;
+            }
+        })
+    }
+}

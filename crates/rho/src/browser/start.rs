@@ -55,6 +55,7 @@ pub(crate) fn manager_options(
         profiles_dir: runtime_dir.join("browser"),
         sandbox,
         unload_idle_after: config.unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER),
+        navigation: super::navigation::check(),
     }
 }
 
@@ -98,6 +99,7 @@ pub(crate) fn failure_text(error: &ManagerError) -> String {
         ManagerError::Install(_)
         | ManagerError::Profile { .. }
         | ManagerError::Context(_)
+        | ManagerError::Guard(_)
         | ManagerError::Hung { .. } => {}
     }
     text

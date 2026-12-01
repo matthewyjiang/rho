@@ -69,6 +69,7 @@ use crate::{
         subagent_pool::SubagentPool,
         tools_prompt::ToolSourceLoad,
     },
+    browser::Browsers,
     caller_context::CallerContext,
     config::Config,
     session::Session as StoredSession,
@@ -179,14 +180,22 @@ pub(super) struct OpenedSession {
 /// What a session is opened for.
 enum Purpose<'a> {
     /// Running turns, signed in as `sign_in` says, with the opening
-    /// request's `setup` and the daemon's pull request service.
+    /// request's `setup` and the daemon's `services`.
     Run {
         sign_in: SignIn,
         setup: SessionSetup,
-        pull_requests: &'a PullRequestWake,
+        services: RunServices<'a>,
     },
     /// Only reading what it saved.
     Read,
+}
+
+/// The daemon's services that a session it runs serves its tools from.
+#[derive(Clone, Copy)]
+pub(super) struct RunServices<'a> {
+    pub(super) pull_requests: &'a PullRequestWake,
+    /// `None` in a build without the browser.
+    pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 /// The environment a client's `environment` gives a session's children:
@@ -246,7 +255,7 @@ pub(super) async fn open_session(
     opening: Opening,
     with: &OpenWith,
     subagents: &Subagents,
-    pull_requests: &PullRequestWake,
+    services: RunServices<'_>,
     settings: &ConfigStore,
     global: Arc<Config>,
     job: &JobId,
@@ -268,7 +277,7 @@ pub(super) async fn open_session(
         Purpose::Run {
             sign_in,
             setup: with.setup.clone(),
-            pull_requests,
+            services,
         },
         subagents.pool_for(job.clone()),
         settings,
@@ -379,12 +388,12 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, pull_requests) = match purpose {
+    let (session_use, requested, services) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
-            pull_requests,
-        } => (SessionUse::Run(sign_in), setup, Some(pull_requests)),
+            services,
+        } => (SessionUse::Run(sign_in), setup, Some(services)),
         Purpose::Read => (SessionUse::Read, SessionSetup::default(), None),
     };
     let cwd = &opening.cwd().to_path_buf();
@@ -478,7 +487,7 @@ async fn open_runtime(
     // sessions through session control (see `peer_wake`).
     let (pull_requests, peer_sessions) = match (children, idle_turns) {
         (ChildAgents::InProcess, IdleTurns::Host) => (
-            pull_requests.map(|service| service.inbox(&id, cwd)),
+            services.map(|services| services.pull_requests.inbox(&id, cwd)),
             Some(PeerInbox::default()),
         ),
         (ChildAgents::InProcess, IdleTurns::Never) | (ChildAgents::HostThreads, _) => (None, None),
@@ -497,6 +506,12 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
+            // Every session the daemon runs may browse, whoever starts its
+            // turns: the browser needs nothing to wake it.
+            browser: crate::browser::Browsers::session(
+                services.and_then(|services| services.browsers),
+                &id,
+            ),
             peer_sessions,
             children,
             idle_turns,

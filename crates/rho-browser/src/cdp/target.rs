@@ -95,6 +95,24 @@ impl Command for CloseTarget {
     type Response = Empty;
 }
 
+/// `Target.getTargetInfo`: a target's current title and URL.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetTargetInfo {
+    pub target_id: TargetId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInfoResult {
+    pub target_info: TargetInfo,
+}
+
+impl Command for GetTargetInfo {
+    const METHOD: &'static str = "Target.getTargetInfo";
+    type Response = TargetInfoResult;
+}
+
 /// `Target.attachedToTarget`: a session opened. It arrives before the
 /// response to the attach that caused it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

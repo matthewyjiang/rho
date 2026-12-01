@@ -233,6 +233,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             // A child shows its parent's user nothing in this version.
             surfaces: None,
             pull_requests: None,
+            browser: None,
             questions: match &questions {
                 Some(_) => QuestionSupport::Available,
                 None => QuestionSupport::Unavailable,

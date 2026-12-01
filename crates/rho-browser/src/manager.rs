@@ -1,10 +1,13 @@
 //! One browser shared by many users, such as rho's sessions. It starts on
-//! first use, gives each user a browser context of its own, starts again
-//! after it exits, and closes once nothing has used it for a while.
+//! first use, gives each user a browser context of its own, where downloads
+//! are denied, starts again after it exits, and closes once nothing has used
+//! it for a while.
 
+use crate::cdp::browser::{DownloadBehavior, SetDownloadBehavior};
 use crate::cdp::target::{CreateBrowserContext, DisposeBrowserContext};
 use crate::cdp::BrowserContextId;
 use crate::diagnose::{diagnose, Problem};
+use crate::guard::{self, NavigationCheck};
 use crate::install::{Install, InstallError, Platform};
 use crate::{Browser, CdpError, Connection, LaunchError, LaunchOptions, Sandbox};
 use std::collections::HashMap;
@@ -22,7 +25,7 @@ use tokio::time::Instant;
 pub const CONTEXT_CALL_LIMIT: Duration = Duration::from_secs(10);
 
 /// How the [`Manager`] starts the browser.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ManagerOptions {
     pub executable: Executable,
     /// Where each launch gets a fresh, empty profile, removed once that
@@ -32,6 +35,19 @@ pub struct ManagerOptions {
     /// How long the browser may go unused before it is closed. It is in use
     /// while any [`Context`] is held.
     pub unload_idle_after: Duration,
+    /// Checks every page and frame each browser loads; see [`guard`].
+    pub navigation: NavigationCheck,
+}
+
+impl std::fmt::Debug for ManagerOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagerOptions")
+            .field("executable", &self.executable)
+            .field("profiles_dir", &self.profiles_dir)
+            .field("sandbox", &self.sandbox)
+            .field("unload_idle_after", &self.unload_idle_after)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Which browser to start.
@@ -74,6 +90,10 @@ pub enum ManagerError {
     },
     #[error("could not create a browser context: {0}")]
     Context(#[from] CdpError),
+    /// The browser started, but would not check the pages it loads, so it
+    /// was closed.
+    #[error("could not set up the browser's checks on the pages it loads: {0}")]
+    Guard(CdpError),
     /// The browser did not answer within [`CONTEXT_CALL_LIMIT`]; it was
     /// closed, and the next call starts a new one.
     #[error("the browser did not answer within {limit:?} (CONTEXT_CALL_LIMIT), so it was closed")]
@@ -232,10 +252,22 @@ impl Engine for Chrome {
             Sandbox::Disabled => tracing::warn!("starting the browser without Chrome's sandbox"),
         }
         match Browser::launch(&launch).await {
-            Ok(browser) => Ok(Launched {
-                browser,
-                _profile: profile,
-            }),
+            Ok(browser) => {
+                let guarded =
+                    guard::install(browser.connection(), Arc::clone(&self.options.navigation))
+                        .await;
+                let launched = Launched {
+                    browser,
+                    _profile: profile,
+                };
+                match guarded {
+                    Ok(()) => Ok(launched),
+                    Err(error) => {
+                        launched.close().await;
+                        Err(ManagerError::Guard(error))
+                    }
+                }
+            }
             Err(error) => {
                 // Only a browser that died while starting can have a cause on
                 // the host; one that could not be run, or hung, has none.
@@ -373,10 +405,30 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             Some(_) => Opened::Replaced,
             None => Opened::New,
         };
-        let created = tokio::time::timeout(
-            CONTEXT_CALL_LIMIT,
-            connection.call(&CreateBrowserContext {}),
-        )
+        let created = tokio::time::timeout(CONTEXT_CALL_LIMIT, async {
+            let id = connection
+                .call(&CreateBrowserContext {})
+                .await?
+                .browser_context_id;
+            // A full Chrome run as `Executable::Path` would save a page's
+            // downloads to the user's own Downloads folder.
+            let denied = connection
+                .call(&SetDownloadBehavior {
+                    behavior: DownloadBehavior::Deny,
+                    browser_context_id: id.clone(),
+                })
+                .await;
+            if let Err(error) = denied {
+                // Not handed out, so not kept either.
+                let _ = connection
+                    .call(&DisposeBrowserContext {
+                        browser_context_id: id,
+                    })
+                    .await;
+                return Err(error);
+            }
+            Ok::<_, CdpError>(id)
+        })
         .await;
         let created = match created {
             Ok(created) => created?,
@@ -391,7 +443,7 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
                 });
             }
         };
-        let id = created.browser_context_id;
+        let id = created;
         state.contexts.insert(
             user.clone(),
             Held {
@@ -485,8 +537,15 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
     }
 
     /// Closes the running browser, and waits for any other this manager is
-    /// closing, as when it went idle, so no browser is left exiting.
-    pub(crate) async fn close(&self) {
+    /// closing, as when it went idle, so no browser is left exiting. The
+    /// close runs in a task of its own, so a caller that gives up does not
+    /// leave the browser half closed and uncounted.
+    pub(crate) async fn close(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        detached(async move { core.shut_down().await }).await;
+    }
+
+    async fn shut_down(&self) {
         let mut state = self.state.lock().await;
         if let Some(browser) = state.running.take() {
             self.closing(browser).close().await;
@@ -525,9 +584,11 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
                 return IdleCheck::Wait(later(now, self.unload_idle_after));
             }
             // Compared as durations, so a limit too long for an `Instant`
-            // to reach never closes the browser early.
-            if now.saturating_duration_since(usage.last_used) < self.unload_idle_after {
-                return IdleCheck::Wait(later(usage.last_used, self.unload_idle_after));
+            // to reach never closes the browser early, and the next check is
+            // scheduled from now, so it is never in the past.
+            let idle_for = now.saturating_duration_since(usage.last_used);
+            if idle_for < self.unload_idle_after {
+                return IdleCheck::Wait(later(now, self.unload_idle_after - idle_for));
             }
             state.running.take().map(|browser| self.closing(browser))
         };

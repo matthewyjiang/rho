@@ -12,6 +12,12 @@
 //! mode, and returns the [`PageSession`] whose calls and events are scoped to
 //! it.
 //!
+//! [`guard::install`] has the browser check every page and frame load
+//! before it is sent.
+//!
+//! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
+//! loads to be ready to read.
+//!
 //! [`cdp`] holds the typed subset of the protocol that rho uses. A command
 //! outside it can still be sent with [`Connection::call_raw`].
 //!
@@ -26,11 +32,13 @@ pub mod cdp;
 mod connection;
 pub mod diagnose;
 mod error;
+pub mod guard;
 pub mod install;
 mod launch;
 pub mod manager;
 mod pipe;
 mod process;
+pub mod tab;
 
 pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};
 pub use error::{CdpError, CloseReason, LaunchError};

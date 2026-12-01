@@ -1,6 +1,6 @@
 //! The `Browser` domain.
 
-use super::{Command, Empty};
+use super::{BrowserContextId, Command, Empty};
 use serde::{Deserialize, Serialize};
 
 /// `Browser.getVersion`: what the browser is. rho also uses it as the first
@@ -21,6 +21,26 @@ pub struct Version {
 impl Command for GetVersion {
     const METHOD: &'static str = "Browser.getVersion";
     type Response = Version;
+}
+
+/// `Browser.setDownloadBehavior`, for one browser context.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetDownloadBehavior {
+    pub behavior: DownloadBehavior,
+    pub browser_context_id: BrowserContextId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadBehavior {
+    /// Cancels every download.
+    Deny,
+}
+
+impl Command for SetDownloadBehavior {
+    const METHOD: &'static str = "Browser.setDownloadBehavior";
+    type Response = Empty;
 }
 
 /// `Browser.close`: closes the browser gracefully. The browser may close the
