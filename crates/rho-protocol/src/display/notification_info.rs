@@ -146,8 +146,7 @@ pub enum NotificationSubject {
         run: String,
         /// The subagent's own session, when the daemon knew it: the Rho
         /// session a Rho run writes, or the one a run on Claude Code or
-        /// Antigravity was followed under, which replays only while the
-        /// daemon keeps the run's events.
+        /// Antigravity was recorded under.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionId>,
     },

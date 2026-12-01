@@ -125,8 +125,7 @@ impl Sessions {
     }
 
     /// Deletes a saved session and the sessions it owns, its subagents' and
-    /// forks', unloading it and those of them loaded first, and drops what
-    /// its ended external subagents showed.
+    /// forks', unloading it and those of them loaded first.
     /// The sessions it started through session control stay.
     pub(in crate::app::daemon_host) async fn delete(
         &self,
@@ -209,28 +208,13 @@ impl Sessions {
         for session in &unloaded {
             session.feed.close(detached);
         }
-        let (child_sessions, child_ids) = match deleted? {
-            ExactDelete::Deleted(outcome) => (
-                outcome.deleted_child_session_count,
-                outcome.deleted_child_session_ids,
-            ),
+        let child_sessions = match deleted? {
+            ExactDelete::Deleted(outcome) => outcome.deleted_child_session_count,
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
-            ExactDelete::NothingSaved if loaded.is_some() => (0, Vec::new()),
+            ExactDelete::NothingSaved if loaded.is_some() => 0,
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
-        // What the external subagents of it and of every session deleted
-        // with it showed, which no file holds, goes too, those still
-        // running included.
-        let owners: Vec<SessionId> = std::iter::once(id.clone())
-            .chain(unloaded.iter().map(|session| session.id.clone()))
-            .chain(
-                child_ids
-                    .iter()
-                    .filter_map(|child| SessionId::from_string(child.clone()).ok()),
-            )
-            .collect();
-        self.subagents.feeds().forget(&owners);
         // A T3 wake watcher's recorded wait, and the pull requests a session
         // linked, go with it and the sessions it owns.
         let owned = unloaded

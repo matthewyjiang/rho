@@ -139,7 +139,7 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
     let (status_tx, status_rx) = watch::channel(status(RunState::Queued));
     observer.subagent_started(StartedSubagent {
         run_id: "run-1".into(),
-        session: Some(RunSession::Saved(rho_sdk::SessionId::new())),
+        session: Some(RunSession::Rho(rho_sdk::SessionId::new())),
         workspace: PathBuf::from("/work"),
         status: status_rx,
         queue: queued.watch(),
@@ -211,7 +211,7 @@ async fn a_followed_run_lists_its_model_and_title() {
     let queued = subagents.concurrency().join(CapacityClass::Rho);
     observer.subagent_started(StartedSubagent {
         run_id: "run-1".into(),
-        session: Some(RunSession::Saved(session.clone())),
+        session: Some(RunSession::Rho(session.clone())),
         workspace: PathBuf::from("/work"),
         status: status_rx,
         queue: queued.watch(),

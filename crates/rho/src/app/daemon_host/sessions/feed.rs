@@ -379,12 +379,6 @@ impl Feed {
         self.state().background.clone()
     }
 
-    /// How many bytes of encoded events the stream keeps for reattaching
-    /// clients.
-    pub(super) fn buffered_bytes(&self) -> usize {
-        self.state().buffered_bytes
-    }
-
     /// The session's options now.
     pub(super) fn options(&self) -> wire::SessionOptions {
         self.state().options.clone()

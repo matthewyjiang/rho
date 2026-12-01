@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use super::{ChildEvent, ExternalRunFeed};
 use crate::{
     agent::AgentRuntime,
+    cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
 };

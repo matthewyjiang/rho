@@ -47,8 +47,6 @@ pub struct DeleteOutcome {
     /// Number of child sessions deleted with this one, such as its
     /// subagents', grandchildren included.
     pub deleted_child_session_count: usize,
-    /// The ids of those child sessions, its forks' included.
-    pub deleted_child_session_ids: Vec<String>,
 }
 
 /// One session that cleanup could not remove.
@@ -572,7 +570,6 @@ impl<'a> BatchDelete<'a> {
         let mut child_runs = 0;
         let mut child_forced_run_ids = Vec::new();
         let mut deleted_child_session_count = 0;
-        let mut deleted_child_session_ids = Vec::new();
         if !children.is_empty() {
             self.linked_runs(&unit, &resolved.id)?;
         }
@@ -586,8 +583,6 @@ impl<'a> BatchDelete<'a> {
             child_runs += deleted.deleted_run_count;
             child_forced_run_ids.extend(deleted.forced_run_ids);
             deleted_child_session_count += 1 + deleted.deleted_child_session_count;
-            deleted_child_session_ids.push(deleted.id);
-            deleted_child_session_ids.extend(deleted.deleted_child_session_ids);
         }
 
         let cleanup_guard = self.runs.lock_parent(&resolved.id)?;
@@ -625,7 +620,6 @@ impl<'a> BatchDelete<'a> {
             path: resolved.path,
             forced_run_ids,
             deleted_child_session_count,
-            deleted_child_session_ids,
         })
     }
 

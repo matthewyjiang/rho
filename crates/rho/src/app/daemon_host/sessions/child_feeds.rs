@@ -1,7 +1,7 @@
 //! The event streams of the subagent and workflow agent node runs the
 //! daemon's sessions start (#1668), so a client follows a run as it
 //! follows a session: by observing the session the run writes, or for a run
-//! on an external agent runtime, the one it is followed under.
+//! on an external agent runtime, the one it is recorded under.
 //!
 //! A run's stream is a [`Feed`] like a loaded session's, with one turn: the
 //! run. It opens when the run opens its session, which may be long after
@@ -11,14 +11,9 @@
 //! the run's job states, and how the run ended, then closes. Nobody
 //! attaches to it to prompt, steer, or answer: a run's questions go to its
 //! parent session.
-//!
-//! Once a Rho run ends, an observe reads its session from its file. An
-//! external runtime's run saves none, so its closed stream stays listed
-//! instead, and an observe replays it, until the daemon stops or the
-//! streams kept so outgrow [`KEPT_STREAM_BYTES`], which drops the oldest.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -30,53 +25,12 @@ use rho_sdk::SessionId;
 use tokio::sync::watch;
 
 use super::{attach_response, feed::Feed};
-use crate::app::{daemon_host::jobs::JobState, subagent_pool::RunSession};
+use crate::app::daemon_host::jobs::JobState;
 
-/// How many bytes of events the ended external runs' streams keep in all.
-//
-// Measured over the 573 subagent runs saved here in 9 days, Rho's (no
-// external run was saved): a run's journal of the events it showed was
-// 298 KB at the median, 1.14 MB at p99, and 3.1 MB at most, and the
-// busiest day ran 100. This keeps a busy day of median runs about twice,
-// and more than any one stream holds (`feed::REPLAY_BUFFER_BYTES`).
-pub(super) const KEPT_STREAM_BYTES: usize = 64 * 1024 * 1024;
-
-/// The streams of the runs under way, and of the external runs that
-/// ended, by the session each writes or is followed under.
+/// The streams of the runs under way, by the session each writes.
 #[derive(Clone, Default)]
 pub(in crate::app::daemon_host) struct ChildFeeds {
-    runs: Arc<Mutex<Runs>>,
-}
-
-#[derive(Default)]
-struct Runs {
-    listed: HashMap<SessionId, Listed>,
-    /// The ended runs whose streams stay listed, oldest first, with the
-    /// bytes each keeps.
-    kept: VecDeque<(SessionId, usize)>,
-    kept_bytes: usize,
-}
-
-impl Runs {
-    /// Keeps the stream of `session`'s ended run listed, which holds
-    /// `bytes`, dropping the oldest kept ones past [`KEPT_STREAM_BYTES`].
-    fn keep(&mut self, session: SessionId, bytes: usize) {
-        self.kept.push_back((session, bytes));
-        self.kept_bytes += bytes;
-        while self.kept_bytes > KEPT_STREAM_BYTES {
-            let Some((dropped, bytes)) = self.kept.pop_front() else {
-                break;
-            };
-            self.kept_bytes -= bytes;
-            self.listed.remove(&dropped);
-            tracing::warn!(
-                session = %dropped,
-                budget = KEPT_STREAM_BYTES,
-                asked = self.kept_bytes + bytes,
-                "dropped an ended external run's events past the kept streams' budget; observing its session now fails"
-            );
-        }
-    }
+    runs: Arc<Mutex<HashMap<SessionId, Listed>>>,
 }
 
 /// One run's stream as an observe finds it.
@@ -85,39 +39,26 @@ struct Listed {
     workspace: PathBuf,
     /// The run's feed, once the run opened its session.
     feed: watch::Receiver<Option<Arc<Feed>>>,
-    /// The session whose turns the run works for; `None` when the daemon
-    /// knew none.
-    owner: Option<SessionId>,
 }
 
 impl ChildFeeds {
     /// Lists the stream of a run about to write `session` in `workspace`,
-    /// for the turns of session `owner`, whose job is in `state`. The
-    /// stream is listed until the returned [`ChildStream`] drops, or for a
-    /// [`RunSession::Followed`] one, which nothing saves, until the kept
-    /// streams outgrow their budget, or until `owner` is deleted
-    /// ([`Self::forget`]).
+    /// whose job is in `state`. The stream is listed until the returned
+    /// [`ChildStream`] drops.
     pub(in crate::app::daemon_host) fn list(
         &self,
-        session: RunSession,
-        owner: Option<SessionId>,
+        session: SessionId,
         workspace: PathBuf,
         state: &JobState,
     ) -> ChildStream {
         let (feed, listed) = watch::channel(None);
-        let mut runs = self.runs();
-        // A kept stream is a followed run's, whose session no other run
-        // shows under; one listed again would be dropped with it.
-        debug_assert!(!runs.kept.iter().any(|(kept, _)| kept == session.id()));
-        runs.listed.insert(
-            session.id().clone(),
+        self.runs().insert(
+            session.clone(),
             Listed {
                 workspace,
                 feed: listed,
-                owner,
             },
         );
-        drop(runs);
         ChildStream {
             feeds: self.clone(),
             session,
@@ -128,16 +69,15 @@ impl ChildFeeds {
     }
 
     /// Subscribes a client to the stream of the run writing `session`,
-    /// resuming after its cursor when the stream still can; a kept stream
-    /// of an ended run replays, then detaches the client. `None` when no
-    /// listed run writes `session`, or the run has not opened it yet: an
+    /// resuming after its cursor when the stream still can. `None` when no
+    /// run under way writes `session`, or the run has not opened it yet: an
     /// observe never waits on a run, which may be queued for long.
     pub(super) fn attach(
         &self,
         session: &SessionId,
         after: Option<&Cursor>,
     ) -> Option<(SessionAttachResponse, Subscription)> {
-        let listed = self.runs().listed.get(session)?.clone();
+        let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
         Some(attach_response(&listed.workspace, feed.attach(after)))
     }
@@ -146,49 +86,22 @@ impl ChildFeeds {
     /// stream; `None` when no run under way writes it, or the run has not
     /// opened it yet.
     pub(in crate::app::daemon_host) fn live(&self, session: &SessionId) -> Option<wire::JobLive> {
-        let listed = self.runs().listed.get(session)?.clone();
+        let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
         Some(feed.live())
     }
 
-    /// Takes off the list the streams of the runs that worked for
-    /// `owners`, the sessions a delete removed: the kept ones, and those of
-    /// runs still under way, which the delete stops, so none is kept once
-    /// its run ends.
-    pub(super) fn forget(&self, owners: &[SessionId]) {
-        let mut runs = self.runs();
-        let Runs {
-            listed,
-            kept,
-            kept_bytes,
-        } = &mut *runs;
-        listed.retain(|_, listed| {
-            !listed
-                .owner
-                .as_ref()
-                .is_some_and(|owner| owners.contains(owner))
-        });
-        kept.retain(|(session, bytes)| {
-            if listed.contains_key(session) {
-                return true;
-            }
-            *kept_bytes -= bytes;
-            false
-        });
-    }
-
-    fn runs(&self) -> MutexGuard<'_, Runs> {
-        // Entries are only inserted and removed whole, with their bytes.
+    fn runs(&self) -> MutexGuard<'_, HashMap<SessionId, Listed>> {
+        // Entries are only inserted and removed whole.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// One run's stream, as the task that follows the run writes it. Dropping
-/// it closes the stream and takes it off the list, or for an external run,
-/// keeps it listed.
+/// it closes the stream and takes it off the list.
 pub(in crate::app::daemon_host) struct ChildStream {
     feeds: ChildFeeds,
-    session: RunSession,
+    session: SessionId,
     /// The stream's one turn: the run.
     turn: wire::TurnId,
     /// Where the run's job is, which the feed opens in.
@@ -277,36 +190,18 @@ impl ChildStream {
 
 impl Drop for ChildStream {
     fn drop(&mut self) {
-        // The run's session is no longer written: an observe replays it,
-        // as one of a saved session's, and detaches.
+        // The run's session is saved and no longer written: an observe
+        // reads it from its file from here on, or for an external run,
+        // from the run's attach journal its file names.
         self.close(DetachReason::NotLoaded);
         let mut runs = self.feeds.runs();
         // A workflow node that runs again writes the same session, and may
         // have listed its stream already.
-        if !runs
-            .listed
-            .get(self.session.id())
+        if runs
+            .get(&self.session)
             .is_some_and(|listed| listed.feed.same_channel(&self.feed.subscribe()))
         {
-            return;
-        }
-        let kept = self
-            .feed
-            .borrow()
-            .as_ref()
-            .map(|feed| feed.buffered_bytes());
-        match (&self.session, kept) {
-            // Nothing else holds the run's events.
-            (RunSession::Followed(session), Some(bytes)) => runs.keep(session.clone(), bytes),
-            // Read from the session's file from here on; a run that never
-            // opened its stream has nothing to show.
-            (RunSession::Saved(session) | RunSession::Followed(session), _) => {
-                runs.listed.remove(session);
-            }
+            runs.remove(&self.session);
         }
     }
 }
-
-#[cfg(test)]
-#[path = "child_feeds_tests.rs"]
-mod tests;

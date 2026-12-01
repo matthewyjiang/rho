@@ -288,7 +288,7 @@ impl SessionRole {
     /// its run, if any. The session that started it through session
     /// control is not the role's to know: `SessionRuntime::open_new` takes
     /// it.
-    pub(super) fn provenance(&self) -> SessionProvenance {
+    pub(crate) fn provenance(&self) -> SessionProvenance {
         let (origin, parent) = match self {
             Self::Interactive => (SessionOrigin::Interactive, None),
             Self::Daemon => (SessionOrigin::Daemon, None),

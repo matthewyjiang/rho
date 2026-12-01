@@ -1154,6 +1154,7 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 /// the result ended.
 #[cfg(unix)]
 pub(super) struct ExternalRun {
+    pub(super) daemon: std::process::Child,
     pub(super) client: Client,
     pub(super) session: SessionId,
     /// The environment of the client that prompted.
@@ -1167,7 +1168,7 @@ pub(super) async fn delegate_to_fake_antigravity(sandbox: &Sandbox) -> ExternalR
     let environment = fake_antigravity(sandbox);
     // Antigravity runs only in modes whose permissions it can enforce.
     sandbox.set_permission_mode("bypass");
-    let client = sandbox.start_daemon("tool-call").await;
+    let (daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let session = sandbox.new_session(&client).await;
     let delegate = serde_json::json!({
         "id": "delegate",
@@ -1189,6 +1190,7 @@ pub(super) async fn delegate_to_fake_antigravity(sandbox: &Sandbox) -> ExternalR
         .await;
     settled_job(sandbox, &client, &session).await;
     ExternalRun {
+        daemon,
         client,
         session,
         environment,
@@ -1505,6 +1507,7 @@ async fn an_external_runs_session_takes_no_rho_follow_up() {
         session,
         environment,
         run,
+        ..
     } = delegate_to_fake_antigravity(&sandbox).await;
 
     let follow_up = serde_json::json!({
@@ -1535,13 +1538,51 @@ async fn an_external_runs_session_takes_no_rho_follow_up() {
     );
 }
 
-// Covers: deleting a session drops what its ended external subagents
-// showed, which the daemon kept for want of a session file: observing such
-// a run's session then fails, as reading a deleted session's does.
+// Covers: an external run's session file is its parent's subagent's, so
+// builds that predate engines neither continue nor fork it, names the run
+// whose journal holds what it showed, and keeps its prompt and reply for
+// listings, search and reading.
+// Owner: daemon subagent runs (external session file).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_external_runs_session_file_records_its_run() {
+    let sandbox = Sandbox::new();
+    let ExternalRun { session, run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+    let run_session = run
+        .session
+        .clone()
+        .expect("the run is recorded under a session");
+
+    let records = sandbox.session_records(&run_session);
+    let header = &records[0];
+    assert_eq!(
+        (
+            header["origin"].clone(),
+            header["parent_session"]["id"].clone(),
+            header["engine"]["kind"].clone(),
+            header["engine"]["run"].clone(),
+            mentions(&sandbox, &run_session, "Run the tests."),
+            mentions(&sandbox, &run_session, ANTIGRAVITY_REPLY),
+        ),
+        (
+            serde_json::json!("subagent"),
+            serde_json::json!(session.as_str()),
+            serde_json::json!("acp"),
+            serde_json::json!(run.run),
+            true,
+            true,
+        ),
+        "{records:#?}"
+    );
+}
+
+// Covers: deleting a session deletes its external subagents' sessions with
+// it: observing such a run's session then fails, as reading a deleted
+// session's does.
 // Owner: session delete.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deleting_a_session_drops_its_external_runs_events() {
+async fn deleting_a_session_deletes_its_external_runs_sessions() {
     let sandbox = Sandbox::new();
     let ExternalRun {
         client,

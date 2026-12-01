@@ -8,7 +8,12 @@
 //! workflow run so it can list the run as a child job of its session's
 //! (#1658).
 
+mod external_run_file;
+
 use std::{path::PathBuf, sync::Arc};
+
+use external_run_file::ExternalRunFile;
+pub(crate) use external_run_file::ExternalRunRecord;
 
 use rho_protocol::{SessionEvent as WireEvent, SessionOptions};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -144,6 +149,10 @@ pub(crate) struct ExternalRunFeed {
     /// The session's opening, until it is sent.
     opening: Option<ChildEvent>,
     mapped: ExternalEvents,
+    /// The session's file, until the run ends ([`Self::saved_as`]).
+    file: Option<ExternalRunFile>,
+    /// The run's prompt, its first recorded event.
+    prompt: Option<String>,
 }
 
 impl ExternalRunFeed {
@@ -154,26 +163,54 @@ impl ExternalRunFeed {
         events: Option<ChildEventSender>,
         identity: &RunArtifactIdentity,
         mode: PermissionMode,
-    ) -> Option<Box<dyn RunObserver>> {
+    ) -> Option<Self> {
         let events = events?;
-        Some(Box::new(Self {
+        Some(Self {
             events,
             opening: Some(ChildEvent::Opened {
-                options: Box::new(external_options(identity, mode)),
+                options: Box::new(external_options(
+                    &identity.provider,
+                    identity.model.as_deref(),
+                    mode.into(),
+                )),
                 agent: identity.agent_id.clone(),
             }),
             mapped: ExternalEvents::default(),
-        }))
+            file: None,
+            prompt: None,
+        })
+    }
+
+    /// The feed, which also records the run's session in a file, as
+    /// `record` says, created now: the run's prompt and reply once it ends,
+    /// beside its attach journal, which holds what it showed.
+    pub(crate) fn saved_as(
+        mut self,
+        record: &ExternalRunRecord,
+        identity: &RunArtifactIdentity,
+        mode: PermissionMode,
+    ) -> Box<dyn RunObserver> {
+        self.file = ExternalRunFile::create(record, identity, mode);
+        Box::new(self)
     }
 }
 
 impl RunObserver for ExternalRunFeed {
     fn recorded(&mut self, event: &AttachmentEvent) {
+        if let (None, AttachmentEvent::Prompt(prompt)) = (&self.prompt, event) {
+            self.prompt = Some(prompt.clone());
+        }
         let opening = self.opening.take();
         let events = self.mapped.map(event).into_iter().map(ChildEvent::Session);
         for event in opening.into_iter().chain(events) {
             // The observer went away: nobody follows the run any more.
             let _ = self.events.send(event);
+        }
+    }
+
+    fn ended(&mut self, reply: Option<&str>) {
+        if let Some(file) = self.file.take() {
+            file.finish(self.prompt.as_deref().unwrap_or_default(), reply);
         }
     }
 }
@@ -204,22 +241,23 @@ pub(crate) struct StartedSubagent {
     pub(crate) events: Option<ChildEvents>,
 }
 
-/// The session a child run shows its events under, and whether Rho saves
-/// it: where the run's events are once it ends.
+/// The session a child run shows its events under, and what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunSession {
-    /// The session a Rho child writes and saves.
-    Saved(rho_sdk::SessionId),
-    /// The session a run on an external agent runtime is followed under.
-    /// The runtime keeps its own conversation; Rho saves none, so the run's
-    /// events are only what its observer kept of them.
-    Followed(rho_sdk::SessionId),
+    /// The session a Rho child writes: its conversation, which a follow-up
+    /// continues.
+    Rho(rho_sdk::SessionId),
+    /// The session a run on an external agent runtime is recorded under.
+    /// The runtime keeps its own conversation; the session's file holds the
+    /// run's prompt and reply, and the run's attach journal what it showed
+    /// (see [`crate::session::SessionEngine::Acp`]).
+    External(rho_sdk::SessionId),
 }
 
 impl RunSession {
     pub(crate) fn id(&self) -> &rho_sdk::SessionId {
         match self {
-            Self::Saved(id) | Self::Followed(id) => id,
+            Self::Rho(id) | Self::External(id) => id,
         }
     }
 }

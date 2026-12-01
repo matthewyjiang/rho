@@ -53,7 +53,7 @@ mod replay;
 mod test_support;
 mod tools;
 
-pub(crate) use external::{external_options, ExternalEvents};
+pub(crate) use external::{external_options, ExternalEvents, RUNTIME_DEFAULT_MODEL};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
 pub(crate) use replay::{row_locations, row_user_message_id, SavedTranscript, SavedTurn};

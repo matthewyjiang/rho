@@ -19,9 +19,7 @@ fn create_session(root: &Path, cwd: &Path, id: &str) -> Session {
 }
 
 // Covers: deleting a session deletes the child sessions it started and
-// theirs, and its forks, wherever they were saved, and nothing else, and
-// reports each by id, so the daemon can drop what it keeps for them in
-// memory, as an unloaded fork's external subagent runs; deleting a child keeps
+// theirs, wherever they were saved, and nothing else; deleting a child keeps
 // its parent; a batch that also names a child deleted with its parent
 // reports no failure for it; a parent is its id in its own workspace, so a
 // same-id session elsewhere keeps its children; a header naming its own
@@ -30,37 +28,37 @@ fn create_session(root: &Path, cwd: &Path, id: &str) -> Session {
 #[test]
 fn delete_takes_child_sessions_recursively() {
     /// Each deleted id with the child sessions deleted along with it.
-    type Deleted<'a> = Vec<(&'a str, Vec<&'a str>)>;
+    type Deleted<'a> = Vec<(&'a str, usize)>;
     // (label, targets, expected deletions, expected sessions gone)
     let cases: [(&str, &[&str], Deleted, Vec<&str>); 5] = [
         (
             "parent",
             &["parent"],
-            vec![("parent", vec!["child", "grandchild", "fork"])],
-            vec!["parent", "child", "grandchild", "fork"],
+            vec![("parent", 2)],
+            vec!["parent", "child", "grandchild"],
         ),
         (
             "child",
             &["child"],
-            vec![("child", vec!["grandchild"])],
+            vec![("child", 1)],
             vec!["child", "grandchild"],
         ),
         (
             "parent and child",
             &["parent", "child"],
-            vec![("parent", vec!["child", "grandchild", "fork"])],
-            vec!["parent", "child", "grandchild", "fork"],
+            vec![("parent", 2)],
+            vec!["parent", "child", "grandchild"],
         ),
         (
             "same id in another workspace",
             &["twin-here"],
-            vec![("twin", vec!["twin-here-child"])],
+            vec![("twin", 1)],
             vec!["twin-here", "twin-here-child"],
         ),
         (
             "own parent",
             &["self-parent"],
-            vec![("self-parent", Vec::new())],
+            vec![("self-parent", 0)],
             vec!["self-parent"],
         ),
     ];
@@ -70,54 +68,33 @@ fn delete_takes_child_sessions_recursively() {
         let workspace = tempfile::tempdir().unwrap();
         // A subagent can run in another workspace, such as a worktree.
         let elsewhere = tempfile::tempdir().unwrap();
-        // (name, id, workspace, origin, parent's name)
+        // (name, id, workspace, parent's name)
         let tree = [
             ("parent", "parent", workspace.path(), None),
-            (
-                "child",
-                "child",
-                workspace.path(),
-                Some((SessionOrigin::Subagent, "parent")),
-            ),
-            (
-                "grandchild",
-                "grandchild",
-                elsewhere.path(),
-                Some((SessionOrigin::Subagent, "child")),
-            ),
-            (
-                "fork",
-                "fork",
-                workspace.path(),
-                Some((SessionOrigin::Fork, "parent")),
-            ),
+            ("child", "child", workspace.path(), Some("parent")),
+            ("grandchild", "grandchild", elsewhere.path(), Some("child")),
             ("other-root", "other-root", workspace.path(), None),
-            (
-                "sibling",
-                "sibling",
-                workspace.path(),
-                Some((SessionOrigin::Subagent, "other-root")),
-            ),
+            ("sibling", "sibling", workspace.path(), Some("other-root")),
             // One id saved in two workspaces, each with a child here.
             ("twin-here", "twin", workspace.path(), None),
             (
                 "twin-here-child",
                 "twin-here-child",
                 workspace.path(),
-                Some((SessionOrigin::Subagent, "twin-here")),
+                Some("twin-here"),
             ),
             ("twin-elsewhere", "twin", elsewhere.path(), None),
             (
                 "twin-elsewhere-child",
                 "twin-elsewhere-child",
                 workspace.path(),
-                Some((SessionOrigin::Subagent, "twin-elsewhere")),
+                Some("twin-elsewhere"),
             ),
             (
                 "self-parent",
                 "self-parent",
                 workspace.path(),
-                Some((SessionOrigin::Subagent, "self-parent")),
+                Some("self-parent"),
             ),
         ];
         let target = |name: &str| {
@@ -126,8 +103,8 @@ fn delete_takes_child_sessions_recursively() {
         };
         let paths = tree.map(|(name, id, cwd, parent)| {
             let provenance = match parent {
-                Some((origin, parent)) => SessionProvenance {
-                    origin,
+                Some(parent) => SessionProvenance {
+                    origin: SessionOrigin::Subagent,
                     parent: Some(target(parent)),
                     started_by: None,
                 },
@@ -151,15 +128,7 @@ fn delete_takes_child_sessions_recursively() {
         let deleted = outcome
             .deleted
             .iter()
-            .map(|item| {
-                assert_eq!(
-                    item.deleted_child_session_count,
-                    item.deleted_child_session_ids.len(),
-                    "{label}"
-                );
-                let ids = item.deleted_child_session_ids.iter().map(String::as_str);
-                (item.id.as_str(), ids.collect())
-            })
+            .map(|item| (item.id.as_str(), item.deleted_child_session_count))
             .collect::<Vec<_>>();
         let failed = outcome
             .failures

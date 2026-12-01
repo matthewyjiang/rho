@@ -20,13 +20,12 @@ use super::{
 use crate::{
     cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
-    permission::PermissionMode,
-    run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    run_artifacts::AttachmentEvent,
 };
 
 /// The model an external run shows when its agent pins none: the runtime
 /// chooses, and reports which only as the run goes.
-const RUNTIME_DEFAULT_MODEL: &str = "default";
+pub(crate) const RUNTIME_DEFAULT_MODEL: &str = "default";
 
 /// Maps one external run's recorded events, in order, to its session's.
 #[derive(Default)]
@@ -176,15 +175,13 @@ impl ExternalEvents {
 /// `mode`, shows: the model and mode it was bound with, which nobody
 /// changes while it runs.
 pub(crate) fn external_options(
-    identity: &RunArtifactIdentity,
-    mode: PermissionMode,
+    provider: &str,
+    model: Option<&str>,
+    mode: rho_protocol::PermissionMode,
 ) -> SessionOptions {
-    let model = identity
-        .model
-        .clone()
-        .unwrap_or_else(|| RUNTIME_DEFAULT_MODEL.to_owned());
+    let model = model.unwrap_or(RUNTIME_DEFAULT_MODEL).to_owned();
     let current = ModelRef {
-        provider: identity.provider.clone(),
+        provider: provider.to_owned(),
         model: model.clone(),
     };
     SessionOptions {
@@ -195,13 +192,13 @@ pub(crate) fn external_options(
             }],
             current,
             // The runtime signs in itself; its sign-in is its provider's.
-            auth: identity.provider.clone(),
+            auth: provider.to_owned(),
         },
         reasoning: None,
         fast_mode: None,
         permission_mode: PermissionModeOptions {
-            current: mode.into(),
-            available: vec![mode.into()],
+            current: mode,
+            available: vec![mode],
         },
         commands: Vec::new(),
         added_dirs: Vec::new(),
