@@ -10,7 +10,7 @@
 //! so a conversation reads the same whether a client watched it live or
 //! received it replayed, apart from how its text was chunked.
 //! [`ExternalEvents`] maps what a run on an external agent runtime records
-//! to the events of the session it is followed under. Only live
+//! to the events of the session it is recorded under. Only live
 //! turns report usage, compactions, discarded responses, provider retries,
 //! the provider's hosted tools, and steers' ids and deliveries; saved rows
 //! hold none, and the daemon tells titles itself.

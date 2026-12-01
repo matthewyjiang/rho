@@ -1165,11 +1165,17 @@ pub(super) struct ExternalRun {
 
 #[cfg(unix)]
 pub(super) async fn delegate_to_fake_antigravity(sandbox: &Sandbox) -> ExternalRun {
+    delegate_to_fake_antigravity_from(sandbox, SessionSetup::default()).await
+}
+
+/// [`delegate_to_fake_antigravity`], from a session opened with `setup`.
+#[cfg(unix)]
+async fn delegate_to_fake_antigravity_from(sandbox: &Sandbox, setup: SessionSetup) -> ExternalRun {
     let environment = fake_antigravity(sandbox);
     // Antigravity runs only in modes whose permissions it can enforce.
     sandbox.set_permission_mode("bypass");
     let (daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
-    let session = sandbox.new_session(&client).await;
+    let session = sandbox.new_session_with_setup(&client, setup).await;
     let delegate = serde_json::json!({
         "id": "delegate",
         "name": "agent",
@@ -1183,11 +1189,14 @@ pub(super) async fn delegate_to_fake_antigravity(sandbox: &Sandbox) -> ExternalR
         job.parent.as_ref() == Some(&parent.id)
     })
     .await;
-    sandbox
-        .poll_until("the run's result to reach the parent", async || {
-            mentions(sandbox, &session, ANTIGRAVITY_REPLY).then_some(())
-        })
-        .await;
+    // A parent that saves nothing shows the result in no file.
+    if sandbox.session_dir(&session).is_some() {
+        sandbox
+            .poll_until("the run's result to reach the parent", async || {
+                mentions(sandbox, &session, ANTIGRAVITY_REPLY).then_some(())
+            })
+            .await;
+    }
     settled_job(sandbox, &client, &session).await;
     ExternalRun {
         daemon,
@@ -1538,21 +1547,37 @@ async fn an_external_runs_session_takes_no_rho_follow_up() {
     );
 }
 
-// Covers: an external run's session file is its parent's subagent's, so
-// builds that predate engines neither continue nor fork it, names the run
-// whose journal holds what it showed, and keeps its prompt and reply for
+// Covers: an external run's session file is its parent's subagent's, which
+// no attach continues, as the TUI's resume would, names where the run's
+// journal holds what it showed, and keeps its prompt and reply for
 // listings, search and reading.
 // Owner: daemon subagent runs (external session file).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_external_runs_session_file_records_its_run() {
     let sandbox = Sandbox::new();
-    let ExternalRun { session, run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+    let ExternalRun {
+        client,
+        session,
+        run,
+        ..
+    } = delegate_to_fake_antigravity(&sandbox).await;
     let run_session = run
         .session
         .clone()
         .expect("the run is recorded under a session");
 
+    // An attach, as the TUI's resume, would continue it.
+    let resumed = client
+        .request::<SessionAttach>(&SessionAttachParams {
+            session: run_session.clone(),
+            after: None,
+            environment: sandbox.client_environment(),
+            setup: SessionSetup::default(),
+        })
+        .await
+        .map(drop)
+        .map_err(|error| error.error_code());
     let records = sandbox.session_records(&run_session);
     let header = &records[0];
     assert_eq!(
@@ -1560,19 +1585,136 @@ async fn an_external_runs_session_file_records_its_run() {
             header["origin"].clone(),
             header["parent_session"]["id"].clone(),
             header["engine"]["kind"].clone(),
-            header["engine"]["run"].clone(),
+            header["engine"]["artifacts"]
+                .as_str()
+                .is_some_and(|artifacts| artifacts.ends_with(run.run.as_deref().unwrap())),
             mentions(&sandbox, &run_session, "Run the tests."),
             mentions(&sandbox, &run_session, ANTIGRAVITY_REPLY),
+            resumed,
         ),
         (
             serde_json::json!("subagent"),
             serde_json::json!(session.as_str()),
             serde_json::json!("acp"),
-            serde_json::json!(run.run),
             true,
             true,
+            true,
+            Err(Some(ErrorCode::SessionOpenFailed)),
         ),
         "{records:#?}"
+    );
+}
+
+// Covers: a workflow agent node on an external agent runtime is recorded
+// under a session of its own, which a client observes, once the node ended
+// and the daemon restarted, as the node's run showed it, read from the
+// attempt's journal in the workflow's run, not the subagent runs'.
+// Owner: daemon workflow jobs (external node session).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_external_workflow_nodes_session_replays() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let workflows = sandbox.workspace.join("wf");
+    std::fs::create_dir_all(workflows.join("agents")).unwrap();
+    std::fs::write(
+        workflows.join("main.star"),
+        WORKFLOW.replace(r#"agent = "fixture""#, r#"agent = "antigravity-worker""#),
+    )
+    .unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/antigravity_acp/antigravity-worker.md"),
+        workflows.join("agents/antigravity-worker.md"),
+    )
+    .unwrap();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let call = serde_json::json!({
+        "id": "start",
+        "name": "workflow",
+        "arguments": {"action": "start", "file": "wf/main.star"},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call, environment)
+        .await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    let workflow = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+    let node = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&workflow.id)
+    })
+    .await;
+    let node_session = node
+        .session
+        .clone()
+        .expect("the node is recorded under a session");
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    sandbox.start_daemon("tool-call").await;
+
+    let (client, mut notifications) = sandbox.connect_following().await;
+    client
+        .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams {
+            session: node_session,
+            after: None,
+        })
+        .await
+        .unwrap();
+    let mut said = String::new();
+    loop {
+        let notification = tokio::time::timeout(DEADLINE, notifications.recv())
+            .await
+            .expect("the daemon replays the node's session")
+            .expect("the connection stays open");
+        let DaemonNotification::SessionEvent(params) = notification else {
+            continue;
+        };
+        match params.event {
+            SessionEvent::AgentMessageChunk { text, .. } => said.push_str(&text),
+            SessionEvent::TurnEnded { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        (node.state, said),
+        (JobState::Completed, ANTIGRAVITY_REPLY.to_owned()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session opened without saving leaves no file of its external
+// subagents' sessions either, as it leaves none of its Rho subagents'.
+// Owner: daemon subagent runs (external session file).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unsaved_sessions_external_runs_save_no_session() {
+    let sandbox = Sandbox::new();
+    let unsaved = SessionSetup {
+        without: std::collections::BTreeSet::from([rho_protocol::SessionPart::Saving]),
+        ..SessionSetup::default()
+    };
+    let ExternalRun { run, .. } = delegate_to_fake_antigravity_from(&sandbox, unsaved).await;
+    let run_session = run
+        .session
+        .clone()
+        .expect("the run is recorded under a session");
+
+    assert_eq!(
+        (run.state, sandbox.session_dir(&run_session)),
+        (JobState::Completed, None),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
     );
 }
 
@@ -1593,7 +1735,7 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
     let run_session = run
         .session
         .clone()
-        .expect("the run is followed under a session");
+        .expect("the run is recorded under a session");
     let observe = async || {
         client
             .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams {

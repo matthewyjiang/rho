@@ -69,7 +69,7 @@ pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
 pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
-pub(crate) use engine::SessionEngine;
+pub(crate) use engine::{RunArtifacts, SessionEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};

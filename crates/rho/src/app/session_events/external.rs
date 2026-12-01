@@ -1,10 +1,12 @@
 //! The session a run on an external agent runtime (Claude Code,
-//! Antigravity) is followed under: the wire events of what the run records
+//! Antigravity) is recorded under: the wire events of what the run records
 //! ([`AttachmentEvent`]), so clients observe it as they observe a Rho
-//! child's session, and the options that session shows.
+//! child's session, live or replayed from the run's attach journal, and the
+//! options that session shows.
 //!
-//! The run keeps its runtime's own conversation; Rho saves no session file
-//! of it. How the run ended comes from its status, as a Rho child's does.
+//! The run keeps its runtime's own conversation; the session's file holds
+//! only its prompt and reply (see [`crate::session::SessionEngine::Acp`]).
+//! How the run ended comes from its status, as a Rho child's does.
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
@@ -177,9 +179,9 @@ impl ExternalEvents {
     }
 }
 
-/// The options the session of an external run, bound as `identity` in
-/// `mode`, shows: the model and mode it was bound with, which nobody
-/// changes while it runs.
+/// The options the session of an external run shows: the `provider`,
+/// `model` (if its agent pins one) and `mode` it was bound with, which
+/// nobody changes while it runs.
 pub(crate) fn external_options(
     provider: &str,
     model: Option<&str>,

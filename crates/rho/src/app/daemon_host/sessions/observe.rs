@@ -85,9 +85,11 @@ impl Sessions {
             SessionJob::Last(record) => Some(*record),
             SessionJob::New => None,
         };
+        // Read from what its run left, with no worktree to restore.
         let workspace = saved_workspace(id).await?;
         if let Some(engine) = saved_engine(workspace.clone(), id).await? {
-            return engine_replay::read(id, &workspace, engine, after, last.as_ref()).await;
+            let run = self.jobs.last_writer(id);
+            return engine_replay::read(id, &workspace, engine, after, run.as_ref()).await;
         }
         let restored = match &mut last {
             Some(record) => self.restore_worktree(record, Restore::Reading).await?,

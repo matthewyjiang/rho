@@ -153,11 +153,7 @@ impl ChildStream {
         state: &JobState,
     ) {
         self.state = state.into();
-        let ended = outcome.map(|outcome| wire::SessionEvent::TurnEnded {
-            turn: self.turn.clone(),
-            outcome,
-        });
-        self.publish(ended.into_iter().chain([self.state_event()]));
+        self.publish(turn_end(&self.turn, outcome, self.state));
     }
 
     /// Tells the clients following the run its title is `title`, unless
@@ -186,6 +182,23 @@ impl ChildStream {
             turn: Some(self.turn.clone()),
         }
     }
+}
+
+/// What ends a run's turn `turn` as `outcome`, if it has one to tell, with
+/// its job in `state`, for one publish, as a session's turn ends.
+pub(super) fn turn_end(
+    turn: &wire::TurnId,
+    outcome: Option<TurnOutcome>,
+    state: wire::JobState,
+) -> impl Iterator<Item = wire::SessionEvent> {
+    let ended = outcome.map(|outcome| wire::SessionEvent::TurnEnded {
+        turn: turn.clone(),
+        outcome,
+    });
+    ended.into_iter().chain([wire::SessionEvent::State {
+        state,
+        turn: Some(turn.clone()),
+    }])
 }
 
 impl Drop for ChildStream {

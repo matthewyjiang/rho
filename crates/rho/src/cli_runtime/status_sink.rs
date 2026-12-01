@@ -46,16 +46,19 @@ pub(crate) trait RateLimitRecorder: Send {
 
 /// Hears each attach event an external agent run records, in the order it
 /// records them, from its prompt to how it ended, so a host can show the
-/// run live.
+/// run live and record its session.
 ///
-/// Called on the run's own task as each event is recorded, before the run's
-/// status says it ended, so an implementor that only queues the event (a
-/// channel send) has passed on all of them by then. It must not block.
+/// Called on the run's own task, before the run's status says it ended, so
+/// an implementor that only queues each event (a channel send) has passed
+/// on all of them by then.
 pub(crate) trait RunObserver: Send {
+    /// Called as each event is recorded. Must not block: it runs for every
+    /// event the run streams.
     fn recorded(&mut self, event: &AttachmentEvent);
 
     /// Called once, right after [`Self::recorded`] heard how the run ended,
-    /// with the reply the run gives its parent, if it gave one.
+    /// with the reply the run gives its parent, if it gave one. May write a
+    /// file, as the run's journal is written on the same task.
     fn ended(&mut self, reply: Option<&str>);
 }
 

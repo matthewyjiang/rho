@@ -492,7 +492,7 @@ impl AgentExecutor {
                 (None, session)
             }
             // The launch's session is a Rho child's; a run on these runtimes
-            // is followed under a fresh one. `bind_frozen` above already
+            // is recorded under a fresh one. `bind_frozen` above already
             // refused a retired runtime.
             crate::workflow::AgentRuntime::ClaudeCli
             | crate::workflow::AgentRuntime::Antigravity
@@ -572,7 +572,9 @@ impl AgentExecutor {
                     cwd: cwd.clone(),
                     provenance: role.provenance(),
                     run: run_id.clone(),
+                    artifacts: output_file.parent().unwrap_or(&cwd).to_path_buf(),
                     prompt: prompt.clone(),
+                    persistence,
                 };
                 let child_session = RunSession::External(session.id().clone());
                 (Some(child_session), None, Some(external))
@@ -796,7 +798,7 @@ struct BoundLaunchRequest {
     frozen_cli: Option<FrozenCliLaunch>,
     hook_host_labels: rho_sdk::hooks::HookHostLabels,
     /// The session a Rho runtime child runs in, and another runtime's run
-    /// is followed under.
+    /// is recorded under.
     session: ChildSession,
     title: RunTitle,
     /// Where the child sends its session's events.

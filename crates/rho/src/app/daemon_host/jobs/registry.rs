@@ -346,6 +346,19 @@ impl JobRegistry {
         })
     }
 
+    /// The latest job that wrote `session`, of any kind: a subagent run's
+    /// job for a run's session.
+    pub(in crate::app::daemon_host) fn last_writer(
+        &self,
+        session: &rho_sdk::SessionId,
+    ) -> Option<JobRecord> {
+        self.lock()
+            .values()
+            .filter(|record| record.subject.session() == Some(session))
+            .max_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)))
+            .cloned()
+    }
+
     /// How many jobs have a turn under way.
     pub(in crate::app::daemon_host) fn in_progress(&self) -> usize {
         self.lock()

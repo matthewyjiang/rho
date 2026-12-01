@@ -12,7 +12,7 @@ use rho_protocol::{
 };
 use rho_sdk::SessionId;
 
-use super::{attach_response, feed::Feed, store::store_blocking};
+use super::{attach_response, child_feeds::turn_end, feed::Feed, store::store_blocking};
 use crate::{
     app::{
         daemon_host::{
@@ -40,28 +40,32 @@ pub(super) async fn saved_engine(
 }
 
 /// The replay of session `id`, saved in `workspace`, which `engine` ran, as
-/// a client resuming from `after` gets it, then nothing. `last` is the
-/// session's last job, if the daemon still knows it.
+/// a client resuming from `after` gets it, then nothing. `run` is the job
+/// of the run that wrote it, if the daemon still knows it.
 pub(super) async fn read(
     id: &SessionId,
     workspace: &Path,
     engine: SessionEngine,
     after: Option<&Cursor>,
-    last: Option<&JobRecord>,
+    run: Option<&JobRecord>,
 ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-    let SessionEngine::Acp {
-        run,
-        permission_mode,
-        ..
-    } = engine
-    else {
-        return Err(RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("session {id} ran on an engine this daemon does not know"),
-        ));
+    let (artifacts, permission_mode) = match engine {
+        SessionEngine::Acp {
+            artifacts,
+            permission_mode,
+        } => (artifacts, permission_mode),
+        SessionEngine::Unknown => {
+            return Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!("session {id} ran on an engine this daemon does not know"),
+            ));
+        }
     };
-    let (status, events) = store_blocking("read the run's events", move || read_run(&run)).await?;
-    let ended = last.and_then(|job| match &job.state {
+    let (status, events) = store_blocking("read the run's events", move || {
+        read_run(&artifacts.directory(&crate::paths::rho_dir()?))
+    })
+    .await?;
+    let ended = run.and_then(|job| match &job.state {
         JobState::Ended(end) => Some(end.clone()),
         JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
     });
@@ -70,11 +74,15 @@ pub(super) async fn read(
     Ok(attach_response(workspace, feed.attach(after)))
 }
 
-/// Run `run`'s status and the events its attach journal recorded.
-fn read_run(run: &str) -> anyhow::Result<(RunStatus, Vec<AttachmentEvent>)> {
-    let directory = subagent::resolve_run_directory(run)?;
-    let status = subagent::read_status(&directory.join(RESULT_FILE_NAME))
-        .ok_or_else(|| anyhow::anyhow!("run {run} has no status that reads"))?;
+/// The status of the run whose artifacts are in `directory`, and the events
+/// its attach journal recorded.
+fn read_run(directory: &Path) -> anyhow::Result<(RunStatus, Vec<AttachmentEvent>)> {
+    let status = subagent::read_status(&directory.join(RESULT_FILE_NAME)).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the run in {} has no status that reads",
+            directory.display()
+        )
+    })?;
     let events = AttachmentReader::new(directory.join(ATTACHMENT_FILE_NAME)).read_new()?;
     Ok((status, events))
 }
@@ -108,15 +116,8 @@ fn replay(
     let end = ended
         .or_else(|| run_end(status, /*stopping*/ false))
         .unwrap_or(TurnEnd::Interrupted);
-    let ended_turn = outcome(&end, status).map(|outcome| wire::SessionEvent::TurnEnded {
-        turn: turn.clone(),
-        outcome,
-    });
-    let state = wire::SessionEvent::State {
-        state: (&JobState::Ended(end)).into(),
-        turn: Some(turn),
-    };
-    feed.publish(ended_turn.into_iter().chain([state]));
+    let outcome = outcome(&end, status);
+    feed.publish(turn_end(&turn, outcome, (&JobState::Ended(end)).into()));
     // Nothing of it runs or wakes it: it is settled.
     feed.update_activity(|| false);
     feed

@@ -9,7 +9,7 @@
 //! but refuses to open it, to continue it as a subagent's, which only its
 //! parent continues, and to read it, as it cannot bind its agent.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use rho_sdk::{
     model::{Message, ModelIdentity},
@@ -27,17 +27,69 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum SessionEngine {
-    /// A subagent run on an external agent runtime over ACP, in
-    /// `permission_mode`. What it showed is the attach journal of run
-    /// `run`, whose status names the runtime. Nothing continues, forks or
-    /// resumes it.
+    /// A subagent or workflow agent node run on an external agent runtime
+    /// over ACP, in `permission_mode`. What it showed is the attach journal
+    /// among the run's `artifacts`, whose status names the runtime. Nothing
+    /// continues, forks or resumes it.
+    ///
+    /// A later Rho must not change these fields: a header whose `acp`
+    /// engine does not read does not read at all.
     Acp {
-        run: String,
+        artifacts: RunArtifacts,
         permission_mode: rho_protocol::PermissionMode,
     },
     /// An engine a later Rho records that this one does not know.
     #[serde(other)]
     Unknown,
+}
+
+/// The directory of a run's artifacts, its status and attach journal, as a
+/// path under the rho home, which holds every run's: a subagent run's under
+/// `subagents` or its parent session's folder, a workflow node attempt's
+/// under `workflows`. Only plain components, so it never leaves the home.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PathBuf", into = "PathBuf")]
+pub(crate) struct RunArtifacts(PathBuf);
+
+impl RunArtifacts {
+    /// The artifacts in `directory`, which must be under `rho_home`.
+    pub(crate) fn of(directory: &Path, rho_home: &Path) -> anyhow::Result<Self> {
+        let relative = directory.strip_prefix(rho_home).map_err(|_| {
+            anyhow::anyhow!(
+                "the run's artifacts at {} are outside the rho home {}",
+                directory.display(),
+                rho_home.display()
+            )
+        })?;
+        Self::try_from(relative.to_path_buf())
+    }
+
+    /// The artifacts' directory under `rho_home`.
+    pub(crate) fn directory(&self, rho_home: &Path) -> PathBuf {
+        rho_home.join(&self.0)
+    }
+}
+
+impl TryFrom<PathBuf> for RunArtifacts {
+    type Error = anyhow::Error;
+
+    fn try_from(path: PathBuf) -> anyhow::Result<Self> {
+        let plain = path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+        anyhow::ensure!(
+            plain && path.components().next().is_some(),
+            "{} is not a path under the rho home",
+            path.display()
+        );
+        Ok(Self(path))
+    }
+}
+
+impl From<RunArtifacts> for PathBuf {
+    fn from(artifacts: RunArtifacts) -> Self {
+        artifacts.0
+    }
 }
 
 impl Session {
@@ -83,25 +135,42 @@ impl Session {
         agent_identity::read_engine(&resolve_saved(cwd, id)?.path)
     }
 
-    /// Saves `prompt` and, if the run gave one, its final `reply`, as the
-    /// one turn of a session another engine ran on `model`.
-    pub(crate) fn save_engine_turn(
+    /// Saves `prompt` as the first message of a session another engine
+    /// runs on `model`, as the run starts.
+    pub(crate) fn save_engine_prompt(
         &self,
         prompt: &str,
-        reply: Option<&str>,
         model: ModelIdentity,
     ) -> anyhow::Result<()> {
-        let history: Vec<Message> = std::iter::once(Message::user_text(prompt))
-            .chain(reply.map(Message::assistant_text))
-            .collect();
-        let snapshot = SessionSnapshot::new(
+        let history = vec![Message::user_text(prompt)];
+        self.save_snapshot(&self.engine_snapshot(&history, model)?, &history)
+    }
+
+    /// Saves the `reply` a run another engine ran on `model` gave to
+    /// `prompt`, which [`Self::save_engine_prompt`] saved, once it ended.
+    pub(crate) fn save_engine_reply(
+        &self,
+        prompt: &str,
+        reply: &str,
+        model: ModelIdentity,
+    ) -> anyhow::Result<()> {
+        let reply = Message::assistant_text(reply);
+        let history = vec![Message::user_text(prompt), reply.clone()];
+        self.save_snapshot(&self.engine_snapshot(&history, model)?, &[reply])
+    }
+
+    fn engine_snapshot(
+        &self,
+        history: &[Message],
+        model: ModelIdentity,
+    ) -> anyhow::Result<SessionSnapshot> {
+        Ok(SessionSnapshot::new(
             SessionId::from_string(self.id.clone())?,
-            Revision::INITIAL,
-            history.clone(),
+            Revision::from_u64(history.len() as u64),
+            history.to_vec(),
             model,
             CompactionState::default(),
-        );
-        self.save_snapshot(&snapshot, &history)
+        ))
     }
 }
 

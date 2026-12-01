@@ -26,7 +26,7 @@ use crate::{
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
-    session::SessionProvenance,
+    session::{SessionPersistence, SessionProvenance},
     subagent::RunStatus,
     workflow::RunId,
 };
@@ -121,7 +121,7 @@ pub(crate) trait ChildObserver: Send + Sync {
 
 /// What a child run tells the observer that follows it (#1668): a Rho
 /// child's session, or the one a run on an external agent runtime is
-/// followed under ([`ExternalRunFeed`]).
+/// recorded under ([`ExternalRun`]).
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
     /// whose id is `agent`. Sent once, before any [`Self::Session`].
@@ -149,9 +149,13 @@ pub(crate) struct ExternalRun {
     /// The workspace the run works in.
     pub(crate) cwd: PathBuf,
     pub(crate) provenance: SessionProvenance,
-    /// The run's id, which names its artifacts and attach journal.
+    /// The run's id.
     pub(crate) run: String,
+    /// Where the run keeps its status and attach journal.
+    pub(crate) artifacts: PathBuf,
     pub(crate) prompt: String,
+    /// Whether the run's session is saved: not when its parent's is not.
+    pub(crate) persistence: SessionPersistence,
 }
 
 impl ExternalRun {
@@ -164,8 +168,12 @@ impl ExternalRun {
         identity: &RunArtifactIdentity,
         mode: PermissionMode,
     ) -> Box<dyn RunObserver> {
-        let (file, pending) = match ExternalRunFile::create(&self, identity, mode) {
-            Ok(file) => (Some(file), None),
+        let created = match self.persistence {
+            SessionPersistence::Saved => Some(ExternalRunFile::create(&self, identity, mode)),
+            SessionPersistence::Ephemeral => None,
+        };
+        let (file, pending) = match created.transpose() {
+            Ok(file) => (file, None),
             // The run goes on; its session shows only while it runs.
             Err(error) => {
                 tracing::warn!(

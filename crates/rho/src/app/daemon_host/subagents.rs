@@ -18,7 +18,7 @@
 //! its status writes them to a stream clients observe by the run's session
 //! (see `sessions::child_feeds`), with the job's states and how the run
 //! ended. A run on the Rho runtime writes that session; one on Claude Code
-//! or Antigravity keeps its runtime's own and is followed under it.
+//! or Antigravity keeps its runtime's own and is recorded under it.
 //!
 //! A workflow run's job is `running` while the session drives the run, then
 //! takes how the drive ended. A drive the daemon's stop cuts short ends
@@ -462,10 +462,14 @@ fn workflow_end(ended: Option<WorkflowEnd>, stopping: bool) -> TurnEnd {
 /// `None` when it is there already. A run stopped while the daemon is
 /// `stopping` was interrupted, not cancelled.
 fn next_event(state: &JobState, run: &RunStatus, stopping: bool) -> Option<JobEvent> {
-    match run_end(run, stopping) {
-        Some(end) => state.in_progress().then_some(JobEvent::TurnEnded(end)),
-        None if run.state == RunState::Queued => None,
-        None => (*state == JobState::Queued).then_some(JobEvent::Admitted),
+    match run.state {
+        RunState::Queued => None,
+        RunState::Starting | RunState::Running => {
+            (*state == JobState::Queued).then_some(JobEvent::Admitted)
+        }
+        RunState::Ok | RunState::Error | RunState::Stopped => run_end(run, stopping)
+            .filter(|_| state.in_progress())
+            .map(JobEvent::TurnEnded),
     }
 }
 
