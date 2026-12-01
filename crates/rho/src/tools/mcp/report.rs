@@ -570,7 +570,7 @@ fn live_lines(live: &LiveServerFacts) -> Vec<String> {
     let mut lines = Vec::new();
     if !live.added_tools.is_empty() {
         lines.push(format!(
-            "added {} tool(s) after startup; /mcp reload to use them: {}",
+            "added {} tool(s) after startup; /mcp reload restarts it to list its tools again: {}",
             live.added_tools.len(),
             live.added_tools.join(", ")
         ));
