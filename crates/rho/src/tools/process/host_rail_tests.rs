@@ -1,26 +1,28 @@
 use super::*;
 use std::time::Duration;
 
+/// Bounds the wait for an exit signal; never the way a test syncs. Windows runs
+/// `exit 0` through PowerShell, which took over 2s on a loaded windows-latest
+/// runner, and neighbouring Windows tests have taken 17s, so the tripwire sits
+/// well clear of both.
+const EXIT_TRIPWIRE: Duration = Duration::from_secs(60);
+
 /// Waits for exit through the host view, which, unlike `poll`, leaves the
 /// result undelivered.
 async fn exited_undelivered(manager: &ProcessManager, id: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        if terminal(
-            manager
-                .host_view_from(id, /*cursor*/ 0)
-                .unwrap()
-                .snapshot
-                .state,
-        ) {
-            return;
+    tokio::time::timeout(EXIT_TRIPWIRE, async {
+        loop {
+            // Subscribe before checking so an exit in between still wakes us.
+            let exited = manager.notified_owned();
+            let view = manager.host_view_from(id, /*cursor*/ 0).unwrap();
+            if terminal(view.snapshot.state) {
+                return;
+            }
+            exited.await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "process did not become terminal"
-        );
-        tokio::task::yield_now().await;
-    }
+    })
+    .await
+    .expect("process did not become terminal");
 }
 
 fn rail_ids(manager: &ProcessManager) -> Vec<String> {
@@ -51,11 +53,12 @@ async fn host_view_does_not_mark_terminal_observed() {
     assert!(manager.has_pending_notification());
 }
 
-// Covers: a finished, undelivered process stays on the rail with a frozen
-// elapsed duration and its exit code, not disappear or keep ticking.
-// Owner: process manager
+// Covers: a finished, undelivered process stays on the rail under its own
+// command, not the platform shell wrapper, with its exit code.
+// Owner: process manager. Frozen elapsed time is covered with fixture instants
+// in `manager_tests.rs`, since a real process's run time varies by runner.
 #[tokio::test]
-async fn live_summaries_keeps_terminal_rows_with_frozen_elapsed_and_exit_code() {
+async fn live_summaries_keeps_terminal_rows_with_exit_code() {
     let manager = ProcessManager::new(ProcessLimits::default());
     let started = manager
         .start(SUCCESS_COMMAND.into(), std::path::Path::new("."), None)
@@ -64,30 +67,24 @@ async fn live_summaries_keeps_terminal_rows_with_frozen_elapsed_and_exit_code() 
     exited_undelivered(&manager, &started.process_id).await;
 
     let summaries = manager.live_summaries();
-    assert_eq!(summaries.len(), 1);
     pretty_assertions::assert_eq!(
-        (
-            summaries[0].process_id.as_str(),
-            summaries[0].command.as_str(),
-            summaries[0].state,
-            summaries[0].quiet_seconds,
-            summaries[0].exit_code
-        ),
-        (
+        summaries
+            .iter()
+            .map(|summary| (
+                summary.process_id.as_str(),
+                summary.command.as_str(),
+                summary.state,
+                summary.quiet_seconds,
+                summary.exit_code
+            ))
+            .collect::<Vec<_>>(),
+        vec![(
             started.process_id.as_str(),
             SUCCESS_COMMAND,
             State::Exited,
             None,
             Some(0)
-        )
-    );
-    // `true` finishes immediately; frozen elapsed is completed-started, not wall
-    // time since start, so it stays at a truncated 0s (or 1s if the spawn
-    // straddled a second).
-    assert!(
-        summaries[0].elapsed_seconds <= 1,
-        "elapsed_seconds={}",
-        summaries[0].elapsed_seconds
+        )]
     );
 }
 

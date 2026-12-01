@@ -125,6 +125,35 @@ fn failed_start_publication_waits_for_snapshot_handoff() {
     );
 }
 
+// Covers: a finished, undelivered process stays on the rail with its exit code
+// and an elapsed time frozen at completion, not ticking or showing quiet time.
+// Owner: process manager. Fixture instants keep a real process's run time out.
+#[test]
+fn live_summaries_freeze_terminal_rows_at_completion() {
+    let (manager, record) = manager_with_record(State::Exited);
+    let started = Instant::now()
+        .checked_sub(Duration::from_secs(5))
+        .expect("monotonic clock is past 5s");
+    {
+        let mut record = record.lock().unwrap();
+        record.started = started;
+        record.last_output_at = Some(started + Duration::from_secs(1));
+        record.completed = Some(started + Duration::from_secs(2));
+        record.exit_code = Some(0);
+    }
+    assert_eq!(
+        manager.live_summaries(),
+        vec![super::super::LiveProcessSummary {
+            process_id: "fixture".into(),
+            command: "fixture".into(),
+            state: State::Exited,
+            elapsed_seconds: 2,
+            quiet_seconds: None,
+            exit_code: Some(0),
+        }]
+    );
+}
+
 fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
     let manager = ProcessManager::new(ProcessLimits::default());
     let record = Arc::new(Mutex::new(Record {
