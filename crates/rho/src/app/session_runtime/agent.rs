@@ -8,7 +8,7 @@ use rho_sdk::{SessionOptions, UserInput};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    build::{build_session, session_config},
+    build::{build_session, mcp_discovery, session_config},
     model_scoped_config,
     open::session_options_for_id,
     CommandRejected, PromptScope, SessionPermission, SessionRuntime, SessionUse,
@@ -134,6 +134,7 @@ impl SessionRuntime {
         let cwd = self.storage.cwd().to_path_buf();
         let added_dirs = self.added_dirs.clone();
         let build = self.build.clone();
+        let host_mcp = self.host_mcp.clone();
         self.rebind_agent_with(
             prompt,
             task,
@@ -160,6 +161,12 @@ impl SessionRuntime {
                     |_| Ok(session_options_for_id(id)),
                 ))
                 .await
+                .inspect(|(built, _)| {
+                    built
+                        .tools
+                        .mcp_host()
+                        .set_discovery(mcp_discovery(&build, &host_mcp, &cwd));
+                })
             },
         )
         .await

@@ -19,11 +19,13 @@ pub(crate) mod display;
 pub(crate) mod elicitation;
 pub(crate) mod elicitation_form;
 pub(crate) mod exported_name;
+mod host;
 mod http_client;
 pub(crate) mod inflight;
 pub(crate) mod oauth;
 pub(crate) mod progress;
 pub(crate) mod prompt_command;
+mod reload_tool;
 pub(crate) mod report;
 pub(crate) mod result;
 pub(crate) mod roots;
@@ -49,6 +51,8 @@ pub(crate) use validate::{
 };
 
 pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
+pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
+pub(crate) use reload_tool::McpReloadBundle;
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

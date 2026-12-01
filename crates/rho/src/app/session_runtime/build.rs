@@ -484,6 +484,27 @@ pub(super) fn with_plan_exit(
     }
 }
 
+/// How a session built from `build` in `workspace`, with `host_mcp` from
+/// its host, finds its MCP servers when they reload: as opening it did, the
+/// host's on top of config's, and the plugins its project trust loads.
+pub(super) fn mcp_discovery(
+    build: &SessionBuild,
+    host_mcp: &McpConfig,
+    workspace: &Path,
+) -> crate::tools::mcp::McpDiscovery {
+    let host_mcp = host_mcp.clone();
+    let cwd = workspace.to_path_buf();
+    let trust = build.host.environment.project_trust();
+    crate::tools::mcp::McpDiscovery::new(build.launch.config_path.clone(), move |servers| {
+        crate::app::configured_mcp::ConfiguredMcp::discover(
+            &session_mcp(servers, &host_mcp),
+            Some(&cwd),
+            trust,
+        )
+        .merged()
+    })
+}
+
 /// The process config with the host's MCP servers merged in.
 pub(crate) fn session_config(process: &Config, host_mcp: &McpConfig) -> Config {
     Config {

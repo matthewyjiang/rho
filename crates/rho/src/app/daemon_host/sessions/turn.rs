@@ -275,6 +275,7 @@ impl TurnTask {
                 // reports it follows the transcript's cut: a client reset
                 // from then on gets the saved turn, then how it ended.
                 save_transcript(&session, runtime);
+                session.attach_reloaded_mcp(runtime).await;
                 // The turn may have left new skills, prompts, or MCP prompts
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
