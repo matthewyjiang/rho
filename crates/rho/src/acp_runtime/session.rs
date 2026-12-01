@@ -46,7 +46,7 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
     request: &mut AcpSessionRequest,
     policy: &P,
 ) -> anyhow::Result<StatusSink> {
-    match request.started_status.take() {
+    let mut sink = match request.started_status.take() {
         Some(status) => StatusSink::continue_from(
             request.output_file.clone(),
             status,
@@ -64,7 +64,11 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
             policy.rate_limit_recorder(),
             policy.label(),
         ),
+    }?;
+    if let Some(observer) = request.overrides.observer.take() {
+        sink.observed_by(observer, &request.prompt);
     }
+    Ok(sink)
 }
 
 fn prepare<P: AcpAgentPolicy>(

@@ -42,6 +42,7 @@ use crate::{
 };
 use rho_protocol::display::NotificationTone;
 
+mod external;
 mod live;
 mod message_ids;
 pub(crate) mod outcome;
@@ -50,6 +51,7 @@ mod replay;
 mod test_support;
 mod tools;
 
+pub(crate) use external::ExternalRunFeed;
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
 pub(crate) use replay::{row_locations, row_user_message_id, SavedTranscript, SavedTurn};

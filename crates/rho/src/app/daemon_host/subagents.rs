@@ -203,6 +203,7 @@ impl ChildObserver for ChildJobs {
         let StartedSubagent {
             run_id,
             session,
+            transcript,
             workspace,
             status,
             queue,
@@ -223,7 +224,9 @@ impl ChildObserver for ChildJobs {
         // its stream.
         let followed = session.zip(events).map(|(session, events)| Followed {
             events: Some(events),
-            stream: self.feeds.list(session, workspace, &record.state),
+            stream: self
+                .feeds
+                .list(session, workspace, &record.state, transcript),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");

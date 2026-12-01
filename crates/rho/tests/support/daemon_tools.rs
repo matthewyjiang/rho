@@ -486,7 +486,7 @@ async fn each_sessions_commands_get_their_own_temp_dir() {
 
 /// A client environment: the sandbox's, with `PATH` led by `bin` and the
 /// `extra` variables.
-fn client_environment_with_bin(
+pub(super) fn client_environment_with_bin(
     sandbox: &Sandbox,
     bin: &Path,
     extra: &[(&str, &str)],

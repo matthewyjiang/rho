@@ -1,7 +1,8 @@
 //! `rho attach` through the real binary, against a daemon hosting a
 //! session: it reports how the session's last turn ended, follows a turn
 //! under way to its end, detaches on Ctrl+C while the turn runs on, and
-//! answers and cancels from lines typed on stdin.
+//! answers and cancels from lines typed on stdin. It follows a session's
+//! subagent runs too, on Rho and on an external agent runtime.
 
 use std::process::{ExitStatus, Stdio};
 
@@ -14,8 +15,8 @@ use tokio::{
 };
 
 use super::sessions::{
-    answer, blue, first_request, prompt_a_supervised_write, settled_job, Follower, Sandbox,
-    DEADLINE, REPLY,
+    answer, blue, first_request, prompt_a_supervised_write, settled, settled_job, Follower,
+    Sandbox, DEADLINE, REPLY,
 };
 
 /// A `rho attach` process and its JSONL stream.
@@ -531,6 +532,100 @@ async fn attach_follows_a_subagent_run() {
             completed,
         ),
         "{after_lines:#?}\nlog:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a subagent run on an external agent runtime (a scripted
+// Antigravity here) is followed under a session of its own: its job names
+// the session, and once the run ended, `rho attach` by the job's id
+// replays what the run showed, its prompt, its tool call and its answer,
+// which only the daemon kept, and exits 0.
+// Owner: rho attach CLI (process contract) over a followed external run.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_replays_an_ended_external_subagent_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::copy(
+        fixtures.join("antigravity-worker.md"),
+        agents.join("antigravity-worker.md"),
+    )
+    .unwrap();
+    // `agy acp` plays the committed script; any other `agy` command, such
+    // as a model probe, fails at once.
+    let bin = sandbox.workspace.parent().unwrap().join("fake-agy-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let agy = bin.join("agy");
+    std::fs::write(
+        &agy,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            env!("CARGO_BIN_EXE_rho"),
+            fixtures.join("success.json").display(),
+            bin.join("journal.jsonl").display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let call = json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
+    });
+    let environment = super::tools::client_environment_with_bin(&sandbox, &bin, &[]);
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &call, environment)
+        .await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    let run = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+
+    let (status, lines) = Attach::spawn(
+        &sandbox,
+        "tool-call",
+        &[run.id.as_str(), "--output", "jsonl"],
+    )
+    .finish()
+    .await;
+
+    // What the run showed, each event by its type and the text it shows.
+    let shown: Vec<(String, Value)> = events(&lines)
+        .into_iter()
+        .filter_map(|event| {
+            let text = match event["type"].as_str()? {
+                "user_message" => event["content"][0]["text"].clone(),
+                "agent_message_chunk" => event["text"].clone(),
+                "tool_call" => json!([event["title"], event["status"]]),
+                _ => return None,
+            };
+            Some((event["type"].as_str()?.to_owned(), text))
+        })
+        .collect();
+    let shown_as = |kind: &str, text: Value| (kind.to_owned(), text);
+    assert_eq!(
+        (run.session.is_some(), status.code(), shown),
+        (
+            true,
+            Some(0),
+            vec![
+                shown_as("user_message", json!("Run the tests.")),
+                shown_as("tool_call", json!(["Execute(cargo test)", "in_progress"])),
+                shown_as("tool_call", json!([null, "completed"])),
+                shown_as("agent_message_chunk", json!("rho-antigravity-acp-e2e-ok")),
+            ],
+        ),
+        "{lines:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()
     );
 }
