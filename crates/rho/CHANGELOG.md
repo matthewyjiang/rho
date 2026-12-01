@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.9.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.8.0...rho-coding-agent-v3.9.0) (2026-12-01)
+
+
+### Features
+
+* **daemon:** report a version mismatch from rho daemon start --json ([#2109](https://github.com/matthewyjiang/rho/issues/2109)) ([d3ec001](https://github.com/matthewyjiang/rho/commit/d3ec001dc751ad1a2a8e5f036c530212bfd9dca6))
+* **daemon:** rewind a turn with every turn after it ([#2117](https://github.com/matthewyjiang/rho/issues/2117)) ([e2a6252](https://github.com/matthewyjiang/rho/commit/e2a6252d66ebe29c03ab89d12d9919abc1904a00))
+* **mcp:** let MCP servers read API keys stored on the daemon ([#2104](https://github.com/matthewyjiang/rho/issues/2104)) ([e875a57](https://github.com/matthewyjiang/rho/commit/e875a5706cbd4676917c9bd0a6f212ee83b283b8))
+* **mcp:** let the agent ask the user for an MCP server's secret ([#2107](https://github.com/matthewyjiang/rho/issues/2107)) ([d40e3bf](https://github.com/matthewyjiang/rho/commit/d40e3bf95d52e7d54de18a17b1e554677aab0359))
+* **mcp:** let the agent reload its MCP servers ([#2106](https://github.com/matthewyjiang/rho/issues/2106)) ([d3342fd](https://github.com/matthewyjiang/rho/commit/d3342fd589f6b400fcfb00f3a7ce38d6c1711174))
+* **mcp:** reload a session's MCP servers in place ([#2105](https://github.com/matthewyjiang/rho/issues/2105)) ([5366fe1](https://github.com/matthewyjiang/rho/commit/5366fe1eb9014ac2742ab3aa13a611733d61f5b1))
+* **protocol:** answer a workspace rewind with what it did ([#2119](https://github.com/matthewyjiang/rho/issues/2119)) ([39cd850](https://github.com/matthewyjiang/rho/commit/39cd850725dc9bbe2cc6da34891deeaa1fad3487))
+* **protocol:** count the other connected clients in rho/daemon/status ([#2108](https://github.com/matthewyjiang/rho/issues/2108)) ([f51f24b](https://github.com/matthewyjiang/rho/commit/f51f24b35d3235fc9aa7d5998be05abbdc7ea9b8))
+* **protocol:** list a session's conversation tree and preview a workspace rewind ([#2110](https://github.com/matthewyjiang/rho/issues/2110)) ([06b4fee](https://github.com/matthewyjiang/rho/commit/06b4feef72c71481a5e9dc4f8ef0440c57d2cf16))
+* **protocol:** say which background work a session waits on ([#2112](https://github.com/matthewyjiang/rho/issues/2112)) ([9df75b8](https://github.com/matthewyjiang/rho/commit/9df75b8e6f6698069c6848c623319967b49edd6b))
+
+
+### Bug Fixes
+
+* **tui:** keep a mid-turn change's notice when the turn rests ([#2118](https://github.com/matthewyjiang/rho/issues/2118)) ([fd611cb](https://github.com/matthewyjiang/rho/commit/fd611cb8a42dfee3ee71005e2fb226044514f8c3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.4.0 to 3.5.0
+
 ## [3.8.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.7.0...rho-coding-agent-v3.8.0) (2026-11-30)
 
 

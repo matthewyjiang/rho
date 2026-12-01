@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.9.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.8.0...rho-agent-tools-v2.9.0) (2026-12-01)
+
+
+### Features
+
+* **protocol:** count the other connected clients in rho/daemon/status ([#2108](https://github.com/matthewyjiang/rho/issues/2108)) ([f51f24b](https://github.com/matthewyjiang/rho/commit/f51f24b35d3235fc9aa7d5998be05abbdc7ea9b8))
+
 ## [2.8.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.7.0...rho-agent-tools-v2.8.0) (2026-11-30)
 
 
