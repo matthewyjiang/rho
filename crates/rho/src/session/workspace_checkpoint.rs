@@ -13,9 +13,12 @@ use sha2::{Digest as _, Sha256};
 
 #[path = "workspace_checkpoint_restore.rs"]
 mod restore;
-pub(crate) use restore::{plan_restore, RestoreAudit, RestoreClassification, RestorePlan};
 #[cfg(test)]
-pub(crate) use restore::{RestoreAuditEntry, RestorePlanEntry};
+pub(crate) use restore::RestoreAuditEntry;
+pub(crate) use restore::{
+    plan_restore, AuditResult, RestoreAudit, RestoreClassification, RestorePlan, RestorePlanEntry,
+    RewoundTurns,
+};
 
 use super::{
     layout::{set_private_dir_permissions, set_private_file_permissions, SessionUnit},
@@ -133,7 +136,31 @@ pub(crate) struct CheckpointFileBudgetExceeded {
     pub(crate) limit: u64,
 }
 
+impl OriginalFileState {
+    /// The state as an observation reads it, without its content.
+    pub(crate) fn observed(&self) -> ObservedFileState {
+        match self {
+            Self::Absent => ObservedFileState::Absent,
+            Self::Regular(file) => ObservedFileState::Regular {
+                digest: file.digest.clone(),
+                size: file.bytes.len() as u64,
+                metadata: file.metadata.clone(),
+            },
+            Self::Unsupported { reason } => ObservedFileState::Unsupported {
+                reason: reason.clone(),
+            },
+        }
+    }
+}
+
 impl FileCheckpoint {
+    /// Whether the checkpoint could not capture the path, before the turn
+    /// or after it.
+    pub(crate) fn unsupported(&self) -> bool {
+        matches!(self.original, OriginalFileState::Unsupported { .. })
+            || matches!(self.expected_after, ObservedFileState::Unsupported { .. })
+    }
+
     pub(crate) fn capture_budget_exceeded(&self) -> Option<CheckpointFileBudgetExceeded> {
         match (&self.original, &self.expected_after) {
             (
@@ -387,11 +414,27 @@ impl WorkspaceCheckpointStore {
     }
 
     pub(crate) fn list(&self) -> anyhow::Result<Vec<WorkspaceCheckpointSummary>> {
-        read_journal(&self.journal_path, /*target_node_id*/ None).map(|journal| journal.checkpoints)
+        read_journal(&self.journal_path, |_| false).map(|journal| journal.checkpoints)
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self, node_id: &NodeId) -> anyhow::Result<Option<WorkspaceCheckpoint>> {
-        read_journal(&self.journal_path, Some(node_id)).map(|journal| journal.selected)
+        Ok(self
+            .select(|checkpoint| &checkpoint.node_id == node_id)?
+            .selected
+            .pop())
+    }
+
+    /// Every checkpoint's summary, and the checkpoints `wanted` picks by
+    /// theirs, in journal order, read in one pass.
+    pub(crate) fn select(
+        &self,
+        wanted: impl Fn(&WorkspaceCheckpointSummary) -> bool,
+    ) -> anyhow::Result<SelectedCheckpoints> {
+        read_journal(&self.journal_path, wanted).map(|journal| SelectedCheckpoints {
+            listed: journal.checkpoints,
+            selected: journal.selected,
+        })
     }
 
     /// Reads current states without authorizing paths. Callers must authorize them first.
@@ -421,7 +464,7 @@ impl WorkspaceCheckpointStore {
 
         let mut file = open_journal(&self.journal_path)?;
         fs2::FileExt::lock_exclusive(&file).map_err(anyhow::Error::from)?;
-        let journal = read_locked_journal(&mut file, /*target_node_id*/ None)?;
+        let journal = read_locked_journal(&mut file, |_| false)?;
         if journal
             .checkpoints
             .iter()
@@ -491,10 +534,17 @@ struct StoredCheckpointHeader {
     checkpoint: WorkspaceCheckpointSummary,
 }
 
+/// What [`WorkspaceCheckpointStore::select`] read.
+#[derive(Debug)]
+pub(crate) struct SelectedCheckpoints {
+    pub(crate) listed: Vec<WorkspaceCheckpointSummary>,
+    pub(crate) selected: Vec<WorkspaceCheckpoint>,
+}
+
 #[derive(Debug)]
 struct ReadJournal {
     checkpoints: Vec<WorkspaceCheckpointSummary>,
-    selected: Option<WorkspaceCheckpoint>,
+    selected: Vec<WorkspaceCheckpoint>,
     valid_len: u64,
 }
 
@@ -539,12 +589,15 @@ fn open_journal(path: &Path) -> anyhow::Result<File> {
     Ok(file)
 }
 
-fn read_journal(path: &Path, target_node_id: Option<&NodeId>) -> anyhow::Result<ReadJournal> {
+fn read_journal(
+    path: &Path,
+    wanted: impl Fn(&WorkspaceCheckpointSummary) -> bool,
+) -> anyhow::Result<ReadJournal> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(ReadJournal {
                 checkpoints: Vec::new(),
-                selected: None,
+                selected: Vec::new(),
                 valid_len: 0,
             });
         }
@@ -569,7 +622,7 @@ fn read_journal(path: &Path, target_node_id: Option<&NodeId>) -> anyhow::Result<
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let mut file = options.open(path)?;
-    read_locked_journal(&mut file, target_node_id)
+    read_locked_journal(&mut file, wanted)
 }
 
 fn validate_journal_path_if_present(path: &Path) -> anyhow::Result<()> {
@@ -604,14 +657,14 @@ fn complete_journal_prefix_len(file: &mut File, mut end: u64) -> anyhow::Result<
 
 fn read_locked_journal(
     file: &mut File,
-    target_node_id: Option<&NodeId>,
+    wanted: impl Fn(&WorkspaceCheckpointSummary) -> bool,
 ) -> anyhow::Result<ReadJournal> {
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
 
     let mut checkpoints = Vec::new();
-    let mut selected = None;
+    let mut selected = Vec::new();
     let mut identities = HashSet::new();
     let mut valid_len = 0u64;
     let mut lines = bytes.split_inclusive(|byte| *byte == b'\n').peekable();
@@ -635,8 +688,8 @@ fn read_locked_journal(
             "duplicate workspace checkpoint node '{}'",
             record.checkpoint.node_id
         );
-        if target_node_id == Some(&record.checkpoint.node_id) {
-            selected = Some(
+        if wanted(&record.checkpoint) {
+            selected.push(
                 serde_json::from_slice::<ReadCheckpointRecord>(&line[..line.len() - 1])
                     .context("invalid checkpoint journal record")?
                     .checkpoint,

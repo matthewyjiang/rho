@@ -153,20 +153,47 @@ pub enum SessionChange {
     /// reaches the daemon.
     ModelCatalog,
     /// Continue the conversation from `node`, a node of the session's saved
-    /// tree, as it stood there: later turns branch from it, and the nodes
+    /// tree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]
+    /// lists), as it stood there: later turns branch from it, and the nodes
     /// after it stay in the tree. The daemon then detaches every attached
     /// client as [`super::DetachReason::Lagged`]; attaching again replays
     /// the conversation up to `node`. A node the tree does not hold, or a
     /// session that has saved nothing, is
     /// [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.
+    ///
+    /// It shipped as a string before [`super::TreeNodeId`], and a field of
+    /// a variant cannot be retyped in a minor; send `id.as_str()` until then.
     SelectNode { node: String },
-    /// Put back the files the turn of workspace checkpoint `checkpoint`
-    /// changed, as far as they still hold what that turn left, and, when
-    /// every one was put back, continue the conversation from before that
-    /// turn, as [`Self::SelectNode`] does. Clients see what became of each
-    /// file as a [`super::SessionEvent::Notice`]. A checkpoint the session
-    /// does not have, a session in plan mode, or one with nothing saved is
-    /// [`crate::ErrorCode::InvalidParams`].
+    /// Put back the files that the turn of workspace checkpoint
+    /// `checkpoint` ([`super::TurnCheckpoint::id`], which
+    /// [`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]
+    /// previews) and every later turn on the conversation's current branch
+    /// changed, as one plan, as far as they still hold what the last of
+    /// those turns left, and, when every one was put back,
+    /// continue the conversation from before that turn, as
+    /// [`Self::SelectNode`] does. Before rho 3.9 it undid that turn alone.
+    /// Clients see what became of each file as a
+    /// [`super::SessionEvent::Notice`]. A checkpoint the session does not
+    /// have, one off the current branch, a session in plan mode, or one with
+    /// nothing saved is [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// It takes the turns on the branch when it applies, so a turn that
+    /// ended after a client's preview is undone too, and it answers with the
+    /// session's options alone: rewind with [`super::SESSION_REWIND`], which
+    /// undoes only what the preview showed and says what became of each file
+    /// and of the conversation.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove SessionChange::RewindWorkspace; clients rewind with rho/session/rewind.
+    ///
+    /// A rewind is no setting, and a shipped variant can neither take the
+    /// preview's tip nor answer with what the rewind did in a minor, so it
+    /// stays for clients that predate [`super::SESSION_REWIND`].
     RewindWorkspace { checkpoint: String },
 }
 

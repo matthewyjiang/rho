@@ -404,6 +404,19 @@ pub(super) fn saved_message_id(DisplayRowOrigin { node, row }: &DisplayRowOrigin
     saved_id(&format!("{node}-{row}"), /*part*/ 0)
 }
 
+/// The id a replay gives the user message of the display row saved at
+/// `origin` under `key`: the one the live turn that keyed it gave it, or
+/// one derived from where it was saved.
+pub(crate) fn row_user_message_id(
+    origin: &DisplayRowOrigin,
+    key: Option<&MessageKey>,
+) -> MessageId {
+    match key {
+        Some(key) => super::user_message_id(key),
+        None => saved_message_id(origin),
+    }
+}
+
 /// The id of message `part` of the unkeyed row saved at `saved`.
 fn saved_id(saved: &str, part: u32) -> MessageId {
     MessageId::new(format!("saved-{saved}-{part}"))

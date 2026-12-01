@@ -435,31 +435,12 @@ impl Session {
         agent_identity::read_subagent_parent(&resolve_saved(cwd, id)?.path)
     }
 
-    /// Session `id_prefix`'s tree as `/tree` lists it, read without opening
-    /// the session, which another process may hold.
-    pub(crate) fn tree_turn_items_by_id(
-        cwd: &Path,
-        id_prefix: &str,
-    ) -> anyhow::Result<Vec<tree::SessionTreeItem>> {
-        let store = SessionStore::new(&session_root()?, cwd);
-        store.resolve(id_prefix)?.tree()?.turn_items()
-    }
-
-    /// The prompt of each of `turns`, nodes of session `id_prefix`'s tree
-    /// (see [`tree::SessionTree::turn_prompt`]), read without opening the
-    /// session, which another process may hold.
-    pub(crate) fn turn_prompts_by_id(
-        cwd: &Path,
-        id_prefix: &str,
-        turns: impl IntoIterator<Item = tree::NodeId>,
-    ) -> anyhow::Result<std::collections::HashMap<tree::NodeId, String>> {
-        let tree = SessionStore::new(&session_root()?, cwd)
+    /// Session `id_prefix`'s saved tree, read without opening the session,
+    /// which another process may hold.
+    pub(crate) fn tree_by_id(cwd: &Path, id_prefix: &str) -> anyhow::Result<tree::SessionTree> {
+        SessionStore::new(&session_root()?, cwd)
             .resolve(id_prefix)?
-            .tree()?;
-        Ok(turns
-            .into_iter()
-            .filter_map(|turn| tree.turn_prompt(&turn).map(|prompt| (turn, prompt)))
-            .collect())
+            .tree()
     }
 
     /// Session `id_prefix`'s workspace checkpoints, reached without opening

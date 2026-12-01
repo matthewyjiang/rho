@@ -399,6 +399,7 @@ impl UiPicker {
         is_resume_session => ResumeSession,
         is_workflow => Workflow,
         is_view_diff => ViewDiff,
+        is_confirm_rewind => ConfirmRewindCheckpoint,
     }
 
     pub(in crate::tui) fn is_model_list(&self) -> bool {
