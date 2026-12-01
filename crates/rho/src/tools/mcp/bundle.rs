@@ -128,23 +128,37 @@ impl McpBundle {
         let mut changes = McpReloadChanges::default();
         let mut kept = BTreeMap::new();
         let mut closing = Vec::new();
-        for (identity, server) in previous.map(|bundle| bundle.servers).unwrap_or_default() {
-            let wanted = config
-                .servers
-                .get(&identity)
-                .filter(|wanted| wanted.enabled);
-            match wanted {
-                Some(wanted) if server.keepable(&identity, wanted, options).await => {
-                    changes.kept.push(identity.clone());
-                    kept.insert(identity, server);
+        // Every server's keep check at once, so a credential store that
+        // stops answering costs the reload one startup budget, not one per
+        // server.
+        let checked = futures_util::future::join_all(
+            previous
+                .map(|bundle| bundle.servers)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(identity, server)| async move {
+                    let wanted = config
+                        .servers
+                        .get(&identity)
+                        .filter(|wanted| wanted.enabled);
+                    let keep = match wanted {
+                        Some(wanted) => server.keepable(&identity, wanted, options).await,
+                        None => false,
+                    };
+                    (identity, server, wanted.is_some(), keep)
+                }),
+        )
+        .await;
+        for (identity, server, wanted, keep) in checked {
+            if keep {
+                changes.kept.push(identity.clone());
+                kept.insert(identity, server);
+            } else {
+                if !wanted {
+                    changes.stopped.push(identity.clone());
                 }
-                _ => {
-                    if wanted.is_none() {
-                        changes.stopped.push(identity.clone());
-                    }
-                    catalog.unregister(&identity);
-                    closing.push(server);
-                }
+                catalog.unregister(&identity);
+                closing.push(server);
             }
         }
         futures_util::future::join_all(closing.iter().map(LiveServer::close)).await;
