@@ -370,10 +370,10 @@ async fn run_end(
 /// a subagent job's id, or the id of the session its run writes, for the
 /// run. A session no job of the daemon's ran, such as one the TUI saved, is
 /// named by its own id, and the daemon reopens it (#1661). A session id
-/// several jobs wrote names the one under way, else the last listed. A run on another
-/// runtime keeps no Rho session, and a workflow run's drive has no events
-/// of its own, only its agent nodes' runs: both are refused, naming the
-/// session they run in.
+/// several jobs wrote names the one under way, else the last listed. A run
+/// on another runtime that an earlier daemon listed with no session, and a
+/// workflow run's drive, which has no events of its own, only its agent
+/// nodes' runs, are refused, naming the session they run in.
 fn resolve(jobs: &[JobSummary], id: &str) -> Result<Target, AutomationExit> {
     // A workflow node that runs again writes its session under another job.
     // The one under way is the session's; with none under way, the last

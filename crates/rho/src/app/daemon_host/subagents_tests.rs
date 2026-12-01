@@ -12,7 +12,7 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{Budget, QueuePlace},
         daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
-        subagent_pool::{StartedSubagent, SubagentPool},
+        subagent_pool::{RunSession, StartedSubagent, SubagentPool},
     },
     subagent::{RunState, RunStatus},
 };
@@ -139,7 +139,7 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
     let (status_tx, status_rx) = watch::channel(status(RunState::Queued));
     observer.subagent_started(StartedSubagent {
         run_id: "run-1".into(),
-        session: Some(rho_sdk::SessionId::new()),
+        session: Some(RunSession::Saved(rho_sdk::SessionId::new())),
         workspace: PathBuf::from("/work"),
         status: status_rx,
         queue: queued.watch(),
@@ -211,7 +211,7 @@ async fn a_followed_run_lists_its_model_and_title() {
     let queued = subagents.concurrency().join(CapacityClass::Rho);
     observer.subagent_started(StartedSubagent {
         run_id: "run-1".into(),
-        session: Some(session.clone()),
+        session: Some(RunSession::Saved(session.clone())),
         workspace: PathBuf::from("/work"),
         status: status_rx,
         queue: queued.watch(),

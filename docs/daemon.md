@@ -103,6 +103,8 @@ Forks don't show in `rho sessions` or `/resume`, and deleting a session deletes 
 
 Subagents run in the daemon as jobs of their own. Follow one with `rho attach <job id>`. Its questions go to the session that started it.
 
+A [Claude Code](/subagents/claude-cli) or [Antigravity](/subagents/antigravity) subagent shows its run as a session too: its prompt, text, reasoning, tool calls and context use, so `rho attach` and clients follow it as they follow a Rho subagent. Rho saves no session file of it, since the agent keeps its own conversation, so the daemon keeps what the run showed after it ends, until the daemon stops or you delete the session that started it, for up to 64 MiB of encoded events of ended runs in all. Past that it drops the oldest and logs `dropped an ended external run's events past the kept streams' budget` with the budget and the size asked for. Attaching to a dropped run then fails; its `result.json` and attach journal still hold what it did. Nothing can prompt, fork or resume such a session.
+
 All subagents, workflow agent nodes, and sessions started by agents share one budget, `agent_concurrency` in your config, 10 by default, across all your projects. Work beyond the budget waits as `queued` and shows its place in line. Claude Code subagents also have their own limit of 2, set with `RHO_CLAUDE_AGENT_CONCURRENCY` in the daemon's environment. A change to `agent_concurrency` applies at once.
 
 ### Sessions other sessions start {#sessions-other-sessions-start}

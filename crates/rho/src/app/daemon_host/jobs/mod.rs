@@ -91,8 +91,10 @@ pub(super) enum JobSubject {
     /// The turns of a session the daemon hosts, prompted one by one.
     Session { session: rho_sdk::SessionId },
     /// One subagent run, started by the session or workflow job that is its
-    /// parent. `session` is the Rho session it writes; `None` for a run on
-    /// another runtime (Claude, Antigravity), which keeps its own.
+    /// parent. `session` is the session it shows its events under: the Rho
+    /// session a Rho run writes, or the one a run on Claude Code or
+    /// Antigravity is followed under, which keeps its runtime's own; `None`
+    /// for such a run in a record an earlier daemon wrote.
     /// `run` is the run's id, which names its artifact directory; `None`
     /// in a record written before jobs kept it. `worktree` is the git
     /// worktree the run works in, for a run the `agent` tool started with
@@ -118,8 +120,8 @@ pub(super) enum JobSubject {
 }
 
 impl JobSubject {
-    /// The Rho session the job writes: a session job's, or a subagent
-    /// run's on rho's own runtime. `None` for any other job.
+    /// The session the job writes or is followed under: a session job's,
+    /// or a subagent run's. `None` for any other job.
     pub(super) fn session(&self) -> Option<&rho_sdk::SessionId> {
         match self {
             Self::Session { session }

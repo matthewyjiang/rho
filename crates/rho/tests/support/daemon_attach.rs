@@ -1,7 +1,8 @@
 //! `rho attach` through the real binary, against a daemon hosting a
 //! session: it reports how the session's last turn ended, follows a turn
 //! under way to its end, detaches on Ctrl+C while the turn runs on, and
-//! answers and cancels from lines typed on stdin.
+//! answers and cancels from lines typed on stdin. It follows a session's
+//! subagent runs too, on Rho and on an external agent runtime.
 
 use std::process::{ExitStatus, Stdio};
 
@@ -17,6 +18,8 @@ use super::sessions::{
     answer, blue, first_request, prompt_a_supervised_write, settled_job, Follower, Sandbox,
     DEADLINE, REPLY,
 };
+#[cfg(unix)]
+use super::sessions::{delegate_to_fake_antigravity, ExternalRun, ANTIGRAVITY_REPLY};
 
 /// A `rho attach` process and its JSONL stream.
 struct Attach {
@@ -531,6 +534,57 @@ async fn attach_follows_a_subagent_run() {
             completed,
         ),
         "{after_lines:#?}\nlog:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a subagent run on an external agent runtime (a scripted
+// Antigravity here) is followed under a session of its own: its job names
+// the session, and once the run ended, `rho attach` by the job's id
+// replays what the run showed, its prompt, its tool call and its answer,
+// which only the daemon kept, and exits 0.
+// Owner: rho attach CLI (process contract) over a followed external run.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_replays_an_ended_external_subagent_run() {
+    let sandbox = Sandbox::new();
+    let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+
+    let (status, lines) = Attach::spawn(
+        &sandbox,
+        "tool-call",
+        &[run.id.as_str(), "--output", "jsonl"],
+    )
+    .finish()
+    .await;
+
+    // What the run showed, each event by its type and the text it shows.
+    let shown: Vec<(String, Value)> = events(&lines)
+        .into_iter()
+        .filter_map(|event| {
+            let text = match event["type"].as_str()? {
+                "user_message" => event["content"][0]["text"].clone(),
+                "agent_message_chunk" => event["text"].clone(),
+                "tool_call" => json!([event["title"], event["status"]]),
+                _ => return None,
+            };
+            Some((event["type"].as_str()?.to_owned(), text))
+        })
+        .collect();
+    let shown_as = |kind: &str, text: Value| (kind.to_owned(), text);
+    assert_eq!(
+        (run.session.is_some(), status.code(), shown),
+        (
+            true,
+            Some(0),
+            vec![
+                shown_as("user_message", json!("Run the tests.")),
+                shown_as("tool_call", json!(["Execute(cargo test)", "in_progress"])),
+                shown_as("tool_call", json!([null, "completed"])),
+                shown_as("agent_message_chunk", json!(ANTIGRAVITY_REPLY)),
+            ],
+        ),
+        "{lines:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()
     );
 }

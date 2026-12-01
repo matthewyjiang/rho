@@ -16,8 +16,15 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use super::{
     agent_concurrency::{AgentConcurrency, QueueWatch},
     agent_executor::AgentRunHandle,
+    session_events::{external_options, ExternalEvents},
 };
-use crate::{subagent::RunStatus, workflow::RunId};
+use crate::{
+    cli_runtime::status_sink::RunObserver,
+    permission::PermissionMode,
+    run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    subagent::RunStatus,
+    workflow::RunId,
+};
 
 /// Where a session's in-process agent runs take capacity, its subagents and
 /// its workflow runs' agent nodes, and who else hears of them.
@@ -107,7 +114,9 @@ pub(crate) trait ChildObserver: Send + Sync {
     fn workflow_started(&self, run: StartedWorkflow) -> HostedWorkflow;
 }
 
-/// What a Rho child run tells the observer that follows it (#1668).
+/// What a child run tells the observer that follows it (#1668): a Rho
+/// child's session, or the one a run on an external agent runtime is
+/// followed under ([`ExternalRunFeed`]).
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
     /// whose id is `agent`. Sent once, before any [`Self::Session`].
@@ -119,12 +128,55 @@ pub(crate) enum ChildEvent {
     Session(WireEvent),
 }
 
-/// Where a Rho child run sends its [`ChildEvent`]s. Unbounded: the observer
+/// Where a child run sends its [`ChildEvent`]s. Unbounded: the observer
 /// drains it on a task of its own into a stream that bounds what it keeps.
 pub(crate) type ChildEventSender = UnboundedSender<ChildEvent>;
 
 /// The observer's end of a [`ChildEventSender`].
 pub(crate) type ChildEvents = UnboundedReceiver<ChildEvent>;
+
+/// Tells a run's observer what a run on an external agent runtime records,
+/// as the events of the session it is followed under: opens that session
+/// with the run's first recorded event, its prompt, once the run has
+/// capacity and starts.
+pub(crate) struct ExternalRunFeed {
+    events: ChildEventSender,
+    /// The session's opening, until it is sent.
+    opening: Option<ChildEvent>,
+    mapped: ExternalEvents,
+}
+
+impl ExternalRunFeed {
+    /// What follows a run of the agent bound as `identity`, in permission
+    /// mode `mode`, for an observer that hears its events on `events`;
+    /// `None` when nobody follows the run.
+    pub(crate) fn of(
+        events: Option<ChildEventSender>,
+        identity: &RunArtifactIdentity,
+        mode: PermissionMode,
+    ) -> Option<Box<dyn RunObserver>> {
+        let events = events?;
+        Some(Box::new(Self {
+            events,
+            opening: Some(ChildEvent::Opened {
+                options: Box::new(external_options(identity, mode)),
+                agent: identity.agent_id.clone(),
+            }),
+            mapped: ExternalEvents::default(),
+        }))
+    }
+}
+
+impl RunObserver for ExternalRunFeed {
+    fn recorded(&mut self, event: &AttachmentEvent) {
+        let opening = self.opening.take();
+        let events = self.mapped.map(event).into_iter().map(ChildEvent::Session);
+        for event in opening.into_iter().chain(events) {
+            // The observer went away: nobody follows the run any more.
+            let _ = self.events.send(event);
+        }
+    }
+}
 
 /// The event channel of a run about to start: both ends when `observer`
 /// will hear of the run, neither when nobody follows it.
@@ -138,19 +190,38 @@ pub(crate) fn child_events(
 pub(crate) struct StartedSubagent {
     /// The run's id among its parent session's runs.
     pub(crate) run_id: String,
-    /// The Rho session the run writes; `None` for a run on another runtime
-    /// (Claude, Antigravity), which keeps that runtime's own.
-    pub(crate) session: Option<rho_sdk::SessionId>,
+    /// The session the run shows its events under; `None` for a run on an
+    /// external runtime launched without the sender of `events`.
+    pub(crate) session: Option<RunSession>,
     /// The directory the run works in.
     pub(crate) workspace: PathBuf,
     /// The run's status, from `queued` until it is terminal.
     pub(crate) status: tokio::sync::watch::Receiver<RunStatus>,
     /// Where the run waits for capacity, while it does.
     pub(crate) queue: QueueWatch,
-    /// What the run tells of the session it writes, from its opening;
-    /// `None` for a run launched without the sender. A run on another
-    /// runtime sends nothing.
+    /// What the run tells of its session, from its opening; `None` for a
+    /// run launched without the sender.
     pub(crate) events: Option<ChildEvents>,
+}
+
+/// The session a child run shows its events under, and whether Rho saves
+/// it: where the run's events are once it ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RunSession {
+    /// The session a Rho child writes and saves.
+    Saved(rho_sdk::SessionId),
+    /// The session a run on an external agent runtime is followed under.
+    /// The runtime keeps its own conversation; Rho saves none, so the run's
+    /// events are only what its observer kept of them.
+    Followed(rho_sdk::SessionId),
+}
+
+impl RunSession {
+    pub(crate) fn id(&self) -> &rho_sdk::SessionId {
+        match self {
+            Self::Saved(id) | Self::Followed(id) => id,
+        }
+    }
 }
 
 impl StartedSubagent {
@@ -199,3 +270,7 @@ pub(crate) enum WorkflowEnd {
     /// The run failed, was denied or blocked, or could not be driven.
     Failed(String),
 }
+
+#[cfg(test)]
+#[path = "subagent_pool_tests.rs"]
+mod tests;

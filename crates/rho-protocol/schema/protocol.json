@@ -571,7 +571,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The subagent's own session, once it opened one; runtimes that\nkeep no Rho session never have one."
+              "description": "The subagent's own session, once it opened one. A run on Claude\nCode or Antigravity keeps that runtime's own conversation and is\nfollowed under a session the daemon only streams: observing it\nreplays what the daemon kept of the run, and nothing can prompt,\nfork or resume it. A daemon before 3.10 gives such a run none."
             }
           },
           "required": [
@@ -4503,7 +4503,7 @@
               "type": "null"
             }
           ],
-          "description": "The Rho session the job writes; `None` for a subagent run on another\nruntime (Claude, Cursor, Antigravity), which keeps its own."
+          "description": "The Rho session the job writes. A subagent run on another runtime\n(Claude Code, Antigravity) keeps that runtime's own conversation and\nis followed under a session of its own, which observing replays from\nwhat the daemon kept of the run; a daemon before 3.10 leaves it\n`None` for such a run."
         },
         "state": {
           "$ref": "#/$defs/JobState"
@@ -6065,7 +6065,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The subagent's own session, when the daemon knew it; runtimes\nthat keep no Rho session never have one."
+              "description": "The subagent's own session, when the daemon knew it: the Rho\nsession a Rho run writes, or the one a run on Claude Code or\nAntigravity was followed under, which replays only while the\ndaemon keeps the run's events."
             }
           },
           "required": [
@@ -13473,7 +13473,7 @@
       "type": "string"
     },
     "SubagentRef": {
-      "description": "A subagent as a client follows it: its run, as\n[`BackgroundItem::Subagent`] names it, and its own session when its\nruntime keeps one, which [`super::SESSION_OBSERVE`] follows.",
+      "description": "A subagent as a client follows it: its run, as\n[`BackgroundItem::Subagent`] names it, and its own session, which\n[`super::SESSION_OBSERVE`] follows: the Rho session a Rho run writes, or\nthe one a run on Claude Code or Antigravity is followed under, which\nreplays only while the daemon keeps the run's events.",
       "properties": {
         "run": {
           "type": "string"

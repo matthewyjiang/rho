@@ -25,7 +25,7 @@ use super::{
 /// Cursor `-p` mapper: its spike peaked at 33 sequential calls, and parallel
 /// fan-out inside one turn is the only way to exceed this. Overflow only loses
 /// update enrichment and is announced with a notice.
-const MAX_ACTIVE_TOOLS: usize = 256;
+pub(crate) const MAX_ACTIVE_TOOLS: usize = 256;
 
 /// A reported session cost in US dollars, or why Rho cannot record it.
 /// Status can represent USD only; never silently relabel another currency.
