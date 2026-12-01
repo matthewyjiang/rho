@@ -312,12 +312,24 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
             ));
         }
         (_, SavedFor::Fork) => super::fork::refuse_unforkable(&stored, origin)?,
-        // A follow-up of the subagent opens the file in this process, which
-        // would share its lock and write beside these turns. A run of it
-        // under way already holds it, so this is refused.
-        (Some(SessionOrigin::Subagent), SavedFor::Turns) => stored
-            .hold_alone()
-            .map_err(|in_use| in_use_error(&in_use))?,
+        (Some(SessionOrigin::Subagent), SavedFor::Turns) => {
+            // An external agent run's holds what the run showed, not a
+            // conversation Rho can continue.
+            if stored.engine().map_err(open_failed)?.is_some() {
+                return Err(RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!(
+                        "session {id} is a run on another agent runtime's, which Rho cannot continue; observe it instead"
+                    ),
+                ));
+            }
+            // A follow-up of the subagent opens the file in this process,
+            // which would share its lock and write beside these turns. A run
+            // of it under way already holds it, so this is refused.
+            stored
+                .hold_alone()
+                .map_err(|in_use| in_use_error(&in_use))?;
+        }
         (
             Some(
                 SessionOrigin::Interactive

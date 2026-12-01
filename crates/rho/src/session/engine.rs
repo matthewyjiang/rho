@@ -136,6 +136,11 @@ impl Session {
         agent_identity::read_engine(&resolve_saved(cwd, id)?.path)
     }
 
+    /// What runs this session's turns: `None` for Rho's own loop.
+    pub(crate) fn engine(&self) -> anyhow::Result<Option<SessionEngine>> {
+        agent_identity::read_engine(&self.path)
+    }
+
     /// Saves `prompt` as the first message of a session another engine
     /// runs on `model`, as the run starts.
     pub(crate) fn save_engine_prompt(
