@@ -293,6 +293,19 @@ fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, NotOpened> {
 /// [`open_exact`], for `purpose`, unless `purpose` refuses it (see
 /// [`SavedFor`]). Blocking.
 fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSession, RpcError> {
+    // An external agent run's holds what the run showed, not a conversation
+    // Rho can continue: refused from its header, before opening the file
+    // takes its lease. One whose header does not read fails to open below.
+    if purpose == SavedFor::Turns
+        && matches!(StoredSession::engine_by_id(cwd, id.as_str()), Ok(Some(_)))
+    {
+        return Err(RpcError::new(
+            ErrorCode::SessionOpenFailed,
+            format!(
+                "session {id} is a run on another agent runtime's, which Rho cannot continue; observe it instead"
+            ),
+        ));
+    }
     let stored = open_exact(cwd, id).map_err(|not_opened| match (purpose, not_opened) {
         // Only a subagent's session is held alone (below), which no fork
         // takes, so the fork is refused as for good, not as for now.
@@ -313,16 +326,6 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
         }
         (_, SavedFor::Fork) => super::fork::refuse_unforkable(&stored, origin)?,
         (Some(SessionOrigin::Subagent), SavedFor::Turns) => {
-            // An external agent run's holds what the run showed, not a
-            // conversation Rho can continue.
-            if stored.engine().map_err(open_failed)?.is_some() {
-                return Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!(
-                        "session {id} is a run on another agent runtime's, which Rho cannot continue; observe it instead"
-                    ),
-                ));
-            }
             // A follow-up of the subagent opens the file in this process,
             // which would share its lock and write beside these turns. A run
             // of it under way already holds it, so this is refused.

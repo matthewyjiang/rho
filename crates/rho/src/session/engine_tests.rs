@@ -3,8 +3,9 @@ use rho_sdk::model::{Message, ModelIdentity};
 
 use std::path::PathBuf;
 
-use super::{RunArtifacts, SessionEngine};
+use super::{PromptRow, RunArtifacts, SessionEngine};
 use crate::session::{agent_identity, Session, SessionOrigin, SessionProvenance, SessionTarget};
+use crate::session::{persistence::active_display_from_tree, tree::SessionTree};
 
 // Covers: an external run's session file names its engine in its header,
 // and holds the run's prompt from its start, and its final reply once it
@@ -40,7 +41,12 @@ fn an_engine_sessions_file_keeps_its_engine_and_its_one_turn() {
         .unwrap();
     let (_, started) = Session::open_by_id_in_root(sessions.path(), workspace.path(), &id).unwrap();
     session
-        .save_engine_reply("Run the tests.", "All 12 passed.", model())
+        .save_engine_reply(
+            "Run the tests.",
+            "All 12 passed.",
+            model(),
+            PromptRow::Saved,
+        )
         .unwrap();
     let path = session.path().to_path_buf();
     drop(session);
@@ -56,6 +62,59 @@ fn an_engine_sessions_file_keeps_its_engine_and_its_one_turn() {
                 Message::assistant_text("All 12 passed."),
             ]
         )
+    );
+}
+
+// Covers: an external run's session shows its prompt above its reply
+// whether or not the prompt's own save succeeded as the run started: a reply
+// saved after a failed prompt save adds the prompt's row, and one saved
+// after a good one does not repeat it.
+// Owner: session persistence (engine).
+#[test]
+fn an_engine_sessions_reply_shows_under_its_prompt() {
+    let shown = |prompt_row: PromptRow| {
+        let sessions = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let engine = SessionEngine::Acp {
+            artifacts: RunArtifacts::try_from(PathBuf::from("subagents/abc123")).unwrap(),
+            permission_mode: rho_protocol::PermissionMode::Bypass,
+        };
+        let session = Session::create_on_engine_in_root(
+            sessions.path(),
+            workspace.path(),
+            &rho_sdk::SessionId::new().to_string(),
+            ("worker", "fingerprint"),
+            SessionProvenance {
+                origin: SessionOrigin::Subagent,
+                parent: Some(SessionTarget::new("parent", workspace.path())),
+                started_by: None,
+            },
+            &engine,
+        )
+        .unwrap();
+        let model = || ModelIdentity::new("antigravity", "antigravity", "default");
+        if prompt_row == PromptRow::Saved {
+            session
+                .save_engine_prompt("Run the tests.", model())
+                .unwrap();
+        }
+        session
+            .save_engine_reply("Run the tests.", "All 12 passed.", model(), prompt_row)
+            .unwrap();
+        active_display_from_tree(&SessionTree::load(session.path()).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|row| row.message)
+            .collect::<Vec<_>>()
+    };
+    let both = vec![
+        Message::user_text("Run the tests."),
+        Message::assistant_text("All 12 passed."),
+    ];
+
+    assert_eq!(
+        [shown(PromptRow::Saved), shown(PromptRow::Unsaved)],
+        [both.clone(), both]
     );
 }
 

@@ -12,13 +12,15 @@ use crate::{
     app::session_events::runtime_model,
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
-    session::{RunArtifacts, Session, SessionEngine},
+    session::{PromptRow, RunArtifacts, Session, SessionEngine},
 };
 
 /// A run's session file, open until the run ends.
 pub(super) struct ExternalRunFile {
     session: Session,
     prompt: String,
+    /// Whether the prompt's row was saved as the run started.
+    prompt_row: PromptRow,
     model: ModelIdentity,
 }
 
@@ -52,17 +54,23 @@ impl ExternalRunFile {
             identity.runtime.as_str(),
             runtime_model(identity.model.as_deref()),
         );
-        // The file is there: a session that lacks its prompt still replays.
-        if let Err(error) = session.save_engine_prompt(&run.prompt, model.clone()) {
-            tracing::warn!(
-                session = %run.session,
-                error = format!("{error:#}"),
-                "could not save an external run's prompt to its session file"
-            );
-        }
+        // The file is there: a session that lacks its prompt still replays,
+        // and its reply's save adds the prompt.
+        let prompt_row = match session.save_engine_prompt(&run.prompt, model.clone()) {
+            Ok(()) => PromptRow::Saved,
+            Err(error) => {
+                tracing::warn!(
+                    session = %run.session,
+                    error = format!("{error:#}"),
+                    "could not save an external run's prompt to its session file"
+                );
+                PromptRow::Unsaved
+            }
+        };
         Ok(Self {
             session,
             prompt: run.prompt.clone(),
+            prompt_row,
             model,
         })
     }
@@ -74,9 +82,9 @@ impl ExternalRunFile {
         let Some(reply) = reply else {
             return;
         };
-        if let Err(error) = self
-            .session
-            .save_engine_reply(&self.prompt, reply, self.model)
+        if let Err(error) =
+            self.session
+                .save_engine_reply(&self.prompt, reply, self.model, self.prompt_row)
         {
             tracing::warn!(
                 session = self.session.id(),

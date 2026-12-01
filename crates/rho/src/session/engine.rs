@@ -136,11 +136,6 @@ impl Session {
         agent_identity::read_engine(&resolve_saved(cwd, id)?.path)
     }
 
-    /// What runs this session's turns: `None` for Rho's own loop.
-    pub(crate) fn engine(&self) -> anyhow::Result<Option<SessionEngine>> {
-        agent_identity::read_engine(&self.path)
-    }
-
     /// Saves `prompt` as the first message of a session another engine
     /// runs on `model`, as the run starts.
     pub(crate) fn save_engine_prompt(
@@ -153,16 +148,23 @@ impl Session {
     }
 
     /// Saves the `reply` a run another engine ran on `model` gave to
-    /// `prompt`, which [`Self::save_engine_prompt`] saved, once it ended.
+    /// `prompt`, once it ended. `prompt_row` says whether
+    /// [`Self::save_engine_prompt`] saved the prompt's row; when it did not,
+    /// the prompt's row is saved here, before the reply's, so the session
+    /// never shows a reply without its prompt.
     pub(crate) fn save_engine_reply(
         &self,
         prompt: &str,
         reply: &str,
         model: ModelIdentity,
+        prompt_row: PromptRow,
     ) -> anyhow::Result<()> {
-        let reply = Message::assistant_text(reply);
-        let history = vec![Message::user_text(prompt), reply.clone()];
-        self.save_snapshot(&self.engine_snapshot(&history, model)?, &[reply])
+        let history = vec![Message::user_text(prompt), Message::assistant_text(reply)];
+        let shown = match prompt_row {
+            PromptRow::Saved => &history[1..],
+            PromptRow::Unsaved => &history[..],
+        };
+        self.save_snapshot(&self.engine_snapshot(&history, model)?, shown)
     }
 
     fn engine_snapshot(
@@ -180,6 +182,13 @@ impl Session {
             CompactionState::default(),
         ))
     }
+}
+
+/// Whether an engine session's prompt row was saved as its run started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PromptRow {
+    Saved,
+    Unsaved,
 }
 
 #[cfg(test)]

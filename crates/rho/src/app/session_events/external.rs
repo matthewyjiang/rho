@@ -142,6 +142,13 @@ impl ExternalEvents {
         }
     }
 
+    /// Closes the calls still open as interrupted, for a run whose journal
+    /// ends without its end, as when the daemon running it died: none once
+    /// the run's end closed them.
+    pub(crate) fn cut_short(&mut self) -> Vec<WireEvent> {
+        self.close_open(ToolCardStatus::Interrupted)
+    }
+
     /// Keeps call `id` open with `card`, while the card shows it running.
     /// Past as many open calls as the run's renderer keeps in flight, which
     /// announces its own overflow, a call is shown but not kept open: the

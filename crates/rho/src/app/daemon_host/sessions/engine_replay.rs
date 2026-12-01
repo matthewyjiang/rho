@@ -113,6 +113,8 @@ fn replay(
     );
     let mut mapped = ExternalEvents::default();
     feed.publish(events.iter().flat_map(|event| mapped.map(event)));
+    // A journal a dying daemon cut off leaves its calls running.
+    feed.publish(mapped.cut_short());
     let end = ended
         .or_else(|| run_end(status, /*stopping*/ false))
         .unwrap_or(TurnEnd::Interrupted);
