@@ -84,7 +84,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
-    _active_lease: SessionLease,
+    lease: SessionLease,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -949,13 +949,19 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
-            _active_lease: active_lease,
+            lease: active_lease,
         }
+    }
+
+    /// Holds this session alone in this process from now on (see
+    /// [`SessionLease::hold_alone`]).
+    pub(crate) fn hold_alone(&self) -> anyhow::Result<()> {
+        self.lease.hold_alone()
     }
 
     #[cfg(test)]
     pub(crate) fn active_lease_for_tests(&self) -> &SessionLease {
-        &self._active_lease
+        &self.lease
     }
 
     #[cfg(test)]

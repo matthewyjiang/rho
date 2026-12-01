@@ -71,7 +71,10 @@ To follow a session from a terminal, use [`rho run --detach`](/automation-cli#ru
 Prompting or attaching to a saved session reopens it in its own workspace, whatever directory you run from. A reopen fails when:
 
 - another program, such as a foreground `rho run` or Rho 2, has the session open
-- a subagent or workflow node owns the session, since only the session that started it can continue it
+- a workflow node owns the session, since only the workflow that ran it can continue it
+- the session is a subagent's whose run is still going, or that a follow-up of the subagent has open
+
+A finished subagent's session reopens like any other, so you can prompt it with `rho attach` or the TUI's `/resume`. While it's open there, a follow-up of that subagent from its parent fails until the session closes.
 - the agent the session was saved as has changed or no longer exists
 
 ### Sessions in worktrees

@@ -65,6 +65,8 @@ impl Saved {
 enum Holder {
     Nobody,
     ThisProcessOpen,
+    /// This process, which holds its open alone.
+    ThisProcessAlone,
     ThisProcessDeleting,
     /// Another process that has the session open, or is deleting it.
     OtherProcess,
@@ -73,6 +75,8 @@ enum Holder {
 #[derive(Clone, Copy, Debug)]
 enum Action {
     Open,
+    /// Opening it, then holding it alone.
+    OpenAlone,
     Delete,
 }
 
@@ -90,8 +94,10 @@ fn outcome<T>(result: anyhow::Result<T>) -> Result<(), InUseBy> {
 
 // Covers: one process writes a session file at a time. Another process's
 // open or delete of a session this one holds is refused, while opens within
-// one process share it (an ACP session/load replacing a live session); a
-// closed session opens and deletes again.
+// one process share it (an ACP session/load replacing a live session),
+// unless one holds it alone, which no other open here shares and which
+// nothing else here may have open; a closed session opens and deletes
+// again.
 // Owner: session lease
 #[test]
 fn a_session_has_one_writer_process() {
@@ -107,6 +113,22 @@ fn a_session_has_one_writer_process() {
             Holder::OtherProcess,
             Action::Open,
             Err(InUseBy::OtherProcess),
+        ),
+        (Holder::Nobody, Action::OpenAlone, Ok(())),
+        (
+            Holder::ThisProcessOpen,
+            Action::OpenAlone,
+            Err(InUseBy::OpenHere),
+        ),
+        (
+            Holder::ThisProcessAlone,
+            Action::Open,
+            Err(InUseBy::OpenAloneHere),
+        ),
+        (
+            Holder::ThisProcessAlone,
+            Action::Delete,
+            Err(InUseBy::OpenHere),
         ),
         (Holder::Nobody, Action::Delete, Ok(())),
         (
@@ -125,6 +147,11 @@ fn a_session_has_one_writer_process() {
         let _hold: Box<dyn std::any::Any> = match holder {
             Holder::Nobody => Box::new(()),
             Holder::ThisProcessOpen => Box::new(saved.open().unwrap()),
+            Holder::ThisProcessAlone => {
+                let session = saved.open().unwrap();
+                session.hold_alone().unwrap();
+                Box::new(session)
+            }
             Holder::ThisProcessDeleting => Box::new(
                 acquire(
                     saved.root.path(),
@@ -138,6 +165,7 @@ fn a_session_has_one_writer_process() {
         };
         let actual = match action {
             Action::Open => outcome(saved.open()),
+            Action::OpenAlone => outcome(saved.open().and_then(|session| session.hold_alone())),
             Action::Delete => outcome(saved.delete()),
         };
         assert_eq!(actual, expected, "{holder:?} {action:?}");
