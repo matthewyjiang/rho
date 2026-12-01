@@ -1,19 +1,54 @@
 //! Requests that answer and then keep sending: an attach or observe, whose
-//! session's events follow its response, and a login, whose prompt and end
-//! do. [`crate::server`] hands each its responder and the connection's
-//! forwarders.
+//! session's events follow its response, a login, whose prompt and end
+//! do, a watched setting or model list, whose changes do, and a job list,
+//! whose changes do when it follows them. [`crate::server`] hands each its
+//! responder and the connection's forwarders.
 
 use std::sync::Arc;
 
 use crate::{
     forward::Forwarders,
     methods::{
-        AuthLogin, AuthLoginParams, SessionAttach, SessionAttachParams, SessionObserveParams,
+        AuthLogin, AuthLoginParams, DaemonFeature, JobList, JobListQuery, SessionAttach,
+        SessionAttachParams, SessionObserveParams,
     },
     server::Service,
     server_codec::encode_result,
     server_outbox::Responder,
+    server_settings::{self, WatchRequest},
 };
+
+/// A request the service answers in its own task, after which the
+/// connection keeps sending.
+pub(crate) enum StreamRequest {
+    /// `rho/session/attach` or `rho/session/observe`: then the session's
+    /// events.
+    Attach(AttachRequest),
+    /// `rho/auth/login`: then the login's prompt and end.
+    Login(AuthLoginParams),
+    /// `rho/config/get` or `rho/model/list`: then the state's changes.
+    Watch(WatchRequest),
+    /// `rho/job/list`: then, if it follows the list, the jobs' changes.
+    Jobs(JobListQuery),
+}
+
+/// Answers `request` through `responder`, then forwards what follows it
+/// through `forwarders`.
+pub(crate) async fn serve<Svc: Service>(
+    service: &Svc,
+    request: StreamRequest,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    match request {
+        StreamRequest::Attach(request) => attach(service, request, responder, forwarders).await,
+        StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
+        StreamRequest::Watch(request) => {
+            server_settings::watch(service, request, responder, forwarders).await;
+        }
+        StreamRequest::Jobs(query) => list_jobs(service, query, responder, forwarders).await,
+    }
+}
 
 /// A request that subscribes the connection to a session's events.
 pub(crate) enum AttachRequest {
@@ -23,7 +58,7 @@ pub(crate) enum AttachRequest {
 
 /// Answers an attach or observe through `responder`, then forwards the
 /// session's events through `forwarders`.
-pub(crate) async fn attach<Svc: Service>(
+async fn attach<Svc: Service>(
     service: &Svc,
     request: AttachRequest,
     responder: Responder,
@@ -55,7 +90,7 @@ pub(crate) async fn attach<Svc: Service>(
 
 /// Answers a login through `responder`, then forwards the login's prompt
 /// and end through `forwarders`.
-pub(crate) async fn login<Svc: Service>(
+async fn login<Svc: Service>(
     service: &Svc,
     params: AuthLoginParams,
     responder: Responder,
@@ -76,5 +111,38 @@ pub(crate) async fn login<Svc: Service>(
             });
         }
         Err(error) => responder.send(Err(error)),
+    }
+}
+
+/// Answers a `rho/job/list` through `responder` with the jobs `query`
+/// lists, then, if it follows them, forwards their changes through
+/// `forwarders`. A service that cannot follow its jobs
+/// ([`Service::watch_jobs`]) answers once.
+async fn list_jobs<Svc: Service>(
+    service: &Svc,
+    query: JobListQuery,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let finished = query.finished_jobs();
+    let watch = match query.follow {
+        true => service.watch_jobs().await,
+        false => None,
+    };
+    match watch {
+        Some(watch) => {
+            let outbox = responder.outbox.clone();
+            forwarders.watch_jobs(watch, finished, outbox, move |list| {
+                responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
+            });
+        }
+        None => {
+            debug_assert!(
+                !query.follow || !service.features().contains(&DaemonFeature::JobChanges),
+                "a service that names job_changes follows its jobs"
+            );
+            let list = service.list_jobs().await.listed(finished);
+            responder.send(encode_result::<JobList>(&list));
+        }
     }
 }

@@ -17,10 +17,10 @@ use crate::{
         AuthLoginCancel, AuthLoginCancelParams, AuthLogout, AuthLogoutParams, ConfigRegister,
         ConfigRegisterParams, ConfigSchemaMethod, ConfigSchemaParams, ConfigSet, ConfigSetParams,
         ConfigTableGet, ConfigTableGetParams, ConfigTableSet, ConfigTableSetParams, HooksFileGet,
-        HooksFileGetParams, HooksFileSet, HooksFileSetParams, HooksList, HooksListParams, JobList,
-        JobListParams, McpConfigGet, McpConfigGetParams, McpConfigSet, McpConfigSetParams, McpList,
-        McpListParams, McpSecretDelete, McpSecretDeleteParams, McpSecretSet, McpSecretSetParams,
-        ModelRefresh, ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
+        HooksFileGetParams, HooksFileSet, HooksFileSetParams, HooksList, HooksListParams,
+        McpConfigGet, McpConfigGetParams, McpConfigSet, McpConfigSetParams, McpList, McpListParams,
+        McpSecretDelete, McpSecretDeleteParams, McpSecretSet, McpSecretSetParams, ModelRefresh,
+        ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
         SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionByAgent,
         SessionAnswerQuestionByAgentParams, SessionAnswerQuestionParams, SessionBackgroundHold,
         SessionBackgroundHoldParams, SessionBackgroundList, SessionBackgroundListAnswered,
@@ -43,17 +43,16 @@ use crate::{
         WorktreePrune, WorktreePruneParams, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
         AUTH_LOGIN_CANCEL, AUTH_LOGOUT, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP,
-        HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, JOB_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET,
-        MCP_LIST, MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER,
-        SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_BACKGROUND_HOLD,
-        SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE,
-        SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
-        SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
-        SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK,
-        SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
-        SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
-        SESSION_UNSTEER, WORKTREE_PRUNE,
+        HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_LIST,
+        MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER, SESSION_ANSWER_QUESTION,
+        SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST,
+        SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK,
+        SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED,
+        SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD,
+        SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
+        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
+        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
+        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     methods::{
         PluginsInstall, PluginsInstallParams, PluginsList, PluginsListParams, PluginsRemove,
@@ -111,7 +110,6 @@ pub(crate) enum ServiceCall {
     RenameSession(SessionRenameParams),
     MarkSession(SessionMarkParams),
     DeleteSession(SessionDeleteParams),
-    ListJobs,
     PruneWorktrees(WorktreePruneParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
@@ -229,7 +227,6 @@ impl ServiceCall {
             SESSION_RENAME => decode_params::<SessionRename>(params).map(Self::RenameSession),
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
-            JOB_LIST => decode_params::<JobList>(params).map(|JobListParams {}| Self::ListJobs),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
@@ -313,7 +310,6 @@ impl ServiceCall {
             | Self::ListSessionsDetailed(_)
             | Self::SearchSessions(_)
             | Self::DeleteSession(_)
-            | Self::ListJobs
             | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
@@ -472,7 +468,6 @@ impl ServiceCall {
             Self::DeleteSession(params) => {
                 encode_result::<SessionDelete>(&service.delete_session(params).await?)
             }
-            Self::ListJobs => encode_result::<JobList>(&service.list_jobs().await),
             Self::PruneWorktrees(params) => {
                 encode_result::<WorktreePrune>(&service.prune_worktrees(params).await?)
             }

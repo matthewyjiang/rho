@@ -217,6 +217,11 @@ pub enum DaemonFeature {
     /// saying why, and answers [`DAEMON_REPLACE`] with
     /// [`crate::ErrorCode::MethodNotFound`].
     StoppingNotice,
+    /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
+    /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
+    /// asked. An earlier daemon ignores both fields and answers every job
+    /// once, so a client polls it instead.
+    JobChanges,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

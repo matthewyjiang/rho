@@ -13,8 +13,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{InputRequest, ModelRef, SessionId};
 
-/// List every job the daemon knows.
+/// List every job the daemon knows, and with [`JobListQuery::following`]
+/// subscribe this connection to [`JOB_CHANGED`].
 pub const JOB_LIST: &str = "rho/job/list";
+/// Notification: jobs a following [`JOB_LIST`] answered this connection
+/// with, or would now answer it with, changed.
+pub const JOB_CHANGED: &str = "rho/job/changed";
 
 /// A job's id. Opaque to clients: send back the string the daemon gave.
 #[derive(
@@ -103,6 +107,21 @@ impl JobState {
     pub const fn in_progress(self) -> bool {
         matches!(self, Self::Running | Self::Queued | Self::WaitingForInput)
     }
+
+    /// Whether the turn or run ended: completed, failed, cancelled, timed
+    /// out, or interrupted.
+    pub const fn ended(self) -> bool {
+        match self {
+            Self::Completed
+            | Self::Failed
+            | Self::Cancelled
+            | Self::TimedOut
+            | Self::Interrupted => true,
+            Self::Idle | Self::Queued | Self::Running | Self::WaitingForInput | Self::Unknown => {
+                false
+            }
+        }
+    }
 }
 
 /// One job, as [`JOB_LIST`] reports it.
@@ -190,6 +209,14 @@ impl JobSummary {
             .as_ref()
             .map_or(&self.workspace, |worktree| &worktree.origin)
     }
+
+    /// Whether the job is finished: its turn or run ended, and no result of
+    /// it is still owed to a session ([`Self::result_pending`]). A session
+    /// job that starts another turn is no longer finished.
+    /// [`FinishedJobs::Omit`] leaves finished jobs out.
+    pub fn finished(&self) -> bool {
+        self.state.ended() && !self.result_pending
+    }
 }
 
 /// What the daemon follows of a job whose session's events it streams: the
@@ -268,11 +295,154 @@ pub enum Budget {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobListParams {}
 
+/// Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and
+/// whether to follow the list. Send it with
+/// [`crate::methods::JobListQueried`]. A daemon without
+/// [`super::DaemonFeature::JobChanges`] ignores both fields and answers
+/// every job once.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+///
+/// [`JobListParams`] is a public struct with no private field, so a minor
+/// cannot add fields to it; until the major, send this through
+/// [`crate::methods::JobListQueried`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct JobListQuery {
+    #[serde(flatten)]
+    pub params: JobListParams,
+    /// Subscribe this connection to [`JOB_CHANGED`] for the jobs the
+    /// answer lists, replacing an earlier follow, until the connection
+    /// ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
+    /// Whether to list finished jobs ([`JobSummary::finished`]). Absent
+    /// means [`FinishedJobs::Include`] for a list read once, and
+    /// [`FinishedJobs::Omit`] for one followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished: Option<FinishedJobs>,
+}
+
+impl JobListQuery {
+    /// A query that follows the list, listing finished jobs as `finished`
+    /// says.
+    pub fn following(finished: FinishedJobs) -> Self {
+        Self {
+            params: JobListParams {},
+            follow: true,
+            finished: Some(finished),
+        }
+    }
+
+    /// A query that reads the list once, listing finished jobs as
+    /// `finished` says.
+    pub fn once(finished: FinishedJobs) -> Self {
+        Self {
+            params: JobListParams {},
+            follow: false,
+            finished: Some(finished),
+        }
+    }
+
+    /// What the query lists of finished jobs, its default applied.
+    pub fn finished_jobs(&self) -> FinishedJobs {
+        self.finished.unwrap_or(if self.follow {
+            FinishedJobs::Omit
+        } else {
+            FinishedJobs::Include
+        })
+    }
+}
+
+/// Whether a job list carries finished jobs ([`JobSummary::finished`]).
+/// Protocol minors may add choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FinishedJobs {
+    /// Every job the daemon keeps, finished or not.
+    Include,
+    /// Only jobs that are not finished. A followed job that finishes is
+    /// sent once more, finished, in [`JobChangedParams::jobs`], then no
+    /// more until it starts again.
+    Omit,
+}
+
+impl FinishedJobs {
+    /// Whether a list of this choice carries `job`.
+    pub fn lists(self, job: &JobSummary) -> bool {
+        match self {
+            Self::Include => true,
+            Self::Omit => !job.finished(),
+        }
+    }
+}
+
 /// Result of [`JOB_LIST`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobListResponse {
-    /// Every job, oldest first.
+    /// Every job the query lists, oldest first.
     pub jobs: Vec<JobSummary>,
+}
+
+impl JobListResponse {
+    /// The jobs of this list that `finished` lists.
+    pub fn listed(mut self, finished: FinishedJobs) -> Self {
+        self.jobs.retain(|job| finished.lists(job));
+        self
+    }
+
+    /// Applies a [`JOB_CHANGED`] to the list a following [`JOB_LIST`]
+    /// answered: replaces or adds each changed job, keeping the list oldest
+    /// first, then drops each removed one. A client that follows with
+    /// [`FinishedJobs::Omit`] drops the finished jobs it has shown itself.
+    /// A client that follows again on the same connection drops the
+    /// notifications that arrive before its answer: they are the earlier
+    /// follow's.
+    pub fn apply(&mut self, changed: JobChangedParams) {
+        let JobChangedParams { jobs, removed } = changed;
+        for job in jobs {
+            match self.jobs.iter_mut().find(|listed| listed.id == job.id) {
+                Some(listed) => *listed = job,
+                None => {
+                    let at = self.jobs.partition_point(|listed| {
+                        (listed.created_at, &listed.id) < (job.created_at, &job.id)
+                    });
+                    self.jobs.insert(at, job);
+                }
+            }
+        }
+        self.jobs.retain(|job| !removed.contains(&job.id));
+    }
+}
+
+/// Params of [`JOB_CHANGED`]: what changed in the jobs the connection's
+/// following [`JOB_LIST`] lists since its answer or the last notification.
+/// The daemon sends one when a job is added, moves or is forgotten, about
+/// every half second while a job's `live` state changes, and none when
+/// nothing changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct JobChangedParams {
+    /// Each job that is new or changed, whole. A job that is still under
+    /// way changes as its [`JobLive::turn_elapsed_ms`] does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<JobSummary>,
+    /// Each listed job the daemon no longer keeps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<JobId>,
+}
+
+impl JobChangedParams {
+    pub fn new(jobs: Vec<JobSummary>, removed: Vec<JobId>) -> Self {
+        Self { jobs, removed }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.jobs.is_empty() && self.removed.is_empty()
+    }
 }
 
 #[cfg(test)]

@@ -2595,6 +2595,11 @@
           "type": "string"
         },
         {
+          "const": "job_changes",
+          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores both fields and answers every job\nonce, so a client polls it instead.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3050,6 +3055,21 @@
         "docs"
       ],
       "type": "object"
+    },
+    "FinishedJobs": {
+      "description": "Whether a job list carries finished jobs ([`JobSummary::finished`]).\nProtocol minors may add choices.",
+      "oneOf": [
+        {
+          "const": "include",
+          "description": "Every job the daemon keeps, finished or not.",
+          "type": "string"
+        },
+        {
+          "const": "omit",
+          "description": "Only jobs that are not finished. A followed job that finishes is\nsent once more, finished, in [`JobChangedParams::jobs`], then no\nmore until it starts again.",
+          "type": "string"
+        }
+      ]
     },
     "GrantAccess": {
       "description": "What a grant lets its holder do to sessions. Both sides read it, and it\nis closed: an access a daemon does not know must fail, never widen.",
@@ -4205,6 +4225,26 @@
       ],
       "type": "object"
     },
+    "JobChangedParams": {
+      "description": "Params of [`JOB_CHANGED`]: what changed in the jobs the connection's\nfollowing [`JOB_LIST`] lists since its answer or the last notification.\nThe daemon sends one when a job is added, moves or is forgotten, about\nevery half second while a job's `live` state changes, and none when\nnothing changed.",
+      "properties": {
+        "jobs": {
+          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does.",
+          "items": {
+            "$ref": "#/$defs/JobSummary"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "description": "Each listed job the daemon no longer keeps.",
+          "items": {
+            "$ref": "#/$defs/JobId"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "JobId": {
       "description": "A job's id. Opaque to clients: send back the string the daemon gave.",
       "type": "string"
@@ -4234,15 +4274,32 @@
       ],
       "description": "What a job runs. Protocol minors may add kinds."
     },
-    "JobListParams": {
-      "description": "Params of [`JOB_LIST`].",
+    "JobListQuery": {
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores both fields and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "properties": {
+        "finished": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinishedJobs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether to list finished jobs ([`JobSummary::finished`]). Absent\nmeans [`FinishedJobs::Include`] for a list read once, and\n[`FinishedJobs::Omit`] for one followed."
+        },
+        "follow": {
+          "description": "Subscribe this connection to [`JOB_CHANGED`] for the jobs the\nanswer lists, replacing an earlier follow, until the connection\nends.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "JobListResponse": {
       "description": "Result of [`JOB_LIST`].",
       "properties": {
         "jobs": {
-          "description": "Every job, oldest first.",
+          "description": "Every job the query lists, oldest first.",
           "items": {
             "$ref": "#/$defs/JobSummary"
           },
@@ -15691,7 +15748,7 @@
     },
     "rho/job/list": {
       "params": {
-        "$ref": "#/$defs/JobListParams"
+        "$ref": "#/$defs/JobListQuery"
       },
       "result": {
         "$ref": "#/$defs/JobListResponse"
@@ -16205,6 +16262,11 @@
     "rho/daemon/stopping": {
       "params": {
         "$ref": "#/$defs/DaemonStoppingParams"
+      }
+    },
+    "rho/job/changed": {
+      "params": {
+        "$ref": "#/$defs/JobChangedParams"
       }
     },
     "rho/model/changed": {

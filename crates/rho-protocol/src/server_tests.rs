@@ -16,8 +16,8 @@ use crate::{
     jsonrpc, login_relay,
     methods::{
         AuthLoginFinishedParams, AuthLoginPromptParams, ClientEnvironment, DaemonStoppingParams,
-        DetachReason, JobState, LoginId, LoginOutcome, LoginPrompt, ModelChoice, ModelList,
-        ModelListKind, ModelListParams, ModelListRefresh, ModelOptions, ModelRef,
+        DetachReason, JobListQueried, JobState, LoginId, LoginOutcome, LoginPrompt, ModelChoice,
+        ModelList, ModelListKind, ModelListParams, ModelListRefresh, ModelOptions, ModelRef,
         ModelRefreshOutcome, PermissionMode, PermissionModeOptions, Replay, Seq, SessionAttach,
         SessionAttachParams, SessionDetachedParams, SessionEvent, SessionEventEnvelope,
         SessionEventParams, SessionId, SessionOptions, StreamId, AUTH_LOGIN_FINISHED,
@@ -29,10 +29,10 @@ use crate::{
     methods::{CONFIG_GET, HELLO, SESSION_DETACH},
     subscription, BuildSkew, Client, ClientRole, ConfigChangedParams, ConfigGetParams,
     ConfigGetResponse, ConfigNamespace, ConfigRevision, ConfigWatch, CredentialStoreKind,
-    CredentialStoreStatus, DaemonNotification, HelloParams, HelloResponse, LoginRelay, ModelWatch,
-    Notifications, ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey,
-    SettingValue, StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch,
-    PROTOCOL_VERSION,
+    CredentialStoreStatus, DaemonNotification, HelloParams, HelloResponse, JobChangedParams, JobId,
+    JobKind, JobListQuery, JobSummary, JobWatch, LoginRelay, ModelWatch, Notifications,
+    ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey, SettingValue,
+    StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch, PROTOCOL_VERSION,
 };
 use crate::{ErrorCode, Message, Response};
 
@@ -1749,4 +1749,115 @@ async fn model_list_answers_then_forwards_each_changed_list() {
     assert_eq!(peer.take(1).await, [Seen::ModelsChanged(shrunk)]);
     peer.close_input().await;
     assert_eq!(peer.remaining().await, []);
+}
+
+/// Serves the job list, which the test publishes.
+struct JobService {
+    jobs: tokio::sync::watch::Sender<Arc<JobListResponse>>,
+}
+
+impl Service for JobService {
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    async fn restart(&self) {}
+
+    async fn list_jobs(&self) -> JobListResponse {
+        JobListResponse::clone(&self.jobs.borrow())
+    }
+
+    async fn watch_jobs(&self) -> Option<JobWatch> {
+        Some(JobWatch::new(self.jobs.subscribe()))
+    }
+
+    nobody_uses_it!();
+}
+
+impl SettingsService for JobService {}
+
+fn job(id: &str, state: JobState) -> JobSummary {
+    JobSummary {
+        id: JobId::new(id),
+        kind: JobKind::Subagent,
+        state,
+        workspace: "/work".into(),
+        parent: None,
+        grant: None,
+        grant_limit: None,
+        session: None,
+        run: None,
+        workflow_run: None,
+        result_pending: false,
+        created_at: 0,
+        updated_at: 0,
+        error: None,
+        queue: None,
+        live: None,
+        worktree: None,
+        worktree_stale: false,
+    }
+}
+
+// Covers: a followed `rho/job/list` answers without finished jobs by
+// default, then sends `rho/job/changed` with the jobs that changed, a
+// followed job that finished included, as the client decodes it; a list
+// read once still answers every job.
+// Owner: protocol server job forwarding.
+#[tokio::test]
+async fn followed_job_list_answers_then_forwards_changed_jobs() {
+    let running = job("a", JobState::Running);
+    let done = job("b", JobState::Completed);
+    let service = Arc::new(JobService {
+        jobs: tokio::sync::watch::Sender::new(Arc::new(JobListResponse {
+            jobs: vec![running.clone(), done.clone()],
+        })),
+    });
+    let (client, server) = duplex(64 * 1024);
+    tokio::spawn({
+        let service = Arc::clone(&service);
+        async move { serve_connection(server, &test_info(), service, std::future::pending()).await }
+    });
+    let hello = crate::ClientHello::frontend(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    });
+    let (client, mut notifications, _) = Client::handshake(client, hello).await.unwrap();
+    let request = |query| {
+        let client = &client;
+        async move {
+            tokio::time::timeout(RESPONSE_DEADLINE, client.request::<JobListQueried>(&query))
+                .await
+                .expect("the list answers within RESPONSE_DEADLINE")
+                .unwrap()
+                .jobs
+        }
+    };
+    let follow = JobListQuery {
+        follow: true,
+        ..JobListQuery::default()
+    };
+    assert_eq!(request(follow).await, vec![running.clone()]);
+    assert_eq!(
+        request(JobListQuery::default()).await,
+        [running.clone(), done.clone()]
+    );
+
+    let finished = job("a", JobState::Completed);
+    let started = job("c", JobState::Running);
+    service.jobs.send_replace(Arc::new(JobListResponse {
+        jobs: vec![finished.clone(), done, started.clone()],
+    }));
+    let received = tokio::time::timeout(RESPONSE_DEADLINE, notifications.recv())
+        .await
+        .expect("the change arrives within RESPONSE_DEADLINE");
+    assert_eq!(
+        received,
+        Some(DaemonNotification::JobChanged(JobChangedParams::new(
+            vec![finished, started],
+            Vec::new(),
+        )))
+    );
 }

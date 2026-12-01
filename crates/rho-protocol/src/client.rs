@@ -22,11 +22,11 @@ use crate::{
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
         AuthLoginPromptParams, ConfigChangedNotification, ConfigChangedParams,
-        DaemonStoppingNotification, DaemonStoppingParams, HelloAnswered, Method,
-        ModelChangedNotification, ModelList, Notification, SessionDetachedNotification,
-        SessionDetachedParams, SessionEventEnvelope, SessionEventParams, AUTH_LOGIN_FINISHED,
-        AUTH_LOGIN_PROMPT, CONFIG_CHANGED, DAEMON_STOPPING, MODEL_CHANGED, SESSION_DETACHED,
-        SESSION_EVENT,
+        DaemonStoppingNotification, DaemonStoppingParams, HelloAnswered, JobChangedNotification,
+        JobChangedParams, Method, ModelChangedNotification, ModelList, Notification,
+        SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
+        SessionEventParams, AUTH_LOGIN_FINISHED, AUTH_LOGIN_PROMPT, CONFIG_CHANGED,
+        DAEMON_STOPPING, JOB_CHANGED, MODEL_CHANGED, SESSION_DETACHED, SESSION_EVENT,
     },
     BuildId, ClientHello, DaemonFeature, ErrorCode, FrameError, HelloAnswer, HelloParams,
     HelloResponse, Message, MessageReader, MessageWriter, ParseError, Request, RequestId, Response,
@@ -85,6 +85,10 @@ pub enum DaemonNotification {
     /// `rho/model/changed`: the whole list, for a connection that listed
     /// the models.
     ModelsChanged(ModelList),
+    /// `rho/job/changed`: what changed in the jobs, for a connection that
+    /// follows the job list ([`crate::JobListQuery::following`]); apply it with
+    /// [`crate::JobListResponse::apply`].
+    JobChanged(JobChangedParams),
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
@@ -534,6 +538,8 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<ConfigChangedNotification>(params).map(DaemonNotification::ConfigChanged)
     } else if method == MODEL_CHANGED {
         decode_params::<ModelChangedNotification>(params).map(DaemonNotification::ModelsChanged)
+    } else if method == JOB_CHANGED {
+        decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else {

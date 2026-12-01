@@ -51,7 +51,7 @@
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
-//! | [`JOB_LIST`] | [`JobListParams`] | [`JobListResponse`] |
+//! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
@@ -94,6 +94,7 @@
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
+//! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //!
 //! [`crate::schema`] publishes every method and notification as JSON Schema.
@@ -218,8 +219,8 @@ pub use inspect::{
     SESSION_REPORT,
 };
 pub use job::{
-    Budget, JobId, JobKind, JobListParams, JobListResponse, JobLive, JobState, JobSummary,
-    JobUsage, QueuePlace, JOB_LIST,
+    Budget, FinishedJobs, JobChangedParams, JobId, JobKind, JobListParams, JobListQuery,
+    JobListResponse, JobLive, JobState, JobSummary, JobUsage, QueuePlace, JOB_CHANGED, JOB_LIST,
 };
 pub use login::{
     AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginFinishedParams, AuthLoginParams,
@@ -419,6 +420,25 @@ impl Method for SessionMcpReloadAnswered {
     type Result = SessionMcpReloadAnswer;
 }
 
+/// [`JOB_LIST`] as the daemon reads it, which [`crate::Client::request`]
+/// sends whole: [`JobListQuery`], where [`JobList`] sends its
+/// [`JobListParams`] alone. The schema publishes the method once, under
+/// [`JobList`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+///
+/// [`JobListParams`] cannot gain fields in a minor, so the query that
+/// carries them travels under this marker until the major.
+pub struct JobListQueried;
+
+impl Method for JobListQueried {
+    const NAME: &'static str = JOB_LIST;
+    type Params = JobListQuery;
+    type Result = JobListResponse;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -434,9 +454,11 @@ pub trait Notification {
 /// What [`visit`] calls for every method and notification; implemented by
 /// [`crate::schema`] to publish them.
 pub(crate) trait Visitor {
-    /// `Wire` is what the daemon answers `M` with: `M::Result`, or a type
-    /// that reads as it and carries more.
-    fn method<M: Method, Wire: JsonSchema>(&mut self);
+    /// `Params` is what the daemon reads as `M`'s params: `M::Params`, or a
+    /// type that reads as it and carries more. `Wire` is what the daemon
+    /// answers `M` with: `M::Result`, or a type that reads as it and
+    /// carries more.
+    fn method<M: Method, Params: JsonSchema, Wire: JsonSchema>(&mut self);
     /// `Wire` is what the daemon sends as `N`'s params: `N::Params`, or a
     /// type that reads as it and carries more.
     fn notification<N: Notification, Wire: JsonSchema>(&mut self);
@@ -445,13 +467,14 @@ pub(crate) trait Visitor {
 /// Declares the method and notification markers and [`visit`] from one list,
 /// so a method cannot exist without being published (#1657).
 macro_rules! protocol {
-    // The type a method's result or a notification's params publishes: its
-    // own, or the wider type the daemon sends (`as`).
+    // The type a method's params or result, or a notification's params,
+    // publishes: its own, or the wider type the daemon reads or sends
+    // (`as`).
     (@wire $params:ty) => { $params };
     (@wire $params:ty, $wire:ty) => { $wire };
     (
         methods {
-            $($method:ident = $method_name:ident: $params:ty => $result:ty $(as $result_wire:ty)?,)+
+            $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)?,)+
         }
         notifications {
             $($notification:ident = $notification_name:ident: $notification_params:ty $(as $notification_wire:ty)?,)+
@@ -479,7 +502,11 @@ macro_rules! protocol {
 
         /// Calls `visitor` for every method, then every notification.
         pub(crate) fn visit(visitor: &mut impl Visitor) {
-            $(visitor.method::<$method, protocol!(@wire $result $(, $result_wire)?)>();)+
+            $(visitor.method::<
+                $method,
+                protocol!(@wire $params $(, $params_wire)?),
+                protocol!(@wire $result $(, $result_wire)?),
+            >();)+
             $(visitor.notification::<$notification, protocol!(@wire $notification_params $(, $notification_wire)?)>();)+
         }
     };
@@ -538,7 +565,8 @@ protocol! {
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
-        JobList = JOB_LIST: JobListParams => JobListResponse,
+        // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+        JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
@@ -583,6 +611,7 @@ protocol! {
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
+        JobChangedNotification = JOB_CHANGED: JobChangedParams,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
     }
 }

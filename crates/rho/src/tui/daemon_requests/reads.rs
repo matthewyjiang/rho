@@ -6,13 +6,13 @@ use std::future::Future;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
 use rho_protocol::{
-    methods::{JobList, SessionInspect, SessionMcp, SessionProcesses},
-    JobListParams, ProcessOutputParams, SessionInspectParams, SessionMcpParams,
-    SessionProcessesParams, SessionReport,
+    methods::{SessionInspect, SessionMcp, SessionProcesses},
+    ProcessOutputParams, SessionInspectParams, SessionMcpParams, SessionProcessesParams,
+    SessionReport,
 };
 use tokio::sync::{mpsc, watch};
 
-use super::{on_attachment, on_connection, report_answer, Change, Control, Target, LOST};
+use super::{jobs_follow::JobsFollow, on_attachment, report_answer, Change, Control, Target, LOST};
 use crate::{app::daemon_client::Daemon, tui::daemon_events::DaemonView};
 
 /// A control request that only reads; its answer arrives as a view.
@@ -26,11 +26,13 @@ pub(super) enum Read {
 }
 
 impl Read {
-    /// Sends this read where `target` says, and its answer to `views`.
+    /// Sends this read where `target` says, and its answer to `views`; a
+    /// job read is answered from `jobs` while it follows the list.
     pub(super) async fn answer(
         self,
         mut target: watch::Receiver<Target>,
         daemon: &Daemon,
+        jobs: &JobsFollow,
         views: &mpsc::UnboundedSender<DaemonView>,
     ) {
         let view = match self {
@@ -47,18 +49,7 @@ impl Read {
                     None => Err(LOST.to_owned()),
                 })
             }
-            Self::Jobs => {
-                let answer = on_connection(&mut target, daemon, |link| async move {
-                    link.request::<JobList>(&JobListParams {}).await
-                })
-                .await;
-                DaemonView::Jobs(match answer {
-                    Some(answer) => answer
-                        .map(|answer| answer.jobs)
-                        .map_err(|error| error.to_string()),
-                    None => Err(LOST.to_owned()),
-                })
-            }
+            Self::Jobs => jobs.read(target, daemon).await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();

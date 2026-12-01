@@ -36,8 +36,8 @@ use rho_protocol::{
     ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
     ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
-    HooksListResponse, JobListResponse, LoginStream, McpConfigGetParams, McpConfigGetResponse,
-    McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
+    HooksListResponse, JobListResponse, JobWatch, LoginStream, McpConfigGetParams,
+    McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
     McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
     ModelListParams, ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade,
     ProtocolVersion, ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service,
@@ -74,6 +74,7 @@ use crate::{
 mod auth;
 mod configured;
 mod hooks_file;
+mod job_feed;
 mod jobs;
 mod logins;
 mod mcp_secrets;
@@ -88,9 +89,10 @@ mod sync;
 mod upgrade;
 mod wire;
 
-use jobs::{JobRegistry, JobStore, JobSubject};
+use job_feed::JobFeed;
+use jobs::{JobRegistry, JobStore};
 use logins::Logins;
-use sessions::{worktree_stale, Pass, Prune, Sessions};
+use sessions::{Pass, Prune, Sessions};
 pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::UPGRADE_CHECK_INTERVAL;
 use upgrade::{Check, Upgrades, Watch};
@@ -163,6 +165,8 @@ pub(super) struct DaemonHost {
     started: Instant,
     shutdown: Shutdown,
     jobs: Arc<JobRegistry>,
+    /// The job list connections follow.
+    job_feed: Arc<JobFeed>,
     /// Shared with the logins, which refresh the sessions' options once
     /// they saved a credential.
     sessions: Arc<Sessions>,
@@ -206,6 +210,7 @@ impl DaemonHost {
             socket,
             started_at,
             started: Instant::now(),
+            job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             sessions,
             logins: Arc::new(Logins::new()),
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
@@ -469,6 +474,7 @@ impl Service for DaemonHost {
             DaemonFeature::PromptRetries,
             DaemonFeature::SystemPrompts,
             DaemonFeature::StoppingNotice,
+            DaemonFeature::JobChanges,
         ])
     }
 
@@ -745,35 +751,11 @@ impl Service for DaemonHost {
     }
 
     async fn list_jobs(&self) -> JobListResponse {
-        // A drive marks its run finished before its job ends, so a job read
-        // first that has ended is already in the tracker read second.
-        let records = self.jobs.list();
-        let undelivered = self.sessions.undelivered_workflow_runs();
-        let in_use = self.sessions.worktrees_in_use(&records);
-        let now = jobs::unix_now();
-        JobListResponse {
-            jobs: records
-                .into_iter()
-                .map(|record| {
-                    let queue = self.sessions.subagents().queue_place(&record.id);
-                    let live = match &record.subject {
-                        JobSubject::Session { session } => self.sessions.session_live(session),
-                        // Only the run under way: an ended run of the same
-                        // session, as a workflow node that ran again has,
-                        // is followed no more.
-                        JobSubject::Subagent {
-                            session: Some(session),
-                            run: _,
-                        } if record.state.in_progress() => {
-                            self.sessions.subagents().feeds().live(session)
-                        }
-                        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
-                    };
-                    let worktree_stale = worktree_stale(&record, &in_use, now);
-                    wire::job_summary(record, queue, &undelivered, live, worktree_stale)
-                })
-                .collect(),
-        }
+        job_feed::list(&self.jobs, &self.sessions)
+    }
+
+    async fn watch_jobs(&self) -> Option<JobWatch> {
+        Some(self.job_feed.follow())
     }
 
     async fn prune_worktrees(

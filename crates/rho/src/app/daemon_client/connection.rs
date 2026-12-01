@@ -9,8 +9,8 @@
 //!
 //! One task per connection drains its notifications in order and routes
 //! them: a session's events and detach to that session's route, a login's
-//! prompt and outcome to the login waiting on them, and settings and model
-//! list changes to the settings route. When the daemon closes
+//! prompt and outcome to the login waiting on them, settings and model
+//! list changes to the settings route, and job changes to the jobs route. When the daemon closes
 //! the connection, every route hears [`Routed::Lost`], and the next request
 //! connects again. A session the daemon detached as restarting routes
 //! itself again once the connection closed ([`Link::closed`]), then attaches
@@ -23,8 +23,8 @@ use std::{
 
 use rho_protocol::{
     methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, LoginId, LoginOutcome, LoginPrompt, ModelList,
-    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
+    DaemonInfo, DaemonNotification, DetachReason, JobChangedParams, LoginId, LoginOutcome,
+    LoginPrompt, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -91,6 +91,9 @@ struct Routes {
     /// Where `rho/config/changed` and `rho/model/changed` go, for the
     /// settings and models this process read.
     settings: Option<mpsc::UnboundedSender<SettingsChange>>,
+    /// Where `rho/job/changed` goes, for the job list this process
+    /// follows.
+    jobs: Option<mpsc::UnboundedSender<JobChangedParams>>,
 }
 
 /// The daemon as this process reaches it. It has no default: each owner
@@ -116,6 +119,8 @@ pub(crate) struct Link {
     /// Whether that daemon applies a setup's system prompt
     /// ([`DaemonFeature::SystemPrompts`]).
     applies_system_prompts: bool,
+    /// Whether that daemon follows a job list ([`DaemonFeature::JobChanges`]).
+    follows_jobs: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -164,12 +169,14 @@ impl Daemon {
         let features = client.daemon_features();
         let answers_retries = features.contains(&DaemonFeature::PromptRetries);
         let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
+        let follows_jobs = features.contains(&DaemonFeature::JobChanges);
         let link = Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
             answers_retries,
             applies_system_prompts,
+            follows_jobs,
             closed,
             fences,
         });
@@ -234,6 +241,12 @@ impl Daemon {
     pub(crate) fn route_settings(&self, sender: mpsc::UnboundedSender<SettingsChange>) {
         lock(&self.routes).settings = Some(sender);
     }
+
+    /// Routes job changes to `sender`, replacing an earlier route. The
+    /// connection's end drops it, so the follower lists again on the next.
+    pub(crate) fn route_jobs(&self, sender: mpsc::UnboundedSender<JobChangedParams>) {
+        lock(&self.routes).jobs = Some(sender);
+    }
 }
 
 impl Link {
@@ -268,6 +281,12 @@ impl Link {
 
     pub(crate) fn applies_system_prompts(&self) -> bool {
         self.applies_system_prompts
+    }
+
+    /// Whether the daemon follows a job list with `rho/job/changed`; an
+    /// earlier daemon answers it once, so its client polls.
+    pub(crate) fn follows_jobs(&self) -> bool {
+        self.follows_jobs
     }
 
     pub(crate) async fn request<M: Method>(
@@ -374,6 +393,12 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
         DaemonNotification::ModelsChanged(list) => {
             if let Some(settings) = &routes.settings {
                 let _ = settings.send(SettingsChange::Models(list));
+            }
+            return;
+        }
+        DaemonNotification::JobChanged(params) => {
+            if let Some(jobs) = &routes.jobs {
+                let _ = jobs.send(params);
             }
             return;
         }
