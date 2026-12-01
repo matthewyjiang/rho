@@ -14,7 +14,7 @@ use rho_protocol::{
 use crate::control_chars::{escape_controls, LineBreaks};
 
 /// Writes one session's events for a person reading a terminal.
-pub(super) struct TextView<O = io::Stdout, E = io::Stderr> {
+pub(in crate::app) struct TextView<O = io::Stdout, E = io::Stderr> {
     out: O,
     err: E,
     /// The tool calls shown, by id.
@@ -32,7 +32,7 @@ impl TextView {
 }
 
 impl<O: Write, E: Write> TextView<O, E> {
-    pub(super) fn new(out: O, err: E) -> Self {
+    pub(in crate::app) fn new(out: O, err: E) -> Self {
         Self {
             out,
             err,
@@ -43,7 +43,7 @@ impl<O: Write, E: Write> TextView<O, E> {
     }
 
     /// Writes `event`, if a person reading the conversation needs it.
-    pub(super) fn show(&mut self, event: &SessionEvent) -> io::Result<()> {
+    pub(in crate::app) fn show(&mut self, event: &SessionEvent) -> io::Result<()> {
         match event {
             SessionEvent::UserMessage { content, .. } => {
                 let text = content

@@ -412,7 +412,7 @@ fn additional_directories_reject_entries_they_cannot_grant() {
 }
 
 // Covers: loading saved history after a restart of `rho acp` and its daemon
-// must restore paired tool cards, arguments, result status and output before
+// must restore tool cards, arguments, result status and output before
 // session/load replies, even when successive provider turns reuse the same
 // tool-call ID.
 // Owner: ACP session replay, over the real stdio server
@@ -488,28 +488,23 @@ fn load_replays_tool_calls_and_results() {
                     )
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(tools.len(), expected.len() * 2, "{notifications:#?}");
+            // A finished call replays as one tool call, already closed.
             let mut ids = std::collections::BTreeSet::new();
             let restored = tools
-                .as_chunks::<2>()
-                .0
                 .iter()
-                .map(|pair| {
-                    let call = &pair[0]["update"];
-                    let result = &pair[1]["update"];
+                .map(|notification| {
+                    let call = &notification["update"];
+                    assert_eq!(call["sessionUpdate"], "tool_call", "{tools:#?}");
                     assert!(
                         ids.insert(call["toolCallId"].as_str().unwrap()),
                         "duplicate replay ID: {tools:#?}"
                     );
-                    assert_eq!(result["toolCallId"], call["toolCallId"]);
-                    for notification in pair {
-                        assert_eq!(
-                            (&notification["sessionId"], &notification["_meta"]),
-                            (&json!(session_id), &json!({"isReplay": true}))
-                        );
-                    }
+                    assert_eq!(
+                        (&notification["sessionId"], &notification["_meta"]),
+                        (&json!(session_id), &json!({"isReplay": true}))
+                    );
                     json!({"name": call["name"], "rawInput": call["rawInput"],
-                    "status": result["status"], "content": result["content"]})
+                    "status": call["status"], "content": call["content"]})
                 })
                 .collect::<Vec<_>>();
             assert_eq!(restored, expected);

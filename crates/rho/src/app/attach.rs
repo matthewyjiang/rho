@@ -18,3 +18,7 @@ mod terminal;
 mod text;
 
 pub(super) use client::run;
+// The session replay's tests check that `rho attach` prints a replay the
+// same whichever way it sends a finished call.
+#[cfg(test)]
+pub(in crate::app) use text::TextView;
