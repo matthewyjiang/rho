@@ -23,6 +23,27 @@ and speaks the [Chrome DevTools Protocol](https://chromedevtools.github.io/devto
 It knows nothing about agent tools, permissions or Rho sessions; the Rho
 daemon builds those on top.
 
+## Getting the browser
+
+Each release pins one [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/)
+build of chrome-headless-shell, with the sha256 and size of its archive for
+each platform: Linux x64 and arm64, macOS arm64 and x64, and Windows x64.
+`install::Install::ensure` downloads the archive for this platform, refuses it
+as soon as it outgrows its pinned size or if its sha256 differs, unpacks it,
+and moves it into place whole under `chrome-headless-shell/<version>/<platform>/`.
+Builds of older pins are removed afterwards; newer ones stay, for a newer rho
+sharing the same root. On another platform, pass a
+system Chrome or Chromium to `LaunchOptions` instead.
+
+When the browser will not start, `diagnose::diagnose` checks, on Linux, for
+missing shared libraries and for a kernel that keeps Chrome's sandbox from
+starting, as Ubuntu 24.04's does.
+
+To move the pin, run `python3 scripts/pin_chrome_headless_shell.py <version>`
+(or `--latest-stable`). It downloads each platform's archive once, checks that
+it holds only regular files and the executable where rho looks for it, and
+rewrites `src/install/pin.rs`.
+
 ## The pipe on each platform
 
 | Platform | How the browser gets its ends |
@@ -59,9 +80,13 @@ async fn open_example(profile: &std::path::Path) -> Result<(), Box<dyn std::erro
 ## Tests
 
 `cargo test -p rho-browser` runs the connection against a fake browser on
-real pipes. The tests that drive a real browser are ignored by default:
+real pipes, and installs archives built by the tests from a local HTTP
+server. The tests that drive a real browser or download the pinned one are
+ignored by default:
 
 ```bash
 RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
   cargo test -p rho-browser --test live_browser -- --ignored
+# Downloads about 130 MB.
+cargo test -p rho-browser --test live_install -- --ignored
 ```

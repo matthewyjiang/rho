@@ -100,6 +100,13 @@ RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
   cargo test -p rho-browser --test live_browser -- --ignored
 ```
 
+Each release pins one chrome-headless-shell build, with the sha256 and size of each platform's archive, since Chrome for Testing publishes no checksums. To move the pin, for example before a release:
+
+```bash
+python3 scripts/pin_chrome_headless_shell.py --latest-stable
+cargo test -p rho-browser --test live_install -- --ignored   # downloads about 130 MB
+```
+
 ## Crate publish preparation
 
 CI runs `scripts/check_crate_publish_prep.sh` before release packaging. That

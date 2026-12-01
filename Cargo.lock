@@ -5094,14 +5094,19 @@ dependencies = [
 name = "rho-browser"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "libc",
  "pretty_assertions",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
