@@ -14,5 +14,5 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 pub(crate) use journal::AttachmentWriter;
-pub(crate) use journal::{read_prompt, AttachmentEvent, AttachmentReader};
+pub(crate) use journal::{read_prompt, AttachmentEvent, AttachmentReader, JournalStart};
 pub(crate) use sink::{LiveRunTitle, RunArtifactIdentity, RunArtifactSink};

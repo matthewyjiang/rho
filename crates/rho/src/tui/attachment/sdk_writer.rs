@@ -25,7 +25,10 @@ impl SdkAttachmentWriter {
         cwd: std::path::PathBuf,
         prompt: &str,
     ) -> anyhow::Result<Self> {
-        let mut writer = crate::run_artifacts::AttachmentWriter::create(result_path)?;
+        let mut writer = crate::run_artifacts::AttachmentWriter::open(
+            result_path,
+            crate::run_artifacts::JournalStart::New,
+        )?;
         writer.write_event(&AttachmentEvent::Prompt(prompt.to_string()))?;
         Ok(Self {
             writer,

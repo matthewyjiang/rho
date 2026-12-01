@@ -6,6 +6,8 @@
 //! stops when the parent cancels it. A workflow node an earlier process left
 //! running reopens its saved session and continues it instead, or reports
 //! the final reply that session already holds without asking the model again.
+//! A follow-up of a finished subagent reopens the session that subagent
+//! saved and sends its prompt there as the next turn.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -15,12 +17,12 @@ use rho_tools::cancellation::RunCancellation;
 use super::{run_prompt, HeadlessView, ParentQuestions, PromptEnd, RunReporter, Stops};
 use crate::{
     app::{
-        agent_binding::BoundAgent,
+        agent_binding::{narrower_permission_mode, BoundAgent},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         session_runtime::{
-            HostCapabilities, LeftOut, NodeSession, QuestionSupport, RunShape, SessionBuild,
-            SessionLaunch, SessionOpening, SessionRole, SessionRuntime, Turn, TurnStart,
-            UnattendedApprovals,
+            subagent_session, HostCapabilities, LeftOut, NodeSession, QuestionSupport, RunShape,
+            SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime, Turn,
+            TurnStart, UnattendedApprovals,
         },
         shutdown_signal::ShutdownSignals,
         subagent_messaging::{NoticePoster, SteeringSlot, CHILD_COMMUNICATION_CONTRACT},
@@ -42,14 +44,61 @@ pub(crate) enum ChildSession {
     /// continues the conversation saved there, sends its prompt when none was
     /// saved yet, or reports the final reply saved there.
     Reopen(rho_sdk::SessionId),
+    /// The session a finished subagent run of the agent the child is bound
+    /// to saved under exactly `id`, in the child's workspace. The child sends
+    /// its prompt there as the conversation's next turn, in the mode its
+    /// first run ran in (or one a host saved on its session) or `ceiling`,
+    /// the parent's now, whichever is narrower.
+    FollowUp {
+        id: rho_sdk::SessionId,
+        ceiling: crate::permission::PermissionMode,
+    },
 }
 
 impl ChildSession {
     pub(crate) fn id(&self) -> &rho_sdk::SessionId {
         match self {
-            Self::New(id) | Self::Reopen(id) => id,
+            Self::New(id) | Self::Reopen(id) | Self::FollowUp { id, .. } => id,
         }
     }
+
+    /// Where the run's attach journal starts: a follow-up's continues the
+    /// one the run it follows up wrote.
+    fn journal(&self) -> crate::run_artifacts::JournalStart {
+        match self {
+            Self::New(_) | Self::Reopen(_) => crate::run_artifacts::JournalStart::New,
+            Self::FollowUp { .. } => crate::run_artifacts::JournalStart::Continue,
+        }
+    }
+
+    /// How the child's first turn starts once its session is open.
+    fn first_turn(&self) -> FirstTurn {
+        match self {
+            Self::New(_) | Self::Reopen(_) => FirstTurn::PromptUnlessConversation,
+            Self::FollowUp { .. } => FirstTurn::Prompt,
+        }
+    }
+
+    /// The mode the child may run in at most, whatever it was launched or
+    /// saved with: a follow-up's parent may have narrowed its own since the
+    /// run began.
+    fn permission_ceiling(&self) -> Option<crate::permission::PermissionMode> {
+        match self {
+            Self::New(_) | Self::Reopen(_) => None,
+            Self::FollowUp { ceiling, .. } => Some(*ceiling),
+        }
+    }
+}
+
+/// How a child's first turn starts once its session is open.
+#[derive(Clone, Copy)]
+enum FirstTurn {
+    /// Its prompt, unless the session holds a conversation already, as a
+    /// reopened workflow node's may, which the turn continues instead.
+    PromptUnlessConversation,
+    /// Its prompt, as the next turn of whatever conversation the session
+    /// holds.
+    Prompt,
 }
 
 /// One child run on the Rho runtime, after binding and permit acquisition.
@@ -124,15 +173,17 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     )
     .await?;
     let started_status = status_tx.borrow().clone();
-    let mut reporter = RunReporter::continue_from(
+    let sink = crate::run_artifacts::RunArtifactSink::continue_from(
         output_file,
         started_status,
-        cwd.clone(),
         &prompt,
-        status_tx,
-        live_title,
-        steering_slot.clone(),
+        Some(status_tx),
+        Some(live_title),
+        session.journal(),
     )?;
+    let mut reporter = RunReporter::continue_into(sink, cwd.clone(), steering_slot.clone());
+    let first_turn = session.first_turn();
+    let ceiling = session.permission_ceiling();
     let max_steps = std::num::NonZeroUsize::new(
         bound
             .step_limit()
@@ -153,6 +204,13 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
                 reporter.finish_answered(reply);
                 return Ok(());
             }
+            Err(error) => {
+                reporter.finish_error(&error);
+                return Err(error);
+            }
+        },
+        ChildSession::FollowUp { id, .. } => match subagent_session(&cwd, &id, &bound) {
+            Ok(stored) => (id, Some(stored)),
             Err(error) => {
                 reporter.finish_error(&error);
                 return Err(error);
@@ -197,14 +255,28 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         added_dirs,
     };
     let open = async {
-        // `NodeSession::find` held a saved session to the agent the child is
-        // bound to, as its root session, which opens as the launch agent.
-        let runtime = match saved {
+        // `NodeSession::find` and `subagent_session` held a saved session to
+        // the agent the child is bound to, as its root session, which opens
+        // as the launch agent.
+        let mut runtime = match saved {
             None => {
                 SessionRuntime::open_new(opening, id, persistence, /*started_by*/ None).await?
             }
             Some(stored) => SessionRuntime::open_saved(opening, stored).await?,
         };
+        // After any saved settings were restored, so they cannot loosen it.
+        if let Some(ceiling) = ceiling {
+            let mode = narrower_permission_mode(runtime.permission_mode(), ceiling);
+            runtime
+                .set_permission_mode(mode, &config)
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "could not hold the follow-up to permission mode {}: {error}",
+                        mode.as_str()
+                    )
+                })?;
+        }
         // The parent steers the child's model turns through its handle.
         if let Some(slot) = &steering_slot {
             slot.publish(runtime.handle());
@@ -227,16 +299,17 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         |runtime, view, scope, process_config| {
             // A reopened session saved before its prompt reached the model,
             // or not at all, holds no conversation and still needs it.
-            let start = if runtime.has_conversation() {
-                TurnStart::Continue
-            } else {
-                let input = UserInput::text(prompt);
-                view.prompt(&input);
-                TurnStart::Prompt(Turn {
-                    display: input.clone(),
-                    model: input,
-                    calls: Vec::new(),
-                })
+            let start = match (first_turn, runtime.has_conversation()) {
+                (FirstTurn::PromptUnlessConversation, true) => TurnStart::Continue,
+                (FirstTurn::PromptUnlessConversation, false) | (FirstTurn::Prompt, _) => {
+                    let input = UserInput::text(prompt);
+                    view.prompt(&input);
+                    TurnStart::Prompt(Turn {
+                        display: input.clone(),
+                        model: input,
+                        calls: Vec::new(),
+                    })
+                }
             };
             Box::pin(runtime.run_prompt_turn(view, scope, start, process_config))
         },

@@ -62,9 +62,27 @@ pub(crate) struct AgentLaunchRequest {
     pub(crate) events: Option<ChildEventSender>,
     /// Where the run works.
     pub(crate) workspace: LaunchWorkspace,
+    /// The conversation the run holds.
+    pub(crate) conversation: ChildConversation,
+}
+
+/// The conversation a delegated run holds.
+#[derive(Clone, Debug)]
+pub(crate) enum ChildConversation {
+    /// A new session, which gets a generated title.
+    New,
+    /// A follow-up of a finished Rho run: the session that run saved, which
+    /// the follow-up continues with its prompt as the next turn, and the
+    /// title the run had, which it keeps, or none, when it gets a generated
+    /// one.
+    FollowUp {
+        session: rho_sdk::SessionId,
+        title: Option<String>,
+    },
 }
 
 /// Where one launch works.
+#[derive(Clone, Debug)]
 pub(crate) enum LaunchWorkspace {
     /// The executor's workspace, which its parent works in.
     Executor,
@@ -77,7 +95,9 @@ pub(crate) enum LaunchWorkspace {
 
 /// A delegated agent bound for launch, before anything about its run
 /// exists, so a bad model or missing credential fails before any side
-/// effect.
+/// effect. Kept by a run's registry entry, so a follow-up launches as the
+/// run did.
+#[derive(Clone)]
 pub(crate) struct DelegatedBinding {
     bound: super::agent_binding::BoundAgent,
     parent_answers_questions: bool,
@@ -408,6 +428,25 @@ impl AgentExecutor {
             .notices
             .is_bound()
             .then(|| request.parent_session_id.clone());
+        let (session, title) = match request.conversation {
+            ChildConversation::New => (
+                ChildSession::New(rho_sdk::SessionId::new()),
+                RunTitle::Generate,
+            ),
+            ChildConversation::FollowUp { session, title } => (
+                ChildSession::FollowUp {
+                    id: session,
+                    // The parent's mode now, which may be narrower than the
+                    // one the run it follows up was bound under.
+                    ceiling: self
+                        .config
+                        .read()
+                        .expect("delegated config lock")
+                        .permission_mode,
+                },
+                title.map_or(RunTitle::Generate, RunTitle::Keep),
+            ),
+        };
         self.spawn_bound(BoundLaunchRequest {
             bound,
             prompt: request.prompt,
@@ -423,7 +462,8 @@ impl AgentExecutor {
             notice_target,
             frozen_cli: None,
             hook_host_labels: rho_sdk::hooks::HookHostLabels::new(),
-            session: ChildSession::New(rho_sdk::SessionId::new()),
+            session,
+            title,
             events: request.events,
         })
     }
@@ -479,6 +519,7 @@ impl AgentExecutor {
             frozen_cli,
             hook_host_labels: request.hook_host_labels,
             session,
+            title: RunTitle::Generate,
             events: request.events,
         })
     }
@@ -497,6 +538,7 @@ impl AgentExecutor {
             frozen_cli,
             hook_host_labels,
             session,
+            title,
             events,
         } = request;
         let (cwd, worktree) = match workspace {
@@ -527,6 +569,9 @@ impl AgentExecutor {
         let mut initial = bound.artifact_identity().queued_status();
         initial.parent_session_id = role.parent().map(ToString::to_string);
         initial.worktree = worktree;
+        if let RunTitle::Keep(kept) = &title {
+            initial.title = Some(kept.clone());
+        }
         // Executor owns the Queued and Starting boundaries; sinks
         // continue_from Starting. Write Queued here so the handle can observe
         // status before the task runs.
@@ -572,22 +617,24 @@ impl AgentExecutor {
             task_status_tx.send_modify(RunStatus::start_now);
             subagent::write_status(&output_file, &task_status_tx.borrow().clone())?;
 
-            spawn_run_title(
-                TitleRequest {
-                    config: title_config,
-                    config_path: config_path.clone(),
-                    cwd: cwd.clone(),
-                    added_dirs: added_dirs.clone(),
-                    environment: environment.clone(),
-                    session: title_session,
-                    input: crate::title::run_input(&title_agent_id, &prompt),
-                },
-                RunTitleSinks {
-                    output_file: title_output,
-                    status_tx: task_status_tx.clone(),
-                    live_title: title_slot,
-                },
-            );
+            if let RunTitle::Generate = title {
+                spawn_run_title(
+                    TitleRequest {
+                        config: title_config,
+                        config_path: config_path.clone(),
+                        cwd: cwd.clone(),
+                        added_dirs: added_dirs.clone(),
+                        environment: environment.clone(),
+                        session: title_session,
+                        input: crate::title::run_input(&title_agent_id, &prompt),
+                    },
+                    RunTitleSinks {
+                        output_file: title_output,
+                        status_tx: task_status_tx.clone(),
+                        live_title: title_slot,
+                    },
+                );
+            }
 
             let started_status = task_status_tx.borrow().clone();
             match bound.into_launch(super::agent_binding::CliRunInputs {
@@ -727,9 +774,18 @@ struct BoundLaunchRequest {
     hook_host_labels: rho_sdk::hooks::HookHostLabels,
     /// The session a Rho runtime child runs in; other runtimes ignore it.
     session: ChildSession,
+    title: RunTitle,
     /// Where a Rho runtime child sends its session's events; other runtimes
     /// ignore it.
     events: Option<ChildEventSender>,
+}
+
+/// Where a run's title comes from.
+enum RunTitle {
+    /// A title model names it from its prompt.
+    Generate,
+    /// The title the run it follows up had.
+    Keep(String),
 }
 
 struct FrozenCliLaunch {

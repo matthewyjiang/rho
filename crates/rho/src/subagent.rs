@@ -386,6 +386,19 @@ pub(crate) fn create_private_file(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Opens the private file at `path`, which must exist and not be a symlink,
+/// to append to it, as a run continuing an earlier one's records does.
+pub(crate) fn append_private_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path)
+}
+
 pub(crate) fn secure_directory(path: &Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {

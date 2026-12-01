@@ -4,6 +4,11 @@
 //! shares. `/attach` then opens a run's artifacts from the same directory.
 //! A finished run's cost there joins the session's subagent cost, as the
 //! in-process subagent manager's does (`app_loop.rs`).
+//!
+//! A run followed up after it finished runs again under the same id, as a
+//! new job writing the same artifacts. Its status no longer being terminal
+//! says a new attempt began, so what the rail remembered of the last one,
+//! its delivery and its cost, no longer holds.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -59,15 +64,22 @@ impl App {
     /// `now` (Unix seconds), on the subagent rail. A run whose status
     /// cannot be read has no row.
     pub(super) fn show_daemon_subagents(&mut self, jobs: &[&JobSummary], now: u64) {
+        // One row per run: an ended job and the job following it up read
+        // the same artifacts.
+        let mut listed = HashSet::new();
         let snapshots: Vec<_> = jobs
             .iter()
             .filter_map(|job| job.run.clone())
+            .filter(|run| listed.insert(run.clone()))
             .filter_map(|run| {
-                if self.daemon_rail.subagents.delivered.contains(&run) {
-                    return None;
-                }
                 let runs = &mut self.daemon_rail.subagents;
                 let status = runs.status(&run)?;
+                if !status.state.is_terminal() {
+                    runs.delivered.remove(&run);
+                    runs.costed.remove(&run);
+                } else if runs.delivered.contains(&run) {
+                    return None;
+                }
                 let cost = runs.claim_cost(&run, &status);
                 self.usage.extra.subagent = self.usage.extra.subagent.saturating_add(cost);
                 let done = status.state.is_terminal();

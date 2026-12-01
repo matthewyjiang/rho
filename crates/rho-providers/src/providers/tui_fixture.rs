@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 mod advisor;
 mod agent_config;
+mod agent_follow_up;
 mod agent_message;
 mod agent_prompt;
 mod attach;
@@ -177,6 +178,9 @@ async fn fixture_stream(
         );
         let status = if present { "present" } else { "missing" };
         return completed(format!("system prompt {status}: {phase}"));
+    }
+    if let Some(response) = agent_follow_up::intercept(&prompt, &request).await {
+        return response;
     }
     if let Some(response) = agent_message::intercept(&prompt, &request).await {
         return response;

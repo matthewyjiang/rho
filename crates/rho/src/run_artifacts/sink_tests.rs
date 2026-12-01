@@ -247,6 +247,7 @@ fn continue_from_keeps_a_title_written_during_construction() {
         "prompt",
         Some(tx),
         Some(Arc::clone(&live_title)),
+        super::JournalStart::New,
     )
     .unwrap();
     assert_eq!(rx.borrow().title.as_deref(), Some("Review the auth path"));
