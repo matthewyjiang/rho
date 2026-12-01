@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.4.0...rho-providers-v3.5.0) (2026-12-01)
+
+
+### Features
+
+* **mcp:** let the agent ask the user for an MCP server's secret ([#2107](https://github.com/matthewyjiang/rho/issues/2107)) ([d40e3bf](https://github.com/matthewyjiang/rho/commit/d40e3bf95d52e7d54de18a17b1e554677aab0359))
+
 ## [3.4.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.3.1...rho-providers-v3.4.0) (2026-11-29)
 
 
