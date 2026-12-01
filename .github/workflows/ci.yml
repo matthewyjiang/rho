@@ -225,17 +225,6 @@ jobs:
     needs: [changes, quality]
     if: github.event_name == 'pull_request' && needs.changes.outputs.platform == 'true'
     runs-on: macos-latest
-    env:
-      # The test binaries that failed on macOS while Linux passed: the PTY and
-      # daemon suites, the ACP server, and the libraries' unit tests (process
-      # groups, paths, file locks, rho-browser's pipes). Process and symlink
-      # suites that kill or install rho ride along. Main runs everything.
-      PLATFORM_TESTS: >-
-        --lib
-        --test tui_pty --test tui_pty_native --test tui_external_editor_pty
-        --test daemon_cli --test acp_server_cli
-        --test uninstall_cli --test workflow_recovery_cli
-        --test harness_self
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -250,11 +239,24 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Run Clippy
+        id: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Compile and test the platform-sensitive suites
+      # The suites below are the ones that failed on macOS while Linux passed,
+      # minus rho-coding-agent's unit tests: their test build alone costs
+      # macOS about 11 minutes, so they run on main only.
+      - name: Test the PTY, daemon, ACP and process suites
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: cargo nextest run --workspace $PLATFORM_TESTS --locked --build-jobs 8 --no-fail-fast
+        run: >-
+          cargo nextest run --locked --build-jobs 8 --no-fail-fast
+          -p rho-coding-agent -p rho-tui-pty
+          --test tui_pty --test tui_pty_native --test tui_external_editor_pty
+          --test daemon_cli --test acp_server_cli
+          --test uninstall_cli --test workflow_recovery_cli --test harness_self
+      - name: Test the other libraries' unit tests
+        # Paths, sockets, child processes and rho-browser's pipes.
+        if: ${{ !cancelled() && steps.clippy.outcome == 'success' }}
+        run: cargo nextest run --locked --build-jobs 8 --no-fail-fast --workspace --exclude rho-coding-agent --lib
       - name: Upload native PTY failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
