@@ -221,9 +221,15 @@ impl ChildObserver for ChildJobs {
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds
         // its stream.
-        let followed = session.zip(events).map(|(session, events)| Followed {
-            events: Some(events),
-            stream: self.feeds.list(session, workspace, &record.state),
+        let followed = session.zip(events).map(|(session, events)| {
+            let owner = self
+                .jobs
+                .runs_under(&self.parent)
+                .map(|under| under.session);
+            Followed {
+                events: Some(events),
+                stream: self.feeds.list(session, owner, workspace, &record.state),
+            }
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");

@@ -39,6 +39,7 @@ fn an_ended_external_runs_stream_stays_listed() {
         let id = SessionId::new();
         let stream = feeds.list(
             session(id.clone()),
+            /*owner*/ None,
             PathBuf::from("/work"),
             &JobState::Running,
         );
@@ -79,6 +80,7 @@ fn kept_streams_past_their_budget_drop_the_oldest() {
             Listed {
                 workspace: PathBuf::from("/work"),
                 feed: watch::channel(None).1,
+                owner: None,
             },
         );
         runs.keep(session.clone(), bytes);
@@ -89,5 +91,39 @@ fn kept_streams_past_their_budget_drop_the_oldest() {
             .each_ref()
             .map(|session| runs.listed.contains_key(session)),
         [false, true, true, true]
+    );
+}
+
+// Covers: forgetting a deleted session's runs takes off the list the kept
+// streams of its ended external runs and the streams of those still under
+// way, which are not kept once they end; other sessions' runs stay.
+#[test]
+fn a_deleted_sessions_runs_are_not_kept() {
+    let feeds = ChildFeeds::default();
+    let [deleted, other] = [SessionId::new(), SessionId::new()];
+    let run = |owner: &SessionId| {
+        let id = SessionId::new();
+        let stream = feeds.list(
+            RunSession::Followed(id.clone()),
+            Some(owner.clone()),
+            PathBuf::from("/work"),
+            &JobState::Running,
+        );
+        stream.open(options(), "worker".into());
+        (id, stream)
+    };
+    let (ended, stream) = run(&deleted);
+    drop(stream);
+    let (running, stream) = run(&deleted);
+    let (others, other_stream) = run(&other);
+    drop(other_stream);
+
+    feeds.forget(std::slice::from_ref(&deleted));
+    // Its run ends after the delete.
+    drop(stream);
+
+    assert_eq!(
+        [&ended, &running, &others].map(|session| feeds.attach(session, /*after*/ None).is_some()),
+        [false, false, true]
     );
 }

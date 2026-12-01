@@ -401,29 +401,6 @@ impl JobRegistry {
         })
     }
 
-    /// The sessions the subagent runs that ran under session `session`'s
-    /// turns ([`Self::runs_under`]) wrote or were followed under, a
-    /// workflow node's included.
-    pub(in crate::app::daemon_host) fn run_sessions_under(
-        &self,
-        session: &rho_sdk::SessionId,
-    ) -> Vec<rho_sdk::SessionId> {
-        let jobs = self.lock();
-        jobs.values()
-            .filter_map(|record| match &record.subject {
-                JobSubject::Subagent {
-                    session: Some(written),
-                    ..
-                } if runs_under(&jobs, &record.id).map(|(under, _)| under) == Some(session) => {
-                    Some(written.clone())
-                }
-                JobSubject::Session { .. }
-                | JobSubject::Subagent { .. }
-                | JobSubject::Workflow { .. } => None,
-            })
-            .collect()
-    }
-
     /// Refuses session `by`'s answer to a question of the session whose
     /// turns job `asking` runs, unless the job that started `asking` writes
     /// `by`, as a session job or a subagent run does, and the grant that

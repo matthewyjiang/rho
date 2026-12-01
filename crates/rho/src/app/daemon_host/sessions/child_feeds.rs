@@ -85,16 +85,22 @@ struct Listed {
     workspace: PathBuf,
     /// The run's feed, once the run opened its session.
     feed: watch::Receiver<Option<Arc<Feed>>>,
+    /// The session whose turns the run works for; `None` when the daemon
+    /// knew none.
+    owner: Option<SessionId>,
 }
 
 impl ChildFeeds {
     /// Lists the stream of a run about to write `session` in `workspace`,
-    /// whose job is in `state`. The stream is listed until the returned
-    /// [`ChildStream`] drops, or for a [`RunSession::Followed`] one, which
-    /// nothing saves, until the kept streams outgrow their budget.
+    /// for the turns of session `owner`, whose job is in `state`. The
+    /// stream is listed until the returned [`ChildStream`] drops, or for a
+    /// [`RunSession::Followed`] one, which nothing saves, until the kept
+    /// streams outgrow their budget, or until `owner` is deleted
+    /// ([`Self::forget`]).
     pub(in crate::app::daemon_host) fn list(
         &self,
         session: RunSession,
+        owner: Option<SessionId>,
         workspace: PathBuf,
         state: &JobState,
     ) -> ChildStream {
@@ -108,6 +114,7 @@ impl ChildFeeds {
             Listed {
                 workspace,
                 feed: listed,
+                owner,
             },
         );
         drop(runs);
@@ -144,21 +151,27 @@ impl ChildFeeds {
         Some(feed.live())
     }
 
-    /// Drops the kept streams of the ended runs that wrote or were followed
-    /// under `sessions`, as when the session they ran for is deleted.
-    /// Streams of runs under way stay listed.
-    pub(super) fn forget(&self, sessions: &[SessionId]) {
+    /// Takes off the list the streams of the runs that worked for
+    /// `owners`, the sessions a delete removed: the kept ones, and those of
+    /// runs still under way, which the delete stops, so none is kept once
+    /// its run ends.
+    pub(super) fn forget(&self, owners: &[SessionId]) {
         let mut runs = self.runs();
         let Runs {
             listed,
             kept,
             kept_bytes,
         } = &mut *runs;
+        listed.retain(|_, listed| {
+            !listed
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owners.contains(owner))
+        });
         kept.retain(|(session, bytes)| {
-            if !sessions.contains(session) {
+            if listed.contains_key(session) {
                 return true;
             }
-            listed.remove(session);
             *kept_bytes -= bytes;
             false
         });

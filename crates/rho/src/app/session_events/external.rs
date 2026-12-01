@@ -18,6 +18,7 @@ use super::{
     status_update, CallIds,
 };
 use crate::{
+    cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
@@ -135,14 +136,19 @@ impl ExternalEvents {
     }
 
     /// Keeps call `id` open with `card`, while the card shows it running.
+    /// Past as many open calls as the run's renderer keeps in flight, which
+    /// announces its own overflow, a call is shown but not kept open: the
+    /// first, as the plan, are the ones the run's end must close.
     fn shown(&mut self, id: &ToolCallId, card: &ToolCard) {
         self.open.retain(|(open, _)| open != id);
-        if card.status == ToolCardStatus::Running {
+        if card.status == ToolCardStatus::Running && self.open.len() < MAX_ACTIVE_TOOLS {
             self.open.push((id.clone(), card.clone()));
         }
     }
 
-    /// Closes the calls still open, their last cards showing `status`.
+    /// Closes the calls still open, their last cards showing `status`: a
+    /// completed run's as completed, since what an agent leaves open when
+    /// it ends, as its plan, ended with it.
     fn close_open(&mut self, status: ToolCardStatus) -> Vec<WireEvent> {
         std::mem::take(&mut self.open)
             .into_iter()
