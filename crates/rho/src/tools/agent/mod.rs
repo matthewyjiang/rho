@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use {
     crate::agent::{AdvertisedAgents, AgentCatalog},
-    crate::app::subagent_manager::ValidatedMessage,
+    crate::app::{agent_executor::LaunchWorkspace, subagent_manager::ValidatedMessage},
     crate::workspace::ProjectTrusts,
     rho_sdk::tool::{
         OperationKind, PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation,
@@ -34,6 +34,7 @@ use {
 
 use super::agent_output::{
     format_background_start, format_list_entry, format_snapshot, AgentRunView, SnapshotFormat,
+    StartedWorktree,
 };
 
 const SUBAGENT_MANAGER: &str = "subagents";
@@ -127,21 +128,45 @@ impl AgentTool {
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
 
-        let spawn = self
+        let start_error = |error: anyhow::Error| {
+            ToolError::new(
+                ToolErrorKind::Execution,
+                format!("failed to start delegated agent: {error}"),
+            )
+        };
+        // Bind first, so a bad model or missing credential fails before a
+        // worktree exists.
+        let binding = self
             .manager
-            .spawn(&definition, &args.prompt, &cwd, args.model.as_deref());
+            .bind(&definition, args.model.as_deref())
+            .map_err(start_error)?;
+        let (workspace, worktree) = match args.worktree {
+            false => (LaunchWorkspace::Executor, None),
+            true => {
+                // Nothing is registered yet; a cancelled add discards what
+                // git makes once it finishes.
+                let added = tokio::select! {
+                    biased;
+                    added = self.manager.add_worktree().added() => added.map_err(start_error)?,
+                    () = context.cancellation().cancelled() => return Err(ToolError::cancelled()),
+                };
+                let workspace = LaunchWorkspace::Worktree {
+                    worktree: added.worktree.clone(),
+                    cwd: added.cwd,
+                };
+                (workspace, Some((added.worktree, added.started)))
+            }
+        };
+        let spawn = self.manager.spawn(binding, &args.prompt, &cwd, workspace);
         tokio::pin!(spawn);
-        let (run_id, _log_file) = tokio::select! {
-            result = &mut spawn => result.map_err(|error| {
-                ToolError::new(
-                    ToolErrorKind::Execution,
-                    format!("failed to start delegated agent: {error}"),
-                )
-            })?,
+        let run_id = tokio::select! {
+            result = &mut spawn => result.map_err(start_error)?,
             () = context.cancellation().cancelled() => {
                 // Finish registration so the manager retains ownership and
                 // host shutdown can cancel the delegated task.
-                let _ = spawn.await;
+                if let Err(error) = spawn.await {
+                    tracing::warn!(%error, "a cancelled agent call failed to start its run");
+                }
                 return Err(ToolError::cancelled());
             }
         };
@@ -154,8 +179,14 @@ impl AgentTool {
             .manager
             .status(&run_id)
             .expect("newly registered delegated run");
+        // A subagent's worktree is one no daemon session owns.
+        let worktree = worktree.as_ref().map(|(worktree, from)| StartedWorktree {
+            worktree,
+            from,
+            removal: crate::worktree::Removal::Unowned,
+        });
         rho_tools::Rendered::new(
-            format_background_start(&run_id, &definition_id),
+            format_background_start(&run_id, &definition_id, worktree),
             AgentRunView::started_with_identity(&snapshot),
         )
         .limit_data(self.max_output_bytes)?
@@ -168,12 +199,26 @@ struct AgentArgs {
     agent_id: String,
     prompt: String,
     model: Option<String>,
+    #[serde(default)]
+    worktree: bool,
+}
+
+/// Whether a backend offers the `worktree` argument: only one that runs the
+/// child itself can add a worktree for it.
+#[derive(Clone, Copy)]
+enum WorktreeArgument {
+    Offered,
+    Absent,
 }
 
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let background_guidance = " Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish.";
-        agent_spec(&self.advertised, background_guidance)
+        agent_spec(
+            &self.advertised,
+            background_guidance,
+            WorktreeArgument::Offered,
+        )
     }
 
     fn output_schema(&self) -> Option<serde_json::Value> {
@@ -190,7 +235,7 @@ impl Tool for AgentTool {
         _context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
         let call = invocation.id().clone();
-        let args = parse_agent_args(invocation.into_arguments());
+        let args = parse_agent_args(invocation.into_arguments(), WorktreeArgument::Offered);
         Box::pin(async move {
             let args = args?;
             // Registry ops are mutex-protected and short. Shared access lets
@@ -401,6 +446,7 @@ impl Tool for AgentsTool {
 fn agent_spec(
     advertised: &AdvertisedAgents,
     background_guidance: &str,
+    worktree: WorktreeArgument,
 ) -> rho_sdk::model::ToolSpec {
     let names: Vec<&str> = advertised.iter().map(|(name, _)| name).collect();
     // Deliberately model-free: policy is reloaded at launch, while the spec
@@ -412,37 +458,58 @@ fn agent_spec(
         .join("\n");
     let parallel_guidance =
         " Independent agent calls in the same batch run together - issue them in one turn for parallel work.";
+    let mut input_schema = json!({
+        "type": "object",
+        "properties": {
+            "agent_id": {
+                "type": "string",
+                "enum": names,
+                "description": "Agent ID"
+            },
+            "prompt": {
+                "type": "string",
+                "description": "Self-contained task and all context the agent needs"
+            },
+            "model": {
+                "type": "string",
+                "description": "Optional per-call Rho model reference (provider/model, catalog model ID, or @alias). Replaces the definition's model/provider/auth pins for this call only; omitted preserves its policy. Unsupported for external runtimes. Unavailable models or credentials fail without fallback."
+            }
+        },
+        "required": ["agent_id", "prompt"],
+        "additionalProperties": false
+    });
+    match worktree {
+        WorktreeArgument::Offered => {
+            input_schema["properties"]["worktree"] = json!({
+                "type": "boolean",
+                "description": "Run the agent in a new git worktree on a new branch, so its edits cannot collide with yours. The branch starts from the repository's default branch (or HEAD, as configured), without your uncommitted changes. The receipt names the worktree and branch; ask the agent to commit, then merge from that branch. Defaults to false."
+            });
+        }
+        WorktreeArgument::Absent => {}
+    }
     rho_sdk::model::ToolSpec {
         name: AGENT_TOOL.into(),
         description: format!(
             "Delegate a substantial, self-contained task to a fresh agent.{parallel_guidance}{background_guidance}\n\nAgents:\n{summaries}"
         ),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "agent_id": {
-                    "type": "string",
-                    "enum": names,
-                    "description": "Agent ID"
-                },
-                "prompt": {
-                    "type": "string",
-                    "description": "Self-contained task and all context the agent needs"
-                },
-                "model": {
-                    "type": "string",
-                    "description": "Optional per-call Rho model reference (provider/model, catalog model ID, or @alias). Replaces the definition's model/provider/auth pins for this call only; omitted preserves its policy. Unsupported for external runtimes. Unavailable models or credentials fail without fallback."
-                }
-            },
-            "required": ["agent_id", "prompt"],
-            "additionalProperties": false
-        }),
+        input_schema,
     }
 }
 
-fn parse_agent_args(arguments: Value) -> Result<AgentArgs, ToolError> {
+/// Parses an `agent` call for a backend that offers `worktree` as its spec
+/// says.
+fn parse_agent_args(arguments: Value, worktree: WorktreeArgument) -> Result<AgentArgs, ToolError> {
     let args: AgentArgs = serde_json::from_value(arguments)
         .map_err(|error| ToolError::new(ToolErrorKind::InvalidArguments, error.to_string()))?;
+    match (worktree, args.worktree) {
+        (WorktreeArgument::Absent, true) => {
+            return Err(ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "worktree is not available here: the host decides where its agents work",
+            ))
+        }
+        (WorktreeArgument::Offered, _) | (WorktreeArgument::Absent, false) => {}
+    }
     if args
         .model
         .as_deref()

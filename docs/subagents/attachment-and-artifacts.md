@@ -30,7 +30,7 @@ Parentless runs, and runs started by `rho run --no-save`, remain under `~/.rho/s
 
 Each run directory can contain:
 
-- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, or `antigravity`; records from older releases may also say `cursor`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
+- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, or `antigravity`; records from older releases may also say `cursor`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, optional `worktree` (`branch`, `path`, and `origin` of the worktree a `worktree: true` run works in), and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
 - `events.jsonl` - append-only display history used by attachment replay
 - `tool-previews.json` - replaceable live tool-argument cards, when arguments stream;
   attach combines these with the journal without retaining every growing snapshot

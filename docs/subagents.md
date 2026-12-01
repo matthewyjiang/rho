@@ -141,6 +141,20 @@ selection is unchanged. CLI, TUI, and ACP native delegation use the same binder.
 Native `agent` receipts and `agents` structured status include the bound `provider`
 and `model`; completion/status text and run artifacts also report that selection.
 
+### Working in a worktree
+
+Pass `worktree: true` to run the agent in a new git worktree of the workspace's repository, on a new branch, so its edits cannot collide with yours or other agents':
+
+```js
+agent({
+  agent_id: "worker",
+  worktree: true,
+  prompt: "Implement the parser change and commit it."
+})
+```
+
+The worktree is made the way a [session worktree](/daemon#sessions-in-worktrees) is: under the rho home's `worktrees` directory, starting from `origin`'s default branch or `HEAD` as `git.worktree_from_remote` says, with the agent at the same place in the repository as its parent. It does not include the parent's uncommitted changes, so ask the agent to commit what it does. The start receipt names the worktree, the branch, and what it started from; the completion and `agents status` name the worktree again, and `result.json` records it as `worktree`. Merge or cherry-pick from that branch yourself. Rho removes the worktree once it is clean, merged, and unused for a day, and keeps the branch. A workspace outside a git repository, or an agent that cannot bind (an unknown model, say), fails the call and starts no run; a worktree added for a launch that then fails, or for a cancelled call, is discarded. Each call adds its worktree when it is made, before the run waits for a slot under [`agent_concurrency`](/configuration#behavior). Every runtime honours it; under `rho acp --t3code` the host decides where its children work, so the argument is not offered.
+
 Completions reach the parent automatically at safe provider boundaries. The parent can continue independent work or end its turn to wait for required results, without polling. Interactive sessions wake an idle parent. CLI and ACP runs wait for outstanding children before natural completion and deliver their results back into the same run, preserving its step limit and cancellation handling. They wait the same way for workflows and for background tasks started during the run; a background process started as a service neither holds the run nor wakes an idle parent. Side chats still disable delegation.
 
 Cancellation, errors, and step limits end CLI and ACP runs without waiting for more child results. A CLI run then stops its remaining children; their saved status and artifacts remain available for inspection. An ACP session keeps them running, as the TUI does across cancelled turns, because hosts such as T3 Code cancel the open prompt to send each mid-turn message. The next prompt waits for the children and delivers their results. ACP sessions run in the [daemon](/daemon#subagents), so closing or reloading the session in the host does not stop its children either. Stop children with the `agents` tool. Under `rho acp --t3code`, children run as [T3 threads](/integrations/acp/t3-code#subagents-run-as-t3-threads) instead: they report to the parent through T3 and never hold a prompt open.

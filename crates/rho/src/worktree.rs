@@ -544,6 +544,17 @@ pub(crate) async fn remove(worktree: &SessionWorktree) -> Result<(), WorktreeErr
         .map(drop)
 }
 
+/// Removes a worktree [`add`] just added and nothing has used, and its
+/// branch, which holds nothing but its start: for a run that failed to
+/// start in it.
+pub(crate) async fn discard(worktree: &SessionWorktree) -> Result<(), WorktreeError> {
+    remove(worktree).await?;
+    let args: [&OsStr; 3] = ["branch".as_ref(), "-D".as_ref(), worktree.branch.as_ref()];
+    succeeded(&worktree.origin, "branch -D", args)
+        .await
+        .map(drop)
+}
+
 /// What [`restore`] checks out in the worktree it adds back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Checkout {
@@ -635,24 +646,31 @@ pub(crate) enum Removal {
     /// As its session's: once it is clean and merged, keeping the branch,
     /// and adds it back when the session reopens.
     Daemon,
-    /// As one no session owns, a foreground run's: also only once no
-    /// process works in it, and never adds it back.
+    /// As one no session owns, a foreground run's or a subagent's: also
+    /// only once no job and no process works in it, and never adds it back.
     Unowned,
+}
+
+impl Removal {
+    /// When rho removes a worktree cleaned up this way, as a person is told.
+    pub(crate) fn describe(self) -> &'static str {
+        match self {
+            Self::Daemon => "rho removes it once it is clean and merged, and keeps the branch",
+            Self::Unowned => {
+                "rho removes it once it is clean, merged, and unused for a day, and keeps the branch"
+            }
+        }
+    }
 }
 
 /// What a run tells the person where its session works, as `rho run
 /// --worktree` prints it.
 pub(crate) fn hint(worktree: &SessionWorktree, removal: Removal) -> String {
-    let removal = match removal {
-        Removal::Daemon => "rho removes it once it is clean and merged, and keeps the branch",
-        Removal::Unowned => {
-            "rho removes it once it is clean, merged, and unused for a day, and keeps the branch"
-        }
-    };
     format!(
-        "the session works in worktree {} on branch {}; {removal}",
+        "the session works in worktree {} on branch {}; {}",
         worktree.path.display(),
-        worktree.branch
+        worktree.branch,
+        removal.describe()
     )
 }
 

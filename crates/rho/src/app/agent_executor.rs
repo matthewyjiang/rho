@@ -46,8 +46,7 @@ pub(crate) struct AgentExecutor {
 }
 
 pub(crate) struct AgentLaunchRequest {
-    pub(crate) definition: Arc<AgentDefinition>,
-    pub(crate) model_override: Option<String>,
+    pub(crate) binding: DelegatedBinding,
     pub(crate) prompt: String,
     pub(crate) run_id: String,
     /// The session that delegated the run.
@@ -61,6 +60,34 @@ pub(crate) struct AgentLaunchRequest {
     /// Where a Rho child sends its session's events, when its host follows
     /// them.
     pub(crate) events: Option<ChildEventSender>,
+    /// Where the run works.
+    pub(crate) workspace: LaunchWorkspace,
+}
+
+/// Where one launch works.
+pub(crate) enum LaunchWorkspace {
+    /// The executor's workspace, which its parent works in.
+    Executor,
+    /// A git worktree added for this run alone, which it works in at `cwd`.
+    Worktree {
+        worktree: rho_protocol::SessionWorktree,
+        cwd: PathBuf,
+    },
+}
+
+/// A delegated agent bound for launch, before anything about its run
+/// exists, so a bad model or missing credential fails before any side
+/// effect.
+pub(crate) struct DelegatedBinding {
+    bound: super::agent_binding::BoundAgent,
+    parent_answers_questions: bool,
+}
+
+impl DelegatedBinding {
+    /// The id of the agent it bound.
+    pub(crate) fn agent_id(&self) -> String {
+        self.bound.id().to_string()
+    }
 }
 
 /// Launch request whose agent definition was resolved and frozen at plan time.
@@ -242,6 +269,12 @@ impl AgentExecutor {
         &self.cwd
     }
 
+    /// Where a worktree added for a run starts its branch, as the current
+    /// config says.
+    pub(crate) fn worktree_start(&self) -> crate::worktree::Start {
+        crate::worktree::Start::of(&self.config.read().expect("delegated config lock"))
+    }
+
     /// An executor whose runs take capacity from `concurrency`: a pool of
     /// their own, or one their host shares (see `subagent_pool`).
     pub(crate) fn new(
@@ -330,7 +363,13 @@ impl AgentExecutor {
             .permission_mode
     }
 
-    pub(crate) fn spawn(&self, request: AgentLaunchRequest) -> anyhow::Result<AgentRunHandle> {
+    /// Binds `definition` for a delegated run, with `model_override` in
+    /// place of its model when given.
+    pub(crate) fn bind_delegated(
+        &self,
+        definition: Arc<AgentDefinition>,
+        model_override: Option<&str>,
+    ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
         let mut capabilities = AgentCapabilities::all_host_tools();
         // web_search is gated after bind against the agent provider/model.
@@ -340,28 +379,35 @@ impl AgentExecutor {
         capabilities.remove(&ToolCapability::Powershell);
         // Delegated questionnaires require a live parent host-input bridge.
         let parent_answers_questions = self.host_input.is_bound();
-        // Notices share the parent-session binding, not the questionnaire one.
-        let notice_target = self
-            .notices
-            .is_bound()
-            .then(|| request.parent_session_id.clone());
         if !parent_answers_questions {
             capabilities.remove(&ToolCapability::Questionnaire);
         }
         let bound = AgentBinder::bind_with_credentials(
-            request.definition,
+            definition,
             AgentInvocation {
                 role: AgentRole::Delegated,
                 available_tools: capabilities,
             },
             &config,
-            request
-                .model_override
-                .as_deref()
-                .map(super::agent_binding::ModelOverride::Reference),
+            model_override.map(super::agent_binding::ModelOverride::Reference),
             self.environment.credentials().as_ref(),
         )?;
+        Ok(DelegatedBinding {
+            bound,
+            parent_answers_questions,
+        })
+    }
 
+    pub(crate) fn spawn(&self, request: AgentLaunchRequest) -> anyhow::Result<AgentRunHandle> {
+        let DelegatedBinding {
+            bound,
+            parent_answers_questions,
+        } = request.binding;
+        // Notices share the parent-session binding, not the questionnaire one.
+        let notice_target = self
+            .notices
+            .is_bound()
+            .then(|| request.parent_session_id.clone());
         self.spawn_bound(BoundLaunchRequest {
             bound,
             prompt: request.prompt,
@@ -370,6 +416,7 @@ impl AgentExecutor {
                 parent: request.parent_session_id,
                 parent_workspace: request.parent_workspace,
             },
+            workspace: request.workspace,
             persistence: request.persistence,
             output_file: request.output_file,
             parent_answers_questions,
@@ -421,6 +468,7 @@ impl AgentExecutor {
             prompt: request.prompt,
             run_id: request.run_id,
             role: SessionRole::WorkflowNode,
+            workspace: LaunchWorkspace::Executor,
             // Saved even when a `--no-save` run started the workflow: a
             // workflow run is its own durable record, which its nodes'
             // sessions are part of and `rho workflow` resumes from.
@@ -441,6 +489,7 @@ impl AgentExecutor {
             prompt,
             run_id,
             role,
+            workspace,
             persistence,
             output_file,
             parent_answers_questions,
@@ -450,6 +499,10 @@ impl AgentExecutor {
             session,
             events,
         } = request;
+        let (cwd, worktree) = match workspace {
+            LaunchWorkspace::Executor => (self.cwd.clone(), None),
+            LaunchWorkspace::Worktree { worktree, cwd } => (cwd, Some(worktree)),
+        };
 
         let capacity_class = bound.runtime().capacity_class();
         let RuntimeMessagingPorts {
@@ -473,6 +526,7 @@ impl AgentExecutor {
             .unwrap_or_else(|| session.id().clone());
         let mut initial = bound.artifact_identity().queued_status();
         initial.parent_session_id = role.parent().map(ToString::to_string);
+        initial.worktree = worktree;
         // Executor owns the Queued and Starting boundaries; sinks
         // continue_from Starting. Write Queued here so the handle can observe
         // status before the task runs.
@@ -489,7 +543,6 @@ impl AgentExecutor {
             .expect("delegated added dirs lock")
             .clone();
         let config_path = self.config_path.clone();
-        let cwd = self.cwd.clone();
         let environment = self.environment.clone();
         let host_input = self.host_input.clone();
         let notices = self.notices.clone();
@@ -658,6 +711,7 @@ struct BoundLaunchRequest {
     run_id: String,
     /// A subagent with its parent, or a workflow node.
     role: SessionRole,
+    workspace: LaunchWorkspace,
     /// Whether the child's session is saved: a Rho runtime child's session
     /// file, or a Claude child's Claude session. Antigravity has no unsaved
     /// session, so its children keep theirs either way.

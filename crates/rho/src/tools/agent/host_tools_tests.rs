@@ -124,7 +124,7 @@ impl Fixture {
     }
 
     async fn launch_args(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
-        let args = parse_agent_args(arguments)?;
+        let args = parse_agent_args(arguments, WorktreeArgument::Absent)?;
         self.agent_tool()
             .launch(
                 invocation(json!({})).id().clone(),
@@ -408,6 +408,29 @@ async fn external_runtime_is_not_advertised_or_launched() {
             .unwrap_err();
         assert_eq!(error.kind(), ToolErrorKind::InvalidArguments);
     }
+    assert_eq!(*fixture.calls.lock().unwrap(), Vec::new());
+    assert!(fixture.orchestrator.runs().is_empty());
+}
+
+// Covers: the host decides where its children work, so host mode neither
+// advertises `worktree` nor delegates a call that asks for one, which would
+// run it in the shared workspace.
+// Owner: host runtime policy.
+#[tokio::test]
+async fn worktree_is_not_advertised_or_launched_by_the_host() {
+    let fixture = Fixture::new(Ok(started_reply()));
+    let spec = fixture.agent_tool().spec();
+    let error = fixture
+        .launch_args(json!({"agent_id": "host-worker", "prompt": "inspect", "worktree": true}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (
+            spec.input_schema["properties"].get("worktree"),
+            error.kind()
+        ),
+        (None, ToolErrorKind::InvalidArguments)
+    );
     assert_eq!(*fixture.calls.lock().unwrap(), Vec::new());
     assert!(fixture.orchestrator.runs().is_empty());
 }

@@ -140,6 +140,21 @@ pub(super) async fn intercept(
                 }),
             ))
         }
+        "fixture antigravity agent in worktree"
+            if tool_result(request, ANTIGRAVITY_AGENT_CALL_ID).is_none() =>
+        {
+            // The same delegation, asking for a worktree of its own; the PTY
+            // E2E makes the workspace a git repository first.
+            Some(completed_tool_call(
+                ANTIGRAVITY_AGENT_CALL_ID,
+                "agent",
+                serde_json::json!({
+                    "agent_id": "antigravity-worker",
+                    "prompt": "Run the tests and report.",
+                    "worktree": true,
+                }),
+            ))
+        }
         "fixture claude agent error"
             if tool_result(request, CLAUDE_AGENT_ERROR_CALL_ID).is_none() =>
         {

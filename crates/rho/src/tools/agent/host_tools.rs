@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use super::{
     agent_metadata, agent_spec, agents_metadata,
     host_orchestrator::{HostOrchestrator, HostRun},
-    parse_agent_args, AgentArgs,
+    parse_agent_args, AgentArgs, WorktreeArgument,
 };
 use crate::{
     agent::{AdvertisedAgents, AdvertisedChange, AgentCatalog, AgentDefinition, AgentRuntimeSpec},
@@ -109,7 +109,7 @@ impl HostAgentTool {
         invocation: ToolInvocation,
         context: ToolContext,
     ) -> Result<ToolOutput, ToolError> {
-        let args = parse_agent_args(invocation.arguments().clone())?;
+        let args = parse_agent_args(invocation.arguments().clone(), WorktreeArgument::Absent)?;
         let catalog = AgentCatalog::discover(&self.cwd, self.project_trust).map_err(|error| {
             ToolError::new(
                 ToolErrorKind::Execution,
@@ -177,6 +177,7 @@ impl Tool for HostAgentTool {
         agent_spec(
             &self.advertised,
             " The host runs the child in the background and returns its task id immediately. The result arrives as your next turn; continue independent work or end your turn to wait. Never sleep or poll for results, and do not declare the task complete before required children finish. Parent cancellation and shutdown do not stop host-managed children; use agents stop explicitly.",
+            WorktreeArgument::Absent,
         )
     }
 

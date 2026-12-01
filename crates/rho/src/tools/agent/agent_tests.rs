@@ -382,3 +382,159 @@ fn agent_list_never_names_an_agent_model() {
         "a model switch must not rewrite the agent list"
     );
 }
+
+// Covers: a worktree that cannot be added fails the call and starts no run,
+// rather than running the agent in the shared workspace.
+// Owner: agent tool launch.
+#[tokio::test]
+async fn a_worktree_outside_a_repository_starts_no_run() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = manager(root.path());
+    let manager = fixture.manager();
+    manager.bind_parent_session(
+        "session-1",
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+    );
+    let tool = AgentTool::new(
+        manager.clone(),
+        root.path(),
+        /*catalog*/ None,
+        crate::workspace::ProjectTrusts::UNTRUSTED,
+    );
+
+    let error = tool
+        .call(
+            invocation(serde_json::json!({
+                "agent_id": "default",
+                "prompt": "task",
+                "worktree": true,
+            })),
+            tool_context(root.path()),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        (error.kind(), manager.list().len()),
+        (ToolErrorKind::Execution, 0),
+        "{error}"
+    );
+}
+
+// Covers: a run that cannot start after its worktree was added, as with no
+// parent session bound, discards the worktree and its branch.
+// Owner: agent tool launch.
+#[tokio::test]
+async fn a_run_that_cannot_start_discards_its_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let git = git_in(root.path());
+    git(&["init", "-q", "--initial-branch=main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let fixture = manager(root.path());
+    let manager = fixture.manager();
+    let tool = AgentTool::new(
+        manager.clone(),
+        root.path(),
+        /*catalog*/ None,
+        crate::workspace::ProjectTrusts::UNTRUSTED,
+    );
+
+    let error = tool
+        .call(
+            invocation(serde_json::json!({
+                "agent_id": "default",
+                "prompt": "task",
+                "worktree": true,
+            })),
+            tool_context(root.path()),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        (
+            error.kind(),
+            manager.list().len(),
+            git(&["branch", "--format=%(refname:short)"])
+                .trim()
+                .to_owned(),
+            git(&["worktree", "list", "--porcelain"])
+                .lines()
+                .filter(|line| line.starts_with("worktree "))
+                .count(),
+        ),
+        (ToolErrorKind::Execution, 0, "main".to_owned(), 1),
+        "{error}"
+    );
+}
+
+// Covers: an agent that cannot bind, as with an unknown model, fails before
+// a worktree is added, so a failed launch leaves no worktree or branch.
+// Owner: agent tool launch.
+#[tokio::test]
+async fn a_launch_that_cannot_bind_adds_no_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let git = git_in(root.path());
+    git(&["init", "-q", "--initial-branch=main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let fixture = manager(root.path());
+    let manager = fixture.manager();
+    manager.bind_parent_session(
+        "session-1",
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+    );
+    let tool = AgentTool::new(
+        manager.clone(),
+        root.path(),
+        /*catalog*/ None,
+        crate::workspace::ProjectTrusts::UNTRUSTED,
+    );
+
+    let error = tool
+        .call(
+            invocation(serde_json::json!({
+                "agent_id": "default",
+                "prompt": "task",
+                "model": "no-such-provider/no-such-model",
+                "worktree": true,
+            })),
+            tool_context(root.path()),
+        )
+        .await
+        .unwrap_err();
+
+    let worktrees = crate::worktree::root(&crate::paths::rho_dir().unwrap());
+    assert_eq!(
+        (
+            error.kind(),
+            manager.list().len(),
+            worktrees.exists(),
+            git(&["branch", "--format=%(refname:short)"])
+                .trim()
+                .to_owned(),
+        ),
+        (ToolErrorKind::Execution, 0, false, "main".to_owned()),
+        "{error}"
+    );
+}
+
+/// Runs git in `dir`, outside the caller's repository, returning its stdout.
+fn git_in(dir: &Path) -> impl Fn(&[&str]) -> String + '_ {
+    move |args| {
+        let mut command = std::process::Command::new("git");
+        for name in crate::git::LOCATION_ENV {
+            command.env_remove(name);
+        }
+        let output = command
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+}
