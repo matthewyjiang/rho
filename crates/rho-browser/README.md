@@ -62,8 +62,11 @@ rewrites `src/install/pin.rs`.
   the next call starts a new one. `Context::opened` returns `Opened::Replaced`
   for a user whose earlier context went with it, so the caller can say its
   tabs are gone.
-- **Diagnosed when it won't start.** A failed launch carries the problems
-  `diagnose::diagnose` found. The manager never retries without the sandbox.
+- **Diagnosed when it won't start.** When the browser exits before it
+  answers, the error carries the problems `diagnose::diagnose` found that
+  could explain that exit. A browser that could not be run, or that hung,
+  is not diagnosed, so its error lists no problems. The manager never
+  retries without the sandbox.
 
 ## The pipe on each platform
 

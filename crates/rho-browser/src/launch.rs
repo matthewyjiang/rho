@@ -105,29 +105,34 @@ impl Browser {
             })?;
         let (connection, pipe_end) = Connection::spawn_watched(ours.from_browser, ours.to_browser)
             .map_err(LaunchError::Pipe)?;
-        let process = Process::watch(child, connection.closer(), pipe_end);
+        let mut process = Process::watch(child, connection.closer(), pipe_end);
         let limit = options.handshake_timeout;
-        let handshake = tokio::time::timeout(limit, connection.call(&GetVersion {}))
-            .await
-            .map_err(|_| LaunchError::HandshakeTimeout { limit })?;
-        let version = match handshake {
-            Ok(version) => version,
+        let handshake = tokio::time::timeout(limit, connection.call(&GetVersion {})).await;
+        let error = match handshake {
+            Ok(Ok(version)) => {
+                return Ok(Self {
+                    connection,
+                    version,
+                    process,
+                })
+            }
+            Err(_) => LaunchError::HandshakeTimeout { limit },
             // The browser died before it answered. Its exit status says why,
             // such as a sandbox that cannot start, and the pipe may have
             // reported the end first.
-            Err(error @ CdpError::Closed { .. }) => {
-                return Err(match tokio::time::timeout(limit, process.exited()).await {
-                    Ok(Some(status)) => LaunchError::Exited { status },
+            Ok(Err(error @ CdpError::Closed { .. })) => {
+                match tokio::time::timeout(limit, process.exited()).await {
+                    Ok(Some(status)) => return Err(LaunchError::Exited { status }),
                     Ok(None) | Err(_) => LaunchError::Handshake(error),
-                });
+                }
             }
-            Err(error) => return Err(LaunchError::Handshake(error)),
+            Ok(Err(error)) => LaunchError::Handshake(error),
         };
-        Ok(Self {
-            connection,
-            version,
-            process,
-        })
+        // A browser that started but never answered is killed and waited
+        // for, so the caller can remove its profile once this returns.
+        process.kill();
+        process.exited().await;
+        Err(error)
     }
 
     pub fn connection(&self) -> &Connection {
@@ -166,3 +171,7 @@ impl Browser {
         self.process.exited().await
     }
 }
+
+#[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;

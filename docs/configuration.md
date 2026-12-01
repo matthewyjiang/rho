@@ -425,7 +425,7 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 
 ## Browser
 
-`[browser]` sets up the headless browser rho drives. By default it is the [chrome-headless-shell](https://developer.chrome.com/blog/chrome-headless-shell) build each rho release pins. It is downloaded into `~/.rho/browser/` on first use and checked against its pinned size and SHA-256. `rho browser install` downloads it ahead of time and starts it once to check that it runs here. A build without the default `browser` Cargo feature still reads the table but has no browser.
+`[browser]` sets up the headless browser rho drives. By default it is the [chrome-headless-shell](https://developer.chrome.com/blog/chrome-headless-shell) build each rho release pins, kept in `~/.rho/browser/` and checked against its pinned size and SHA-256. `rho browser install` downloads it and starts it once to check that it runs here. Agent browser tools are not connected to sessions yet: until they are, only `rho browser install` uses this table. A build without the default `browser` Cargo feature still reads the table but has no browser.
 
 ```toml
 [browser]
@@ -434,11 +434,11 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 unload_idle_after = "5m"
 ```
 
-- `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. Nothing is downloaded.
+- `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
 - `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
 
-Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser.
+Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes, so the browser shares no cookies or storage with your own.
 
 ### When the browser cannot start
 

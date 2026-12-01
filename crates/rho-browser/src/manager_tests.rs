@@ -18,6 +18,15 @@ struct Fakes {
     /// Browsers launched from now on read commands but never answer, as a
     /// hung browser does.
     hung: std::sync::atomic::AtomicBool,
+    /// The next browser holds its answer to `Target.createBrowserContext`
+    /// until this receives.
+    create_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// Notified as a browser reads `Target.createBrowserContext`.
+    create_seen: Arc<tokio::sync::Notify>,
+    /// The next browser's close finishes only once this receives.
+    close_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// Notified as a browser starts to close.
+    close_seen: Arc<tokio::sync::Notify>,
 }
 
 /// The test's hold on one fake browser.
@@ -26,6 +35,8 @@ struct FakeHandle {
     /// Taking it ends the browser's side of the pipe, as a crash does.
     replies: Arc<Mutex<Option<PipeWriter>>>,
     sent: Arc<Mutex<Vec<Value>>>,
+    /// Set once the manager has closed the browser.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Fakes {
@@ -38,7 +49,12 @@ impl Fakes {
     }
 }
 
-struct FakeBrowser(Connection);
+struct FakeBrowser {
+    connection: Connection,
+    handle: FakeHandle,
+    close_gate: Option<tokio::sync::oneshot::Receiver<()>>,
+    close_seen: Arc<tokio::sync::Notify>,
+}
 
 impl Engine for Arc<Fakes> {
     type Browser = FakeBrowser;
@@ -49,31 +65,53 @@ impl Engine for Arc<Fakes> {
         let handle = FakeHandle {
             replies: Arc::new(Mutex::new(Some(browser_writes))),
             sent: Arc::default(),
+            closed: Arc::default(),
         };
-        let contexts = AtomicUsize::new(0);
-        let hung = self.hung.load(Ordering::Relaxed);
+        let script = Script {
+            contexts: AtomicUsize::new(0),
+            hung: self.hung.load(Ordering::Relaxed),
+            create_gate: self.create_gate.lock().unwrap().take(),
+            create_seen: Arc::clone(&self.create_seen),
+        };
         std::thread::spawn({
             let handle = handle.clone();
-            move || answer(browser_reads, &handle, &contexts, hung)
+            move || answer(browser_reads, &handle, &script)
         });
-        self.launched.lock().unwrap().push(handle);
-        Ok(FakeBrowser(
-            Connection::spawn(from_browser, to_browser).unwrap(),
-        ))
+        self.launched.lock().unwrap().push(handle.clone());
+        Ok(FakeBrowser {
+            connection: Connection::spawn(from_browser, to_browser).unwrap(),
+            handle,
+            close_gate: self.close_gate.lock().unwrap().take(),
+            close_seen: Arc::clone(&self.close_seen),
+        })
     }
 }
 
 impl Running for FakeBrowser {
     fn connection(&self) -> &Connection {
-        &self.0
+        &self.connection
     }
 
-    async fn close(self) {}
+    async fn close(self) {
+        self.close_seen.notify_one();
+        if let Some(gate) = self.close_gate {
+            let _ = gate.await;
+        }
+        self.handle.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How one fake browser answers.
+struct Script {
+    contexts: AtomicUsize,
+    hung: bool,
+    create_gate: Option<std::sync::mpsc::Receiver<()>>,
+    create_seen: Arc<tokio::sync::Notify>,
 }
 
 /// Answers each command until rho's end of the pipe closes:
 /// `Target.createBrowserContext` with a new id, anything else with `{}`.
-fn answer(requests: PipeReader, browser: &FakeHandle, contexts: &AtomicUsize, hung: bool) {
+fn answer(requests: PipeReader, browser: &FakeHandle, script: &Script) {
     let mut requests = BufReader::new(requests);
     loop {
         let mut frame = Vec::new();
@@ -84,14 +122,18 @@ fn answer(requests: PipeReader, browser: &FakeHandle, contexts: &AtomicUsize, hu
         let request: Value = serde_json::from_slice(&frame).unwrap();
         let result = match request["method"].as_str() {
             Some("Target.createBrowserContext") => {
-                let n = contexts.fetch_add(1, Ordering::Relaxed);
+                script.create_seen.notify_one();
+                if let Some(gate) = &script.create_gate {
+                    let _ = gate.recv();
+                }
+                let n = script.contexts.fetch_add(1, Ordering::Relaxed);
                 json!({ "browserContextId": format!("C{n}") })
             }
             _ => json!({}),
         };
         let reply = json!({ "id": request["id"], "result": result });
         browser.sent.lock().unwrap().push(request);
-        if hung {
+        if script.hung {
             continue;
         }
         let mut replies = browser.replies.lock().unwrap();
@@ -256,7 +298,91 @@ async fn a_hung_browser_is_closed_and_started_again() {
         matches!(first, ManagerError::Hung { limit } if limit == CONTEXT_CALL_LIMIT),
         "{first:?}"
     );
+    assert!(
+        fakes.browser(0).closed.load(Ordering::Relaxed),
+        "the hung browser was closed"
+    );
     assert_eq!((fakes.launches(), next.opened()), (2, Opened::New));
+}
+
+// Covers: a caller that gives up while the browser creates its context
+// leaves no context the manager lost track of: its next call gets that one
+// back, and no second one is created.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_whose_caller_gave_up_is_kept() {
+    let (core, fakes) = manager();
+    let (answer, gate) = std::sync::mpsc::channel();
+    *fakes.create_gate.lock().unwrap() = Some(gate);
+
+    tokio::select! {
+        _ = core.context(&"a") => panic!("the browser has not answered yet"),
+        () = fakes.create_seen.notified() => {}
+    }
+    answer.send(()).unwrap();
+    let again = within(core.context(&"a")).await.unwrap();
+
+    let creates = fakes
+        .browser(0)
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["method"] == "Target.createBrowserContext")
+        .count();
+    assert_eq!(
+        (again.opened(), id(&again), creates),
+        (Opened::Reused, "C0".to_owned(), 1)
+    );
+}
+
+// Covers: closing the manager waits for a browser it was already closing,
+// as when it went idle, so no browser or profile outlives the close.
+// Owner: browser manager
+#[tokio::test]
+async fn close_waits_for_a_browser_already_closing() {
+    let (core, fakes) = manager();
+    let (finish, gate) = tokio::sync::oneshot::channel();
+    *fakes.close_gate.lock().unwrap() = Some(gate);
+    drop(within(core.context(&"a")).await.unwrap());
+    let generation = core.generation().await.unwrap();
+    let unload = tokio::spawn({
+        let core = Arc::clone(&core);
+        async move { core.unload_if_idle(generation, Instant::now() + IDLE).await }
+    });
+    within(fakes.close_seen.notified()).await;
+
+    // Every task waits on the gate, so the paused clock jumps to the
+    // timeout: the close is still waiting there.
+    tokio::time::pause();
+    let early = tokio::time::timeout(Duration::from_secs(1), core.close()).await;
+    tokio::time::resume();
+    assert!(
+        early.is_err(),
+        "close returned while the idle browser was closing"
+    );
+    finish.send(()).unwrap();
+    within(core.close()).await;
+
+    assert!(fakes.browser(0).closed.load(Ordering::Relaxed));
+    assert_eq!(within(unload).await.unwrap(), IdleCheck::Unloaded);
+}
+
+// Covers: an idle limit too long for the clock to hold never closes the
+// browser early.
+// Owner: browser manager
+#[tokio::test]
+async fn an_endless_idle_limit_never_closes_the_browser() {
+    let fakes = Arc::new(Fakes::default());
+    let core = Core::new(Arc::clone(&fakes), Duration::MAX);
+    drop(within(core.context(&"a")).await.unwrap());
+    let generation = core.generation().await.unwrap();
+
+    let years_later = Instant::now() + Duration::from_secs(10 * 365 * 24 * 60 * 60);
+    assert!(matches!(
+        core.unload_if_idle(generation, years_later).await,
+        IdleCheck::Wait(_)
+    ));
 }
 
 // Covers: only a browser killed by SIGTRAP while starting is blamed on the
