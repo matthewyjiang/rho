@@ -1629,7 +1629,10 @@ async fn an_external_runs_session_file_records_its_run() {
 // and the daemon restarted, as the node's run showed it, read from the
 // attempt's journal in the workflow's run, not the subagent runs'.
 // Owner: daemon workflow jobs (external node session).
-#[cfg(unix)]
+// Requires the verified-handle workflow command adapter; other platforms fail closed.
+// `attach_replays_an_ended_external_subagent_run_after_a_restart` covers the
+// replay there.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_ended_external_workflow_nodes_session_replays() {
     let sandbox = Sandbox::new();
