@@ -2,12 +2,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ModelRef, PermissionMode as WireMode};
 use tokio::sync::mpsc;
 
-use super::{ChildEvent, ExternalRunFeed};
+use super::{ChildEvent, ExternalRun, ExternalRunFeed};
 use crate::{
     agent::AgentRuntime,
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    session::{SessionOrigin, SessionPersistence},
 };
 
 // Covers: an external run's feed opens its session once, before the
@@ -64,7 +65,8 @@ fn an_external_runs_session_opens_once_with_its_binding() {
     );
 }
 
-// Covers: a run whose session file could not be created says so in its
+// Covers: a run whose session file could not be created, here for a
+// status outside the rho home, which no header may name, says so in its
 // session once it opens, after its prompt, so a client learns it will not
 // replay once the run ends.
 #[test]
@@ -78,23 +80,27 @@ fn an_unsaved_runs_session_says_so_once_it_opens() {
         reasoning: None,
     };
     let (events, mut told) = mpsc::unbounded_channel();
-    let mut feed = ExternalRunFeed::new(
+    let run = ExternalRun {
         events,
-        &identity,
-        PermissionMode::Bypass,
-        /*file*/ None,
-    );
-    feed.pending = Some(AttachmentEvent::Notice("unsaved".into()));
-    feed.recorded(&AttachmentEvent::Prompt("Go.".into()));
-    feed.recorded(&AttachmentEvent::AssistantTextDelta("Done.".into()));
+        session: rho_sdk::SessionId::new(),
+        cwd: std::env::temp_dir(),
+        provenance: SessionOrigin::Subagent.into(),
+        run: "abc123".into(),
+        status: std::path::PathBuf::from("/nowhere/abc123/result.json"),
+        prompt: "Go.".into(),
+        persistence: SessionPersistence::Saved,
+    };
+    let mut observer = run.observer(&identity, PermissionMode::Bypass);
+    observer.recorded(&AttachmentEvent::Prompt("Go.".into()));
+    observer.recorded(&AttachmentEvent::AssistantTextDelta("Done.".into()));
 
     let kinds: Vec<_> = std::iter::from_fn(|| told.try_recv().ok())
         .map(|event| match event {
-            ChildEvent::Opened { .. } => "opened".to_owned(),
-            ChildEvent::Session(rho_protocol::SessionEvent::Notice { text }) => text,
-            ChildEvent::Session(rho_protocol::SessionEvent::UserMessage { .. }) => "prompt".into(),
-            ChildEvent::Session(_) => "other".into(),
+            ChildEvent::Opened { .. } => "opened",
+            ChildEvent::Session(rho_protocol::SessionEvent::UserMessage { .. }) => "prompt",
+            ChildEvent::Session(rho_protocol::SessionEvent::Notice { .. }) => "notice",
+            ChildEvent::Session(_) => "other",
         })
         .collect();
-    assert_eq!(kinds, ["opened", "prompt", "unsaved", "other"]);
+    assert_eq!(kinds, ["opened", "prompt", "notice", "other"]);
 }

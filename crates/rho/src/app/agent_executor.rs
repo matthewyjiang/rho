@@ -572,7 +572,7 @@ impl AgentExecutor {
                     cwd: cwd.clone(),
                     provenance: role.provenance(),
                     run: run_id.clone(),
-                    artifacts: output_file.parent().unwrap_or(&cwd).to_path_buf(),
+                    status: output_file.clone(),
                     prompt: prompt.clone(),
                     persistence,
                 };

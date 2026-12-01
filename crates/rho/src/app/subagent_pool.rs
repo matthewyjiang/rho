@@ -151,8 +151,8 @@ pub(crate) struct ExternalRun {
     pub(crate) provenance: SessionProvenance,
     /// The run's id.
     pub(crate) run: String,
-    /// Where the run keeps its status and attach journal.
-    pub(crate) artifacts: PathBuf,
+    /// The run's status file, beside which it keeps its attach journal.
+    pub(crate) status: PathBuf,
     pub(crate) prompt: String,
     /// Whether the run's session is saved: not when its parent's is not.
     pub(crate) persistence: SessionPersistence,
@@ -237,7 +237,7 @@ impl ExternalRunFeed {
 impl RunObserver for ExternalRunFeed {
     fn recorded(&mut self, event: &AttachmentEvent) {
         let opening = self.opening.take();
-        let pending = opening.as_ref().and(self.pending.take());
+        let pending = opening.as_ref().and_then(|_| self.pending.take());
         let mapped = &mut self.mapped;
         let events = std::iter::once(event)
             .chain(pending.as_ref())

@@ -1,13 +1,14 @@
 //! Sessions whose turns another engine than Rho's own loop runs: a
-//! subagent run on an external agent runtime over ACP, which keeps its own
-//! conversation. Its file records the run's prompt and final reply, for
-//! listings, search and reading, and its header names the run, whose attach
-//! journal holds what the run showed, for clients that replay it.
+//! subagent or workflow agent node run on an external agent runtime over
+//! ACP, which keeps its own conversation. Its file records the run's prompt
+//! and final reply, for listings, search and reading, and its header names
+//! the run's artifacts, whose attach journal holds what the run showed, for
+//! clients that replay it.
 //!
-//! The file records its origin as a subagent's, and the run's agent, which
-//! no Rho runtime runs: a build that predates the engine exports the file
-//! but refuses to open it, to continue it as a subagent's, which only its
-//! parent continues, and to read it, as it cannot bind its agent.
+//! The file records the run's agent, which no Rho runtime runs: a build
+//! that predates the engine exports the file but refuses to open it, to
+//! continue or to read it, as it cannot bind its agent; a subagent's it
+//! also refuses to continue for its origin, as only its parent does.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -166,6 +167,8 @@ impl Session {
     ) -> anyhow::Result<SessionSnapshot> {
         Ok(SessionSnapshot::new(
             SessionId::from_string(self.id.clone())?,
+            // Each save must advance the revision, or the file does not
+            // reopen; the prompt's is 1, the reply's 2.
             Revision::from_u64(history.len() as u64),
             history.to_vec(),
             model,

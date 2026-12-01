@@ -1,6 +1,6 @@
 //! Reading a saved session another engine than Rho's own loop ran
-//! ([`SessionEngine`]): a subagent run on an external agent runtime, whose
-//! file holds only its prompt and reply. Its replay is what the run showed,
+//! ([`SessionEngine`]): a subagent or workflow agent node run on an
+//! external agent runtime, whose file holds only its prompt and reply. Its replay is what the run showed,
 //! from the run's attach journal, mapped as the run's live stream mapped it
 //! ([`ExternalEvents`]), so a client sees the run the same whether it
 //! followed it live or observes it later, after a restart included.

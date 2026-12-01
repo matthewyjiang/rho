@@ -1149,9 +1149,9 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 }
 
 /// A daemon session that delegated "Run the tests." to the scripted
-/// Antigravity of [`fake_antigravity`], from a client that finds it, once
-/// the run ended, its result reached the session, and the turn that took
-/// the result ended.
+/// Antigravity of [`fake_antigravity`], from a client that finds it once
+/// the run ended and, for a session that saves, its result reached the
+/// session and the turn that took the result ended.
 #[cfg(unix)]
 pub(super) struct ExternalRun {
     pub(super) daemon: std::process::Child,

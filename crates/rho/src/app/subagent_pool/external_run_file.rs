@@ -1,7 +1,9 @@
 //! The session file of a run on an external agent runtime that a host
 //! follows ([`crate::session::SessionEngine::Acp`]): created with the run's
-//! prompt when the run starts, so the session is listed and searched and
-//! its parent's delete takes it, and given the run's reply when it ends.
+//! prompt when the run starts, so the session is listed and searched, and a
+//! subagent's goes with its parent's delete, and given the run's reply when
+//! it ends. A workflow node's, which has no parent, outlives its workflow
+//! run's delete, after which it no longer replays.
 
 use rho_sdk::model::ModelIdentity;
 
@@ -28,8 +30,14 @@ impl ExternalRunFile {
         identity: &RunArtifactIdentity,
         mode: PermissionMode,
     ) -> anyhow::Result<Self> {
+        let artifacts = run.status.parent().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the run's status {} is in no directory",
+                run.status.display()
+            )
+        })?;
         let engine = SessionEngine::Acp {
-            artifacts: RunArtifacts::of(&run.artifacts, &crate::paths::rho_dir()?)?,
+            artifacts: RunArtifacts::of(artifacts, &crate::paths::rho_dir()?)?,
             permission_mode: mode.into(),
         };
         let session = Session::create_on_engine(
@@ -44,7 +52,14 @@ impl ExternalRunFile {
             identity.runtime.as_str(),
             runtime_model(identity.model.as_deref()),
         );
-        session.save_engine_prompt(&run.prompt, model.clone())?;
+        // The file is there: a session that lacks its prompt still replays.
+        if let Err(error) = session.save_engine_prompt(&run.prompt, model.clone()) {
+            tracing::warn!(
+                session = %run.session,
+                error = format!("{error:#}"),
+                "could not save an external run's prompt to its session file"
+            );
+        }
         Ok(Self {
             session,
             prompt: run.prompt.clone(),

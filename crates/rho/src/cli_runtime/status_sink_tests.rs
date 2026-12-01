@@ -159,9 +159,13 @@ async fn second_terminal_finish_is_ignored() {
     assert_eq!(status.error, None);
 }
 
-/// What an observer heard: the events recorded, and each end with its reply.
-#[derive(Clone, Default)]
-struct Heard(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+/// What an observer heard: the events recorded, and each end with its
+/// reply and whether the run's status was terminal by then.
+#[derive(Clone)]
+struct Heard {
+    told: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    status: watch::Receiver<RunStatus>,
+}
 
 impl super::RunObserver for Heard {
     fn recorded(&mut self, event: &AttachmentEvent) {
@@ -171,11 +175,15 @@ impl super::RunObserver for Heard {
             AttachmentEvent::Failed(_) => "failed".to_owned(),
             _ => "event".to_owned(),
         };
-        self.0.lock().unwrap().push(event);
+        self.told.lock().unwrap().push(event);
     }
 
     fn ended(&mut self, reply: Option<&str>) {
-        self.0.lock().unwrap().push(format!("ended {reply:?}"));
+        let terminal = self.status.borrow().state.is_terminal();
+        self.told
+            .lock()
+            .unwrap()
+            .push(format!("ended {reply:?}, terminal: {terminal}"));
     }
 }
 
@@ -197,7 +205,10 @@ async fn an_observer_hears_each_end_then_the_reply() {
         let (tx, rx) = watch::channel(RunStatus::default());
         let mut sink =
             StatusSink::new(output, &identity(), "prompt", Some(tx), None, TEST_LABEL).unwrap();
-        let observer = Heard::default();
+        let observer = Heard {
+            told: std::sync::Arc::default(),
+            status: rx.clone(),
+        };
         sink.observed_by(Box::new(observer.clone()), "prompt");
         match end {
             0 => sink.succeed(&said("done")).await,
@@ -205,7 +216,7 @@ async fn an_observer_hears_each_end_then_the_reply() {
             2 => sink.fail_turn(&said("half"), "boom".into()).await,
             _ => sink.fail("boom").await,
         }
-        let told = observer.0.lock().unwrap().clone();
+        let told = observer.told.lock().unwrap().clone();
         heard.push((told, rx.borrow().state.is_terminal()));
     }
 
@@ -218,10 +229,10 @@ async fn an_observer_hears_each_end_then_the_reply() {
     assert_eq!(
         heard,
         [
-            told("completed", r#"ended Some("done")"#),
-            told("cancelled", "ended None"),
-            told("failed", r#"ended Some("half")"#),
-            told("failed", "ended None"),
+            told("completed", r#"ended Some("done"), terminal: false"#),
+            told("cancelled", "ended None, terminal: false"),
+            told("failed", r#"ended Some("half"), terminal: false"#),
+            told("failed", "ended None, terminal: false"),
         ]
     );
 }
