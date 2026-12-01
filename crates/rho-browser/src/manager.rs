@@ -9,6 +9,7 @@ use crate::cdp::BrowserContextId;
 use crate::diagnose::{diagnose, Problem};
 use crate::guard::{self, NavigationCheck};
 use crate::install::{Install, InstallError, Platform};
+use crate::proxy::{Connect, Proxy};
 use crate::{Browser, CdpError, Connection, LaunchError, LaunchOptions, Sandbox};
 use std::collections::HashMap;
 use std::future::Future;
@@ -37,6 +38,8 @@ pub struct ManagerOptions {
     pub unload_idle_after: Duration,
     /// Checks every page and frame each browser loads; see [`guard`].
     pub navigation: NavigationCheck,
+    /// Opens every connection each browser makes; see [`proxy`].
+    pub connect: Connect,
 }
 
 impl std::fmt::Debug for ManagerOptions {
@@ -73,6 +76,9 @@ pub enum ManagerError {
     UnsupportedPlatform,
     #[error("could not install chrome-headless-shell: {0}")]
     Install(#[from] InstallError),
+    /// The proxy the browser connects through could not start.
+    #[error("could not start the browser's proxy: {0}")]
+    Proxy(std::io::Error),
     #[error("could not create a browser profile in {}: {source}", path.display())]
     Profile {
         path: PathBuf,
@@ -211,10 +217,12 @@ struct Chrome {
     options: ManagerOptions,
 }
 
-/// A launched chrome-headless-shell and its profile, which is removed once
-/// the browser is gone: `browser` drops first.
+/// A launched chrome-headless-shell, the proxy it connects through, and its
+/// profile, which is removed once the browser is gone: `browser` drops
+/// first.
 struct Launched {
     browser: Browser,
+    _proxy: Proxy,
     _profile: tempfile::TempDir,
 }
 
@@ -240,8 +248,12 @@ impl Engine for Chrome {
                 path: profiles_dir.clone(),
                 source,
             })?;
+        let proxy = Proxy::start(Arc::clone(&self.options.connect))
+            .await
+            .map_err(ManagerError::Proxy)?;
         let mut launch = LaunchOptions::new(&executable, profile.path());
         launch.sandbox = self.options.sandbox;
+        launch.extra_args.extend(proxy.switches());
         if let Executable::Path(_) = &self.options.executable {
             // A full Chrome opens a window without it, and fails on a host
             // with no display; chrome-headless-shell accepts it as well.
@@ -258,6 +270,7 @@ impl Engine for Chrome {
                         .await;
                 let launched = Launched {
                     browser,
+                    _proxy: proxy,
                     _profile: profile,
                 };
                 match guarded {
@@ -320,7 +333,11 @@ impl Running for Launched {
     }
 
     async fn close(self) {
-        let Self { browser, _profile } = self;
+        let Self {
+            browser,
+            _proxy,
+            _profile,
+        } = self;
         browser.close().await;
     }
 }

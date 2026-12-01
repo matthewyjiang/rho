@@ -104,12 +104,7 @@ impl Browsers {
             .map_err(|error| format!("could not place the browser's profiles: {error}"))?;
         let client = start::download_client()
             .map_err(|error| format!("could not set up the browser download: {error}"))?;
-        Ok(start::manager_options(
-            config,
-            &self.rho_home,
-            &paths.runtime_dir,
-            client,
-        ))
+        start::manager_options(config, &self.rho_home, &paths.runtime_dir, client)
     }
 }
 

@@ -5,7 +5,9 @@
 //! to 169.254.169.254 and have it read back the machine's cloud credentials.
 //!
 //! The browser checks every page and frame load with [`check`] before it is
-//! sent (see [`rho_browser::guard`]).
+//! sent (see [`rho_browser::guard`]), which explains a refused page clearly.
+//! What holds it is [`super::connect`]: every connection goes through rho,
+//! which connects only to the addresses it checked.
 
 use crate::tools::web::ssrf;
 use rho_browser::guard::NavigationCheck;
@@ -20,8 +22,8 @@ pub(crate) fn check() -> NavigationCheck {
 
 /// `Ok` if the browser may load `url`, or why not. A host name is looked up
 /// and refused if any address it has is refused, as `fetch_content` does.
-/// The browser looks the name up again itself, so a name whose answer
-/// changes between the two lookups is not caught.
+/// A name whose answer changes before the browser connects is caught there
+/// (see [`super::connect`]).
 pub(crate) async fn allowed(url: &str) -> Result<(), String> {
     // Only network loads reach the check, and only http(s) has a host to
     // check; Chrome itself refuses a web page's links to `file:`.
@@ -55,7 +57,7 @@ pub(crate) async fn allowed(url: &str) -> Result<(), String> {
 /// when carried inside an IPv6 address. Unlike the rest of private space,
 /// these are never a developer's own server: 169.254.169.254 answers with
 /// the machine's cloud credentials on AWS, GCP, Azure and Oracle Cloud.
-fn is_link_local_or_metadata(ip: IpAddr) -> bool {
+pub(super) fn is_link_local_or_metadata(ip: IpAddr) -> bool {
     let v4 = match ssrf::normalize_ip(ip) {
         IpAddr::V4(v4) => Some(v4),
         IpAddr::V6(v6) => ssrf::embedded_ipv4(v6),

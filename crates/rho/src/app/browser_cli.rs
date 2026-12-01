@@ -27,7 +27,8 @@ async fn install(cli: &Cli) -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
     paths.prepare_runtime_dir()?;
     let client = start::download_client().context("could not set up downloads")?;
-    let options = start::manager_options(&config.browser, &paths.home, &paths.runtime_dir, client);
+    let options = start::manager_options(&config.browser, &paths.home, &paths.runtime_dir, client)
+        .map_err(anyhow::Error::msg)?;
     let failed = |error: ManagerError| anyhow::anyhow!(start::failure_text(&error));
     match &options.executable {
         Executable::Path(path) => {

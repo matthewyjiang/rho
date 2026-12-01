@@ -82,14 +82,51 @@ Unlike `fetch_content`, the browser may load `localhost`, `*.localhost` and
 private network addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and
 IPv6 unique-local), so the agent can check a local dev server.
 
-It never loads link-local addresses (169.254.0.0/16 and `fe80::/10`) or a
-cloud provider's metadata address (169.254.169.254, `fd00:ec2::254` and
-100.100.100.200), where a cloud machine's credentials can be read. The
-browser checks every page and frame before loading it, not just the URL the
-agent typed: a redirect, a history step, a link the page follows, a popup or
-a frame that leads there is refused too. A host name is looked up first, and
-refused if any of its addresses is. A refused page fails to load with
-`net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why.
+It never connects to link-local addresses (169.254.0.0/16 and `fe80::/10`)
+or a cloud provider's metadata address (169.254.169.254, `fd00:ec2::254` and
+100.100.100.200), where a cloud machine's credentials can be read. Two checks
+hold this:
+
+- **Every page and frame.** The browser checks each one before loading it,
+  not just the URL the agent typed: a redirect, a history step, a link the
+  page follows, a popup or a frame that leads there is refused too. A host
+  name is looked up first, and refused if any of its addresses is. A refused
+  page fails with `net::ERR_BLOCKED_BY_CLIENT`, and `navigate` says why.
+- **Every connection.** The browser makes all its connections, for pages,
+  images, scripts, `fetch` and WebSockets alike, through a proxy inside rho,
+  which listens on 127.0.0.1 at a new port each time the browser starts.
+  Chrome hands it each host name instead of looking the name up itself, so
+  rho's lookup is the only one and the address it checked is the one it
+  connects to. A name whose DNS answer changes between lookups, as in a DNS
+  rebinding attack, cannot slip a refused address past the check. A refused
+  connection fails with `net::ERR_SOCKS_CONNECTION_FAILED`, and `navigate`
+  says why.
+
+### Your own proxy
+
+If your network reaches the web only through a proxy, the browser uses it as
+rho's model requests do: `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and
+`NO_PROXY`, and on macOS and Windows the system's proxy settings. rho's proxy
+connects through yours:
+
+- **What it asks for.** An `http://` or `socks5h://` proxy is asked for the
+  host name and looks it up itself, so rho refuses only the addresses the
+  browser names directly. A `socks5://` proxy is asked for an address, which
+  rho looks up and checks first, as curl does.
+- **Which one.** The proxy sees only a host and a port, so port 80 uses
+  `HTTP_PROXY`, port 443 uses `HTTPS_PROXY`, and any other port whichever of
+  the two is set.
+- **What skips it.** Loopback and `*.localhost` never go through your proxy,
+  and hosts in `NO_PROXY` connect directly, after rho's check.
+- **What it cannot do.** Every connection through an HTTP proxy is a
+  `CONNECT`, including to plain `http` sites; a proxy that allows `CONNECT`
+  only to port 443, as Squid does by default, refuses the rest. Proxy
+  credentials are sent as Basic auth from the variable's URL; NTLM and
+  Negotiate are not supported. Proxy auto-config (PAC) files and the macOS
+  list of proxy exceptions are not read.
+- **What stops the browser.** A proxy with another scheme, such as
+  `https://` or `socks4://`, stops the browser from starting, with an error
+  that names it.
 
 Installing the browser, choosing another one, and running it without the
 sandbox: [Configuration](/configuration#browser).

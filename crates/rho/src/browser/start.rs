@@ -32,13 +32,14 @@ pub(crate) fn download_client() -> reqwest::Result<reqwest::Client> {
 }
 
 /// The manager's options for `config`. Profiles go under `runtime_dir`, which
-/// only this user can read.
+/// only this user can read. Fails when the user's proxy settings name a
+/// proxy the browser cannot connect through.
 pub(crate) fn manager_options(
     config: &BrowserConfig,
     rho_home: &Path,
     runtime_dir: &Path,
     client: reqwest::Client,
-) -> ManagerOptions {
+) -> Result<ManagerOptions, String> {
     let executable = match &config.executable {
         Some(path) => Executable::Path(path.clone()),
         None => Executable::Pinned {
@@ -50,13 +51,14 @@ pub(crate) fn manager_options(
         Some(false) => Sandbox::Disabled,
         Some(true) | None => Sandbox::Enabled,
     };
-    ManagerOptions {
+    Ok(ManagerOptions {
         executable,
         profiles_dir: runtime_dir.join("browser"),
         sandbox,
         unload_idle_after: config.unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER),
         navigation: super::navigation::check(),
-    }
+        connect: super::connect::connect()?,
+    })
 }
 
 /// What to tell the user when the browser cannot start: what went wrong,
@@ -97,6 +99,7 @@ pub(crate) fn failure_text(error: &ManagerError) -> String {
             }
         }
         ManagerError::Install(_)
+        | ManagerError::Proxy(_)
         | ManagerError::Profile { .. }
         | ManagerError::Context(_)
         | ManagerError::Guard(_)
