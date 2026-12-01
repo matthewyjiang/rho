@@ -36,11 +36,11 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if !daemon_cli::runs_daemon(cli.command.as_ref()) {
         crate::logging::install_from_env();
     }
-    // `rho update` on Windows moves the rho it replaces aside; the first
-    // run once nothing runs that file removes it.
+    // `rho update` on Windows moves the rho it replaces aside; a later run
+    // removes it once nothing runs it, and what a killed update staged.
     #[cfg(windows)]
     if let Ok(executable) = std::env::current_exe() {
-        update::remove_moved_aside(&executable);
+        update::remove_update_leftovers(&executable);
     }
     if workflow_cli::planner_worker_requested(&cli) {
         return workflow_cli::run_planner_worker().await;

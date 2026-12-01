@@ -8,7 +8,7 @@
 //! running file moves aside within its directory, the new one takes its
 //! name, and the processes that run the old file keep running it from
 //! there. A later rho removes it once nothing runs it
-//! ([`remove_moved_aside`]). If the new file cannot take the name, the old
+//! ([`remove_update_leftovers`]). If the new file cannot take the name, the old
 //! one moves back, so a failed update leaves the rho that was there.
 
 use std::{
@@ -20,8 +20,10 @@ use std::{
 };
 
 use anyhow::Context;
+use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
+use super::UpdateInfo;
 use crate::daemon;
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
@@ -30,7 +32,8 @@ const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
 /// The executable in [`ARCHIVE`].
 const ARCHIVE_EXECUTABLE: &str = "rho.exe";
 
-/// How long connecting to GitHub may take, as for the release lookup.
+/// How long connecting to GitHub may take: the 10 s the release lookup
+/// allows its whole request.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the download may go without receiving anything.
 //
@@ -39,10 +42,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 // link still finishes; 30 s without a byte means the transfer stalled.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Downloads release `tag`, which holds rho `version`, verifies it, and puts
-/// it in place of `installed`, the running rho. Returns where the old file
-/// went.
-pub(super) async fn update(tag: &str, version: &str, installed: &Path) -> anyhow::Result<PathBuf> {
+/// Downloads `update`'s release, verifies it, and puts it in place of
+/// `installed`, the running rho. Returns where the old file went.
+pub(super) async fn update(update: &UpdateInfo, installed: &Path) -> anyhow::Result<PathBuf> {
+    let executable = fetch(&update.latest_tag).await?;
+    install(installed, &executable, &update.latest_version).await
+}
+
+/// The verified `rho.exe` of release `tag`.
+async fn fetch(tag: &str) -> anyhow::Result<Vec<u8>> {
     let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{ARCHIVE}");
     println!("downloading {url}");
     let client = crate::reqwest_client_builder()
@@ -54,11 +62,17 @@ pub(super) async fn update(tag: &str, version: &str, installed: &Path) -> anyhow
     let checksum = download(&client, &format!("{url}.sha256")).await?;
     verify_checksum(&archive, &String::from_utf8_lossy(&checksum))
         .with_context(|| format!("could not verify {url}"))?;
-    let executable = extract_executable(&archive)
-        .with_context(|| format!("could not unpack {ARCHIVE_EXECUTABLE} from {url}"))?;
+    extract_executable(&archive)
+        .with_context(|| format!("could not unpack {ARCHIVE_EXECUTABLE} from {url}"))
+}
 
-    remove_moved_aside(installed);
-    let staged = stage(installed, &executable).with_context(|| {
+/// Writes `executable` beside `installed`, checks that it runs as rho
+/// `version`, and swaps it in. Returns where the old file went; on failure
+/// `installed` is as it was, unless the error says otherwise, and nothing
+/// staged is left.
+async fn install(installed: &Path, executable: &[u8], version: &str) -> anyhow::Result<PathBuf> {
+    remove_update_leftovers(installed);
+    let staged = stage(installed, executable).with_context(|| {
         format!(
             "could not write the new rho next to {}",
             installed.display()
@@ -77,8 +91,8 @@ pub(super) async fn update(tag: &str, version: &str, installed: &Path) -> anyhow
     placed
 }
 
-async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
-    let bytes = client
+async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Bytes> {
+    client
         .get(url)
         .send()
         .await
@@ -86,8 +100,7 @@ async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>
         .with_context(|| format!("could not download {url}"))?
         .bytes()
         .await
-        .with_context(|| format!("could not download {url}"))?;
-    Ok(bytes.to_vec())
+        .with_context(|| format!("could not download {url}"))
 }
 
 /// Checks `archive` against `checksum`, a `.sha256` file's text: the hex
@@ -115,14 +128,14 @@ fn extract_executable(archive: &[u8]) -> anyhow::Result<Vec<u8>> {
 /// Writes `executable` next to `installed`, in the same directory so it can
 /// be renamed into place, and returns its path.
 fn stage(installed: &Path, executable: &[u8]) -> io::Result<PathBuf> {
-    let staged = sibling(installed, &format!("new-{}", std::process::id()));
+    let staged = sibling(installed, &format!("{STAGED}{}", std::process::id()));
     fs::write(&staged, executable)?;
     Ok(staged)
 }
 
 /// Why [`swap`] did not put the new rho in place.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum SwapError {
+enum SwapError {
     #[error("could not move {} aside: {error}; it was left as it was", installed.display())]
     MoveAside {
         installed: PathBuf,
@@ -149,7 +162,7 @@ pub(super) enum SwapError {
 /// returns where it went. Unless the error says otherwise, a failure leaves
 /// `installed` as it was.
 fn swap(installed: &Path, staged: &Path) -> Result<PathBuf, SwapError> {
-    let aside = sibling(installed, &format!("old-{}", unique_suffix()));
+    let aside = sibling(installed, &format!("{MOVED_ASIDE}{}", unique_suffix()));
     fs::rename(installed, &aside).map_err(|error| SwapError::MoveAside {
         installed: installed.to_path_buf(),
         error,
@@ -171,19 +184,24 @@ fn swap(installed: &Path, staged: &Path) -> Result<PathBuf, SwapError> {
     }
 }
 
-/// Removes the executables an update moved aside from `installed`'s
+/// Tags of the files an update leaves beside the installed rho: the old
+/// one it moved aside, and the new one it staged, which an update that was
+/// killed before the swap leaves behind.
+const MOVED_ASIDE: &str = "old-";
+const STAGED: &str = "new-";
+
+/// Removes the executables updates moved aside or staged from `installed`'s
 /// directory. One that a process still runs resists removal on Windows and
 /// is left for a later run.
-pub(crate) fn remove_moved_aside(installed: &Path) {
-    let (Some(dir), Some(prefix)) = (installed.parent(), sibling_prefix(installed, "old-")) else {
+pub(crate) fn remove_update_leftovers(installed: &Path) {
+    let Some(dir) = installed.parent() else {
         return;
     };
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let prefix = prefix.to_string_lossy();
     for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with(&*prefix) {
+        if !is_leftover(installed, &entry.file_name()) {
             continue;
         }
         let path = entry.path();
@@ -191,6 +209,38 @@ pub(crate) fn remove_moved_aside(installed: &Path) {
             tracing::debug!(path = %path.display(), %error, "kept a rho executable an update moved aside");
         }
     }
+}
+
+/// Whether `name` is one [`sibling`] made for an update of `installed`:
+/// `<stem>.old-<digits and dashes><.extension>`, or `new-` for a staged
+/// one. Anything else, such as a backup a person named `rho.old.exe`, stays.
+fn is_leftover(installed: &Path, name: &std::ffi::OsStr) -> bool {
+    let (Some(stem), Some(name)) = (installed.file_stem(), name.to_str()) else {
+        return false;
+    };
+    let Some(rest) = stem.to_str().and_then(|stem| name.strip_prefix(stem)) else {
+        return false;
+    };
+    let rest = match installed
+        .extension()
+        .and_then(|extension| extension.to_str())
+    {
+        Some(extension) => rest
+            .strip_suffix(extension)
+            .and_then(|rest| rest.strip_suffix('.')),
+        None => Some(rest),
+    };
+    let Some(suffix) = rest.and_then(|rest| {
+        [MOVED_ASIDE, STAGED]
+            .into_iter()
+            .find_map(|tag| rest.strip_prefix('.')?.strip_prefix(tag))
+    }) else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
 }
 
 /// `<dir>/<stem>.<tag><.extension>`, beside `installed`: `rho.old-1.exe`.

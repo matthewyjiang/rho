@@ -7,8 +7,8 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{
-    extract_executable, remove_moved_aside, sibling, swap, verify_checksum, SwapError,
-    ARCHIVE_EXECUTABLE,
+    extract_executable, install, remove_update_leftovers, sibling, swap, verify_checksum,
+    SwapError, ARCHIVE_EXECUTABLE,
 };
 
 /// The file names in `dir`, sorted.
@@ -30,25 +30,43 @@ fn file_name(path: &Path) -> String {
     path.file_name().unwrap().to_string_lossy().into_owned()
 }
 
+// Covers: a downloaded rho that does not run is never swapped in: the
+// installed rho stays, and the staged file is removed.
+// Owner: in-place update probe gate
+#[tokio::test]
+async fn install_refuses_a_rho_that_does_not_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("rho.exe");
+    fs::write(&installed, "old").unwrap();
+
+    install(&installed, b"not a program", "3.10.0")
+        .await
+        .expect_err("a file that cannot run is refused");
+
+    assert_eq!(fs::read_to_string(&installed).unwrap(), "old");
+    assert_eq!(names(dir.path()), ["rho.exe"]);
+}
+
 /// `rho.exe` holding "old" and a staged new rho holding "new" in a fresh
-/// directory, beside an unrelated file a cleanup must keep.
-fn install(dir: &Path) -> (PathBuf, PathBuf) {
+/// directory, beside unrelated files a cleanup must keep.
+fn installed_and_staged(dir: &Path) -> (PathBuf, PathBuf) {
     let installed = dir.join("rho.exe");
     fs::write(&installed, "old").unwrap();
     let staged = sibling(&installed, "new-1");
     fs::write(&staged, "new").unwrap();
     fs::write(dir.join("rho.exe.config"), "kept").unwrap();
+    fs::write(dir.join("rho.old-mine.exe"), "kept").unwrap();
     (installed, staged)
 }
 
 // Covers: the new rho takes the installed name, the old one survives
-// beside it until a later run removes it, and the cleanup touches nothing
-// else.
+// beside it until a later run removes it with any staged leftover, and the
+// cleanup touches nothing else.
 // Owner: in-place update swap
 #[test]
 fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
     let dir = tempfile::tempdir().unwrap();
-    let (installed, staged) = install(dir.path());
+    let (installed, staged) = installed_and_staged(dir.path());
 
     let aside = swap(&installed, &staged).expect("the swap succeeds");
 
@@ -56,11 +74,21 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
     assert_eq!(fs::read_to_string(&aside).unwrap(), "old");
     assert_eq!(
         names(dir.path()),
-        sorted([file_name(&aside), "rho.exe".into(), "rho.exe.config".into()])
+        sorted([
+            file_name(&aside),
+            "rho.exe".into(),
+            "rho.exe.config".into(),
+            "rho.old-mine.exe".into()
+        ])
     );
 
-    remove_moved_aside(&installed);
-    assert_eq!(names(dir.path()), ["rho.exe", "rho.exe.config"]);
+    // What an update killed before its swap staged goes too.
+    fs::write(sibling(&installed, "new-999"), "staged").unwrap();
+    remove_update_leftovers(&installed);
+    assert_eq!(
+        names(dir.path()),
+        ["rho.exe", "rho.exe.config", "rho.old-mine.exe"]
+    );
 }
 
 // Covers: a swap that fails at either step leaves the installed rho as it
@@ -69,7 +97,7 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
 #[test]
 fn failed_swap_leaves_the_installed_rho() {
     let dir = tempfile::tempdir().unwrap();
-    let (installed, staged) = install(dir.path());
+    let (installed, staged) = installed_and_staged(dir.path());
     let missing = dir.path().join("missing");
 
     // The new rho vanished before it could take the name, as when security
@@ -82,7 +110,8 @@ fn failed_swap_leaves_the_installed_rho() {
         sorted([
             file_name(&staged),
             "rho.exe".into(),
-            "rho.exe.config".into()
+            "rho.exe.config".into(),
+            "rho.old-mine.exe".into(),
         ])
     );
 
@@ -94,7 +123,8 @@ fn failed_swap_leaves_the_installed_rho() {
         sorted([
             file_name(&staged),
             "rho.exe".into(),
-            "rho.exe.config".into()
+            "rho.exe.config".into(),
+            "rho.old-mine.exe".into(),
         ])
     );
 }
@@ -107,7 +137,7 @@ fn failed_swap_leaves_the_installed_rho() {
 #[test]
 fn swap_moves_a_running_program_aside_and_removes_it_once_it_exits() {
     let dir = tempfile::tempdir().unwrap();
-    let (installed, staged) = install(dir.path());
+    let (installed, staged) = installed_and_staged(dir.path());
     // A program that keeps running until killed stands in for rho.
     let system = std::env::var_os("SystemRoot").expect("Windows names its directory");
     fs::copy(
@@ -115,24 +145,37 @@ fn swap_moves_a_running_program_aside_and_removes_it_once_it_exits() {
         &installed,
     )
     .unwrap();
-    let mut running = std::process::Command::new(&installed)
-        .args(["-n", "600", "127.0.0.1"])
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    /// Kills the program on drop, so a failed assertion leaves none running.
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut running = Running(
+        std::process::Command::new(&installed)
+            .args(["-n", "600", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     // Writing over the running file is what Windows refuses.
     assert!(fs::write(&installed, "new").is_err());
 
     let aside = swap(&installed, &staged).expect("a running program's file moves aside");
     assert_eq!(fs::read_to_string(&installed).unwrap(), "new");
-    assert_eq!(running.try_wait().unwrap(), None, "the program still runs");
+    assert_eq!(
+        running.0.try_wait().unwrap(),
+        None,
+        "the program still runs"
+    );
 
-    remove_moved_aside(&installed);
+    remove_update_leftovers(&installed);
     assert!(aside.exists(), "a running program's file is kept");
 
-    running.kill().unwrap();
-    running.wait().unwrap();
-    remove_moved_aside(&installed);
+    drop(running);
+    remove_update_leftovers(&installed);
     assert!(!aside.exists(), "removed once nothing runs it");
 }
 
