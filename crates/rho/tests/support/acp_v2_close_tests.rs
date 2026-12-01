@@ -116,18 +116,17 @@ fn lifecycle(log: &[Value]) -> Vec<String> {
 fn running(pid: libc::pid_t) -> bool {
     // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
     // exists without sending anything.
-    if unsafe { libc::kill(pid, 0) } != 0 {
-        return false;
-    }
+    let exists = unsafe { libc::kill(pid, 0) } == 0;
     #[cfg(target_os = "linux")]
     {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(") ")
-                .is_none_or(|(_, rest)| !rest.starts_with("Z "))
-        })
+        exists
+            && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(") ")
+                    .is_none_or(|(_, rest)| !rest.starts_with("Z "))
+            })
     }
     #[cfg(not(target_os = "linux"))]
-    true
+    exists
 }
 
 /// Kills the sleeper still running when dropped, so a failed test leaves
