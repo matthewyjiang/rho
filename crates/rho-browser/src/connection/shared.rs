@@ -133,6 +133,10 @@ impl Shared {
         self.lock().routes.get(scope).map_or(0, Vec::len)
     }
 
+    pub(super) fn closed(&self) -> Option<CloseReason> {
+        self.lock().closed.clone()
+    }
+
     /// Fails every waiting call and ends every event stream. Only the first
     /// reason counts.
     pub(super) fn close(&self, reason: CloseReason) {

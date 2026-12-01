@@ -371,6 +371,12 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         #[command(subcommand)]
         command: Option<DaemonCommand>,
     },
+    /// Install and check the browser that browser tools drive.
+    #[cfg(feature = "browser")]
+    Browser {
+        #[command(subcommand)]
+        command: BrowserCommand,
+    },
     /// Inspect and clean up the git worktrees under the rho home.
     Worktrees {
         #[command(subcommand)]
@@ -499,6 +505,20 @@ pub enum WorkflowCommand {
         #[arg(long, value_enum)]
         output: Option<WorkflowRunFormat>,
     },
+}
+
+#[cfg(feature = "browser")]
+#[derive(Subcommand, Clone, Debug)]
+pub enum BrowserCommand {
+    /// Download the pinned chrome-headless-shell into the rho home, verify
+    /// it, and start it once to check that it runs here.
+    ///
+    /// The daemon downloads it on first use too; installing ahead of time
+    /// saves that wait and shows any problem now. With `executable` set under
+    /// `[browser]`, nothing is downloaded and that browser is checked
+    /// instead. When the browser cannot start, the error names the cause rho
+    /// found and how to fix it.
+    Install,
 }
 
 #[derive(Subcommand, Clone, Debug)]

@@ -20,6 +20,8 @@ use {
 };
 
 use super::acp;
+#[cfg(feature = "browser")]
+use super::browser_cli;
 use super::{
     agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, cli_config,
@@ -209,6 +211,10 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         return Ok(EarlyDispatch::Handled(
             daemon_cli::run(command.clone(), cli).await,
         ));
+    }
+    #[cfg(feature = "browser")]
+    if let Some(Command::Browser { command }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(browser_cli::run(command, cli).await));
     }
     if let Some(Command::Worktrees { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(worktrees_cli::run(command).await));

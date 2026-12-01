@@ -57,7 +57,7 @@ pub enum LaunchError {
     #[error("could not set up the pipe to the browser: {0}")]
     Pipe(#[source] std::io::Error),
     /// The executable could not be started.
-    #[error("could not start {}: {source}", executable.display())]
+    #[error("could not run {}: {source}", executable.display())]
     Spawn {
         executable: PathBuf,
         #[source]

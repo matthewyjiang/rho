@@ -93,6 +93,7 @@ class PathPatchPolicyTests(unittest.TestCase):
                 "rho-providers",
                 "rho-agent-tools",
                 "rho-a2ui",
+                "rho-browser",
             },
         )
 

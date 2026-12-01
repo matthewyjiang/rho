@@ -38,7 +38,7 @@ struct FileOnly {
 
 /// Keys that keep their own serde types instead of registry rows. Loading
 /// each is spelled out in [`resolve`].
-const FILE_ONLY: [FileOnly; 7] = [
+const FILE_ONLY: [FileOnly; 8] = [
     FileOnly {
         key: "model.aliases",
         label: "Model aliases",
@@ -100,6 +100,17 @@ const FILE_ONLY: [FileOnly; 7] = [
             non_empty(
                 &config.openapi,
                 crate::tools::openapi::config::OpenApiConfig::is_empty,
+            )
+        },
+    },
+    FileOnly {
+        key: "browser",
+        label: "Browser",
+        docs: "/configuration#browser",
+        encode: |config| {
+            non_empty(
+                &config.browser,
+                crate::browser::config::BrowserConfig::is_empty,
             )
         },
     },
@@ -197,6 +208,7 @@ pub(crate) fn resolve(
             }),
             "mcp" => decode_table(item).map(|mcp| config.mcp = mcp),
             "openapi" => decode_table(item).map(|openapi| config.openapi = openapi),
+            "browser" => decode_table(item).map(|browser| config.browser = browser),
             "prompt_templates" => decode_table(item).and_then(|templates| {
                 crate::prompt_templates::validate(&templates)
                     .map_err(|error| format!("{error:#}"))?;
