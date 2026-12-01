@@ -108,7 +108,7 @@ A machine whose Rho predates `answer` refuses it: a hub's remote answers that it
 
 ## Approvals stay with people
 
-No tool here answers a session's approvals, plan approvals, secret requests, or an MCP server's request for input (an elicitation): `answer` refuses them, and the daemon refuses any agent's answer to them. When a turn asks for one, `wait` returns with `done: true`, `state: "waiting_for_input"`, and the request in `inputs`. A person answers it from `rho attach <session>` or the TUI, and the next `wait` follows the turn from there.
+No tool here answers a session's approvals, plan approvals, secret requests, or an MCP server's request for input (an elicitation): `answer` refuses them, and the daemon refuses any agent's answer to them. An elicitation lists in `inputs` as a `question` like any other; `answer` says that only a person may answer it, and it stays open. When a turn asks for one, `wait` returns with `done: true`, `state: "waiting_for_input"`, and the request in `inputs`. A person answers it from `rho attach <session>` or the TUI, and the next `wait` follows the turn from there.
 
 To let a session work unattended, give it a [permission mode](/configuration/permissions) that does not ask, as you would for `rho run`.
 

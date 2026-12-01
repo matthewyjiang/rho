@@ -252,10 +252,14 @@ When "Rho session updates" runs, the JSON body has `server` (the machine),
   where `allow_other` is true. If I say to skip it, pass `decline: true`
   instead of `answers`. If `answer` says the request is not open, someone
   already answered it: call `wait` with `timeout_secs: 0` and tell me where
-  the session is now.
-- An approval or a plan approval (`ask.kind` `approval` or `plan_approval`)
-  only I can answer, with `rho attach <session>` on that machine. Tell me
-  that, and don't prompt that session until it's answered.
+  the session is now. If it says the answers don't fit, fix them from the
+  choices it names and call it once more. If it says only a person may
+  answer, as for an MCP server's request for input, which also shows as a
+  question, treat it as an approval (next rule).
+- An approval or a plan approval (`ask.kind` `approval` or `plan_approval`),
+  or a question `answer` says only a person may answer, only I can answer,
+  with `rho attach <session>` on that machine. Tell me that, and don't prompt
+  that session until it's answered.
 - `completed` with no `inputs`: read `outcome.text`. If the goal needs another
   step, call `prompt` with the body's `server`, the session, the next
   instruction, and `notify: "grok"`. Otherwise tell me the result in two or

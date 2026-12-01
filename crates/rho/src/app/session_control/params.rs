@@ -345,7 +345,8 @@ pub(crate) struct AnswerParams {
     pub(crate) request: InputRequestId,
     /// The answers, by question `id`: the `label` or `value` of each choice
     /// picked, one for a question whose `selection` is `one`, or your own
-    /// text where the question has `allow_other`. Leave out to decline.
+    /// text where the question has `allow_other`. To decline, leave it out
+    /// and set `decline: true`.
     #[serde(default)]
     pub(crate) answers: Option<BTreeMap<String, Vec<String>>>,
     /// Decline to answer the questions, instead of giving `answers`.
