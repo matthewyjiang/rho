@@ -10,8 +10,10 @@ use std::{
 };
 
 use super::{
-    state::TransitionRefused, unix_now, Admission, JobEvent, JobId, JobRecord, JobState, JobStore,
-    JobSubject, Keeping, TurnEnd, TurnRecord,
+    retention::{self, ENDED_RUNS_KEPT},
+    state::TransitionRefused,
+    unix_now, Admission, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
+    TurnEnd, TurnRecord,
 };
 use crate::{
     caller_context::{Access, CallerContext},
@@ -185,6 +187,7 @@ impl JobRegistry {
         {
             let mut jobs = registry.lock();
             registry.interrupt_unfinished(&mut jobs);
+            registry.forget_ended_runs(&mut jobs);
             // A record written before turns had ids (#1777) names its last
             // turn from here on.
             for record in jobs.values_mut() {
@@ -226,8 +229,35 @@ impl JobRegistry {
             self.started.fetch_add(1, Ordering::Relaxed);
         }
         jobs.insert(record.id.clone(), record);
+        self.forget_ended_runs(&mut jobs);
         self.changed.notify_waiters();
         Ok(())
+    }
+
+    /// Forgets the ended subagent and workflow runs beyond the newest
+    /// [`ENDED_RUNS_KEPT`] and deletes their records, under the `jobs`
+    /// lock. A record that cannot be deleted is logged, and a restarted
+    /// daemon forgets it again.
+    fn forget_ended_runs(&self, jobs: &mut BTreeMap<JobId, JobRecord>) {
+        let beyond = retention::beyond_kept(jobs, ENDED_RUNS_KEPT);
+        if beyond.is_empty() {
+            return;
+        }
+        for id in &beyond {
+            let stored = jobs
+                .remove(id)
+                .is_some_and(|record| record.keeping == Keeping::Stored);
+            if stored {
+                if let Err(error) = self.store.remove(id) {
+                    tracing::error!(job = %id, %error, "could not delete job record");
+                }
+            }
+        }
+        tracing::info!(
+            forgotten = beyond.len(),
+            kept = ENDED_RUNS_KEPT,
+            "forgot the oldest ended subagent and workflow runs beyond the newest {ENDED_RUNS_KEPT}"
+        );
     }
 
     /// Resolves after the next change to any job: one added, moved, or

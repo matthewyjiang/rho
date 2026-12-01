@@ -44,7 +44,10 @@ use rho_protocol::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-use self::reads::{Read, Reads};
+use self::{
+    jobs_follow::JobsFollow,
+    reads::{Read, Reads},
+};
 use super::{
     daemon_events::{DaemonView, ReportRefusal},
     daemon_options::change_failure,
@@ -55,6 +58,7 @@ use crate::app::{
 };
 use crate::config::Config;
 
+mod jobs_follow;
 mod reads;
 
 enum Request {
@@ -95,7 +99,7 @@ pub(super) enum Target {
     Ended,
 }
 
-const LOST: &str = "lost the connection to the rho daemon";
+pub(super) const LOST: &str = "lost the connection to the rho daemon";
 pub(super) const REWIND_FAILED: &str = "could not rewind the workspace";
 
 /// The connection and session the next request goes to, once the session
@@ -287,10 +291,11 @@ impl DaemonRequests {
         let control_views = views.clone();
         // Control requests bypass configure, which can wait for a turn to end.
         let control_task = tokio::spawn(async move {
+            let jobs = JobsFollow::default();
             let mut reads = Reads::new();
             while let Some(change) = reads
                 .next_change(&mut control_requests, |read| {
-                    read.answer(control_target.clone(), &daemon, &control_views)
+                    read.answer(control_target.clone(), &daemon, &jobs, &control_views)
                 })
                 .await
             {

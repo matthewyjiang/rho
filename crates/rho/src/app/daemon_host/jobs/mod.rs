@@ -10,9 +10,10 @@
 //! daemon that restarts lists the jobs its predecessor ran and marks the
 //! ones it left unfinished as interrupted.
 //!
-//! A record is deleted only with a session the daemon discards having saved
-//! nothing (see `sessions/unload.rs`): no request could reopen it. Others
-//! stay; a retention policy is a follow-up.
+//! A record is deleted with a session the daemon discards having saved
+//! nothing (see `sessions/unload.rs`), since no request could reopen it,
+//! and once an ended subagent or workflow run falls beyond the newest
+//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay.
 
 use std::path::PathBuf;
 
@@ -22,6 +23,7 @@ use super::sessions::KeyDigest;
 use crate::{caller_context::CallerContext, workflow::RunId};
 
 mod registry;
+mod retention;
 mod state;
 mod store;
 

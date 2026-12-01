@@ -2,7 +2,8 @@
 //! so subscribed to, which writes a notification whenever that state
 //! changes. A settings namespace read with `rho/config/get` sends
 //! `rho/config/changed`; the models read with `rho/model/list` send
-//! `rho/model/changed`.
+//! `rho/model/changed`; the jobs listed with `rho/job/list` and `follow`
+//! send `rho/job/changed`.
 //!
 //! The daemon publishes each state whole into a watch. A forwarder compares
 //! each state it sees with the last one it sent and sends what differs, so
@@ -15,7 +16,10 @@
 //! one, so the response to a repeated read follows every notification of
 //! the forwarder it replaced.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
 
 use tokio::{sync::watch, task::AbortHandle};
 
@@ -24,6 +28,7 @@ use crate::{
     jsonrpc,
     methods::{
         ConfigChangedNotification, ConfigChangedParams, ConfigGetResponse, ConfigNamespace,
+        FinishedJobs, JobChangedNotification, JobChangedParams, JobListResponse,
         ModelChangedNotification, ModelList,
     },
     server_outbox::{Outbox, Outgoing},
@@ -53,11 +58,24 @@ impl ModelWatch {
     }
 }
 
+/// Every job the daemon keeps, published whole each time one changes.
+/// [`crate::Service::watch_jobs`] returns one; the connection answers with
+/// the jobs the query lists, then sends what changed of them as a
+/// `rho/job/changed` notification.
+pub struct JobWatch(watch::Receiver<Arc<JobListResponse>>);
+
+impl JobWatch {
+    pub fn new(receiver: watch::Receiver<Arc<JobListResponse>>) -> Self {
+        Self(receiver)
+    }
+}
+
 /// A state a connection watches; reading it again replaces its forwarder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Watched {
     Config(ConfigNamespace),
     Models,
+    Jobs,
 }
 
 /// A watched state's current forwarder.
@@ -115,6 +133,36 @@ impl Forwarders {
                     .expect("model notifications hold only JSON data")
             })
         });
+    }
+
+    /// Answers a followed `rho/job/list` with `watch`'s current jobs
+    /// through `answer`, then forwards what changed of the jobs `finished`
+    /// lists, replacing the connection's earlier job forwarder. Once the
+    /// connection has ended, it only answers.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime.
+    pub(crate) fn watch_jobs(
+        self: &Arc<Self>,
+        JobWatch(receiver): JobWatch,
+        finished: FinishedJobs,
+        outbox: Outbox,
+        answer: impl FnOnce(&JobListResponse),
+    ) {
+        self.watch(
+            Watched::Jobs,
+            receiver,
+            outbox,
+            answer,
+            move |sent, next| {
+                let changed = job_changes(finished, sent, next);
+                (!changed.is_empty()).then(|| {
+                    notification::<JobChangedNotification>(&changed)
+                        .expect("job notifications hold only JSON data")
+                })
+            },
+        );
     }
 
     /// Answers with `receiver`'s current state, then forwards what
@@ -251,3 +299,36 @@ fn config_changes(
             .expect("config notifications hold only JSON data"),
     )
 }
+
+/// What changed from `sent` to `next` of the jobs `finished` lists: each
+/// job that is new or differs and is listed in either, so a listed job
+/// that finishes is sent once more, and each job listed in `sent` that
+/// `next` no longer has.
+fn job_changes(
+    finished: FinishedJobs,
+    sent: &JobListResponse,
+    next: &JobListResponse,
+) -> JobChangedParams {
+    let before: HashMap<_, _> = sent.jobs.iter().map(|job| (&job.id, job)).collect();
+    let jobs = next
+        .jobs
+        .iter()
+        .filter(|job| {
+            let was = before.get(&job.id).copied();
+            was != Some(*job) && (finished.lists(job) || was.is_some_and(|was| finished.lists(was)))
+        })
+        .cloned()
+        .collect();
+    let kept: HashSet<_> = next.jobs.iter().map(|job| &job.id).collect();
+    let removed = sent
+        .jobs
+        .iter()
+        .filter(|job| finished.lists(job) && !kept.contains(&job.id))
+        .map(|job| job.id.clone())
+        .collect();
+    JobChangedParams::new(jobs, removed)
+}
+
+#[cfg(test)]
+#[path = "watch_forward_tests.rs"]
+mod tests;

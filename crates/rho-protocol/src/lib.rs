@@ -118,7 +118,7 @@ pub use client::{Client, ClientError, DaemonNotification, Notifications};
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
-pub use forward::{ConfigWatch, ModelWatch};
+pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
@@ -134,14 +134,15 @@ pub use methods::{
     ClientEnvironment, ClientHello, ClientInfo, ClientRole, CompactionCounts, CompactionId,
     CompactionStatus, CompactionTrigger, ContentBlock, Cursor, DaemonEnding, DaemonFeature,
     DaemonInfo, DaemonStatus, DaemonStoppingParams, DefaultAnswer, DefaultStyle, DetachReason,
-    EnvironmentOverride, GrantAccess, GrantWorkspaces, HelloAnswer, HelloParams, HelloResponse,
-    IdempotencyKey, InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobId,
-    JobKind, JobListParams, JobListResponse, JobLive, JobState, JobSummary, JobUsage, Location,
-    MessageId, Operation, PathScope, PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry,
-    PlanStatus, ProjectTrustMismatch, PromptAuthor, Question, QuestionAnswer, QuestionAsk,
-    QueuePlace, ReplaceParams, ReplaceResponse, Replay, Resolution, RestartParams, RestartResponse,
-    RetryReason, SecretAsk, SecretDestination, SecretValue, Selection, Seq, SessionActivity,
-    SessionAnswerParams, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
+    EnvironmentOverride, FinishedJobs, GrantAccess, GrantWorkspaces, HelloAnswer, HelloParams,
+    HelloResponse, IdempotencyKey, InputAnswer, InputAsker, InputRequest, InputRequestId,
+    InputTimeout, JobChangedParams, JobId, JobKind, JobListParams, JobListQuery, JobListResponse,
+    JobLive, JobState, JobSummary, JobUsage, Location, MessageId, Operation, PathScope,
+    PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus, ProjectTrustMismatch,
+    PromptAuthor, Question, QuestionAnswer, QuestionAsk, QueuePlace, ReplaceParams,
+    ReplaceResponse, Replay, Resolution, RestartParams, RestartResponse, RetryReason, SecretAsk,
+    SecretDestination, SecretValue, Selection, Seq, SessionActivity, SessionAnswerParams,
+    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
     SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
     SessionControlAction, SessionDetachParams, SessionDetachResponse, SessionDetachedParams,

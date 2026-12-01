@@ -13,9 +13,8 @@ use crate::{
     server_codec::encode_result,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
-    server_settings,
-    server_streams::{attach, login},
-    DaemonInfo, ErrorCode, FrameError, Message, MessageReader, Request, Response, RpcError,
+    server_streams, DaemonInfo, ErrorCode, FrameError, Message, MessageReader, Request, Response,
+    RpcError,
 };
 
 /// Why a connection stopped reading, when the framing did not break.
@@ -103,33 +102,12 @@ where
                         while calls.try_join_next().is_some() {}
                         continue;
                     }
-                    Ok(Route::Attach(request)) => {
+                    Ok(Route::Stream(request)) => {
                         let responder = Responder::new(id, outbox);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
-                            attach(&*service, request, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Login(params)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            login(&*service, params, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Watch(request)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            server_settings::watch(&*service, request, responder, &forwarders)
-                                .await;
+                            server_streams::serve(&*service, request, responder, &forwarders).await;
                         });
                         while calls.try_join_next().is_some() {}
                         continue;

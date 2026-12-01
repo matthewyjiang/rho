@@ -6,16 +6,16 @@ use serde_json::Value;
 use crate::{
     declared::{hello_protocol, Declared},
     methods::{
-        AuthLogin, AuthLoginParams, ConfigGet, Hello, HelloAnswered, ModelListMethod,
-        SessionAttach, SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams,
-        SessionObserve, AUTH_LOGIN, CONFIG_GET, HELLO, MODEL_LIST, SESSION_ATTACH, SESSION_DETACH,
+        AuthLogin, ConfigGet, Hello, HelloAnswered, JobListQueried, ModelListMethod, SessionAttach,
+        SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams, SessionObserve,
+        AUTH_LOGIN, CONFIG_GET, HELLO, JOB_LIST, MODEL_LIST, SESSION_ATTACH, SESSION_DETACH,
         SESSION_OBSERVE,
     },
     server::Service,
     server_calls::ServiceCall,
     server_codec::{decode_params, encode, encode_result},
     server_settings::WatchRequest,
-    server_streams::AttachRequest,
+    server_streams::{AttachRequest, StreamRequest},
     BuildSkew, ClientInfo, DaemonInfo, ErrorCode, HelloAnswer, HelloResponse, RpcError, VersionFix,
     VersionMismatch, PROTOCOL_VERSION,
 };
@@ -35,19 +35,13 @@ pub(crate) enum Route {
     Hello { response: Value, client: ClientInfo },
     /// The service answers it, in its own task.
     Call(ServiceCall),
-    /// `rho/session/attach` or `rho/session/observe`: the service answers
-    /// it in its own task, then the connection forwards the session's
-    /// events.
-    Attach(AttachRequest),
+    /// A request the service answers in its own task, after which the
+    /// connection keeps sending: an attach or observe, a login, a watched
+    /// read, or a job list.
+    Stream(StreamRequest),
     /// `rho/session/detach`: the connection stops that session's forwarder
     /// and answers in place.
     Detach(SessionDetachParams),
-    /// `rho/auth/login`: the service answers it in its own task, then the
-    /// connection forwards the login's prompt and end.
-    Login(AuthLoginParams),
-    /// `rho/config/get` or `rho/model/list`: the service answers it in its
-    /// own task, then the connection forwards the state's changes.
-    Watch(WatchRequest),
 }
 
 impl Connection {
@@ -122,16 +116,24 @@ impl Connection {
                     SESSION_ATTACH => {
                         let params = decode_params::<SessionAttach>(params)?;
                         declared.permit_setup(&params.setup)?;
-                        Ok(Route::Attach(AttachRequest::Attach(params)))
+                        Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
+                            params,
+                        ))))
                     }
-                    SESSION_OBSERVE => decode_params::<SessionObserve>(params)
-                        .map(|params| Route::Attach(AttachRequest::Observe(params))),
+                    SESSION_OBSERVE => decode_params::<SessionObserve>(params).map(|params| {
+                        Route::Stream(StreamRequest::Attach(AttachRequest::Observe(params)))
+                    }),
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
-                    AUTH_LOGIN => decode_params::<AuthLogin>(params).map(Route::Login),
-                    CONFIG_GET => decode_params::<ConfigGet>(params)
-                        .map(|params| Route::Watch(WatchRequest::Config(params))),
-                    MODEL_LIST => decode_params::<ModelListMethod>(params)
-                        .map(|params| Route::Watch(WatchRequest::Models(params))),
+                    AUTH_LOGIN => decode_params::<AuthLogin>(params)
+                        .map(|params| Route::Stream(StreamRequest::Login(params))),
+                    CONFIG_GET => decode_params::<ConfigGet>(params).map(|params| {
+                        Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
+                    }),
+                    MODEL_LIST => decode_params::<ModelListMethod>(params).map(|params| {
+                        Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
+                    }),
+                    JOB_LIST => decode_params::<JobListQueried>(params)
+                        .map(|query| Route::Stream(StreamRequest::Jobs(query))),
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {

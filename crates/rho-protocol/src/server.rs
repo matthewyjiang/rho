@@ -17,7 +17,7 @@ use crate::server_outbox::{self, Outgoing};
 use crate::server_read::{read_requests, Stopped};
 use crate::server_settings::SettingsService;
 use crate::{
-    forward::Forwarders,
+    forward::{Forwarders, JobWatch},
     login_relay::LoginStream,
     methods::{
         AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
@@ -675,6 +675,16 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Answers `rho/job/list`.
     fn list_jobs(&self) -> impl Future<Output = JobListResponse> + Send;
+
+    /// Answers a `rho/job/list` that follows the list: every job, published
+    /// whole again each time one changes. The connection answers with the
+    /// current list, then sends what changed as `rho/job/changed` until it
+    /// lists with `follow` again or ends. `None`, the default, answers
+    /// with [`Self::list_jobs`] once; a service that returns a watch names
+    /// [`DaemonFeature::JobChanges`] in [`Self::features`].
+    fn watch_jobs(&self) -> impl Future<Output = Option<JobWatch>> + Send {
+        std::future::ready(None)
+    }
 
     /// Handles `rho/worktree/prune`: remove the session worktrees that are
     /// safe to remove, or with `dry_run` only say which, and report each.

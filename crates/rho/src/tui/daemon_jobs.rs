@@ -8,7 +8,9 @@
 //! (`daemon_subagents`, `daemon_workflows`). The rails ask for the jobs
 //! when a session is first followed, once whenever a turn ends, and while a
 //! turn runs or the last list named a run the rails show, the only times
-//! one can start or change, at most once per [`RAIL_POLL`].
+//! one can start or change, at most once per [`RAIL_POLL`]. A daemon that
+//! follows the list sends its changes by itself (`daemon_requests/jobs_follow.rs`), and
+//! a read then asks nothing of it.
 //!
 //! The daemon delivers results itself. A finished subagent row leaves when
 //! the transcript shows its result, or [`ENDED_RETENTION`] after its run

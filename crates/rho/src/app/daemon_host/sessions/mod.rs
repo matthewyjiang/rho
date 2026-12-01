@@ -605,6 +605,11 @@ impl Sessions {
         &self.settings
     }
 
+    /// Whether the daemon has any session loaded.
+    pub(super) fn any_loaded(&self) -> bool {
+        !self.loaded().is_empty()
+    }
+
     /// What `rho/job/list` reports of loaded session `session`'s job from
     /// its stream; `None` for a session the daemon has not loaded.
     pub(super) fn session_live(&self, session: &SessionId) -> Option<rho_protocol::JobLive> {

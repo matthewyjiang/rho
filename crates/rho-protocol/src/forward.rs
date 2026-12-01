@@ -21,13 +21,14 @@
 //! login or with the connection, and dropping its stream then tells the
 //! login its client left.
 //!
-//! A connection also has one forwarder per settings namespace it read, and
-//! one for the models it listed; see [`watched`].
+//! A connection also has one forwarder per settings namespace it read, one
+//! for the models it listed, and one for the jobs it follows; see
+//! [`watched`].
 
 #[path = "watch_forward.rs"]
 mod watched;
 
-pub use watched::{ConfigWatch, ModelWatch};
+pub use watched::{ConfigWatch, JobWatch, ModelWatch};
 
 use std::{
     collections::HashMap,
