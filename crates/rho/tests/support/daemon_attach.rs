@@ -15,11 +15,11 @@ use tokio::{
 };
 
 use super::sessions::{
-    answer, blue, first_request, prompt_a_supervised_write, settled, settled_job, Follower,
-    Sandbox, DEADLINE, REPLY,
+    answer, blue, first_request, prompt_a_supervised_write, settled_job, Follower, Sandbox,
+    DEADLINE, REPLY,
 };
 #[cfg(unix)]
-use super::sessions::{fake_antigravity, ANTIGRAVITY_REPLY};
+use super::sessions::{delegate_to_fake_antigravity, ExternalRun, ANTIGRAVITY_REPLY};
 
 /// A `rho attach` process and its JSONL stream.
 struct Attach {
@@ -548,23 +548,7 @@ async fn attach_follows_a_subagent_run() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attach_replays_an_ended_external_subagent_run() {
     let sandbox = Sandbox::new();
-    let environment = fake_antigravity(&sandbox);
-    sandbox.set_permission_mode("bypass");
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
-    let call = json!({
-        "id": "delegate",
-        "name": "agent",
-        "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
-    });
-    sandbox
-        .prompt_tool_call_with_environment(&client, &session, &call, environment)
-        .await;
-    let parent = settled_job(&sandbox, &client, &session).await;
-    let run = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
 
     let (status, lines) = Attach::spawn(
         &sandbox,

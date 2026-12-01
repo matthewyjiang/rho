@@ -45,7 +45,8 @@ pub(crate) trait RateLimitRecorder: Send {
 }
 
 /// Hears each attach event an external agent run records, in the order it
-/// records them, from its prompt on, so a host can show the run live.
+/// records them, from its prompt to how it ended, so a host can show the
+/// run live.
 ///
 /// Called on the run's own task as each event is recorded, before the run's
 /// status says it ended, so an implementor that only queues the event (a
@@ -116,10 +117,15 @@ impl StatusSink {
 
     /// Records `event`, and tells the observer, if any.
     fn record(&mut self, event: AttachmentEvent) {
-        if let Some(observer) = self.observer.as_mut() {
-            observer.recorded(&event);
-        }
+        self.tell(&event);
         self.inner.record_attachment(event);
+    }
+
+    /// Tells the observer, if any, that the run recorded `event`.
+    fn tell(&mut self, event: &AttachmentEvent) {
+        if let Some(observer) = self.observer.as_mut() {
+            observer.recorded(event);
+        }
     }
 
     pub(crate) fn mark_running(&mut self) {
@@ -156,18 +162,22 @@ impl StatusSink {
     }
 
     pub(crate) async fn fail(&mut self, error: impl Into<String>) {
+        let error = error.into();
+        self.tell(&AttachmentEvent::Failed(error.clone()));
         self.inner.finish_error(error);
         self.flush_rate_limits().await;
     }
 
     pub(crate) async fn stop(&mut self, reason: &str, terminal: &TerminalResult) {
         apply_terminal_metadata(&mut self.inner.status, terminal);
+        self.tell(&AttachmentEvent::Cancelled);
         self.inner.finish_stopped(reason);
         self.flush_rate_limits().await;
     }
 
     pub(crate) async fn succeed(&mut self, terminal: &TerminalResult) {
         apply_terminal_metadata(&mut self.inner.status, terminal);
+        self.tell(&AttachmentEvent::Completed);
         self.inner.finish_ok(Some(terminal.result_text.clone()));
         self.flush_rate_limits().await;
     }
@@ -175,6 +185,7 @@ impl StatusSink {
     /// A turn that ended without success; `error` is what the run reports.
     pub(crate) async fn fail_turn(&mut self, terminal: &TerminalResult, error: String) {
         apply_terminal_metadata(&mut self.inner.status, terminal);
+        self.tell(&AttachmentEvent::Failed(error.clone()));
         self.inner.finish_error(error);
         self.flush_rate_limits().await;
     }

@@ -9,7 +9,7 @@ use super::{AgentEntry, SubagentManager, ValidatedMessage};
 use crate::{
     app::{
         agent_executor::{AgentRunHandle, ChildConversation, LaunchWorkspace},
-        subagent_pool::{child_events, RunTranscript, StartedSubagent},
+        subagent_pool::{child_events, RunSession, StartedSubagent},
     },
     session::SessionPersistence,
 };
@@ -75,13 +75,10 @@ impl SubagentManager {
         // result only to be refused for a reason that held all along.
         // A run on another runtime is followed under a session too, which
         // holds no conversation Rho can continue.
-        let session = match (entry.handle.transcript(), entry.handle.session()) {
-            (RunTranscript::SessionFile, Some(session)) => session.clone(),
-            (RunTranscript::SessionFile, None) | (RunTranscript::Followed, _) => {
-                return Err(cannot(
-                    "only a Rho-runtime run keeps a session to continue; start a new run instead",
-                ));
-            }
+        let Some(RunSession::Saved(session)) = entry.handle.session().cloned() else {
+            return Err(cannot(
+                "only a Rho-runtime run keeps a session to continue; start a new run instead",
+            ));
         };
         let launch = entry
             .launch

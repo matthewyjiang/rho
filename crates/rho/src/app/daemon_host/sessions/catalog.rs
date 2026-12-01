@@ -124,7 +124,8 @@ impl Sessions {
     }
 
     /// Deletes a saved session and the sessions it owns, its subagents' and
-    /// forks', unloading it and its loaded forks first.
+    /// forks', unloading it and its loaded forks first, and drops what its
+    /// ended external subagents showed.
     /// The sessions it started through session control stay.
     pub(in crate::app::daemon_host) async fn delete(
         &self,
@@ -223,6 +224,11 @@ impl Sessions {
         for gone in std::iter::once(&id).chain(forks) {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            // What its ended external subagents showed, which no file the
+            // delete removed holds, goes too.
+            self.subagents
+                .feeds()
+                .forget(&self.jobs.run_sessions_under(gone));
         }
         tracing::info!(session = %id, child_sessions, "deleted session");
         Ok(SessionDeleteResponse {})

@@ -7,7 +7,8 @@
 //! - a workflow run is a tool call Rho starts itself (`rho-workflow-<run>`),
 //!   since the `workflow` tool call that launched it already finished;
 //! - a subagent is a child session, named by its own session id, or by its
-//!   run id when its runtime keeps no Rho session. A child with a session
+//!   run id when a daemon before 3.10 gave its run none, as for a run on
+//!   another runtime. A child with a session
 //!   reports its state itself ([`super::subagents`]), so its finalization
 //!   only withdraws the capability to cancel it.
 //!
@@ -38,9 +39,9 @@ const WORKFLOW_TOOL_CALL: &str = "rho-workflow-";
 enum Entity {
     Terminal(String),
     ToolCall(String),
-    /// A subagent whose runtime keeps no Rho session, by its run.
+    /// A subagent the daemon gave no session, by its run.
     Subagent(String),
-    /// A subagent with a Rho session, which reports its state itself.
+    /// A subagent with a session, which reports its state itself.
     Child(String),
 }
 

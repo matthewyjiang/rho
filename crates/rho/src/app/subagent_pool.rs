@@ -16,8 +16,15 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use super::{
     agent_concurrency::{AgentConcurrency, QueueWatch},
     agent_executor::AgentRunHandle,
+    session_events::{external_options, ExternalEvents},
 };
-use crate::{subagent::RunStatus, workflow::RunId};
+use crate::{
+    cli_runtime::status_sink::RunObserver,
+    permission::PermissionMode,
+    run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    subagent::RunStatus,
+    workflow::RunId,
+};
 
 /// Where a session's in-process agent runs take capacity, its subagents and
 /// its workflow runs' agent nodes, and who else hears of them.
@@ -108,8 +115,8 @@ pub(crate) trait ChildObserver: Send + Sync {
 }
 
 /// What a child run tells the observer that follows it (#1668): a Rho
-/// child's session, or the one a run on an external agent runtime shows
-/// (`session_events::ExternalRunFeed`).
+/// child's session, or the one a run on an external agent runtime is
+/// followed under ([`ExternalRunFeed`]).
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
     /// whose id is `agent`. Sent once, before any [`Self::Session`].
@@ -128,6 +135,49 @@ pub(crate) type ChildEventSender = UnboundedSender<ChildEvent>;
 /// The observer's end of a [`ChildEventSender`].
 pub(crate) type ChildEvents = UnboundedReceiver<ChildEvent>;
 
+/// Tells a run's observer what a run on an external agent runtime records,
+/// as the events of the session it is followed under: opens that session
+/// with the run's first recorded event, its prompt, once the run has
+/// capacity and starts.
+pub(crate) struct ExternalRunFeed {
+    events: ChildEventSender,
+    /// The session's opening, until it is sent.
+    opening: Option<ChildEvent>,
+    mapped: ExternalEvents,
+}
+
+impl ExternalRunFeed {
+    /// What follows a run of the agent bound as `identity`, in permission
+    /// mode `mode`, for an observer that hears its events on `events`;
+    /// `None` when nobody follows the run.
+    pub(crate) fn of(
+        events: Option<ChildEventSender>,
+        identity: &RunArtifactIdentity,
+        mode: PermissionMode,
+    ) -> Option<Box<dyn RunObserver>> {
+        let events = events?;
+        Some(Box::new(Self {
+            events,
+            opening: Some(ChildEvent::Opened {
+                options: Box::new(external_options(identity, mode)),
+                agent: identity.agent_id.clone(),
+            }),
+            mapped: ExternalEvents::default(),
+        }))
+    }
+}
+
+impl RunObserver for ExternalRunFeed {
+    fn recorded(&mut self, event: &AttachmentEvent) {
+        let opening = self.opening.take();
+        let events = self.mapped.map(event).into_iter().map(ChildEvent::Session);
+        for event in opening.into_iter().chain(events) {
+            // The observer went away: nobody follows the run any more.
+            let _ = self.events.send(event);
+        }
+    }
+}
+
 /// The event channel of a run about to start: both ends when `observer`
 /// will hear of the run, neither when nobody follows it.
 pub(crate) fn child_events(
@@ -140,10 +190,9 @@ pub(crate) fn child_events(
 pub(crate) struct StartedSubagent {
     /// The run's id among its parent session's runs.
     pub(crate) run_id: String,
-    /// The session the run shows its events under.
-    pub(crate) session: Option<rho_sdk::SessionId>,
-    /// Where the run's events are once it ends.
-    pub(crate) transcript: RunTranscript,
+    /// The session the run shows its events under; `None` for a run on an
+    /// external runtime launched without the sender of `events`.
+    pub(crate) session: Option<RunSession>,
     /// The directory the run works in.
     pub(crate) workspace: PathBuf,
     /// The run's status, from `queued` until it is terminal.
@@ -155,15 +204,24 @@ pub(crate) struct StartedSubagent {
     pub(crate) events: Option<ChildEvents>,
 }
 
-/// Where a child run's events are once the run ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RunTranscript {
-    /// In the session file the run saved: a Rho child's.
-    SessionFile,
-    /// Only in what its observer kept of them: a run on an external agent
-    /// runtime, which keeps that runtime's own conversation and saves no
-    /// Rho session file.
-    Followed,
+/// The session a child run shows its events under, and whether Rho saves
+/// it: where the run's events are once it ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RunSession {
+    /// The session a Rho child writes and saves.
+    Saved(rho_sdk::SessionId),
+    /// The session a run on an external agent runtime is followed under.
+    /// The runtime keeps its own conversation; Rho saves none, so the run's
+    /// events are only what its observer kept of them.
+    Followed(rho_sdk::SessionId),
+}
+
+impl RunSession {
+    pub(crate) fn id(&self) -> &rho_sdk::SessionId {
+        match self {
+            Self::Saved(id) | Self::Followed(id) => id,
+        }
+    }
 }
 
 impl StartedSubagent {
@@ -178,7 +236,6 @@ impl StartedSubagent {
         Self {
             run_id,
             session: handle.session().cloned(),
-            transcript: handle.transcript(),
             workspace,
             status: handle.clone_status_watch(),
             queue: handle.queue(),
@@ -213,3 +270,7 @@ pub(crate) enum WorkflowEnd {
     /// The run failed, was denied or blocked, or could not be driven.
     Failed(String),
 }
+
+#[cfg(test)]
+#[path = "subagent_pool_tests.rs"]
+mod tests;

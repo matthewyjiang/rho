@@ -223,8 +223,11 @@ pub enum BackgroundItem {
     /// A subagent the daemon runs for the session, by its run id.
     Subagent {
         run: String,
-        /// The subagent's own session, once it opened one; runtimes that
-        /// keep no Rho session never have one.
+        /// The subagent's own session, once it opened one. A run on Claude
+        /// Code or Antigravity keeps that runtime's own conversation and is
+        /// followed under a session the daemon only streams: observing it
+        /// replays what the daemon kept of the run, and nothing can prompt,
+        /// fork or resume it. A daemon before 3.10 gives such a run none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionId>,
     },
@@ -235,8 +238,10 @@ pub enum BackgroundItem {
 }
 
 /// A subagent as a client follows it: its run, as
-/// [`BackgroundItem::Subagent`] names it, and its own session when its
-/// runtime keeps one, which [`super::SESSION_OBSERVE`] follows.
+/// [`BackgroundItem::Subagent`] names it, and its own session, which
+/// [`super::SESSION_OBSERVE`] follows: the Rho session a Rho run writes, or
+/// the one a run on Claude Code or Antigravity is followed under, which
+/// replays only while the daemon keeps the run's events.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SubagentRef {

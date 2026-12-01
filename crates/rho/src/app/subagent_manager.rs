@@ -53,7 +53,7 @@ pub struct SubagentSnapshot {
 pub(crate) struct BackgroundChild {
     pub(crate) run: String,
     pub(crate) title: String,
-    /// The child's own session, when its runtime keeps one.
+    /// The child's own session, when it has one: see [`AgentRunHandle::session`].
     pub(crate) session: Option<rho_sdk::SessionId>,
     /// `Running` until the run ended, then how it ended.
     pub(crate) state: subagent::RunState,
@@ -65,7 +65,7 @@ pub(crate) struct SubagentTaskIdentity {
     pub run_id: String,
     pub agent_id: String,
     pub task: String,
-    /// The run's own session, when its runtime keeps one.
+    /// The run's own session, when it has one: see [`AgentRunHandle::session`].
     pub session: Option<rho_sdk::SessionId>,
 }
 
@@ -588,7 +588,7 @@ impl SubagentManager {
     }
 
     /// The run tool call `call` of the bound parent session started,
-    /// running or not, with its own session when its runtime keeps one.
+    /// running or not, with its own session when it has one.
     /// `None` when more than one did: a provider may reuse a call id across
     /// turns, and no run is better than another call's.
     pub(crate) fn run_started_by(
@@ -603,7 +603,12 @@ impl SubagentManager {
             .filter(|(_, entry)| {
                 entry.session_id == parent && entry.started_by.as_deref() == Some(call)
             })
-            .map(|(id, entry)| (id.clone(), entry.handle.session().cloned()));
+            .map(|(id, entry)| {
+                (
+                    id.clone(),
+                    entry.handle.session().map(|session| session.id().clone()),
+                )
+            });
         let run = started.next()?;
         started.next().is_none().then_some(run)
     }
@@ -638,7 +643,7 @@ impl SubagentManager {
             run_id: id,
             agent_id: entry.agent_id.clone(),
             task,
-            session: entry.handle.session().cloned(),
+            session: entry.handle.session().map(|session| session.id().clone()),
         })
     }
 
@@ -740,7 +745,7 @@ impl SubagentManager {
                     BackgroundChild {
                         run: id.clone(),
                         title,
-                        session: entry.handle.session().cloned(),
+                        session: entry.handle.session().map(|session| session.id().clone()),
                         state,
                     },
                 )

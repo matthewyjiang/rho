@@ -5,48 +5,19 @@ use rho_protocol::{
     display::{
         NotificationDelivery, Presentation, ToolCard, ToolCardStatus, ToolFamily, ToolHeader,
     },
-    ContentBlock, MessageId, ModelRef, PermissionMode as WireMode, SessionEvent as WireEvent,
-    ToolCallId, ToolCallUpdate, ToolStatus,
+    CardTone, ContentBlock, MessageId, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate,
+    ToolStatus,
 };
 use rho_sdk::model::ContextUsage;
-use tokio::sync::mpsc;
 
-use super::ExternalRunFeed;
-use crate::{
-    agent::AgentRuntime,
-    app::subagent_pool::ChildEvent,
-    cli_runtime::status_sink::RunObserver,
-    permission::PermissionMode,
-    presentation::parent_message_card,
-    run_artifacts::{AttachmentEvent, RunArtifactIdentity},
-};
+use super::ExternalEvents;
+use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 
-/// What the feed of a run of `worker` on Antigravity, pinned to `model`
-/// and in `mode`, sends when the run records `recorded`, in order.
-fn sent(
-    model: Option<&str>,
-    mode: PermissionMode,
-    recorded: Vec<AttachmentEvent>,
-) -> Vec<ChildEvent> {
-    let identity = RunArtifactIdentity {
-        agent_id: "worker".into(),
-        agent_fingerprint: "fingerprint".into(),
-        provider: "antigravity".into(),
-        model: model.map(str::to_owned),
-        runtime: AgentRuntime::Antigravity,
-        reasoning: None,
-    };
-    let (events, mut sent) = mpsc::unbounded_channel();
-    let mut feed = ExternalRunFeed::new(events, &identity, mode);
-    for event in &recorded {
-        feed.recorded(event);
-    }
-    std::iter::from_fn(|| sent.try_recv().ok()).collect()
-}
-
-/// `events`' session events, with each message id named by the order it
-/// first appears in, as `m0`, `m1`, ...
-fn session_events(events: Vec<ChildEvent>) -> Vec<WireEvent> {
+/// The events `recorded` maps to, in order, with each message id named by
+/// the order it first appears in, as `m0`, `m1`, ..., and each card by
+/// what it shows alone.
+fn mapped(recorded: Vec<AttachmentEvent>) -> Vec<WireEvent> {
+    let mut external = ExternalEvents::default();
     let mut names: HashMap<MessageId, MessageId> = HashMap::new();
     let mut name = |id: &mut MessageId| {
         let count = names.len();
@@ -55,22 +26,31 @@ fn session_events(events: Vec<ChildEvent>) -> Vec<WireEvent> {
             .or_insert_with(|| MessageId::new(format!("m{count}")))
             .clone();
     };
-    events
-        .into_iter()
-        .filter_map(|event| match event {
-            ChildEvent::Session(event) => Some(event),
-            ChildEvent::Opened { .. } => None,
-        })
+    recorded
+        .iter()
+        .flat_map(|event| external.map(event))
         .map(|mut event| {
             match &mut event {
                 WireEvent::UserMessage { message, .. }
                 | WireEvent::AgentMessageChunk { message, .. }
                 | WireEvent::ThoughtChunk { message, .. } => name(message),
+                WireEvent::Card { display, .. } => event = shown_card(display.take()),
                 _ => {}
             }
             event
         })
         .collect()
+}
+
+/// A card that shows `display`, with its text left out.
+fn shown_card(display: Option<Box<rho_protocol::display::NotificationCard>>) -> WireEvent {
+    WireEvent::Card {
+        title: String::new(),
+        markdown: String::new(),
+        plain: String::new(),
+        tone: CardTone::Neutral,
+        display,
+    }
 }
 
 fn card(status: ToolCardStatus) -> ToolCard {
@@ -96,12 +76,18 @@ fn call(id: &str, status: ToolStatus, title: Option<&str>, display: Presentation
 
 // Covers: an external run's recorded events show as its session's: the
 // prompt as a user message, its text and reasoning as messages split at
-// tool calls, its calls by their keys with the cards Rho draws, and its
-// context use; what only its status tells shows nothing.
+// tool calls and parent messages, its calls by their keys (a numbered id
+// for one without) with the cards Rho draws, a parent's message as its
+// card, and its context use; what only its status tells shows nothing.
 #[test]
 fn an_external_runs_record_shows_as_its_sessions_events() {
     let finished = Presentation::Card(card(ToolCardStatus::Ok));
     let text = |text: &str| AttachmentEvent::AssistantTextDelta(text.into());
+    let message = parent_message_card(
+        "Also lint.".into(),
+        NotificationDelivery::Received,
+        "steered into the running turn".into(),
+    );
     let recorded = vec![
         AttachmentEvent::Prompt("Run the tests.".into()),
         AttachmentEvent::StepStarted,
@@ -117,29 +103,34 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
             presentation: finished.clone(),
         },
         text("All pass."),
+        AttachmentEvent::Message(Box::new(message.clone())),
+        text("Linting."),
+        AttachmentEvent::ToolFinished {
+            key: None,
+            presentation: finished.clone(),
+        },
         AttachmentEvent::ContextUsage(ContextUsage::provider_reported(1200, Some(200_000))),
         AttachmentEvent::Completed,
     ];
 
-    let shown = session_events(sent(None, PermissionMode::Bypass, recorded));
+    let shown = mapped(recorded);
 
-    let message = |id: &str| MessageId::new(id);
     let chunk = |id: &str, text: &str| WireEvent::AgentMessageChunk {
-        message: message(id),
+        message: MessageId::new(id),
         text: text.into(),
     };
     assert_eq!(
         shown,
         vec![
             WireEvent::UserMessage {
-                message: message("m0"),
+                message: MessageId::new("m0"),
                 content: vec![ContentBlock::Text {
                     text: "Run the tests.".into()
                 }],
                 steer: None,
             },
             WireEvent::ThoughtChunk {
-                message: message("m1"),
+                message: MessageId::new("m1"),
                 text: "Plan.".into()
             },
             chunk("m2", "Running "),
@@ -150,8 +141,11 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
                 Some("cargo test"),
                 Presentation::Card(card(ToolCardStatus::Running)),
             ),
-            call("run-1", ToolStatus::Completed, None, finished),
+            call("run-1", ToolStatus::Completed, None, finished.clone()),
             chunk("m3", "All pass."),
+            shown_card(Some(Box::new(message))),
+            chunk("m4", "Linting."),
+            call("unnamed-call-1", ToolStatus::Completed, None, finished),
             WireEvent::Usage {
                 used_tokens: 1200,
                 window_tokens: Some(200_000),
@@ -161,92 +155,56 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
     );
 }
 
-// Covers: the session opens once, before its first event, as the agent
-// with the model and mode it was bound with; an agent that pins no model
-// shows its runtime's default.
+// Covers: a run's end closes the calls it left open, as the plan an agent
+// never finishes, with their last cards showing how the run ended, so
+// followers stop showing them running; finished calls stay as they were.
 #[test]
-fn an_external_runs_session_opens_once_with_its_binding() {
-    let opened = |model: Option<&str>| {
-        let sent = sent(
-            model,
-            PermissionMode::AllowEdits,
-            vec![
-                AttachmentEvent::Prompt("Go.".into()),
-                AttachmentEvent::Notice("acp: note".into()),
-            ],
-        );
-        let first = matches!(sent.first(), Some(ChildEvent::Opened { .. }));
-        let opened = sent
-            .into_iter()
-            .filter_map(|event| match event {
-                ChildEvent::Opened { options, agent } => Some((
-                    agent,
-                    options.model.current,
-                    options.permission_mode.current,
-                )),
-                ChildEvent::Session(_) => None,
-            })
-            .collect::<Vec<_>>();
-        (first, opened)
+fn a_runs_end_closes_the_calls_it_left_open() {
+    let progress = || {
+        card(ToolCardStatus::Running).with_facts(vec![rho_protocol::display::ToolFact::Text {
+            text: "2 of 3".into(),
+        }])
     };
-    let model = |model: &str| ModelRef {
-        provider: "antigravity".into(),
-        model: model.into(),
+    let closed = |end: AttachmentEvent| {
+        let mut external = ExternalEvents::default();
+        for event in [
+            AttachmentEvent::ToolStarted {
+                key: Some("plan".into()),
+                card: card(ToolCardStatus::Running),
+            },
+            AttachmentEvent::ToolStarted {
+                key: Some("run-1".into()),
+                card: card(ToolCardStatus::Running),
+            },
+            AttachmentEvent::ToolFinished {
+                key: Some("run-1".into()),
+                presentation: Presentation::Card(card(ToolCardStatus::Ok)),
+            },
+            AttachmentEvent::ToolUpdated {
+                key: Some("plan".into()),
+                card: progress(),
+            },
+        ] {
+            external.map(&event);
+        }
+        external.map(&end)
+    };
+    let plan = |status: ToolStatus, shows: ToolCardStatus| {
+        let mut card = progress();
+        card.status = shows;
+        vec![call("plan", status, None, Presentation::Card(card))]
     };
 
     assert_eq!(
-        [opened(Some("gemini-3.8-flash")), opened(None)],
         [
-            (
-                true,
-                vec![(
-                    "worker".to_owned(),
-                    model("gemini-3.8-flash"),
-                    WireMode::AllowEdits
-                )]
-            ),
-            (
-                true,
-                vec![("worker".to_owned(), model("default"), WireMode::AllowEdits)]
-            ),
-        ]
-    );
-}
-
-// Covers: a parent's message the run received shows as the notification
-// card Rho draws for it, and the run's text after it starts a new message.
-#[test]
-fn a_parent_message_shows_as_its_card() {
-    let message = parent_message_card(
-        "Also lint.".into(),
-        NotificationDelivery::Received,
-        "steered into the running turn".into(),
-    );
-    let shown = session_events(sent(
-        None,
-        PermissionMode::Bypass,
-        vec![
-            AttachmentEvent::AssistantTextDelta("Testing.".into()),
-            AttachmentEvent::Message(Box::new(message.clone())),
-            AttachmentEvent::AssistantTextDelta("Linting.".into()),
+            closed(AttachmentEvent::Completed),
+            closed(AttachmentEvent::Cancelled),
+            closed(AttachmentEvent::Failed("boom".into())),
         ],
-    ));
-
-    let shapes = shown
-        .iter()
-        .map(|event| match event {
-            WireEvent::AgentMessageChunk { message, .. } => format!("text {}", message.as_str()),
-            WireEvent::Card { display, .. } => {
-                format!(
-                    "card shows the message: {}",
-                    display.as_deref() == Some(&message)
-                )
-            }
-            other => format!("{other:?}"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        shapes,
-        ["text m0", "card shows the message: true", "text m1"]
+        [
+            plan(ToolStatus::Completed, ToolCardStatus::Ok),
+            plan(ToolStatus::Cancelled, ToolCardStatus::Interrupted),
+            plan(ToolStatus::Failed, ToolCardStatus::Error),
+        ]
     );
 }

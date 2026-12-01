@@ -71,8 +71,8 @@ use crate::app::{
 /// output at (`sessions::output::READ_EVERY`, whose cost is measured there).
 const OBSERVE_AGAIN: Duration = Duration::from_millis(250);
 
-/// The id a child session has on ACP: its own Rho session's, or its run's
-/// when its runtime keeps no Rho session.
+/// The id a child session has on ACP: its own session's, or its run's
+/// when the daemon gave it none.
 pub(super) fn child_id(run: &str, session: Option<&SessionId>) -> String {
     session.map_or_else(|| run.to_owned(), |session| session.as_str().to_owned())
 }
@@ -186,8 +186,8 @@ impl Subagents {
             .is_some_and(|known| known.parent == parent)
     }
 
-    /// Relays each running subagent of `work` that writes a Rho session and
-    /// is not relayed yet, once `parent` announced it.
+    /// Relays each running subagent of `work` that has a session and is not
+    /// relayed yet, once `parent` announced it.
     pub(super) fn follow(
         &self,
         cx: &V2ConnectionTo<Client>,
@@ -353,7 +353,7 @@ impl Subagents {
     }
 }
 
-/// The running subagents of `work` that write a Rho session, by ACP id.
+/// The running subagents of `work` that have a session, by ACP id.
 fn sessions(work: &[BackgroundWork]) -> impl Iterator<Item = (String, SessionId)> + '_ {
     work.iter()
         .filter(|work| work.status.is_running())

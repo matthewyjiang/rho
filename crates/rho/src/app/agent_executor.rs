@@ -21,7 +21,7 @@ use super::{
         NoticePostError, NoticePoster, SteeringSlot, SubagentNotice, SubagentNoticeBridge,
         ValidatedMessage,
     },
-    subagent_pool::{ChildEventSender, RunTranscript},
+    subagent_pool::{ChildEventSender, ExternalRunFeed, RunSession},
     title_agent::{generate_title, TitleRequest},
 };
 
@@ -180,11 +180,9 @@ pub(crate) struct AgentRunHandle {
     messaging: MessagingSupport,
     /// Where the run waits for capacity, while it does.
     queue: QueueWatch,
-    /// The session the run shows its events under: the Rho session a Rho
-    /// child writes, or the one an external runtime's run is followed
-    /// under ([`crate::app::session_events::ExternalRunFeed`]).
-    session: Option<rho_sdk::SessionId>,
-    transcript: RunTranscript,
+    /// The session the run shows its events under; `None` for a run on
+    /// an external runtime that nobody follows.
+    session: Option<RunSession>,
 }
 
 impl AgentRunHandle {
@@ -214,16 +212,11 @@ impl AgentRunHandle {
         self.queue.clone()
     }
 
-    /// The session the run shows its events under. Only a Rho child's
-    /// ([`RunTranscript::SessionFile`]) is saved: an external runtime keeps
-    /// its own conversation.
-    pub(crate) fn session(&self) -> Option<&rho_sdk::SessionId> {
+    /// The session the run shows its events under: the one a Rho child
+    /// saves, or the one a run on an external runtime is followed under;
+    /// `None` for an external run nobody follows.
+    pub(crate) fn session(&self) -> Option<&RunSession> {
         self.session.as_ref()
-    }
-
-    /// Where the run's events are once it ends.
-    pub(crate) fn transcript(&self) -> RunTranscript {
-        self.transcript
     }
 
     /// Clone of the live status watch used while the run is in flight.
@@ -271,8 +264,6 @@ impl AgentRunHandle {
             messaging: MessagingSupport::Queued { messages },
             queue: QueueWatch::default(),
             session: None,
-            // Queued messaging: an external runtime's run.
-            transcript: RunTranscript::Followed,
         }
     }
 
@@ -290,8 +281,6 @@ impl AgentRunHandle {
             messaging: MessagingSupport::Queued { messages },
             queue: QueueWatch::default(),
             session: None,
-            // Queued messaging: an external runtime's run.
-            transcript: RunTranscript::Followed,
         }
     }
 }
@@ -572,11 +561,12 @@ impl AgentExecutor {
         let queued = self.concurrency.join(capacity_class);
         let queue = queued.watch();
         // A Rho child writes the session it was given; a run on another
-        // runtime shows its events under it, and keeps its runtime's own.
-        let child_session = Some(session.id().clone());
-        let transcript = match bound.rho_config() {
-            Some(_) => RunTranscript::SessionFile,
-            None => RunTranscript::Followed,
+        // runtime keeps its runtime's own, and shows its events under the
+        // given one to a host that follows it.
+        let child_session = match (bound.rho_config(), &events) {
+            (Some(_), _) => Some(RunSession::Saved(session.id().clone())),
+            (None, Some(_)) => Some(RunSession::Followed(session.id().clone())),
+            (None, None) => None,
         };
         // The run's title counts toward the session it works for, as the
         // run's own usage does; a run nobody delegated keeps it.
@@ -670,7 +660,7 @@ impl AgentExecutor {
                 Launch::ClaudeCli(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
                     session.overrides.observer =
-                        external_feed(events, &session.identity, session.permission_mode);
+                        ExternalRunFeed::of(events, &session.identity, session.permission_mode);
                     session.parent_messages = parent_rx;
                     session.persistence = persistence;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
@@ -682,7 +672,7 @@ impl AgentExecutor {
                 Launch::Antigravity(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
                     session.overrides.observer =
-                        external_feed(events, &session.identity, session.permission_mode);
+                        ExternalRunFeed::of(events, &session.identity, session.permission_mode);
                     session.parent_messages = parent_rx;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
                     if let Some(frozen) = frozen_cli {
@@ -769,7 +759,6 @@ impl AgentExecutor {
             completion,
             queue,
             session: child_session,
-            transcript,
             messaging,
         })
     }
@@ -809,20 +798,6 @@ enum RunTitle {
     Generate,
     /// The title the run it follows up had.
     Keep(String),
-}
-
-/// What follows a run on an external runtime, bound as `identity` in
-/// `mode`, for a host that hears its events on `events`.
-fn external_feed(
-    events: Option<ChildEventSender>,
-    identity: &crate::run_artifacts::RunArtifactIdentity,
-    mode: crate::permission::PermissionMode,
-) -> Option<Box<dyn crate::cli_runtime::status_sink::RunObserver>> {
-    events.map(|events| {
-        Box::new(super::session_events::ExternalRunFeed::new(
-            events, identity, mode,
-        )) as Box<dyn crate::cli_runtime::status_sink::RunObserver>
-    })
 }
 
 struct FrozenCliLaunch {

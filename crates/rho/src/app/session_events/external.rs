@@ -1,25 +1,23 @@
 //! The session a run on an external agent runtime (Claude Code,
-//! Antigravity) shows its followers: the wire events of what the run
-//! records ([`AttachmentEvent`]), sent to the daemon that follows the run as
-//! a Rho child's are ([`ChildEvent`]), so clients observe it the same way.
+//! Antigravity) is followed under: the wire events of what the run records
+//! ([`AttachmentEvent`]), so clients observe it as they observe a Rho
+//! child's session, and the options that session shows.
 //!
 //! The run keeps its runtime's own conversation; Rho saves no session file
-//! of it, so what clients see of it is what its follower kept of these
-//! events. How the run ended comes from its status, as a Rho child's does.
+//! of it. How the run ended comes from its status, as a Rho child's does.
 
 use rho_protocol::{
-    display::{Presentation, ToolCard, ToolCardStatus, ToolHeader},
+    display::{Presentation, ToolCard, ToolCardStatus},
     ContentBlock, ModelChoice, ModelOptions, ModelRef, PermissionModeOptions,
     SessionEvent as WireEvent, SessionOptions, ToolCallId, ToolCallUpdate, ToolStatus,
 };
 
 use super::{
+    card, header_title,
     message_ids::{fresh_message_id, ChunkKind, MessageStream},
-    status_update,
+    status_update, CallIds,
 };
 use crate::{
-    app::subagent_pool::{ChildEvent, ChildEventSender},
-    cli_runtime::status_sink::RunObserver,
     display_transcript::{DisplayRow, NotificationRow},
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
@@ -29,38 +27,35 @@ use crate::{
 /// chooses, and reports which only as the run goes.
 const RUNTIME_DEFAULT_MODEL: &str = "default";
 
-/// Streams one external run's session to its follower. Opens the session
-/// with the run's first recorded event, its prompt, once the run has
-/// capacity and starts.
-pub(crate) struct ExternalRunFeed {
-    events: ChildEventSender,
-    /// The session's options and agent, until the session opens.
-    unopened: Option<(SessionOptions, String)>,
+/// Maps one external run's recorded events, in order, to its session's.
+#[derive(Default)]
+pub(crate) struct ExternalEvents {
     messages: MessageStream,
+    /// Ids for calls recorded without a key.
+    calls: CallIds,
+    /// The calls started and not finished, in the order they started, with
+    /// the card each last showed: the run's end closes them, as an agent's
+    /// plan, which it never finishes.
+    open: Vec<(ToolCallId, ToolCard)>,
 }
 
-impl ExternalRunFeed {
-    /// The feed of a run of agent `agent`, bound as `identity`, in
-    /// permission mode `mode`, sending to `events`.
-    pub(crate) fn new(
-        events: ChildEventSender,
-        identity: &RunArtifactIdentity,
-        mode: PermissionMode,
-    ) -> Self {
-        Self {
-            events,
-            unopened: Some((options(identity, mode), identity.agent_id.clone())),
-            messages: MessageStream::default(),
-        }
-    }
-
-    fn send(&self, event: ChildEvent) {
-        // The follower went away: nobody watches the run any more.
-        let _ = self.events.send(event);
-    }
-
+impl ExternalEvents {
     /// The wire events of `event`; none for what clients are told another
     /// way, or not at all.
+    pub(crate) fn map(&mut self, event: &AttachmentEvent) -> Vec<WireEvent> {
+        let events = self.wire_events(event);
+        if events.iter().any(|event| {
+            !matches!(
+                event,
+                WireEvent::AgentMessageChunk { .. } | WireEvent::ThoughtChunk { .. }
+            )
+        }) {
+            // Text after anything else starts a message.
+            self.messages.interrupt();
+        }
+        events
+    }
+
     fn wire_events(&mut self, event: &AttachmentEvent) -> Vec<WireEvent> {
         match event {
             AttachmentEvent::Prompt(text) => vec![WireEvent::UserMessage {
@@ -68,12 +63,12 @@ impl ExternalRunFeed {
                 content: vec![ContentBlock::Text { text: text.clone() }],
                 steer: None,
             }],
-            AttachmentEvent::Message(card) => {
+            AttachmentEvent::Message(message) => {
                 let row = DisplayRow::Notification(Box::new(NotificationRow {
-                    card: (**card).clone(),
+                    card: (**message).clone(),
                     info: None,
                 }));
-                vec![super::card(&row).event]
+                vec![card(&row).event]
             }
             AttachmentEvent::AssistantTextDelta(text) => vec![WireEvent::AgentMessageChunk {
                 message: self.messages.chunk(ChunkKind::Agent),
@@ -84,13 +79,21 @@ impl ExternalRunFeed {
                 text: text.clone(),
             }],
             AttachmentEvent::ToolStarted { key, card } => {
+                let id = self.call_id(key.as_deref());
+                self.shown(&id, card);
                 vec![WireEvent::tool_call(ToolCallUpdate {
-                    title: card_title(card),
-                    ..card_update(key.as_deref(), card)
+                    title: header_title(card.header.clone()),
+                    display: Some(Presentation::Card(card.clone())),
+                    ..status_update(id, tool_status(card.status))
                 })]
             }
             AttachmentEvent::ToolUpdated { key, card } => {
-                vec![WireEvent::tool_call(card_update(key.as_deref(), card))]
+                let id = self.call_id(key.as_deref());
+                self.shown(&id, card);
+                vec![WireEvent::tool_call(ToolCallUpdate {
+                    display: Some(Presentation::Card(card.clone())),
+                    ..status_update(id, tool_status(card.status))
+                })]
             }
             AttachmentEvent::ToolFinished { key, presentation } => {
                 let status = match presentation {
@@ -99,9 +102,11 @@ impl ExternalRunFeed {
                     }
                     Presentation::Notification(_) => Some(ToolStatus::Completed),
                 };
+                let id = self.call_id(key.as_deref());
+                self.open.retain(|(open, _)| *open != id);
                 vec![WireEvent::tool_call(ToolCallUpdate {
                     display: Some(presentation.clone()),
-                    ..status_update(call_id(key.as_deref()), status)
+                    ..status_update(id, status)
                 })]
             }
             AttachmentEvent::Notice(text) => vec![WireEvent::Notice { text: text.clone() }],
@@ -114,48 +119,60 @@ impl ExternalRunFeed {
                 })
                 .into_iter()
                 .collect(),
+            // The run's end closes its open calls as it ended; how it ended
+            // comes from its status, which the run's follower reports.
+            AttachmentEvent::Completed => self.close_open(ToolCardStatus::Ok),
+            AttachmentEvent::Cancelled => self.close_open(ToolCardStatus::Interrupted),
+            AttachmentEvent::Failed(_) => self.close_open(ToolCardStatus::Error),
             // Argument previews are a Rho child's alone; a model call's
-            // usage and a step's start show in the run's status; the run's
-            // end comes from its status, which the follower reports.
+            // usage and a step's start show in the run's status.
             AttachmentEvent::ToolPreview { .. }
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }
             | AttachmentEvent::StepStarted
-            | AttachmentEvent::ProviderStreamReset
-            | AttachmentEvent::Completed
-            | AttachmentEvent::Cancelled
-            | AttachmentEvent::Failed(_) => Vec::new(),
+            | AttachmentEvent::ProviderStreamReset => Vec::new(),
+        }
+    }
+
+    /// Keeps call `id` open with `card`, while the card shows it running.
+    fn shown(&mut self, id: &ToolCallId, card: &ToolCard) {
+        self.open.retain(|(open, _)| open != id);
+        if card.status == ToolCardStatus::Running {
+            self.open.push((id.clone(), card.clone()));
+        }
+    }
+
+    /// Closes the calls still open, their last cards showing `status`.
+    fn close_open(&mut self, status: ToolCardStatus) -> Vec<WireEvent> {
+        std::mem::take(&mut self.open)
+            .into_iter()
+            .map(|(id, mut card)| {
+                card.status = status;
+                WireEvent::tool_call(ToolCallUpdate {
+                    display: Some(Presentation::Card(card)),
+                    ..status_update(id, tool_status(status))
+                })
+            })
+            .collect()
+    }
+
+    /// Call `key`'s id; for a call recorded without a key, which no later
+    /// event names, a numbered one.
+    fn call_id(&mut self, key: Option<&str>) -> ToolCallId {
+        match key {
+            Some(key) => ToolCallId::new(key),
+            None => self.calls.open(""),
         }
     }
 }
 
-impl RunObserver for ExternalRunFeed {
-    fn recorded(&mut self, event: &AttachmentEvent) {
-        if let Some((options, agent)) = self.unopened.take() {
-            self.send(ChildEvent::Opened {
-                options: Box::new(options),
-                agent,
-            });
-        }
-        let events = self.wire_events(event);
-        if events.iter().any(|event| {
-            !matches!(
-                event,
-                WireEvent::AgentMessageChunk { .. } | WireEvent::ThoughtChunk { .. }
-            )
-        }) {
-            // Text after anything else starts a message.
-            self.messages.interrupt();
-        }
-        for event in events {
-            self.send(ChildEvent::Session(event));
-        }
-    }
-}
-
-/// The options an external run's session shows: the model and mode it was
-/// bound with, which nobody changes while it runs.
-fn options(identity: &RunArtifactIdentity, mode: PermissionMode) -> SessionOptions {
+/// The options the session of an external run, bound as `identity` in
+/// `mode`, shows: the model and mode it was bound with, which nobody
+/// changes while it runs.
+pub(crate) fn external_options(
+    identity: &RunArtifactIdentity,
+    mode: PermissionMode,
+) -> SessionOptions {
     let model = identity
         .model
         .clone()
@@ -183,43 +200,6 @@ fn options(identity: &RunArtifactIdentity, mode: PermissionMode) -> SessionOptio
         commands: Vec::new(),
         added_dirs: Vec::new(),
     }
-}
-
-/// The update that shows `card` as call `key`'s, with the status it draws.
-fn card_update(key: Option<&str>, card: &ToolCard) -> ToolCallUpdate {
-    ToolCallUpdate {
-        display: Some(Presentation::Card(card.clone())),
-        ..status_update(call_id(key), tool_status(card.status))
-    }
-}
-
-/// The title of the call `card` shows, as its header names it without
-/// the status marker: a shell call's bare command, as a Rho child's.
-fn card_title(card: &ToolCard) -> Option<String> {
-    match &card.header {
-        ToolHeader::Call {
-            verb,
-            primary: Some(primary),
-        } if !primary.is_empty() => Some(format!("{verb}({primary})")),
-        ToolHeader::Call { verb, .. } => Some(verb.clone()),
-        ToolHeader::Shell {
-            command: Some(command),
-            ..
-        } if !command.is_empty() => Some(command.clone()),
-        ToolHeader::Shell { prompt, .. } => Some(prompt.clone()),
-        ToolHeader::StatusFirst { identity, .. } => Some(identity.clone()),
-        // `Unknown`, or a header a newer protocol adds.
-        _ => None,
-    }
-}
-
-/// Call `key`'s id; a fresh one for a call recorded without a key, which no
-/// later event names.
-fn call_id(key: Option<&str>) -> ToolCallId {
-    ToolCallId::new(key.map_or_else(
-        || format!("call-{}", uuid::Uuid::new_v4()),
-        ToOwned::to_owned,
-    ))
 }
 
 fn tool_status(status: ToolCardStatus) -> Option<ToolStatus> {

@@ -14,11 +14,11 @@
 //! stopped because the daemon is stopping ends `interrupted`, as does one
 //! the daemon's stop leaves unfinished (see `JobRegistry`).
 //!
-//! A run on the Rho runtime also streams its session's events (#1668): the
-//! task that follows its status writes them to a stream clients observe by
-//! the run's session (see `sessions::child_feeds`), with the job's states
-//! and how the run ended. Runs on other runtimes keep no Rho session and
-//! stream nothing.
+//! A run also streams its session's events (#1668): the task that follows
+//! its status writes them to a stream clients observe by the run's session
+//! (see `sessions::child_feeds`), with the job's states and how the run
+//! ended. A run on the Rho runtime writes that session; one on Claude Code
+//! or Antigravity keeps its runtime's own and is followed under it.
 //!
 //! A workflow run's job is `running` while the session drives the run, then
 //! takes how the drive ended. A drive the daemon's stop cuts short ends
@@ -203,7 +203,6 @@ impl ChildObserver for ChildJobs {
         let StartedSubagent {
             run_id,
             session,
-            transcript,
             workspace,
             status,
             queue,
@@ -215,7 +214,7 @@ impl ChildObserver for ChildJobs {
         let record = JobRecord::new_subagent(
             self.parent.clone(),
             workspace.clone(),
-            session.clone(),
+            session.as_ref().map(|session| session.id().clone()),
             run_id.clone(),
             worktree,
         );
@@ -224,9 +223,7 @@ impl ChildObserver for ChildJobs {
         // its stream.
         let followed = session.zip(events).map(|(session, events)| Followed {
             events: Some(events),
-            stream: self
-                .feeds
-                .list(session, workspace, &record.state, transcript),
+            stream: self.feeds.list(session, workspace, &record.state),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");

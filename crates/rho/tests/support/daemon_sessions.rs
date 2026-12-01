@@ -1156,6 +1156,76 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
         .collect()
 }
 
+/// A daemon session that delegated "Run the tests." to the scripted
+/// Antigravity of [`fake_antigravity`], from a client that finds it, once
+/// the run ended, its result reached the session, and the turn that took
+/// the result ended.
+#[cfg(unix)]
+pub(super) struct ExternalRun {
+    pub(super) client: Client,
+    pub(super) session: SessionId,
+    /// The environment of the client that prompted.
+    pub(super) environment: ClientEnvironment,
+    /// The run's job.
+    pub(super) run: JobSummary,
+}
+
+#[cfg(unix)]
+pub(super) async fn delegate_to_fake_antigravity(sandbox: &Sandbox) -> ExternalRun {
+    let environment = fake_antigravity(sandbox);
+    // Antigravity runs only in modes whose permissions it can enforce.
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &delegate, environment.clone())
+        .await;
+    let parent = settled_job(sandbox, &client, &session).await;
+    let run = settled(sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+    sandbox
+        .poll_until("the run's result to reach the parent", async || {
+            mentions(sandbox, &session, ANTIGRAVITY_REPLY).then_some(())
+        })
+        .await;
+    settled_job(sandbox, &client, &session).await;
+    ExternalRun {
+        client,
+        session,
+        environment,
+        run,
+    }
+}
+
+/// The status of the saved result of call `id` among `records`, as the
+/// model was told it, if any.
+fn tool_result_status(records: &[serde_json::Value], id: &str) -> Option<serde_json::Value> {
+    fn find(value: &serde_json::Value, id: &str) -> Option<serde_json::Value> {
+        match value {
+            serde_json::Value::Object(object) => {
+                if object.get("id").and_then(serde_json::Value::as_str) == Some(id)
+                    && object.contains_key("content")
+                {
+                    if let Some(status) = object.get("status") {
+                        return Some(status.clone());
+                    }
+                }
+                object.values().find_map(|value| find(value, id))
+            }
+            serde_json::Value::Array(values) => values.iter().find_map(|value| find(value, id)),
+            _ => None,
+        }
+    }
+    records.iter().find_map(|record| find(record, id))
+}
+
 /// Has `session` follow up the subagent run `first` with `call`, a call its
 /// `tool-call` fixture makes, and returns the follow-up's job once it ended.
 async fn follow_up(
@@ -1282,40 +1352,26 @@ async fn a_follow_up_runs_in_its_parents_narrower_mode() {
 // ended is refused as one no Rho follow-up continues, though the daemon
 // follows the run under a session of its own: that session holds what the
 // run showed, not a conversation the Rho runtime can take up. No second
-// run starts.
+// run starts. The refusal names the runtime as its reason: while no file
+// is saved for such a session, a follow-up that missed the runtime would
+// be refused anyway, as one of a session never saved, which says nothing
+// to the model about starting a new run on the same agent.
 // Owner: subagent follow-up.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_external_runs_session_takes_no_rho_follow_up() {
     let sandbox = Sandbox::new();
-    let environment = fake_antigravity(&sandbox);
-    sandbox.set_permission_mode("bypass");
-    let client = sandbox.start_daemon("tool-call").await;
-    let session = sandbox.new_session(&client).await;
-    let delegate = serde_json::json!({
-        "id": "delegate",
-        "name": "agent",
-        "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
-    });
-    sandbox
-        .prompt_tool_call_with_environment(&client, &session, &delegate, environment.clone())
-        .await;
-    let parent = settled_job(&sandbox, &client, &session).await;
-    let first = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
-    sandbox
-        .poll_until("the run's result to reach the parent", async || {
-            mentions(&sandbox, &session, ANTIGRAVITY_REPLY).then_some(())
-        })
-        .await;
-    settled_job(&sandbox, &client, &session).await;
+    let ExternalRun {
+        client,
+        session,
+        environment,
+        run,
+    } = delegate_to_fake_antigravity(&sandbox).await;
 
     let follow_up = serde_json::json!({
         "id": "follow-up",
         "name": "agents",
-        "arguments": {"action": "message", "id": first.run, "message": "Run them again."},
+        "arguments": {"action": "message", "id": run.run, "message": "Run them again."},
     });
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &follow_up, environment)
@@ -1329,11 +1385,58 @@ async fn an_external_runs_session_takes_no_rho_follow_up() {
         .count();
     assert_eq!(
         (
-            first.session.is_some(),
+            run.session.is_some(),
             runs,
+            tool_result_status(&sandbox.session_records(&session), "follow-up"),
             mentions(&sandbox, &session, "only a Rho-runtime run keeps a session"),
         ),
-        (true, 1, true),
+        (true, 1, Some(serde_json::json!("Failed")), true),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: deleting a session drops what its ended external subagents
+// showed, which the daemon kept for want of a session file: observing such
+// a run's session then fails, as reading a deleted session's does.
+// Owner: session delete.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_session_drops_its_external_runs_events() {
+    let sandbox = Sandbox::new();
+    let ExternalRun {
+        client,
+        session,
+        run,
+        ..
+    } = delegate_to_fake_antigravity(&sandbox).await;
+    let run_session = run
+        .session
+        .clone()
+        .expect("the run is followed under a session");
+    let observe = async || {
+        client
+            .request::<rho_protocol::methods::SessionObserve>(&rho_protocol::SessionObserveParams {
+                session: run_session.clone(),
+                after: None,
+            })
+            .await
+            .map(drop)
+            .map_err(|error| error.error_code())
+    };
+    let before = observe().await;
+
+    client
+        .request::<rho_protocol::methods::SessionDelete>(&rho_protocol::SessionDeleteParams {
+            session: session.clone(),
+            unless_attached: false,
+            work: rho_protocol::DeleteWork::Refuse,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (before, observe().await),
+        (Ok(()), Err(Some(rho_protocol::ErrorCode::SessionNotFound))),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

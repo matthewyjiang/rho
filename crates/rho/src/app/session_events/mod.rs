@@ -8,7 +8,9 @@
 //! the same presenter (`ToolCallUpdate::display`), and close calls left
 //! unfinished as `failed`,
 //! so a conversation reads the same whether a client watched it live or
-//! received it replayed, apart from how its text was chunked. Only live
+//! received it replayed, apart from how its text was chunked.
+//! [`ExternalEvents`] maps what a run on an external agent runtime records
+//! to the events of the session it is followed under. Only live
 //! turns report usage, compactions, discarded responses, provider retries,
 //! the provider's hosted tools, and steers' ids and deliveries; saved rows
 //! hold none, and the daemon tells titles itself.
@@ -51,7 +53,7 @@ mod replay;
 mod test_support;
 mod tools;
 
-pub(crate) use external::ExternalRunFeed;
+pub(crate) use external::{external_options, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
 pub(crate) use replay::{row_locations, row_user_message_id, SavedTranscript, SavedTurn};
@@ -95,6 +97,28 @@ impl FeedEvent {
             None => 0,
         };
         Some(encoded_len(&self.event)? + notification)
+    }
+}
+
+/// The title a call's card `header` names it by, without the status
+/// marker the card draws: a shell call's bare command. `None` for a shell
+/// call with no command yet, which `$` alone would read as, and for a
+/// header Rho's presenter never writes.
+fn header_title(header: ToolHeader) -> Option<String> {
+    match header {
+        ToolHeader::Shell {
+            command: Some(command),
+            ..
+        } => Some(command),
+        ToolHeader::Shell { command: None, .. } => None,
+        ToolHeader::StatusFirst { identity, .. } => Some(identity),
+        ToolHeader::Call {
+            verb,
+            primary: Some(primary),
+        } if !primary.is_empty() => Some(format!("{verb}({primary})")),
+        ToolHeader::Call { verb, .. } => Some(verb),
+        // `Unknown`, or a header a newer protocol adds.
+        _ => None,
     }
 }
 
@@ -241,12 +265,6 @@ fn tool_title(
         return command.to_owned();
     }
     let title = match call_header(name, arguments, metadata, cwd, mcp_tools) {
-        ToolHeader::Shell {
-            command: Some(command),
-            ..
-        } => command,
-        // A shell call with no command yet; `$` alone would read as one.
-        ToolHeader::Shell { command: None, .. } => name.to_owned(),
         // Its verb has a tense, which a title set once would keep after
         // the call ended: the action names it instead.
         ToolHeader::StatusFirst { detail, .. } if name == crate::session::search::TOOL_NAME => {
@@ -255,14 +273,7 @@ fn tool_title(
                 None => name.to_owned(),
             }
         }
-        ToolHeader::StatusFirst { identity, .. } => identity,
-        ToolHeader::Call {
-            verb,
-            primary: Some(primary),
-        } if !primary.is_empty() => format!("{verb}({primary})"),
-        ToolHeader::Call { verb, .. } => verb,
-        // Rho's presenter writes no `Unknown` header.
-        _ => name.to_owned(),
+        header => header_title(header).unwrap_or_else(|| name.to_owned()),
     };
     match mcp_tools.identify(name) {
         Some(identity) => format!("{}/{title}", identity.server),

@@ -6,7 +6,7 @@ use rho_sdk::SessionId;
 use tokio::sync::watch;
 
 use super::{ChildFeeds, Listed, Runs, KEPT_STREAM_BYTES};
-use crate::app::{daemon_host::jobs::JobState, subagent_pool::RunTranscript};
+use crate::app::{daemon_host::jobs::JobState, subagent_pool::RunSession};
 
 fn options() -> wire::SessionOptions {
     wire::SessionOptions {
@@ -34,14 +34,13 @@ fn options() -> wire::SessionOptions {
 // the list, as an observe reads its session's file.
 #[test]
 fn an_ended_external_runs_stream_stays_listed() {
-    let replayed = |transcript: RunTranscript| {
+    let replayed = |session: fn(SessionId) -> RunSession| {
         let feeds = ChildFeeds::default();
-        let session = SessionId::new();
+        let id = SessionId::new();
         let stream = feeds.list(
-            session.clone(),
+            session(id.clone()),
             PathBuf::from("/work"),
             &JobState::Running,
-            transcript,
         );
         stream.open(options(), "worker".into());
         stream.publish([wire::SessionEvent::UserMessage {
@@ -51,60 +50,44 @@ fn an_ended_external_runs_stream_stays_listed() {
         }]);
         drop(stream);
         feeds
-            .attach(&session, /*after*/ None)
+            .attach(&id, /*after*/ None)
             .map(|(response, _)| response.replay_events > 0)
     };
 
     assert_eq!(
-        [
-            replayed(RunTranscript::Followed),
-            replayed(RunTranscript::SessionFile)
-        ],
+        [replayed(RunSession::Followed), replayed(RunSession::Saved)],
         [Some(true), None]
     );
 }
 
 // Covers: the kept streams of ended runs drop the oldest once together
-// they hold more than their budget, and a run listed again is no longer
-// counted as kept.
+// they hold more than their budget.
 #[test]
 fn kept_streams_past_their_budget_drop_the_oldest() {
     let mut runs = Runs::default();
-    let listed = || Listed {
-        workspace: PathBuf::from("/work"),
-        feed: watch::channel(None).1,
-    };
-    let [first, second, third] = [SessionId::new(), SessionId::new(), SessionId::new()];
+    let sessions = [(); 4].map(|()| SessionId::new());
     let third_of_budget = KEPT_STREAM_BYTES / 3;
-    for session in [&first, &second, &third] {
-        runs.insert(session.clone(), listed());
-        runs.keep(session.clone(), third_of_budget);
+    // Three thirds fit, rounded down; the fourth's last byte does not.
+    for (session, bytes) in sessions.iter().zip([
+        third_of_budget,
+        third_of_budget,
+        third_of_budget,
+        KEPT_STREAM_BYTES - 3 * third_of_budget + 1,
+    ]) {
+        runs.listed.insert(
+            session.clone(),
+            Listed {
+                workspace: PathBuf::from("/work"),
+                feed: watch::channel(None).1,
+            },
+        );
+        runs.keep(session.clone(), bytes);
     }
-    // Listed again, as a workflow node that runs again is: it stops
-    // counting, so one more just fits.
-    runs.insert(second.clone(), listed());
-    let fourth = SessionId::new();
-    runs.insert(fourth.clone(), listed());
-    runs.keep(fourth.clone(), third_of_budget + 1);
-    let mut kept = runs.kept.iter().map(|(session, _)| session.clone());
-    let kept = [kept.next(), kept.next(), kept.next()];
-    let one_more = SessionId::new();
-    runs.insert(one_more.clone(), listed());
-    runs.keep(one_more.clone(), 1);
 
     assert_eq!(
-        (
-            kept,
-            [&first, &second, &third, &fourth, &one_more]
-                .map(|session| runs.listed.contains_key(session)),
-        ),
-        (
-            [
-                Some(first.clone()),
-                Some(third.clone()),
-                Some(fourth.clone())
-            ],
-            [false, true, true, true, true]
-        )
+        sessions
+            .each_ref()
+            .map(|session| runs.listed.contains_key(session)),
+        [false, true, true, true]
     );
 }

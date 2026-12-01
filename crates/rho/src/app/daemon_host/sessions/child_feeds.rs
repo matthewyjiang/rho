@@ -30,7 +30,7 @@ use rho_sdk::SessionId;
 use tokio::sync::watch;
 
 use super::{attach_response, feed::Feed};
-use crate::app::{daemon_host::jobs::JobState, subagent_pool::RunTranscript};
+use crate::app::{daemon_host::jobs::JobState, subagent_pool::RunSession};
 
 /// How many bytes of events the ended external runs' streams keep in all.
 //
@@ -58,16 +58,6 @@ struct Runs {
 }
 
 impl Runs {
-    /// Lists `listed` for `session`, which is no longer kept if it was.
-    fn insert(&mut self, session: SessionId, listed: Listed) {
-        if let Some(at) = self.kept.iter().position(|(kept, _)| *kept == session) {
-            if let Some((_, bytes)) = self.kept.remove(at) {
-                self.kept_bytes -= bytes;
-            }
-        }
-        self.listed.insert(session, listed);
-    }
-
     /// Keeps the stream of `session`'s ended run listed, which holds
     /// `bytes`, dropping the oldest kept ones past [`KEPT_STREAM_BYTES`].
     fn keep(&mut self, session: SessionId, bytes: usize) {
@@ -79,7 +69,7 @@ impl Runs {
             };
             self.kept_bytes -= bytes;
             self.listed.remove(&dropped);
-            tracing::info!(
+            tracing::warn!(
                 session = %dropped,
                 budget = KEPT_STREAM_BYTES,
                 asked = self.kept_bytes + bytes,
@@ -100,30 +90,32 @@ struct Listed {
 impl ChildFeeds {
     /// Lists the stream of a run about to write `session` in `workspace`,
     /// whose job is in `state`. The stream is listed until the returned
-    /// [`ChildStream`] drops.
-    /// Once the run ends, a [`RunTranscript::Followed`] one's stream stays
-    /// listed.
+    /// [`ChildStream`] drops, or for a [`RunSession::Followed`] one, which
+    /// nothing saves, until the kept streams outgrow their budget.
     pub(in crate::app::daemon_host) fn list(
         &self,
-        session: SessionId,
+        session: RunSession,
         workspace: PathBuf,
         state: &JobState,
-        transcript: RunTranscript,
     ) -> ChildStream {
         let (feed, listed) = watch::channel(None);
-        self.runs().insert(
-            session.clone(),
+        let mut runs = self.runs();
+        // A kept stream is a followed run's, whose session no other run
+        // shows under; one listed again would be dropped with it.
+        debug_assert!(!runs.kept.iter().any(|(kept, _)| kept == session.id()));
+        runs.listed.insert(
+            session.id().clone(),
             Listed {
                 workspace,
                 feed: listed,
             },
         );
+        drop(runs);
         ChildStream {
             feeds: self.clone(),
             session,
             turn: wire::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
             state: state.into(),
-            transcript,
             feed,
         }
     }
@@ -152,6 +144,26 @@ impl ChildFeeds {
         Some(feed.live())
     }
 
+    /// Drops the kept streams of the ended runs that wrote or were followed
+    /// under `sessions`, as when the session they ran for is deleted.
+    /// Streams of runs under way stay listed.
+    pub(super) fn forget(&self, sessions: &[SessionId]) {
+        let mut runs = self.runs();
+        let Runs {
+            listed,
+            kept,
+            kept_bytes,
+        } = &mut *runs;
+        kept.retain(|(session, bytes)| {
+            if !sessions.contains(session) {
+                return true;
+            }
+            listed.remove(session);
+            *kept_bytes -= bytes;
+            false
+        });
+    }
+
     fn runs(&self) -> MutexGuard<'_, Runs> {
         // Entries are only inserted and removed whole, with their bytes.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
@@ -163,12 +175,11 @@ impl ChildFeeds {
 /// keeps it listed.
 pub(in crate::app::daemon_host) struct ChildStream {
     feeds: ChildFeeds,
-    session: SessionId,
+    session: RunSession,
     /// The stream's one turn: the run.
     turn: wire::TurnId,
     /// Where the run's job is, which the feed opens in.
     state: wire::JobState,
-    transcript: RunTranscript,
     feed: watch::Sender<Option<Arc<Feed>>>,
 }
 
@@ -261,7 +272,7 @@ impl Drop for ChildStream {
         // have listed its stream already.
         if !runs
             .listed
-            .get(&self.session)
+            .get(self.session.id())
             .is_some_and(|listed| listed.feed.same_channel(&self.feed.subscribe()))
         {
             return;
@@ -271,13 +282,13 @@ impl Drop for ChildStream {
             .borrow()
             .as_ref()
             .map(|feed| feed.buffered_bytes());
-        match (self.transcript, kept) {
+        match (&self.session, kept) {
             // Nothing else holds the run's events.
-            (RunTranscript::Followed, Some(bytes)) => runs.keep(self.session.clone(), bytes),
+            (RunSession::Followed(session), Some(bytes)) => runs.keep(session.clone(), bytes),
             // Read from the session's file from here on; a run that never
             // opened its stream has nothing to show.
-            (RunTranscript::SessionFile | RunTranscript::Followed, _) => {
-                runs.listed.remove(&self.session);
+            (RunSession::Saved(session) | RunSession::Followed(session), _) => {
+                runs.listed.remove(session);
             }
         }
     }
