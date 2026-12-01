@@ -101,9 +101,10 @@ jobs:
         # browser's executor (Client::handshake_with_io).
         run: cargo clippy -p rho-protocol --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Run workspace tests
-        # Linux leg of the native PTY suite (tui_pty_native); the platform and
-        # macos-pr jobs cover macOS and Windows. Nextest runs every test in its own process
-        # and schedules across test binaries; doctests run in their own step.
+        # Linux leg of the native PTY suite (tui_pty_native); the platform job
+        # covers Windows, and macOS on pushes. Nextest runs every test in its
+        # own process and schedules across test binaries; doctests run in
+        # their own step.
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
         run: cargo nextest run --workspace --locked --no-fail-fast
@@ -189,10 +190,10 @@ jobs:
       fail-fast: false
       matrix:
         # Linux runs the workspace tests in the quality job; a Linux leg here
-        # repeated that suite on the same OS. Pull requests run macOS in
-        # macos-pr instead: GitHub allows an account 5 concurrent macOS jobs,
-        # shared with rho-ui, so a pull request takes one only after quality
-        # passes and only for the platform-sensitive tests.
+        # repeated that suite on the same OS. macOS runs only on pushes:
+        # GitHub allows an account 5 concurrent macOS jobs, shared with
+        # rho-ui, and its arm64 runner shortage dropped pull request macOS
+        # jobs. A macOS-only break turns main red and gets a fix PR.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
@@ -201,7 +202,6 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          # macos-pr restores this job's macOS cache by this key.
           shared-key: platform-${{ matrix.os }}
           # Pull requests restore main's cache. Saving one per pull request
           # pushed the repository past its 10 GB cache limit and evicted it.
@@ -211,9 +211,7 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Run Clippy
-        # Lints the macOS-only code Linux's Clippy never compiles. Main runs
-        # it too, so the cache macos-pr restores holds Clippy's dependencies.
-        # Keep it in step with macos-pr's Clippy step.
+        # Lints the macOS-only code Linux's Clippy never compiles.
         if: runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Compile and test the workspace
@@ -229,58 +227,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: native-pty-${{ matrix.os }}-artifacts
-          path: ${{ runner.temp }}/rho-pty-native-artifacts/
-          if-no-files-found: ignore
-
-  macos-pr:
-    name: macos-latest platform tests
-    # A pull request that fails quality never takes one of the 5 macOS slots.
-    needs: [changes, quality]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.platform == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          # The platform job's macOS leg saves this key on main. Without it
-          # this job builds every dependency cold.
-          shared-key: platform-macos-latest
-          save-if: false
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Run Clippy
-        id: clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # The suites below are the ones that failed on macOS while Linux passed,
-      # minus rho-coding-agent's unit tests: the library test builds added
-      # 11.4 minutes on macOS (run 46641499085), most of it that crate's.
-      # Main's full macOS run is the backstop for them and for every suite
-      # not listed here.
-      - name: Test the PTY, daemon, ACP and process suites
-        env:
-          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: >-
-          cargo nextest run --locked --build-jobs 8 --no-fail-fast
-          -p rho-coding-agent -p rho-tui-pty
-          --test tui_pty --test tui_pty_native --test tui_external_editor_pty
-          --test daemon_cli --test acp_server_cli
-          --test uninstall_cli --test workflow_recovery_cli --test harness_self
-      - name: Test the other libraries' unit tests
-        # Paths, sockets, child processes and rho-browser's pipes. Runs after
-        # a suite failure above, so one macOS run reports both; a Clippy
-        # failure skips every test to free the slot.
-        if: ${{ !cancelled() && steps.clippy.outcome == 'success' }}
-        run: cargo nextest run --locked --build-jobs 8 --no-fail-fast --workspace --exclude rho-coding-agent --lib
-      - name: Upload native PTY failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-pty-macos-latest-artifacts
           path: ${{ runner.temp }}/rho-pty-native-artifacts/
           if-no-files-found: ignore
 
