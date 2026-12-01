@@ -95,8 +95,9 @@ pub enum SessionMcpStatus {
     TimedOut,
     /// Configured but not loaded by this session.
     NotLoaded,
-    /// Not started because stored secrets it reads hold no value; `error`
-    /// names them. [`crate::MCP_SECRET_SET`] stores one.
+    /// Not started because stored secrets it reads hold no value;
+    /// [`super::SessionMcpServerAnswer::missing_secrets`] names them, and
+    /// `error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.
     NeedsSecret,
     /// A status a newer daemon sends.
     #[serde(other)]

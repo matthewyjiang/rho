@@ -122,6 +122,7 @@ mod job;
 mod login;
 mod mark;
 mod mcp;
+mod mcp_answer;
 mod mcp_config;
 mod mcp_list;
 mod mcp_secret;
@@ -236,6 +237,7 @@ pub use mcp::{
 pub use mcp::{
     SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse, SESSION_MCP_RELOAD,
 };
+pub use mcp_answer::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer, SessionMcpServerAnswer};
 pub use mcp_config::{
     McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpSecret,
     McpSecretKind, McpSecretSlot, McpServerChange, McpServerEntry, SecretSource, MCP_CONFIG_GET,
@@ -393,6 +395,30 @@ impl Method for SessionBackgroundListAnswered {
     type Result = SessionBackgroundListAnswer;
 }
 
+/// [`SESSION_MCP`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`SessionMcpInventoryAnswer`],
+/// where [`SessionMcp`] reads its [`SessionMcpInventory`] alone. The schema
+/// publishes the method once, under [`SessionMcp`].
+pub struct SessionMcpAnswered;
+
+impl Method for SessionMcpAnswered {
+    const NAME: &'static str = SESSION_MCP;
+    type Params = SessionMcpParams;
+    type Result = SessionMcpInventoryAnswer;
+}
+
+/// [`SESSION_MCP_RELOAD`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`SessionMcpReloadAnswer`],
+/// where [`SessionMcpReload`] reads its [`SessionMcpReloadResponse`] alone.
+/// The schema publishes the method once, under [`SessionMcpReload`].
+pub struct SessionMcpReloadAnswered;
+
+impl Method for SessionMcpReloadAnswered {
+    const NAME: &'static str = SESSION_MCP_RELOAD;
+    type Params = SessionMcpReloadParams;
+    type Result = SessionMcpReloadAnswer;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -485,11 +511,12 @@ protocol! {
         SessionObserve = SESSION_OBSERVE: SessionObserveParams => SessionAttachResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
-        SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory,
+        // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+        SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,
         SessionMcpComplete = SESSION_MCP_COMPLETE: SessionMcpCompleteParams => SessionMcpCompleteResponse,
-        SessionMcpReload = SESSION_MCP_RELOAD: SessionMcpReloadParams => SessionMcpReloadResponse,
+        SessionMcpReload = SESSION_MCP_RELOAD: SessionMcpReloadParams => SessionMcpReloadResponse as SessionMcpReloadAnswer,
         SessionProcesses = SESSION_PROCESSES: SessionProcessesParams => SessionProcessesResponse,
         // NEXT_MAJOR(rho-protocol): add awaited to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.
         SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse as SessionBackgroundListAnswer,

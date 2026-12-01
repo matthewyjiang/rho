@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use rho_protocol::{
     SessionMcpCatalog, SessionMcpPrompt, SessionMcpPromptArgument, SessionMcpResource,
 };
-use rho_protocol::{SessionMcpInventory, SessionMcpMode, SessionMcpServer, SessionMcpStatus};
+use rho_protocol::{
+    SessionMcpInventoryAnswer, SessionMcpMode, SessionMcpServer, SessionMcpServerAnswer,
+    SessionMcpStatus,
+};
 
 use crate::tools::mcp::McpCompletionSupport;
 use crate::tools::mcp::{McpCatalog, McpLoadMode, McpServerStatus, McpSessionReport};
@@ -35,14 +38,13 @@ impl SessionMcp {
         }
     }
 
-    pub(super) fn snapshot(&self) -> SessionMcpInventory {
-        SessionMcpInventory {
-            tool_sources_loading: self
-                .tool_sources
-                .as_ref()
-                .is_some_and(|loaded| !*loaded.borrow()),
-            ..session_mcp_inventory(&self.report, &self.catalog, &self.config_path)
-        }
+    pub(super) fn snapshot(&self) -> SessionMcpInventoryAnswer {
+        let mut inventory = session_mcp_inventory(&self.report, &self.catalog, &self.config_path);
+        inventory.tool_sources_loading = self
+            .tool_sources
+            .as_ref()
+            .is_some_and(|loaded| !*loaded.borrow());
+        inventory
     }
 
     /// The session's connected servers, to fetch from: a resource to read,
@@ -103,18 +105,17 @@ pub(crate) fn session_mcp_inventory(
     report: &McpSessionReport,
     catalog: &McpCatalog,
     config_path: &Path,
-) -> SessionMcpInventory {
+) -> SessionMcpInventoryAnswer {
     let prompts = catalog.prompts();
     let resources = catalog.resources();
-    SessionMcpInventory {
-        config_path: config_path.to_path_buf(),
-        mode: match report.mode {
+    SessionMcpInventoryAnswer::new(
+        config_path.to_path_buf(),
+        match report.mode {
             McpLoadMode::Native => SessionMcpMode::Native,
             McpLoadMode::UnsupportedAgent => SessionMcpMode::UnsupportedAgent,
             McpLoadMode::ToolsDisabled => SessionMcpMode::ToolsDisabled,
         },
-        tool_sources_loading: false,
-        servers: report
+        report
             .servers
             .iter()
             .map(|server| {
@@ -138,7 +139,7 @@ pub(crate) fn session_mcp_inventory(
                 if resources > 0 {
                     detail.push_str(&format!("\n{resources} resource(s), available with @"));
                 }
-                SessionMcpServer {
+                let row = SessionMcpServer {
                     identity: server.identity.clone(),
                     enabled: server.enabled(),
                     status: match server.status() {
@@ -157,8 +158,10 @@ pub(crate) fn session_mcp_inventory(
                         .error()
                         .filter(|error| !error.is_empty())
                         .map(str::to_owned),
-                }
+                };
+                SessionMcpServerAnswer::new(row, server.missing_secrets().to_vec())
             })
             .collect(),
-    }
+        /*tool_sources_loading*/ false,
+    )
 }

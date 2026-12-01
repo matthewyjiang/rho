@@ -11,11 +11,11 @@ use tokio::{
 };
 
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
-use crate::server_codec::{encode_result, unsupported};
-use crate::server_outbox::{self, Outbox, Outgoing, Responder};
-use crate::server_route::{Connection, Route};
-use crate::server_settings::{self, SettingsService};
-use crate::server_streams::{attach, login};
+use crate::methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer};
+use crate::server_codec::unsupported;
+use crate::server_outbox::{self, Outgoing};
+use crate::server_read::{read_requests, Stopped};
+use crate::server_settings::SettingsService;
 use crate::{
     forward::Forwarders,
     login_relay::LoginStream,
@@ -30,18 +30,18 @@ use crate::{
         SessionBackgroundListAnswer, SessionBackgroundListResponse, SessionBackgroundStopParams,
         SessionBackgroundStopResponse, SessionCancelParams, SessionCancelResponse,
         SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
-        SessionDeleteResponse, SessionDetach, SessionDetachParams, SessionDetachResponse,
-        SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
-        SessionHooksReloadParams, SessionHooksReloadResponse, SessionInspectParams,
-        SessionInspectResponse, SessionListDetailedResponse, SessionListParams,
-        SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionMcpCatalog,
-        SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpCompleteResponse,
-        SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams, SessionMcpReloadResponse,
-        SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
-        SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
-        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
-        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
-        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionDeleteResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
+        SessionHoldResponse, SessionHooksReloadParams, SessionHooksReloadResponse,
+        SessionInspectParams, SessionInspectResponse, SessionListDetailedResponse,
+        SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
+        SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
+        SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams,
+        SessionMcpReloadResponse, SessionMcpResourceParams, SessionMcpResourceResponse,
+        SessionNewParams, SessionNewResponse, SessionObserveParams, SessionProcessesParams,
+        SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
+        SessionPromptSentParams, SessionPromptSentResponse, SessionPullRequestLinkParams,
+        SessionPullRequestLinkResponse, SessionPullRequestListParams,
+        SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionRewindParams,
@@ -64,7 +64,7 @@ use crate::{
     },
     subscription::Subscription,
     BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
-    MessageReader, MessageWriter, ProtocolVersion, Request, Response, RestartCost, RpcError,
+    MessageReader, MessageWriter, ProtocolVersion, Response, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -350,13 +350,30 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_CONFIGURE)
     }
 
-    /// Read the loaded session's MCP inventory without waiting for a turn.
+    /// Handles `rho/session/mcp` unless [`Self::answer_session_mcp`] is
+    /// overridden: read the loaded session's MCP inventory without waiting
+    /// for a turn.
     fn session_mcp(
         &self,
         params: SessionMcpParams,
     ) -> impl Future<Output = Result<SessionMcpInventory, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP)
+    }
+
+    /// Handles `rho/session/mcp` as [`Self::session_mcp`] does, also saying
+    /// which stored secrets each server waits for
+    /// ([`SessionMcpInventoryAnswer`]). By default, the answer of
+    /// [`Self::session_mcp`], which says of none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    fn answer_session_mcp(
+        &self,
+        params: SessionMcpParams,
+    ) -> impl Future<Output = Result<SessionMcpInventoryAnswer, RpcError>> + Send {
+        async move { Ok(self.session_mcp(params).await?.into()) }
     }
 
     /// Handles `rho/session/mcp/catalog`: list the prompts and resources the
@@ -390,14 +407,31 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MCP_COMPLETE)
     }
 
-    /// Handles `rho/session/mcp/reload`: reconcile the loaded session's MCP
-    /// servers with the config as it is now, between its turns.
+    /// Handles `rho/session/mcp/reload` unless
+    /// [`Self::answer_session_mcp_reload`] is overridden: reconcile the
+    /// loaded session's MCP servers with the config as it is now, between
+    /// its turns.
     fn session_mcp_reload(
         &self,
         params: SessionMcpReloadParams,
     ) -> impl Future<Output = Result<SessionMcpReloadResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP_RELOAD)
+    }
+
+    /// Handles `rho/session/mcp/reload` as [`Self::session_mcp_reload`]
+    /// does, its inventory also saying which stored secrets each server
+    /// waits for ([`SessionMcpReloadAnswer`]). By default, the answer of
+    /// [`Self::session_mcp_reload`], which says of none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    fn answer_session_mcp_reload(
+        &self,
+        params: SessionMcpReloadParams,
+    ) -> impl Future<Output = Result<SessionMcpReloadAnswer, RpcError>> + Send {
+        async move { Ok(self.session_mcp_reload(params).await?.into()) }
     }
 
     /// Handles `rho/session/processes`: read the loaded session's background
@@ -830,156 +864,6 @@ where
     // nowhere, but they finish.
     while calls.join_next().await.is_some() {}
     read.and(write)
-}
-
-/// Why a connection stopped reading, when the framing did not break.
-enum Stopped {
-    /// The peer stopped sending, or the writer is gone.
-    Left,
-    /// `shutdown` resolved; `accepted` says whether the connection's hello
-    /// was, so that the client is told how the daemon ends.
-    Shutdown { accepted: bool },
-}
-
-/// Reads requests and routes each one until the peer stops sending,
-/// `shutdown` resolves, the writer is gone, or the framing breaks.
-async fn read_requests<R, Svc>(
-    mut reader: MessageReader<R>,
-    info: &DaemonInfo,
-    service: Arc<Svc>,
-    outbox: &Outbox,
-    shutdown: impl Future<Output = ()>,
-    calls: &mut JoinSet<()>,
-    forwarders: &Arc<Forwarders>,
-) -> Result<Stopped, FrameError>
-where
-    R: AsyncRead + Unpin,
-    Svc: Service + 'static,
-{
-    let mut shutdown = std::pin::pin!(shutdown);
-    let mut connection = Connection::AwaitingHello;
-    // Tells the service its client left, however this stops reading.
-    let mut accepted = None;
-    loop {
-        // `read_line` is not cancel-safe, so only branches that end the
-        // connection may race it.
-        let line = tokio::select! {
-            biased;
-            () = &mut shutdown => {
-                return Ok(Stopped::Shutdown {
-                    accepted: accepted.is_some(),
-                });
-            }
-            // The writer stops early only when a write failed.
-            () = outbox.closed() => return Ok(Stopped::Left),
-            line = reader.read_line() => line,
-        };
-        let line = match line {
-            Ok(Some(line)) => line,
-            Ok(None) => return Ok(Stopped::Left),
-            Err(error @ FrameError::LineTooLong { .. }) => {
-                // Best effort: tell the peer why the connection is closing.
-                let _ = outbox.send(Outgoing::Response(Response {
-                    id: None,
-                    outcome: Err(RpcError::new(ErrorCode::InvalidRequest, error.to_string())),
-                }));
-                return Err(error);
-            }
-            Err(error @ (FrameError::Io(_) | FrameError::Stalled { .. })) => return Err(error),
-        };
-        let response = match Message::parse(&line) {
-            Ok(Message::Request(Request { id, method, params })) => {
-                match connection.route(&method, params, info, &*service) {
-                    Ok(Route::Hello { response, client }) => {
-                        service.hello(&client);
-                        // A connection's hello is accepted once.
-                        let _ = accepted.insert(Accepted(Arc::clone(&service)));
-                        Response {
-                            id: Some(id),
-                            outcome: Ok(response),
-                        }
-                    }
-                    Ok(Route::Call(call)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            let session = call.session().cloned();
-                            let answer = call.run(&*service).await;
-                            // What the session published before answering,
-                            // such as a refused turn's end, comes first.
-                            if let Some(session) = session {
-                                forwarders.flush(&session).await;
-                            }
-                            responder.send(answer);
-                        });
-                        // A finished call stays in the set until joined.
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Attach(request)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            attach(&*service, request, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Login(params)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            login(&*service, params, responder, &forwarders).await;
-                        });
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Watch(request)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            server_settings::watch(&*service, request, responder, &forwarders)
-                                .await;
-                        });
-                        while calls.try_join_next().is_some() {}
-                        continue;
-                    }
-                    Ok(Route::Detach(SessionDetachParams { session })) => {
-                        forwarders.detach(&session);
-                        Response {
-                            id: Some(id),
-                            outcome: encode_result::<SessionDetach>(&SessionDetachResponse {}),
-                        }
-                    }
-                    Err(error) => Response {
-                        id: Some(id),
-                        outcome: Err(error),
-                    },
-                }
-            }
-            // Clients send no notifications and the daemon sends no
-            // requests, so neither needs a reply.
-            Ok(Message::Notification(_) | Message::Response(_)) => continue,
-            Err(error) => error.to_response(),
-        };
-        // A send fails only once the writer is gone, which the next
-        // iteration observes.
-        let _ = outbox.send(Outgoing::Response(response));
-    }
-}
-
-/// A connection whose hello the service heard, which hears that it left
-/// once this drops.
-struct Accepted<Svc: Service>(Arc<Svc>);
-
-impl<Svc: Service> Drop for Accepted<Svc> {
-    fn drop(&mut self) {
-        self.0.left();
-    }
 }
 
 #[cfg(test)]

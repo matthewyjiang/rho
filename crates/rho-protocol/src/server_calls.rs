@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
+use crate::methods::{SessionMcpAnswered, SessionMcpReloadAnswered};
 use crate::methods::{
     SessionRewind, SessionRewindParams, SessionRewindPreview, SessionRewindPreviewParams,
     SessionTree, SessionTreeParams, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
@@ -397,7 +398,7 @@ impl ServiceCall {
                 encode_result::<SessionConfigure>(&service.configure_session(params).await?)
             }
             Self::SessionMcp(params) => {
-                encode_result::<SessionMcp>(&service.session_mcp(params).await?)
+                encode_result::<SessionMcpAnswered>(&service.answer_session_mcp(params).await?)
             }
             Self::SessionMcpCatalog(params) => {
                 encode_result::<SessionMcpCatalogRead>(&service.session_mcp_catalog(params).await?)
@@ -408,9 +409,9 @@ impl ServiceCall {
             Self::SessionMcpComplete(params) => {
                 encode_result::<SessionMcpComplete>(&service.session_mcp_complete(params).await?)
             }
-            Self::SessionMcpReload(params) => {
-                encode_result::<SessionMcpReload>(&service.session_mcp_reload(params).await?)
-            }
+            Self::SessionMcpReload(params) => encode_result::<SessionMcpReloadAnswered>(
+                &service.answer_session_mcp_reload(params).await?,
+            ),
             Self::SessionProcesses(params) => {
                 encode_result::<SessionProcesses>(&service.session_processes(params).await?)
             }
