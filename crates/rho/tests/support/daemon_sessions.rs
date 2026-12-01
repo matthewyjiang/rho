@@ -1111,6 +1111,51 @@ async fn delegate_and_deliver(
     (parent, first)
 }
 
+/// What the scripted Antigravity of [`fake_antigravity`] answers.
+#[cfg(unix)]
+pub(super) const ANTIGRAVITY_REPLY: &str = "rho-antigravity-acp-e2e-ok";
+
+/// Installs the `antigravity-worker` agent, on the Antigravity runtime, and
+/// an `agy` whose `agy acp` plays the committed script
+/// (`tests/fixtures/antigravity_acp/success.json`): one `cargo test` call,
+/// then [`ANTIGRAVITY_REPLY`]. Any other `agy` command, such as a model
+/// probe, fails at once. Returns the environment of a client that finds
+/// that `agy` on its `PATH`.
+#[cfg(unix)]
+pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::copy(
+        fixtures.join("antigravity-worker.md"),
+        agents.join("antigravity-worker.md"),
+    )
+    .unwrap();
+    let bin = sandbox.workspace.parent().unwrap().join("fake-agy-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let agy = bin.join("agy");
+    std::fs::write(
+        &agy,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            env!("CARGO_BIN_EXE_rho"),
+            fixtures.join("success.json").display(),
+            bin.join("journal.jsonl").display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), path)])
+        .collect()
+}
+
 /// Has `session` follow up the subagent run `first` with `call`, a call its
 /// `tool-call` fixture makes, and returns the follow-up's job once it ended.
 async fn follow_up(
@@ -1228,6 +1273,67 @@ async fn a_follow_up_runs_in_its_parents_narrower_mode() {
     assert_eq!(
         (second.state, blocked.exists()),
         (JobState::Completed, false),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `agents message` to a run on an external agent runtime that
+// ended is refused as one no Rho follow-up continues, though the daemon
+// follows the run under a session of its own: that session holds what the
+// run showed, not a conversation the Rho runtime can take up. No second
+// run starts.
+// Owner: subagent follow-up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_external_runs_session_takes_no_rho_follow_up() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &delegate, environment.clone())
+        .await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    let first = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent.id)
+    })
+    .await;
+    sandbox
+        .poll_until("the run's result to reach the parent", async || {
+            mentions(&sandbox, &session, ANTIGRAVITY_REPLY).then_some(())
+        })
+        .await;
+    settled_job(&sandbox, &client, &session).await;
+
+    let follow_up = serde_json::json!({
+        "id": "follow-up",
+        "name": "agents",
+        "arguments": {"action": "message", "id": first.run, "message": "Run them again."},
+    });
+    sandbox
+        .prompt_tool_call_with_environment(&client, &session, &follow_up, environment)
+        .await;
+    settled_job(&sandbox, &client, &session).await;
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let runs = jobs
+        .jobs
+        .iter()
+        .filter(|job| job.kind == JobKind::Subagent)
+        .count();
+    assert_eq!(
+        (
+            first.session.is_some(),
+            runs,
+            mentions(&sandbox, &session, "only a Rho-runtime run keeps a session"),
+        ),
+        (true, 1, true),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

@@ -18,6 +18,8 @@ use super::sessions::{
     answer, blue, first_request, prompt_a_supervised_write, settled, settled_job, Follower,
     Sandbox, DEADLINE, REPLY,
 };
+#[cfg(unix)]
+use super::sessions::{fake_antigravity, ANTIGRAVITY_REPLY};
 
 /// A `rho attach` process and its JSONL stream.
 struct Attach {
@@ -545,34 +547,8 @@ async fn attach_follows_a_subagent_run() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attach_replays_an_ended_external_subagent_run() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
-    let agents = sandbox.isolated.rho_home().join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::copy(
-        fixtures.join("antigravity-worker.md"),
-        agents.join("antigravity-worker.md"),
-    )
-    .unwrap();
-    // `agy acp` plays the committed script; any other `agy` command, such
-    // as a model probe, fails at once.
-    let bin = sandbox.workspace.parent().unwrap().join("fake-agy-bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let agy = bin.join("agy");
-    std::fs::write(
-        &agy,
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
-            env!("CARGO_BIN_EXE_rho"),
-            fixtures.join("success.json").display(),
-            bin.join("journal.jsonl").display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let environment = fake_antigravity(&sandbox);
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
@@ -581,7 +557,6 @@ async fn attach_replays_an_ended_external_subagent_run() {
         "name": "agent",
         "arguments": {"agent_id": "antigravity-worker", "prompt": "Run the tests."},
     });
-    let environment = super::tools::client_environment_with_bin(&sandbox, &bin, &[]);
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
         .await;
@@ -622,7 +597,7 @@ async fn attach_replays_an_ended_external_subagent_run() {
                 shown_as("user_message", json!("Run the tests.")),
                 shown_as("tool_call", json!(["Execute(cargo test)", "in_progress"])),
                 shown_as("tool_call", json!([null, "completed"])),
-                shown_as("agent_message_chunk", json!("rho-antigravity-acp-e2e-ok")),
+                shown_as("agent_message_chunk", json!(ANTIGRAVITY_REPLY)),
             ],
         ),
         "{lines:#?}\nlog:\n{}",

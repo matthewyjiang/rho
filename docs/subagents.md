@@ -222,7 +222,9 @@ supervised also holds its follow-ups to it.
 
 A follow-up is refused, with the reason, when:
 
-- the agent ran on another runtime, such as Claude Code or Antigravity;
+- the agent ran on another runtime, such as Claude Code or Antigravity: the
+  session its run shows under holds what the run showed, not a conversation
+  Rho can continue;
 - its session was not saved, as under `rho run --no-save`, or it ended before
   saving anything;
 - the directory it worked in, such as a removed worktree, is gone;

@@ -150,8 +150,11 @@ pub struct JobSummary {
     /// a person's own does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_limit: Option<super::SessionGrant>,
-    /// The Rho session the job writes; `None` for a subagent run on another
-    /// runtime (Claude, Cursor, Antigravity), which keeps its own.
+    /// The Rho session the job writes. A subagent run on another runtime
+    /// (Claude Code, Antigravity) keeps that runtime's own conversation and
+    /// is followed under a session of its own, which observing replays from
+    /// what the daemon kept of the run; a daemon before 3.10 leaves it
+    /// `None` for such a run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionId>,
     /// The id of the subagent run a [`JobKind::Subagent`] job follows. For

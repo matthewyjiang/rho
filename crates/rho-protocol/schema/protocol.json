@@ -4503,7 +4503,7 @@
               "type": "null"
             }
           ],
-          "description": "The Rho session the job writes; `None` for a subagent run on another\nruntime (Claude, Cursor, Antigravity), which keeps its own."
+          "description": "The Rho session the job writes. A subagent run on another runtime\n(Claude Code, Antigravity) keeps that runtime's own conversation and\nis followed under a session of its own, which observing replays from\nwhat the daemon kept of the run; a daemon before 3.10 leaves it\n`None` for such a run."
         },
         "state": {
           "$ref": "#/$defs/JobState"
