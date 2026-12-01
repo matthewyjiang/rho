@@ -141,7 +141,16 @@ fn canonical_tool_names_match_the_unfiltered_registry() {
                 )),
                 crate::app::subagent_pool::SubagentPool::Own,
             ))
-            .workflow(Arc::new(RegistryWorkflowService));
+            .workflow(Arc::new(RegistryWorkflowService))
+            // A daemon's browser, which starts nothing until a tool runs.
+            .browser(crate::browser::Browsers::session(
+                crate::browser::Browsers::for_daemon(
+                    root.path(),
+                    Box::new(|| Box::pin(async { Default::default() })),
+                )
+                .as_ref(),
+                &rho_sdk::SessionId::new(),
+            ));
         let mut tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
             .with_plan_exit_host(&config);
         tools.set_plan_exit_registered(crate::permission::PermissionMode::Plan);

@@ -1,6 +1,8 @@
 pub mod advisor;
 pub mod agent;
 mod agent_output;
+#[cfg(feature = "browser")]
+mod browser;
 pub(crate) mod code_mode;
 mod coding;
 pub(crate) mod mcp;
@@ -66,6 +68,8 @@ pub(crate) fn canonical_tool_names() -> &'static [&'static str] {
             "workflow_command",
             "write",
         ];
+        #[cfg(feature = "browser")]
+        names.extend(browser::tool_names());
         names.extend(
             rho_tools::EditFormat::ALL
                 .iter()

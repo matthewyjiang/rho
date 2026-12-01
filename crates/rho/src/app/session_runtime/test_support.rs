@@ -156,6 +156,7 @@ pub(in crate::app) async fn unattended_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        browser: None,
         questions,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
@@ -174,6 +175,7 @@ pub(in crate::app) async fn host_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        browser: None,
         children: ChildAgents::HostThreads,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
@@ -195,6 +197,7 @@ pub(in crate::app) async fn idle_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         idle_turns: super::IdleTurns::Host,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -263,6 +266,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
         host: HostCapabilities {
             surfaces: None,
             pull_requests: None,
+            browser: None,
             peer_sessions: None,
             questions: QuestionSupport::Unavailable,
             secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,

@@ -61,6 +61,7 @@ define_tool_capabilities! {
     Agent => "agent" : "Delegate work to a subagent.",
     Agents => "agents" : "Inspect and message running subagents.",
     Bash => "bash" : "Run bash commands.",
+    Browser => "browser" : "Drive a headless browser: open pages, read them, and take screenshots.",
     Edit => "edit" : "Edit existing files (str_replace or apply_patch).",
     FetchContent => "fetch_content" : "Fetch URLs, repos, PDFs, and local files.",
     GetSearchContent => "get_search_content" : "Read stored web search or fetch results.",

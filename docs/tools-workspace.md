@@ -40,6 +40,7 @@ Additional tools:
 | `web_search` | Hosted provider search when available, otherwise the configured backup |
 | `fetch_content` | Fetch pages, GitHub URLs, local files, PDFs, and video targets |
 | `get_search_content` | Retrieve stored content from a prior web tool call |
+| `navigate` and the other [browser tools](#browser) | Load, read, and screenshot pages in a headless browser the daemon runs |
 | `workflow` | Validate, freeze, run, inspect, cancel, or resume a durable workflow |
 | `skill` | Load a skill into the session |
 | `rho` | Read-only harness diagnostics, including an agent definition check (`agents`) |
@@ -124,6 +125,12 @@ Details: [Documents and images](/tools-workspace/documents-and-images).
 Web tools store large bodies by `responseId`, refuse private destinations by default, and add provider amenities such as SpaceXAI `x_search` and `image_generation` when relevant.
 
 Details: [Web access and related tools](/tools-workspace/web-access).
+
+## Browser
+
+A daemon session's agent can drive a headless browser: `navigate` loads a page, `read_page` returns its accessibility tree with element references, and `screenshot` shows it. The daemon starts the browser on first use, gives each session a browser context of its own, and closes it once nothing has used it for a while.
+
+Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 

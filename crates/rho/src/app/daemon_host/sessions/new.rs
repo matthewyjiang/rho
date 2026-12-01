@@ -119,7 +119,7 @@ impl Sessions {
             },
             &with,
             &self.subagents,
-            &self.pull_requests,
+            self.run_services(),
             &self.settings,
             global,
             &job,

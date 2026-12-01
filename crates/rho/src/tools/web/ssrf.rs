@@ -92,7 +92,7 @@ pub(super) async fn resolve_public_target(
     })
 }
 
-async fn resolve_host(hostname: &str) -> Result<Vec<IpAddr>, ToolError> {
+pub(crate) async fn resolve_host(hostname: &str) -> Result<Vec<IpAddr>, ToolError> {
     #[cfg(test)]
     if let Ok(addrs) = RESOLVER_OVERRIDE.try_with(|resolve| resolve(hostname)) {
         return Ok(addrs);
@@ -128,7 +128,7 @@ where
 /// Run `f` with a deterministic hostname resolver (tests only), so DNS answers
 /// can be controlled without touching the system resolver.
 #[cfg(test)]
-pub(super) async fn with_resolver<R, F>(resolve: R, f: F) -> F::Output
+pub(crate) async fn with_resolver<R, F>(resolve: R, f: F) -> F::Output
 where
     R: Fn(&str) -> Vec<IpAddr> + Send + Sync + 'static,
     F: std::future::Future,
@@ -163,7 +163,7 @@ fn normalize_hostname(hostname: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn normalize_ip(ip: IpAddr) -> IpAddr {
+pub(crate) fn normalize_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
         IpAddr::V4(_) => ip,
@@ -194,7 +194,7 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
 ///
 /// A translated address reaches the embedded IPv4 destination, so the IPv4
 /// rules must apply to it as well.
-fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+pub(crate) fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return Some(v4);
     }

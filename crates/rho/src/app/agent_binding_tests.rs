@@ -70,8 +70,8 @@ fn credentials(available: &[&str]) -> MemoryCredentialStore {
 }
 
 // Covers: delegated children keep questionnaire (all tools or an explicit
-// allowlist) only when the host offers it, listing it without a bridge is not
-// fatal, recursive tools (including workflow, whose nodes are agents) are
+// allowlist) only when the host offers it, listing it without a bridge or
+// listing a browser the host lacks is not fatal, recursive tools (including workflow, whose nodes are agents) are
 // dropped rather than fatal, and workflow agents
 // lose orchestration and questionnaire.
 // Owner: delegated and workflow agent binding.
@@ -104,6 +104,13 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
             "delegated allowlist omits an unoffered questionnaire",
             AgentRole::Delegated,
             allow(&["read_file", "questionnaire"]),
+            capability_set(&["read_file", "write"]),
+            &["read_file"][..],
+        ),
+        (
+            "delegated allowlist omits an unoffered browser",
+            AgentRole::Delegated,
+            allow(&["read_file", "browser"]),
             capability_set(&["read_file", "write"]),
             &["read_file"][..],
         ),

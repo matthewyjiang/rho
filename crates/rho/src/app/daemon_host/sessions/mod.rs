@@ -204,6 +204,9 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// The browser the daemon's sessions share; `None` in a build without
+    /// it.
+    browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
 }
@@ -582,9 +585,25 @@ impl Sessions {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
         crate::tools::share_agent_budget(subagents.concurrency());
+        let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
+        let browsers = crate::browser::Browsers::for_daemon(rho_home, {
+            let settings = Arc::clone(&settings);
+            Box::new(move || {
+                let settings = Arc::clone(&settings);
+                Box::pin(async move {
+                    // A config that never loaded leaves the defaults; one
+                    // that stopped loading keeps its last good values.
+                    settings
+                        .agent_config()
+                        .await
+                        .map(|config| config.browser.clone())
+                        .unwrap_or_default()
+                })
+            })
+        });
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
-            settings: Arc::new(ConfigStore::new(rho_home, subagents.concurrency())),
+            settings,
             subagents,
             jobs,
             loaded: Mutex::default(),
@@ -597,8 +616,17 @@ impl Sessions {
             restart_resumes: RestartResumes::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
+            browsers,
             index_build: search::IndexBuild::default(),
         })
+    }
+
+    /// What a session the daemon runs serves its tools from.
+    fn run_services(&self) -> open::RunServices<'_> {
+        open::RunServices {
+            pull_requests: &self.pull_requests,
+            browsers: self.browsers.as_ref(),
+        }
     }
 
     /// The daemon's settings.
@@ -855,6 +883,10 @@ impl Sessions {
                 timeout = ?DRAIN_TIMEOUT,
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
+        }
+        // After the sessions, which close their contexts as they tear down.
+        if let Some(browsers) = &self.browsers {
+            browsers.close().await;
         }
         self.jobs.close();
         drained.is_ok()

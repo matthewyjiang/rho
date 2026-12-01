@@ -93,6 +93,7 @@ pub struct ToolSetOptions {
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    browser: Option<crate::browser::SessionBrowser>,
 }
 
 impl Default for ToolSetOptions {
@@ -113,6 +114,7 @@ impl ToolSetOptions {
             environment: Default::default(),
             surfaces: None,
             pull_requests: None,
+            browser: None,
         }
     }
 
@@ -132,6 +134,14 @@ impl ToolSetOptions {
         pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     ) -> Self {
         self.pull_requests = pull_requests;
+        self
+    }
+
+    /// Supplies the session's way to the daemon's browser, which the browser
+    /// tools drive. Without it the capability alone registers no tool: only
+    /// a daemon session offers them.
+    pub(crate) fn browser(mut self, browser: Option<crate::browser::SessionBrowser>) -> Self {
+        self.browser = browser;
         self
     }
 
@@ -318,6 +328,7 @@ impl AppToolSet {
             environment,
             surfaces,
             pull_requests,
+            browser,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
         tool_set.workflow_tracker = workflow_tracker;
@@ -391,6 +402,14 @@ impl AppToolSet {
             tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
             tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
             tool_set.pull_requests = Some(inbox);
+        }
+        if let (true, Some(browser)) = (capabilities.contains(&ToolCapability::Browser), browser) {
+            #[cfg(feature = "browser")]
+            for bundle in super::browser::bundles(browser, config.max_output_bytes) {
+                tool_set.add_bundle(bundle);
+            }
+            #[cfg(not(feature = "browser"))]
+            match browser {}
         }
         if let (true, Some(store)) = (capabilities.contains(&ToolCapability::Advisor), advisor) {
             // The tool set owns advisor initialization: the model, the
