@@ -567,7 +567,8 @@ async fn a_subagent_in_a_worktree_works_for_its_repository() {
     })
     .await;
 
-    let repository = sandbox.workspace.canonicalize().unwrap();
+    // Canonical as the daemon records it: on Windows, without `\\?\`.
+    let repository = sandbox.workspace.clone();
     let worktree = child
         .worktree
         .clone()
