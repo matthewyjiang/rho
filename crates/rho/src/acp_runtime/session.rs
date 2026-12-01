@@ -144,10 +144,10 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         status = child.wait() => (driver.await, Some(status)),
     };
     if exit.is_none() {
-        // Cursor's agent never exited on stdin EOF after a turn (10/10 spike
-        // runs), and other agents may not either.
-        // Always terminate, even on success; OwnedChild gives 200 ms then
-        // kills the tree.
+        // An ACP agent need not exit on stdin EOF after a turn (a recorded one
+        // never did within 10 s, 10/10 runs; see the commit that removed the
+        // cursor runtime). Always terminate, even on success; OwnedChild gives
+        // 200 ms then kills the tree.
         child.terminate().await;
     }
     let tail = read_log_tail(&log_path).await;
