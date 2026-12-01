@@ -241,6 +241,12 @@ where
                 Err(error) => return Err(error),
             }
         };
+        // Each daemon message goes out as its own small frame (a text
+        // delta is about 250 bytes). Nagle would hold each one while an
+        // earlier one is unacknowledged: up to a round trip per frame.
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(%error, "could not set TCP_NODELAY on a daemon HTTP connection");
+        }
         let state = Arc::clone(state);
         let began = state.drain.began();
         tokio::spawn(async move {
