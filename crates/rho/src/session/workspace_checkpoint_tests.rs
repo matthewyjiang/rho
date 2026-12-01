@@ -284,6 +284,15 @@ fn captured(bytes: &[u8]) -> OriginalFileState {
     })
 }
 
+/// `checkpoint` as the one turn a rewind undoes.
+fn one(checkpoint: &WorkspaceCheckpoint) -> RewoundTurns {
+    let mut checkpoint = checkpoint.clone();
+    checkpoint
+        .before_node_id
+        .get_or_insert_with(|| NodeId::from_string("before").unwrap());
+    RewoundTurns::combine(checkpoint, Vec::new(), /*uncaptured*/ 0).unwrap()
+}
+
 fn observed(bytes: &[u8]) -> ObservedFileState {
     ObservedFileState::Regular {
         digest: FileDigest::for_bytes(bytes),
@@ -292,7 +301,128 @@ fn observed(bytes: &[u8]) -> ObservedFileState {
     }
 }
 
-// Covers: preview must classify each safe restore action and refuse external changes.
+// Covers: rewinding a turn with the turns after it puts each path back to
+// what it held before the first of them changed it, where it holds what the
+// last left; a path changed between two of them, outside them, or that one
+// of them could not capture, is left; each untracked effect is told once.
+// Owner: pure workspace restore policy
+#[test]
+fn rewinding_later_turns_too_restores_each_path_from_its_first_turn() -> anyhow::Result<()> {
+    let file = |name: &str, original: OriginalFileState, after: ObservedFileState| FileCheckpoint {
+        path: PathBuf::from(name),
+        original,
+        expected_after: after,
+    };
+    let effect = |source: &str| UntrackedEffect {
+        kind: UntrackedEffectKind::ShellCommand,
+        source: source.into(),
+    };
+    let turn = |node: &str, files: Vec<FileCheckpoint>, limitations| WorkspaceCheckpoint {
+        session_id: rho_sdk::SessionId::from_string("session").unwrap(),
+        node_id: NodeId::from_string(node).unwrap(),
+        before_node_id: Some(NodeId::from_string("before").unwrap()),
+        revision: Revision::from_u64(1),
+        started_at: 1,
+        finalized_at: 2,
+        outcome: CheckpointOutcome::Completed,
+        files,
+        limitations,
+    };
+    let symlink = || OriginalFileState::Unsupported {
+        reason: UnsupportedPath::Symlink,
+    };
+    let first = turn(
+        "first",
+        vec![
+            file("both", captured(b"v0"), observed(b"v1")),
+            file("first only", captured(b"v0"), observed(b"v1")),
+            file("gap", captured(b"v0"), observed(b"v1")),
+            file("later uncaptured", captured(b"v0"), observed(b"v1")),
+        ],
+        vec![effect("bash")],
+    );
+    let second = turn(
+        "second",
+        vec![
+            file("both", captured(b"v1"), observed(b"v2")),
+            // Someone wrote it between the turns.
+            file("gap", captured(b"edited"), observed(b"v2")),
+            file("later uncaptured", symlink(), observed(b"v2")),
+            file("second only", OriginalFileState::Absent, observed(b"new")),
+        ],
+        vec![effect("bash"), effect("make")],
+    );
+    let current = BTreeMap::from([
+        (PathBuf::from("both"), observed(b"v2")),
+        (PathBuf::from("first only"), observed(b"v1")),
+        (PathBuf::from("gap"), observed(b"v2")),
+        (PathBuf::from("later uncaptured"), observed(b"v2")),
+        (PathBuf::from("second only"), observed(b"new")),
+    ]);
+
+    let rewound = RewoundTurns::combine(first, vec![second], /*uncaptured*/ 0).unwrap();
+    let plan = plan_restore(&rewound, &current)?;
+    // What a restore writes back, path by path.
+    let (_temp, session, _workspace) = test_session()?;
+    let mut written = Vec::new();
+    checkpoint_store(&session)?.restore(
+        &rewound,
+        &current,
+        |path| current[path].clone(),
+        |file, _| {
+            written.push((
+                file.path.to_string_lossy().into_owned(),
+                file.original.clone(),
+            ));
+            Ok(())
+        },
+    );
+    let classes = plan
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.path.to_string_lossy().into_owned(),
+                entry.classification,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        (
+            rewound
+                .turns()
+                .iter()
+                .map(NodeId::as_str)
+                .collect::<Vec<_>>(),
+            classes,
+            written,
+            plan.limitations,
+        ),
+        (
+            vec!["first", "second"],
+            vec![
+                ("both".into(), RestoreClassification::Modify),
+                ("first only".into(), RestoreClassification::Modify),
+                ("gap".into(), RestoreClassification::Conflict),
+                (
+                    "later uncaptured".into(),
+                    RestoreClassification::Unsupported
+                ),
+                ("second only".into(), RestoreClassification::Delete),
+            ],
+            vec![
+                ("both".into(), captured(b"v0")),
+                ("first only".into(), captured(b"v0")),
+                ("second only".into(), OriginalFileState::Absent),
+            ],
+            vec![effect("bash"), effect("make")],
+        )
+    );
+    Ok(())
+}
+
+// Covers: preview must classify each safe restore action and refuse external
+// changes, naming the capture budget a file was over.
 // Owner: pure workspace restore policy
 #[test]
 fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> anyhow::Result<()> {
@@ -302,6 +432,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
         expected: ObservedFileState,
         current: ObservedFileState,
         classification: RestoreClassification,
+        over_budget: Option<CheckpointFileBudgetExceeded>,
     }
 
     let cases = [
@@ -311,6 +442,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: ObservedFileState::Absent,
             current: ObservedFileState::Absent,
             classification: RestoreClassification::Create,
+            over_budget: None,
         },
         Case {
             name: "modify binary",
@@ -318,6 +450,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(&[0xfe, 0, 0x81]),
             current: observed(&[0xfe, 0, 0x81]),
             classification: RestoreClassification::Modify,
+            over_budget: None,
         },
         Case {
             name: "delete",
@@ -325,6 +458,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"new"),
             current: observed(b"new"),
             classification: RestoreClassification::Delete,
+            over_budget: None,
         },
         Case {
             name: "conflict",
@@ -332,6 +466,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"agent"),
             current: observed(b"external"),
             classification: RestoreClassification::Conflict,
+            over_budget: None,
         },
         Case {
             name: "unsupported",
@@ -345,6 +480,7 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
                 reason: UnsupportedPath::Symlink,
             },
             classification: RestoreClassification::Unsupported,
+            over_budget: None,
         },
         Case {
             name: "skipped",
@@ -352,6 +488,17 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
             expected: observed(b"unchanged"),
             current: observed(b"unchanged"),
             classification: RestoreClassification::Skipped,
+            over_budget: None,
+        },
+        Case {
+            name: "too large",
+            original: OriginalFileState::Unsupported {
+                reason: UnsupportedPath::TooLarge { size: 9, limit: 4 },
+            },
+            expected: observed(b"agent"),
+            current: observed(b"agent"),
+            classification: RestoreClassification::Unsupported,
+            over_budget: Some(CheckpointFileBudgetExceeded { asked: 9, limit: 4 }),
         },
     ];
 
@@ -383,17 +530,18 @@ fn restore_plan_classifies_actions_conflicts_unsupported_and_binary_state() -> a
         limitations: vec![limitation.clone()],
     };
 
-    let plan = plan_restore(&checkpoint, &current)?;
-    assert_eq!(
-        plan.entries,
-        cases
-            .iter()
-            .map(|case| RestorePlanEntry {
-                path: PathBuf::from(case.name),
-                classification: case.classification,
-            })
-            .collect::<Vec<_>>()
-    );
+    let plan = plan_restore(&one(&checkpoint), &current)?;
+    let mut expected = cases
+        .iter()
+        .map(|case| RestorePlanEntry {
+            path: PathBuf::from(case.name),
+            classification: case.classification,
+            over_budget: case.over_budget,
+        })
+        .collect::<Vec<_>>();
+    // A plan lists its paths in path order.
+    expected.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(plan.entries, expected);
     assert_eq!(plan.limitations, vec![limitation]);
     Ok(())
 }
@@ -430,7 +578,7 @@ fn restore_applies_safe_actions_and_audits_conflicts() -> anyhow::Result<()> {
     fs::write(&conflicted, b"external-change")?;
     let current = store.observe_current(&checkpoint);
     let audit = store.restore(
-        &checkpoint,
+        &one(&checkpoint),
         &current,
         |path| store.observe_path(path),
         |file, classification| store.apply_restore(file, classification),
@@ -472,7 +620,7 @@ fn restore_recreates_missing_parent_directory() -> anyhow::Result<()> {
     let current = store.observe_current(&checkpoint);
 
     let audit = store.restore(
-        &checkpoint,
+        &one(&checkpoint),
         &current,
         |path| store.observe_path(path),
         |file, classification| store.apply_restore(file, classification),
@@ -507,7 +655,7 @@ fn restore_rechecks_state_after_preview() -> anyhow::Result<()> {
 
     fs::write(&path, b"changed-after-preview")?;
     let audit = store.restore(
-        &checkpoint,
+        &one(&checkpoint),
         &previewed,
         |path| store.observe_path(path),
         |file, classification| store.apply_restore(file, classification),
@@ -548,7 +696,7 @@ fn restore_does_not_follow_a_replacement_symlink() -> anyhow::Result<()> {
     symlink(&outside, &target)?;
     let current = store.observe_current(&checkpoint);
     let audit = store.restore(
-        &checkpoint,
+        &one(&checkpoint),
         &current,
         |path| store.observe_path(path),
         |file, classification| store.apply_restore(file, classification),
@@ -683,7 +831,7 @@ async fn tracker_records_expected_state_after_each_native_mutation() -> anyhow::
     assert_eq!(checkpoint.files[0].expected_after, expected_after);
     assert_eq!(
         plan_restore(
-            &checkpoint,
+            &one(&checkpoint),
             &BTreeMap::from([(
                 path.clone(),
                 observe_path(&path, DEFAULT_MAX_CHECKPOINT_FILE_BYTES),

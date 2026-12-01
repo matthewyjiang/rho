@@ -32,13 +32,14 @@ use rho_protocol::{
     methods::{
         ConfigSet, JobList, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
         SessionMcp, SessionMcpReload, SessionProcesses, SessionPrompt, SessionRename,
+        SessionRewind,
     },
     ClientEnvironment, ClientError, ConfigSetParams, ConfigWriter, ContentBlock, ErrorCode,
     HooksReloadOutcome, IdempotencyKey, JobListParams, ProcessOutputParams, PromptAuthor,
     SessionChange, SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams,
     SessionId, SessionInspectParams, SessionInspectResponse, SessionMcpParams,
     SessionMcpReloadParams, SessionProcessesParams, SessionPromptParams, SessionRenameParams,
-    SessionReport,
+    SessionReport, SessionRewindParams, SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -54,6 +55,11 @@ use crate::config::Config;
 
 enum Request {
     Configure(SessionChange, Asked),
+    /// `rho/session/rewind` of `checkpoint`, held to `tip`.
+    Rewind {
+        checkpoint: TreeNodeId,
+        tip: TreeNodeId,
+    },
     Prompt {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
@@ -86,6 +92,7 @@ pub(super) enum Target {
 }
 
 const LOST: &str = "lost the connection to the rho daemon";
+pub(super) const REWIND_FAILED: &str = "could not rewind the workspace";
 
 /// The connection and session the next request goes to, once the session
 /// is attached on a connection that is still open; `None` before it opened
@@ -159,6 +166,24 @@ where
             }
             _ => return Some((link, answer)),
         }
+    }
+}
+
+/// What the TUI shows of a rewind of `checkpoint` the daemon answered
+/// `answer` with, `None` when the connection was gone: nothing once it
+/// applied, as the daemon's notice says what it did; a preview again once
+/// the conversation moved on since the last one; else why it failed.
+fn rewind_view(
+    answer: Option<Result<SessionRewindResponse, ClientError>>,
+    checkpoint: TreeNodeId,
+) -> Option<DaemonView> {
+    match answer {
+        Some(Ok(_)) => None,
+        Some(Err(error)) if error.error_code() == Some(ErrorCode::ConversationMoved) => {
+            Some(DaemonView::RewindMoved(checkpoint))
+        }
+        Some(Err(error)) => Some(DaemonView::Error(format!("{REWIND_FAILED}: {error}"))),
+        None => Some(DaemonView::Error(format!("{REWIND_FAILED}: {LOST}"))),
     }
 }
 
@@ -515,6 +540,27 @@ impl DaemonRequests {
                         // OptionsChanged, not an optimistic local update, is
                         // authoritative. The response describes the same change.
                     }
+                    // What became of the files every client reads in the
+                    // notice the daemon sends; a conversation that moved on
+                    // since the preview is previewed again.
+                    Request::Rewind { checkpoint, tip } => {
+                        let answer = on_attachment(&mut target, |link, session| {
+                            let params =
+                                SessionRewindParams::new(session, checkpoint.clone(), tip.clone());
+                            async move { link.request::<SessionRewind>(&params).await }
+                        })
+                        .await;
+                        let answer = match answer {
+                            Some((link, answer)) => {
+                                link.fence().await;
+                                Some(answer)
+                            }
+                            None => None,
+                        };
+                        if let Some(view) = rewind_view(answer, checkpoint) {
+                            let _ = views.send(view);
+                        }
+                    }
                     // One key for every send of this prompt: a stopping
                     // daemon may refuse a prompt its turn already saved,
                     // and the restarted daemon then answers with that turn
@@ -643,6 +689,14 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.sender
             .send(Request::Configure(change, Asked::ByApp { made_on }))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Queues a rewind of `checkpoint` held to `tip`, the node its preview
+    /// was planned at.
+    pub(super) fn rewind(&self, checkpoint: TreeNodeId, tip: TreeNodeId) -> anyhow::Result<()> {
+        self.sender
+            .send(Request::Rewind { checkpoint, tip })
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

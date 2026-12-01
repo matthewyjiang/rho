@@ -208,6 +208,12 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
                 DaemonView::ConfigureFinished => self.finish_daemon_option_request(),
+                DaemonView::RewindMoved(checkpoint) => {
+                    self.preview_rewind_again(
+                        checkpoint.as_str(),
+                        "the conversation moved on since the rewind preview",
+                    );
+                }
                 DaemonView::Turn(state) => self.show_daemon_turn(state).await,
                 DaemonView::SteerApplied(id) => {
                     // The user row that follows shows it.
@@ -308,7 +314,12 @@ impl App {
                 self.report_herdr_state(HerdrState::Blocked, Some("waiting for input"))
                     .await;
             }
-            TurnState::Resting(rest) => self.end_daemon_turn(rest).await,
+            TurnState::Resting(rest) => {
+                self.end_daemon_turn(rest).await;
+                // The turn may have moved the conversation or written the
+                // files an open rewind preview planned against.
+                self.refresh_rewind_confirmation();
+            }
         }
     }
 
@@ -457,8 +468,9 @@ impl App {
         let compaction_status = compact_turn
             .and_then(|turn| turn.rest_status)
             .map(str::to_owned);
+        // A change made during the turn keeps its notice past `ready`.
         if let Some(status) = compaction_status.or(status) {
-            self.set_status(status);
+            self.set_background_status(status);
         }
         self.settle_daemon_compact_handoff(compacted);
         self.settled_program_status = settled;

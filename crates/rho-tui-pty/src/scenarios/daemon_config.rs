@@ -236,8 +236,10 @@ pub(super) const DAEMON_CONFIG: Scenario = Scenario::new(
 // Covers: `/advisor on` with no advisor model asks for one, Space typing into
 // that page's filter rather than choosing a model, then turns the advisor on
 // with it in one write, and the loaded session's next turn gets it;
-// resetting its model turns it off in the same write, never leaving it on
-// with no model; `/advisor off` turns it off. Fails if the change never reaches the session.
+// resetting its model mid-turn turns it off in the same write, never leaving
+// it on with no model, and its notice outlives the turn's end; `/advisor off`
+// turns it off. Fails if the change never reaches the session, or if the turn
+// resting wipes the notice of a change made during it.
 // Owner: interactive TUI `/advisor` as a daemon client
 pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
     "daemon_advisor",
@@ -272,16 +274,18 @@ pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
             text: "advisor: on; applies next turn",
             timeout: SETTLE,
         },
-        Step::SubmitText("fixture stream"),
+        // The turn holds until the scenario releases it, so the reset below
+        // lands mid-turn and its notice must outlive the turn's end.
+        Step::SubmitText("fixture gated reply"),
         Step::WaitText {
             text: "advisor mode on",
             timeout: STREAM,
         },
         Step::WaitText {
-            text: "assistant stream part one",
+            text: "reply waiting for release",
             timeout: STREAM,
         },
-        Step::Phase("advisor_model_reset"),
+        Step::Phase("advisor_model_reset_during_the_turn"),
         Step::SubmitText("/advisor model"),
         Step::WaitText {
             text: "Advisor model · Type to search",
@@ -291,9 +295,10 @@ pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
         Step::TypeIntoField("not set"),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "advisor: off, model reset; applies next turn",
+            text: RESET_NOTICE,
             timeout: SETTLE,
         },
+        Step::Custom(reset_notice_outlives_the_turn),
         // An open page re-renders once the daemon reports the write, and
         // the model and the mode change in that one report.
         Step::SubmitText("/advisor model"),
@@ -326,6 +331,27 @@ pub(super) const DAEMON_ADVISOR: Scenario = Scenario::new(
 )
 .with_setup(write_daemon_config)
 .with_env(ENV);
+
+const RESET_NOTICE: &str = "advisor: off, model reset; applies next turn";
+
+/// Ends the gated turn the reset ran during. The turn's footer and its
+/// `ready` arrive in one frame, so this fails if resting drops the notice.
+fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
+    super::release_fixture(harness, ".rho-fixture-release-reply")?;
+    harness.wait_for_screen(
+        "the turn rests with the reset notice still up",
+        SETTLE,
+        |screen| {
+            let rows = screen.rows_text();
+            let reply = rows
+                .iter()
+                .position(|row| row.contains("reply completed after release"));
+            let rested = reply
+                .is_some_and(|reply| rows[reply..].iter().any(|row| row.contains("Worked for")));
+            rested && screen.contains_text(RESET_NOTICE)
+        },
+    )
+}
 
 /// Space on a model page types into its filter rather than choosing the
 /// highlighted model, then the filter clears again.

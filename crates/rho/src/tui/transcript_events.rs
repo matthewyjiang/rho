@@ -576,6 +576,19 @@ impl App {
         self.write_status(status.as_ref(), /*allow_toast*/ false);
     }
 
+    /// Record status from an event the person did not cause, such as a turn
+    /// resting. Actionable feedback still opens a toast, but a routine label
+    /// like `ready` leaves up the toast of something the person just did.
+    pub(super) fn set_background_status(&mut self, status: impl AsRef<str>) {
+        let status = status.as_ref();
+        if super::status_overlay::should_toast(status) {
+            self.set_status(status);
+        } else {
+            self.status_source = super::StatusSource::Other;
+            self.last_status = status.to_string();
+        }
+    }
+
     /// Put up the tool-source loading indicator and record that it is ours, so the
     /// hydrate poll can retire it later without matching on its wording.
     pub(super) fn set_tool_sources_loading_status(&mut self) {
