@@ -242,6 +242,7 @@ pub struct Config {
     pub(crate) providers: ProviderConfigs,
     pub(crate) mcp: McpConfig,
     pub(crate) openapi: crate::tools::openapi::config::OpenApiConfig,
+    pub(crate) browser: crate::browser::config::BrowserConfig,
 }
 
 pub(crate) fn default_inline_shell() -> String {
@@ -308,6 +309,7 @@ impl Default for Config {
             providers: ProviderConfigs::default(),
             mcp: McpConfig::default(),
             openapi: Default::default(),
+            browser: Default::default(),
         }
     }
 }

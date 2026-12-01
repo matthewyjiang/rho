@@ -423,6 +423,42 @@ mode = "on" # or "only"
 
 Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass exact tool names and argument dictionaries. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
 
+## Browser
+
+`[browser]` sets up the headless browser rho drives. By default it is the [chrome-headless-shell](https://developer.chrome.com/blog/chrome-headless-shell) build each rho release pins. It is downloaded into `~/.rho/browser/` on first use and checked against its pinned size and SHA-256. `rho browser install` downloads it ahead of time and starts it once to check that it runs here. A build without the default `browser` Cargo feature still reads the table but has no browser.
+
+```toml
+[browser]
+# executable = "/usr/bin/google-chrome" # run this browser instead of downloading one
+# sandbox = false # run pages without Chrome's sandbox; read below first
+unload_idle_after = "5m"
+```
+
+- `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. Nothing is downloaded.
+- `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
+- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+
+Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser.
+
+### When the browser cannot start
+
+The error names the cause rho found and how to fix it:
+
+- **Missing libraries.** On a minimal Linux install the browser may lack shared libraries such as `libnss3.so`. Install them; on Debian and Ubuntu, `deb.deps` beside the executable lists the packages.
+- **Restricted user namespaces.** Ubuntu 24.04 and later set `kernel.apparmor_restrict_unprivileged_userns = 1`, so Chrome's sandbox cannot start and the browser exits with `SIGTRAP`. Let the browser create user namespaces with an AppArmor profile. Save this as `/etc/apparmor.d/rho-chrome-headless-shell`, with the path from the error in place of the one shown. The `*` stands for the pinned version, so the profile keeps working after rho moves the pin:
+
+  ```text
+  abi <abi/4.0>,
+  include <tunables/global>
+
+  profile rho-chrome-headless-shell /home/you/.rho/browser/chrome-headless-shell/*/linux64/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+    userns,
+    include if exists <local/rho-chrome-headless-shell>
+  }
+  ```
+
+  Then load it with `sudo apparmor_parser -r /etc/apparmor.d/rho-chrome-headless-shell`. The profile lets whatever binary sits at that path create user namespaces, so keep the path in a directory only you can write, as `~/.rho` is by default. The other fix is `sandbox = false`, which runs every page without Chrome's sandbox.
+
 ## RTK
 
 `behavior.rtk` enables built-in [RTK](/integrations/rtk) command rewriting when the `rtk` binary is available. It defaults to `true`. Set it to `false` to leave shell commands unchanged.

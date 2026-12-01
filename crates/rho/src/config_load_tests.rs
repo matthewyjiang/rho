@@ -181,7 +181,10 @@ fn compaction_target_at_or_above_threshold_is_rejected() {
 // Owner: config registry
 #[test]
 fn every_agent_setting_round_trips_through_a_fresh_file() {
-    let (loaded, _) = parse_settings(
+    // Absolute on every platform; a TOML literal string keeps Windows'
+    // backslashes as they are.
+    let executable = std::env::temp_dir().join("chrome");
+    let (loaded, _) = parse_settings(&format!(
         r#"
 [model]
 provider = "anthropic"
@@ -241,8 +244,14 @@ firecrawl.api_base_url = "https://firecrawl.example"
 
 [xai]
 image_generation = true
+
+[browser]
+executable = '{}'
+sandbox = false
+unload_idle_after = "90s"
 "#,
-    )
+        executable.display()
+    ))
     .unwrap();
 
     let dir = tempfile::tempdir().unwrap();
@@ -253,6 +262,34 @@ image_generation = true
         format!("{:#?}", Config::load(Some(path)).unwrap()),
         format!("{loaded:#?}")
     );
+}
+
+// Covers: `[browser]` refuses an idle limit of zero, which would close the
+// browser between every two calls, and a relative executable, which the
+// daemon would resolve against another directory than the CLI.
+// Owner: config load
+#[test]
+fn browser_rejects_a_zero_idle_limit_and_a_relative_executable() {
+    for (line, expected) in [
+        (
+            r#"unload_idle_after = "0s""#,
+            "must be greater than zero\nin `unload_idle_after`",
+        ),
+        (
+            r#"unload_idle_after = "soon""#,
+            "invalid duration 'soon': expected number at 0\nin `unload_idle_after`",
+        ),
+        (
+            r#"executable = "chrome/chrome""#,
+            "must be an absolute path; got chrome/chrome\nin `executable`",
+        ),
+    ] {
+        assert_eq!(
+            load_error(&format!("[browser]\n{line}\n")),
+            format!("`browser`: {expected}"),
+            "{line}"
+        );
+    }
 }
 
 // Covers: forms with fallback answers expire by default, after the measured

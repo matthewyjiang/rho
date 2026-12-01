@@ -89,6 +89,10 @@ base_url = "http://127.0.0.1:8787/v1"
 [codemode]
 mode = "on" # "on": natives and codemode declared; "only": tools hidden unless tool_search loads them
 
+[browser]
+# executable = "/usr/bin/google-chrome" # instead of the pinned chrome-headless-shell
+unload_idle_after = "5m" # close the browser after this long unused
+
 [behavior]
 advisor_mode = false
 enable_subagents = true

@@ -123,6 +123,8 @@ jobs:
         run: |
           cargo check -p rho-agent-tools --no-default-features --features document-docx --locked
           cargo check -p rho-agent-tools --no-default-features --features document-pdf --locked
+      - name: Check rho without the browser feature
+        run: cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite --locked -- -D warnings
 
   sdk-features:
     name: SDK feature and downstream contracts
