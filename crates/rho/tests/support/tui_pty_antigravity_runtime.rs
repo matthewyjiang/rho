@@ -158,3 +158,73 @@ fn fake_antigravity_acp_runtime_end_to_end() {
     assert_eq!(replies, expected.iter().collect::<Vec<_>>());
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
+
+/// `agent` with `worktree: true`: the child runs in a new git worktree of the
+/// workspace's repository under the rho home, its status records it, and the
+/// parent's completion names it so the parent can merge from there.
+#[test]
+fn fake_antigravity_agent_runs_in_its_own_worktree() {
+    let home = IsolatedHome::new().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
+            .args(args)
+            .current_dir(&home.workspace)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    FAKE_ANTIGRAVITY.install_agent(&home.home, "antigravity-worker.md");
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
+    let fake = FAKE_ANTIGRAVITY.install(&home.path().join("fake-antigravity"), &binary);
+    let plan = RhoLaunchPlan::matrix(
+        binary,
+        &home,
+        PtySize {
+            rows: 32,
+            cols: 120,
+        },
+    )
+    .with_env("PATH", acp_e2e::path_with_fake(&fake.bin_dir));
+    let mut harness = PtyHarness::spawn_named(&plan, "fake_antigravity_agent_worktree").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness
+        .submit_text("fixture antigravity agent in worktree")
+        .unwrap();
+    harness
+        .wait_for_text(
+            "antigravity-background-delivery-1: delegated result received",
+            WaitTimeout::secs(30, "parent received delegated result"),
+        )
+        .unwrap();
+
+    let run_dir = acp_e2e::wait_for_single_run_dir(&home.home, Duration::from_secs(10));
+    let status = acp_e2e::wait_for_terminal_result(&run_dir, Duration::from_secs(10));
+    let worktree = PathBuf::from(status["worktree"]["path"].as_str().unwrap());
+    let branch = status["worktree"]["branch"].as_str().unwrap();
+    let canonical = |path: &std::path::Path| path.canonicalize().unwrap();
+    assert_eq!(
+        (
+            status["state"].as_str(),
+            canonical(worktree.parent().unwrap()),
+            canonical(std::path::Path::new(
+                status["worktree"]["origin"].as_str().unwrap()
+            )),
+            canonical(&fake.spawn_record().cwd),
+            git(&["rev-parse", "--abbrev-ref", branch]).trim(),
+        ),
+        (
+            Some("ok"),
+            canonical(&home.rho_home().join("worktrees")),
+            canonical(&home.workspace),
+            canonical(&worktree),
+            branch,
+        )
+    );
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+}

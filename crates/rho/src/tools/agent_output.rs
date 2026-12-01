@@ -20,8 +20,42 @@ pub(super) enum SnapshotFormat {
     Status,
 }
 
-pub(super) fn format_background_start(id: &str, agent_id: &str) -> String {
-    format!("agent {id} ({agent_id}) started in background")
+/// The worktree a run started in, as its start receipt names it.
+pub(super) struct StartedWorktree<'a> {
+    pub(super) worktree: &'a rho_protocol::SessionWorktree,
+    /// What its branch started from.
+    pub(super) from: &'a crate::worktree::Started,
+    pub(super) removal: crate::worktree::Removal,
+}
+
+/// The start receipt for run `id` of `agent_id`, naming the worktree it
+/// works in when it has one.
+pub(super) fn format_background_start(
+    id: &str,
+    agent_id: &str,
+    worktree: Option<StartedWorktree<'_>>,
+) -> String {
+    let started = format!("agent {id} ({agent_id}) started in background");
+    match worktree {
+        None => started,
+        Some(StartedWorktree {
+            worktree,
+            from,
+            removal,
+        }) => format!(
+            "{started}\n{}, from {from}; {}",
+            worktree_line(worktree),
+            removal.describe()
+        ),
+    }
+}
+
+fn worktree_line(worktree: &rho_protocol::SessionWorktree) -> String {
+    format!(
+        "worktree: {} on branch {}",
+        worktree.path.display(),
+        worktree.branch
+    )
 }
 
 /// Script view of a run. Running output stays private; final answers share
@@ -38,6 +72,8 @@ pub(super) struct AgentRunView {
     done: bool,
     result: Option<String>,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree: Option<rho_protocol::SessionWorktree>,
 }
 
 impl From<&SubagentSnapshot> for AgentRunView {
@@ -56,6 +92,7 @@ impl From<&SubagentSnapshot> for AgentRunView {
                 .filter(|result| snapshot.done && !result.is_empty())
                 .map(|result| truncate(result.to_string(), RESULT_EXCERPT_BYTES)),
             error: snapshot.status.error.clone(),
+            worktree: snapshot.status.worktree.clone(),
         }
     }
 }
@@ -67,6 +104,7 @@ impl AgentRunView {
         Self {
             provider: snapshot.status.provider.clone(),
             model: snapshot.status.model.clone(),
+            worktree: snapshot.status.worktree.clone(),
             ..Self::started(snapshot.id.clone(), snapshot.agent_id.clone())
         }
     }
@@ -83,6 +121,7 @@ impl AgentRunView {
             done: false,
             result: None,
             error: None,
+            worktree: None,
         }
     }
 }
@@ -117,6 +156,7 @@ pub(super) fn format_snapshot(snapshot: &SubagentSnapshot, format: SnapshotForma
         }
     }
     lines.extend(run_model_line(&snapshot.status));
+    lines.extend(snapshot.status.worktree.as_ref().map(worktree_line));
     push_cli_metadata(&mut lines, snapshot);
     if matches!(format, SnapshotFormat::Completion) {
         if let Some(error) = &snapshot.status.error {
@@ -202,6 +242,7 @@ fn completion_summary(snapshot: &SubagentSnapshot) -> Vec<String> {
         format_token_count(snapshot.status.output_tokens)
     ));
     lines.extend(run_model_line(&snapshot.status));
+    lines.extend(snapshot.status.worktree.as_ref().map(worktree_line));
     push_cli_metadata(&mut lines, snapshot);
     if let Some(error) = &snapshot.status.error {
         lines.push(format!(

@@ -13,7 +13,9 @@ use std::{
 use {
     crate::agent::AgentDefinition,
     crate::app::{
-        agent_executor::{AgentExecutor, AgentLaunchRequest, AgentRunHandle},
+        agent_executor::{
+            AgentExecutor, AgentLaunchRequest, AgentRunHandle, DelegatedBinding, LaunchWorkspace,
+        },
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
@@ -105,6 +107,48 @@ impl AgentEntry {
     }
 }
 
+/// A worktree being added for one delegated run, in a task of its own so
+/// giving up on it never kills git midway, which would leave a worktree git
+/// keeps locked. Dropped before [`Self::added`] returns, as a cancelled
+/// `agent` call drops it, it lets git finish and discards what git made.
+pub(crate) struct AddingWorktree(
+    Option<tokio::task::JoinHandle<anyhow::Result<crate::worktree::Added>>>,
+);
+
+impl AddingWorktree {
+    /// The worktree, once git has added it.
+    pub(crate) async fn added(mut self) -> anyhow::Result<crate::worktree::Added> {
+        let task = self.0.as_mut().expect("worktree task is taken only here");
+        let added = task.await;
+        self.0 = None;
+        added?
+    }
+}
+
+impl Drop for AddingWorktree {
+    fn drop(&mut self) {
+        let Some(task) = self.0.take() else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            let Ok(Ok(added)) = task.await else {
+                return;
+            };
+            if let Err(error) = crate::worktree::discard(&added.worktree).await {
+                tracing::warn!(
+                    path = %added.worktree.path.display(),
+                    branch = %added.worktree.branch,
+                    %error,
+                    "could not discard the worktree of a cancelled agent call"
+                );
+            }
+        });
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SubagentNotification {
     pub snapshot: SubagentSnapshot,
@@ -122,6 +166,10 @@ pub struct SubagentManager {
     /// Hears of each run this manager starts, when the host shares its
     /// pool (see `subagent_pool`).
     observer: Option<Arc<dyn ChildObserver>>,
+    /// Where worktrees for `worktree: true` runs go in place of the rho
+    /// home's `worktrees` directory, where session worktrees go and the
+    /// daemon's cleanup looks: a directory a test gives one of its own.
+    worktree_root: Option<PathBuf>,
 }
 
 /// The session a manager's subagents report to.
@@ -166,7 +214,15 @@ impl SubagentManager {
                 persistence: SessionPersistence::Saved,
             })),
             observer,
+            worktree_root: None,
         }
+    }
+
+    /// Adds runs' worktrees under `root` instead of the rho home's.
+    #[cfg(test)]
+    pub(crate) fn with_worktree_root(mut self, root: PathBuf) -> Self {
+        self.worktree_root = Some(root);
+        self
     }
 
     /// Delegated agents run in the parent's environment.
@@ -253,13 +309,70 @@ impl SubagentManager {
         self.executor.update_added_dirs(added_dirs);
     }
 
-    pub(crate) async fn spawn(
+    /// Binds `definition` for a delegated run, before anything about the run
+    /// exists.
+    pub(crate) fn bind(
         &self,
         definition: &AgentDefinition,
+        model_override: Option<&str>,
+    ) -> anyhow::Result<DelegatedBinding> {
+        self.executor
+            .bind_delegated(Arc::new(definition.clone()), model_override)
+    }
+
+    /// Starts adding a git worktree for one delegated run, at the place in
+    /// the repository its runs would otherwise work at, starting where the
+    /// config says.
+    pub(crate) fn add_worktree(&self) -> AddingWorktree {
+        let executor = self.executor.clone();
+        let root = self.worktree_root.clone();
+        AddingWorktree(Some(tokio::spawn(async move {
+            let root = match root {
+                Some(root) => root,
+                None => crate::worktree::root(&crate::paths::rho_dir()?),
+            };
+            let workspace = crate::paths::canonicalize(executor.cwd())?;
+            Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
+        })))
+    }
+
+    /// Starts and registers a run of `binding` in `workspace`, returning its
+    /// id. A worktree added for the run is discarded when it cannot start.
+    pub(crate) async fn spawn(
+        &self,
+        binding: DelegatedBinding,
         prompt: &str,
         cwd: &Path,
-        model_override: Option<&str>,
-    ) -> anyhow::Result<(String, PathBuf)> {
+        workspace: LaunchWorkspace,
+    ) -> anyhow::Result<String> {
+        let worktree = match &workspace {
+            LaunchWorkspace::Executor => None,
+            LaunchWorkspace::Worktree { worktree, .. } => Some(worktree.clone()),
+        };
+        let error = match self.start(binding, prompt, cwd, workspace).await {
+            Ok(id) => return Ok(id),
+            Err(error) => error,
+        };
+        let Some(worktree) = worktree else {
+            return Err(error);
+        };
+        match crate::worktree::discard(&worktree).await {
+            Ok(()) => Err(error),
+            Err(discard) => Err(anyhow::anyhow!(
+                "{error}; could not discard the worktree added for it ({}, branch {}): {discard}",
+                worktree.path.display(),
+                worktree.branch
+            )),
+        }
+    }
+
+    async fn start(
+        &self,
+        binding: DelegatedBinding,
+        prompt: &str,
+        cwd: &Path,
+        workspace: LaunchWorkspace,
+    ) -> anyhow::Result<String> {
         let ParentBinding {
             placement,
             workspace: parent_workspace,
@@ -272,6 +385,11 @@ impl SubagentManager {
         };
         let parent_session_id = rho_sdk::SessionId::from_string(session_id.clone())
             .map_err(|error| anyhow::anyhow!("could not start subagent: {error}"))?;
+        let works_in = match &workspace {
+            LaunchWorkspace::Executor => cwd.to_path_buf(),
+            LaunchWorkspace::Worktree { cwd, .. } => cwd.clone(),
+        };
+        let agent_id = binding.agent_id();
         let run_cwd = cwd.to_path_buf();
         let (id, directory) = tokio::task::spawn_blocking(move || {
             subagent::reserve_run_directory(&placement, &run_cwd)
@@ -280,8 +398,7 @@ impl SubagentManager {
         let output_file = directory.join(subagent::RESULT_FILE_NAME);
         let (events, followed) = child_events(self.observer.as_ref());
         let launch = AgentLaunchRequest {
-            definition: Arc::new(definition.clone()),
-            model_override: model_override.map(str::to_owned),
+            binding,
             prompt: prompt.to_string(),
             run_id: id.clone(),
             parent_session_id,
@@ -289,6 +406,7 @@ impl SubagentManager {
             persistence,
             output_file,
             events,
+            workspace,
         };
         let handle = match self.executor.spawn(launch) {
             Ok(handle) => handle,
@@ -308,18 +426,13 @@ impl SubagentManager {
             }
         };
         if let Some(observer) = &self.observer {
-            observer.subagent_started(StartedSubagent::of(
-                id.clone(),
-                cwd.to_path_buf(),
-                &handle,
-                followed,
-            ));
+            observer.subagent_started(StartedSubagent::of(id.clone(), works_in, &handle, followed));
         }
         let mut ending = handle.clone();
         self.inner.lock().expect("delegated registry lock").insert(
             id.clone(),
             AgentEntry {
-                agent_id: definition.id.to_string(),
+                agent_id,
                 task_fallback: prompt
                     .lines()
                     .map(str::trim)
@@ -341,7 +454,7 @@ impl SubagentManager {
             ending.wait().await;
             ended.notify_waiters();
         });
-        Ok((id, directory.join(subagent::LOG_FILE_NAME)))
+        Ok(id)
     }
 
     #[cfg(test)]

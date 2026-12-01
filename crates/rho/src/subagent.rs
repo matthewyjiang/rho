@@ -157,6 +157,11 @@ pub struct RunStatus {
     /// result files and on top-level automation runs with no parent session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
+    /// The git worktree the run works in, when its `agent` call asked for
+    /// one. Absent for runs in their parent's workspace and on older result
+    /// files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<rho_protocol::SessionWorktree>,
 }
 
 impl RunStatus {
