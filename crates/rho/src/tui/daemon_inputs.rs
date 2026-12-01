@@ -167,6 +167,7 @@ fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
         Resolution::AnsweredBySession => {
             format!("the session that started this one answered {asked}")
         }
+        Resolution::AnsweredByAgent => format!("an agent outside rho answered {asked}"),
         Resolution::TimedOut => match &request.timeout {
             Some(timeout) => format!(
                 "no answer in time; the agent carries on: {}",

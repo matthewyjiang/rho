@@ -1,7 +1,8 @@
 //! `rho mcp serve` through the real binary: an MCP host drives a daemon
 //! session in another workspace over stdio while a second daemon client
 //! follows it, reading a session starts nothing of it, no tool can answer
-//! the session's approvals, the core's caps refuse with their budgets, a
+//! the session's approvals, an MCP host answers a session's question (in
+//! [`answer`]), the core's caps refuse with their budgets, a
 //! read-only server refuses the tools that write, and the HTTP transport
 //! refuses requests its tokens and origin rules do not allow. How a
 //! session's caller context carries depth and scope through the server
@@ -27,6 +28,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::sessions::{Follower, Sandbox, DEADLINE};
+
+#[path = "daemon_mcp_answer.rs"]
+mod answer;
 
 #[path = "daemon_mcp_caller.rs"]
 mod caller;
@@ -110,6 +114,24 @@ fn bash(command: &str) -> String {
 /// itself.
 fn bash_call(command: &str) -> Value {
     json!({"id": "bash", "name": "bash", "arguments": {"command": command}})
+}
+
+/// Waits through `host` until `session` stops, and returns the last `wait`.
+async fn stopped(host: &McpClient, session: &SessionId) -> Value {
+    let started = std::time::Instant::now();
+    let mut cursor = Value::Null;
+    loop {
+        let mut arguments = json!({"session": session, "timeout_secs": 50});
+        if cursor.is_string() {
+            arguments["cursor"] = cursor.clone();
+        }
+        let waited = call(host, "wait", arguments).await.unwrap();
+        if waited["done"] == json!(true) {
+            return waited;
+        }
+        assert!(started.elapsed() < DEADLINE, "{session} still runs");
+        cursor = waited["cursor"].clone();
+    }
 }
 
 /// A bash command that blocks until `go` exists in its workspace, then
@@ -379,8 +401,9 @@ async fn reading_an_unloaded_session_starts_nothing_of_it() {
     );
 }
 
-// Covers: no MCP tool answers approvals: the server lists exactly the seven
-// session-control tools, refuses any other name, and a turn that asks for an
+// Covers: no MCP tool answers approvals: the server lists exactly the eight
+// session-control tools, refuses any other name, `answer` refuses an
+// approval's request as it would a question's, and a turn that asks for an
 // approval stays waiting for a person however the host calls (#1672).
 // Owner: rho mcp serve (no approval path).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -417,6 +440,18 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
     .await
     .unwrap();
     let request = waited["inputs"][0]["id"].clone();
+    let as_question = call(
+        &host,
+        "answer",
+        json!({"session": session, "request": request, "answers": {"answer": ["allow_once"]}}),
+    )
+    .await;
+    let declined = call(
+        &host,
+        "answer",
+        json!({"session": session, "request": request, "decline": true}),
+    )
+    .await;
     let answers: Vec<Result<Value, String>> =
         futures_util::future::join_all(["answer", "approve", "respond"].map(|tool| {
             call(
@@ -447,6 +482,7 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
             waited["state"].clone(),
             waited["inputs"][0]["ask"]["kind"].clone(),
             answers.iter().all(Result::is_err),
+            as_question.is_err() && declined.is_err(),
             prompted
                 .unwrap_err()
                 .starts_with("invalid `steer` arguments"),
@@ -454,11 +490,12 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
             sandbox.workspace.join("note.txt").exists(),
         ),
         (
-            ["list", "read", "new", "prompt", "steer", "cancel", "wait"]
+            ["list", "read", "new", "prompt", "steer", "cancel", "wait", "answer"]
                 .map(str::to_owned)
                 .to_vec(),
             json!("waiting_for_input"),
             json!("approval"),
+            true,
             true,
             true,
             Some(JobState::WaitingForInput),

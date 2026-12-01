@@ -15,12 +15,14 @@
 //! answers it first or holds it with [`SESSION_HOLD`], as a client does
 //! once its user starts on the request.
 //!
-//! The other exception is a question: the session that started the asking
-//! session through session control may answer it with
-//! [`SESSION_ANSWER_QUESTION`], which an agent's connection may call. No
-//! agent ever answers an approval, a plan approval, or a question only the
-//! user may answer, as an MCP server's elicitation is: those wait for a
-//! person, and [`SESSION_ANSWER`] stays a person's client's alone.
+//! The other exception is a question, which an agent's connection may
+//! answer: the session that started the asking session through session
+//! control with [`SESSION_ANSWER_QUESTION`], and an agent outside any
+//! session, as an MCP client of `rho mcp serve` is, with
+//! [`SESSION_ANSWER_QUESTION_BY_AGENT`]. No agent ever answers an approval,
+//! a plan approval, or a question only the user may answer, as an MCP
+//! server's elicitation is: those wait for a person, and [`SESSION_ANSWER`]
+//! stays a person's client's alone.
 
 use std::{collections::BTreeMap, fmt, path::PathBuf};
 
@@ -34,6 +36,9 @@ pub const SESSION_ANSWER: &str = "rho/session/answer";
 
 /// Answer a question a session asks, for the session that started it.
 pub const SESSION_ANSWER_QUESTION: &str = "rho/session/answer_question";
+
+/// Answer a question a session asks, for an agent outside any session.
+pub const SESSION_ANSWER_QUESTION_BY_AGENT: &str = "rho/session/answer_question_by_agent";
 
 /// Stop an open input request's timeout, so it waits for an answer.
 pub const SESSION_HOLD: &str = "rho/session/hold";
@@ -532,6 +537,10 @@ pub enum Resolution {
     /// only the asker's parent, which a client already knows from
     /// [`super::JobSummary::parent`].
     AnsweredBySession,
+    /// An answer through [`SESSION_ANSWER_QUESTION_BY_AGENT`] closed the
+    /// question: an agent outside any session answered it, as an MCP client
+    /// of `rho mcp serve` does. Only a question closes this way.
+    AnsweredByAgent,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -657,6 +666,44 @@ impl From<QuestionAnswer> for InputAnswer {
 /// saw the request close as [`Resolution::AnsweredBySession`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionAnswerQuestionResponse {}
+
+/// Params of [`SESSION_ANSWER_QUESTION_BY_AGENT`]: an agent outside any
+/// session answers question `request` of `session`.
+///
+/// The daemon answers only a question ([`Ask::Question`], a subagent's
+/// included), as [`SESSION_ANSWER_QUESTION`] does, but for no answering
+/// session: whoever may drive `session` may answer it. The caller holds
+/// itself to that, as it does for [`super::SESSION_PROMPT`] and
+/// [`super::SESSION_STEER`]: `rho mcp serve` takes it only from a caller
+/// whose grant writes to `session`'s workspace, and never from a caller
+/// inside a rho session, which answers through [`SESSION_ANSWER_QUESTION`]
+/// instead. Refused like [`SESSION_ANSWER_QUESTION`]: an approval, a plan
+/// approval, or a question only the user may answer with
+/// [`crate::ErrorCode::InvalidParams`], answers that do not fit the
+/// questions with [`crate::ErrorCode::InvalidParams`], and a request that is
+/// not open with [`crate::ErrorCode::InputNotOpen`]. The first answer wins,
+/// whoever sends it. The method asks for no capability, so an agent's
+/// connection may call it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): make SessionAnswerQuestionParams::by an `Option<SessionId>`, `None` for an agent outside any session, and remove SESSION_ANSWER_QUESTION_BY_AGENT with its params and response.
+///
+/// [`SessionAnswerQuestionParams`] has only public fields and is not
+/// `#[non_exhaustive]`, so `by` cannot become optional in a minor. Until
+/// then an answer with no answering session is this method.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionAnswerQuestionByAgentParams {
+    pub session: SessionId,
+    pub request: InputRequestId,
+    pub answer: QuestionAnswer,
+}
+
+/// Result of [`SESSION_ANSWER_QUESTION_BY_AGENT`]: the answer won, and the
+/// daemon handed it to whoever asked. Every attached client of the asking
+/// session saw the request close as [`Resolution::AnsweredByAgent`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionAnswerQuestionByAgentResponse {}
 
 /// Params of [`SESSION_HOLD`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

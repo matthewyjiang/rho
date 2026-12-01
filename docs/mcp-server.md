@@ -15,6 +15,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | `steer` | Sends `prompt` to the running turn. | write |
 | `cancel` | Stops the turn in progress. | write |
 | `wait` | Waits for the turn to end or ask for input. See [Following a turn](#following-a-turn). | read |
+| `answer` | Answers a question the session waits on, by its `request` id from `wait`'s `inputs`, with `answers` or `decline`. Never an approval. See [Answering a session's questions](#answering-questions). | write |
 | `watch` | HTTP only. POSTs the session's news to a [webhook](#webhooks) until it settles. Returns where the session is now, as `wait` does. | read |
 | `unwatch` | HTTP only. Stops watching the session. | read |
 
@@ -44,7 +45,7 @@ Over stdio the host has write access unless you start the server [read-only](#re
 - If `done` is false, a turn is still running, or the last one ended but background work is still due, such as a subagent or task whose result rho will deliver in a turn of its own. Call `wait` again with the returned `cursor`.
 - `outcome` is how the last turn ended, present once it ended even while `done` is false. It is final once `done` is true; until then a later turn, such as the one that delivers a result, may replace it.
 - `outcome.text` is the final answer. `read` returns the whole conversation.
-- `inputs` lists the approvals or questions the turn waits on. A subagent's question stops `wait` too, even with no turn running.
+- `inputs` lists the approvals or questions the turn waits on, each with its `id`. `answer` answers a question ([Answering a session's questions](#answering-questions)). A subagent's question stops `wait` too, even with no turn running.
 - `turn` is the turn `state` is of.
 - `title` is the session's title, as `list` gives it, once it has one. `read`, `prompt`, `steer`, `cancel`, and `answer` return it too, beside the `session` they acted on.
 
@@ -73,9 +74,39 @@ A turn the caller prompts on your session runs with the caller's [scope](#scope-
 - A turn the caller prompts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
 - If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables.
 
+## Answering a session's questions {#answering-questions}
+
+When a turn asks a question, such as a `questionnaire`, `wait` returns with `done: true`, `state: "waiting_for_input"`, and the question in `inputs`:
+
+```json
+{"session": "8c1e…", "state": "waiting_for_input", "done": true, "inputs": [
+  {"id": 3, "ask": {"kind": "question", "title": "questionnaire", "questions": [
+    {"id": "height", "prompt": "Work surface: one row height", "choices": [
+      {"value": "Compact", "label": "Compact"}, {"value": "Comfortable", "label": "Comfortable"}
+    ], "selection": "one", "allow_other": true, "required": true}
+  ]}}
+]}
+```
+
+`answer` answers it with the request's `id` as `request`, and `answers` keyed by question `id`:
+
+```json
+{"session": "8c1e…", "request": 3, "answers": {"height": ["Comfortable"]}}
+```
+
+- Name a choice by its `label` or its `value`. A question whose `selection` is `one` takes one; `many` takes several. Where `allow_other` is true, an answer may be your own text instead.
+- `decline: true` in place of `answers` declines the questions.
+- `answer` checks the answers against the questions before it sends anything. An unknown question id, or text a question without `allow_other` does not take, is refused with the questions or choices it does take.
+- The first answer wins, whether a person's in the TUI, yours, or a timeout's. A request already answered, timed out, or withdrawn is refused as not open. Call `wait` again to see what is open now.
+- The session's turn goes on as soon as the answer is in, and the next `wait` follows it. The asking tool sees the answers marked as an agent's, not the user's: a questionnaire's saved result records `"source": "agent"`, attached frontends show that an agent outside Rho answered, and the [auto mode](/configuration/permissions) classifier never counts it as your consent.
+
+Answering needs `write` access to the session's workspace, as `prompt` and `steer` do, so a token reaches the questions of every session it may prompt, including ones you opened yourself ([Sessions you opened yourself](#sessions-you-opened-yourself)). An agent working inside a Rho session answers only the questions of sessions it started, with the [`sessions` tool](/sessions#starting-and-driving-other-sessions)'s `answer`; over this server its `answer` is refused.
+
+`list` shows a session waiting on you as `state: "waiting_for_input"`. To read what it asks without waiting, call `wait` with `timeout_secs: 0`.
+
 ## Approvals stay with people
 
-No tool here answers a session's approvals or questions. The native `sessions` tool's `answer`, which lets a session answer the questions of a session it started, is not served over MCP ([Sessions](/sessions)). When a turn asks for one, `wait` returns with `done: true`, `state: "waiting_for_input"`, and the request in `inputs`. A person answers it from `rho attach <session>` or the TUI, and the next `wait` follows the turn from there.
+No tool here answers a session's approvals, plan approvals, secret requests, or an MCP server's request for input (an elicitation): `answer` refuses them, and the daemon refuses any agent's answer to them. When a turn asks for one, `wait` returns with `done: true`, `state: "waiting_for_input"`, and the request in `inputs`. A person answers it from `rho attach <session>` or the TUI, and the next `wait` follows the turn from there.
 
 To let a session work unattended, give it a [permission mode](/configuration/permissions) that does not ask, as you would for `rho run`.
 
@@ -179,7 +210,7 @@ rho mcp token rotate laptop --scope write --workspace ~/src/app --workspace ~/sr
 
 `rotate` prints the secret once on stdout. Rho keeps only a hash of it, in your [credential store](/authentication-and-models#where-credentials-live). Clients send it as `Authorization: Bearer <secret>`.
 
-- `--scope read`, the default, allows `list`, `read`, and `wait`. `--scope write` also allows `new`, `prompt`, `steer`, and `cancel`.
+- `--scope read`, the default, allows `list`, `read`, and `wait`. `--scope write` also allows `new`, `prompt`, `steer`, `cancel`, and `answer`.
 - `--workspace` grants a directory and everything under it. A new token needs at least one. The token reaches every session there, [whoever opened it](#sessions-you-opened-yourself), and cannot see or touch sessions anywhere else. `--workspace /` reaches every session on the machine: with `--scope read` to watch them all, with `--scope write` to drive them all and start sessions anywhere. A daemon session in a [worktree](/daemon#sessions-in-worktrees), such as one `new` starts with `worktree: true`, counts as in the workspace it was started in, so a token that reaches that workspace reaches the session too, though its worktree is under `~/.rho/worktrees`. A foreground `rho run --worktree` session counts as in its worktree only.
 - Running `rotate` on an existing token issues a new secret. It keeps the token's scope and workspaces unless you pass new ones.
 
@@ -194,7 +225,7 @@ Rotations and revokes apply from the next request, without a restart. They do no
 
 A turn that a token starts or prompts runs with the token's scope and workspaces. Any `rho mcp serve` the session calls holds it to that scope too. A session the token started keeps that limit for good, so a person who prompts it later does not give it their own access.
 
-Like the [limits](#limits), this is not a sandbox. A write token can also prompt, steer, and cancel a session someone else opened in its workspaces, yours included, and a steer joins a turn that runs with the scope of whoever started it. To keep a caller off your own sessions, give its token workspaces you do not work in yourself.
+Like the [limits](#limits), this is not a sandbox. A write token can also prompt, steer, cancel, and answer the questions of a session someone else opened in its workspaces, yours included, and a steer joins a turn that runs with the scope of whoever started it. To keep a caller off your own sessions, give its token workspaces you do not work in yourself.
 
 ### Hosts and origins
 

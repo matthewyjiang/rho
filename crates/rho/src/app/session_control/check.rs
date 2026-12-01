@@ -36,14 +36,41 @@ pub(super) enum CheckedCall {
     Steer(SteerParams),
     Cancel(CancelParams),
     Wait(WaitParams),
-    /// `by`, the calling session, gives `answer` to question `request` of
-    /// `session`.
+    /// `by` gives `answer` to question `request` of `session`.
     Answer {
         session: SessionId,
         request: InputRequestId,
         answer: QuestionAnswer,
-        by: SessionId,
+        by: Answerer,
     },
+}
+
+/// Who answers a question through the core.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Answerer {
+    /// The calling session, which the daemon holds to answering only the
+    /// sessions it started.
+    Session(SessionId),
+    /// An agent outside any session, as an MCP client of `rho mcp serve`
+    /// is: it answers any session its grant may drive.
+    Outside,
+}
+
+impl Answerer {
+    /// Who `caller` answers as: its session, or, for a caller outside any,
+    /// itself. A caller inside a rho session that the front end does not
+    /// know, as one calling `rho mcp serve` from a session is, is refused:
+    /// a session answers only the sessions it started, through the
+    /// `sessions` tool, which knows it.
+    fn of(caller: &Caller) -> Result<Self, ControlError> {
+        match (&caller.session, caller.depth) {
+            (Some(session), _) => Ok(Self::Session(session.clone())),
+            (None, 0) => Ok(Self::Outside),
+            (None, depth) => Err(ControlError::Invalid(format!(
+                "`answer` from inside a rho session (depth {depth}) answers only the questions of sessions it started, through the `sessions` tool's `answer`"
+            ))),
+        }
+    }
 }
 
 /// The session a call acts on, for an approval to name.
@@ -72,8 +99,10 @@ impl SessionControl {
     /// whether its grant allows the action and reaches the session's
     /// workspace, the session is one the daemon knows, a prompt is not
     /// empty, a start or prompt stays within the nesting depth, and an
-    /// answer gives answers or declines, from a calling session, to a
-    /// question the session has open. Whether that session may answer is
+    /// answer gives answers or declines, from a calling session or an agent
+    /// outside any, to a question the session has open, each answer naming
+    /// a question it asks and one of its choices, by value or label, or
+    /// text where it takes its own. Whether a calling session may answer is
     /// the daemon's to decide, when it answers, and so is whether only the
     /// user may answer the question, which its wire ask does not say.
     ///
@@ -155,13 +184,10 @@ impl SessionControl {
             Action::Answer => {
                 let params: AnswerParams = parse_arguments(action.name(), arguments)?;
                 let answer = params.answer()?;
-                let by = caller.session.clone().ok_or_else(|| {
-                    ControlError::Invalid(
-                        "`answer` needs a calling session: only the session that started another may answer its questions".into(),
-                    )
-                })?;
+                let by = Answerer::of(caller)?;
                 let workspace = self.reach_session(caller, &params.session).await?;
                 let question = self.open_question(&params.session, params.request).await?;
+                let answer = fit_answer(answer, &question)?;
                 let text = answer_text(&params, &question, &answer);
                 let target = target(Some(params.session.clone()), workspace, Some(text));
                 let AnswerParams {
@@ -237,6 +263,67 @@ fn find_question(
         // A kind a newer protocol adds: not a question an answer may name.
         _ => Err(Unanswerable::NotQuestion),
     }
+}
+
+/// `answer` as the daemon takes it, for `question`: each answer that names
+/// a choice by its label names it by its value, as the daemon matches
+/// choices, so a caller may pick a choice by what it shows. Refuses a
+/// question the ask does not have, and an answer that names no choice of a
+/// question that takes no text of its own, each with what it does take.
+/// What else the answers must fit, such as how many each question takes,
+/// is the daemon's to check.
+fn fit_answer(
+    answer: QuestionAnswer,
+    question: &QuestionAsk,
+) -> Result<QuestionAnswer, ControlError> {
+    let QuestionAnswer::Answers { answers } = answer else {
+        return Ok(answer);
+    };
+    let answers = answers
+        .into_iter()
+        .map(|(id, values)| {
+            let Some(asked) = question.questions.iter().find(|asked| asked.id == id) else {
+                let ids: Vec<&str> = question
+                    .questions
+                    .iter()
+                    .map(|asked| asked.id.as_str())
+                    .collect();
+                return Err(ControlError::Invalid(format!(
+                    "the questionnaire asks no question {id:?}; it asks {ids:?}"
+                )));
+            };
+            let values = values
+                .into_iter()
+                .map(|value| choice_value(asked, value))
+                .collect::<Result<_, _>>()?;
+            Ok((id, values))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(QuestionAnswer::Answers { answers })
+}
+
+/// The value `asked` takes for `given`: a choice's value as it is, a
+/// choice's label as that choice's value, and other text where the
+/// question takes its own.
+fn choice_value(asked: &rho_protocol::Question, given: String) -> Result<String, ControlError> {
+    if asked.choices.iter().any(|choice| choice.value == given) {
+        return Ok(given);
+    }
+    if let Some(choice) = asked.choices.iter().find(|choice| choice.label == given) {
+        return Ok(choice.value.clone());
+    }
+    if asked.allow_other {
+        return Ok(given);
+    }
+    let labels: Vec<&str> = asked
+        .choices
+        .iter()
+        .map(|choice| choice.label.as_str())
+        .collect();
+    Err(ControlError::Invalid(format!(
+        "question {:?} ({:?}) takes one of {labels:?} and no text of its own, not {given:?}",
+        asked.id, asked.prompt
+    )))
 }
 
 /// What an answer sends, for an approval to show and remember: the request

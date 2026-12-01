@@ -619,7 +619,7 @@ pub enum McpCommand {
         connect: bool,
     },
     /// Serve the rho daemon's sessions as an MCP server: list, read, start,
-    /// prompt, steer, cancel, and wait for them.
+    /// prompt, steer, cancel, and wait for them, and answer their questions.
     ///
     /// Over stdio by default, for a host that starts it as a command. With
     /// `--http`, over streamable HTTP on a loopback or private network
@@ -628,7 +628,7 @@ pub enum McpCommand {
     /// POST watched sessions' news to webhooks from `rho mcp webhook add`.
     /// With remotes from `rho mcp remote add`, it drives their sessions
     /// too, and every tool takes `server`. No tool answers a session's
-    /// approvals or questions.
+    /// approvals or plan approvals: those wait for a person.
     Serve(McpServeArgs),
     /// Manage the bearer tokens `rho mcp serve --http` accepts.
     Token {

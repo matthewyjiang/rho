@@ -35,7 +35,8 @@ pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCUR
 /// One session-control action. Each maps one to one onto the protocol:
 /// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
 /// `steer`, `cancel`, an attach followed until the turn ends, and
-/// `rho/session/answer_question`.
+/// `rho/session/answer_question`, or for an agent outside any session
+/// `rho/session/answer_question_by_agent`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Action {
     List,
@@ -45,9 +46,9 @@ pub(crate) enum Action {
     Steer,
     Cancel,
     Wait,
-    /// Answer a question a session the caller started asks. Only a front
-    /// end that knows its calling session offers it, as the native
-    /// `sessions` tool does.
+    /// Answer a question a session asks: a calling session one a session
+    /// it started asks, and an agent outside any session one of any session
+    /// its grant reaches.
     Answer,
 }
 

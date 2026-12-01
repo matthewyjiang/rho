@@ -231,7 +231,8 @@ Picking up a session I started
   sent again: tell me now. If it returns `watch_error`, the watch was not
   saved and the webhook may never fire: tell me, and follow the session
   with `wait` until it is done. Otherwise the webhook brings the news.
-- Call `steer`, `prompt`, or `cancel` on it only when I asked for that.
+- Call `steer`, `prompt`, `cancel`, or `answer` on it only when I asked for
+  that.
 
 When "Rho session updates" runs, the JSON body has `server` (the machine),
 `session`, `turn`, `state`, `done`, and `outcome` (with the final answer in
@@ -241,9 +242,20 @@ When "Rho session updates" runs, the JSON body has `server` (the machine),
   and then finished arrives twice, once per state; handle both.
 - Check `inputs` first, whatever `state` says. When it is not empty, Rho is
   waiting for me, even with `state: completed` (a delegated agent can ask after
-  the turn ended). Tell me the machine, the session, and what it asks, and that
-  I can answer with `rho attach <session>` on that machine. Never try to answer
-  it yourself, and don't prompt that session until it's answered.
+  the turn ended). Tell me the machine, the session, and what it asks. For a
+  question (`ask.kind: "question"`), list each question's `prompt` with its
+  choices' labels, and say whether it takes my own words (`allow_other`).
+  Never pick an answer yourself.
+- When I give you my answer to a question, call `answer` with the body's
+  `server`, the `session`, `request` (that input's `id`), and `answers`
+  mapping each question's `id` to the labels I chose, or to my own words
+  where `allow_other` is true. If I say to skip it, pass `decline: true`
+  instead of `answers`. If `answer` says the request is not open, someone
+  already answered it: call `wait` with `timeout_secs: 0` and tell me where
+  the session is now.
+- An approval or a plan approval (`ask.kind` `approval` or `plan_approval`)
+  only I can answer, with `rho attach <session>` on that machine. Tell me
+  that, and don't prompt that session until it's answered.
 - `completed` with no `inputs`: read `outcome.text`. If the goal needs another
   step, call `prompt` with the body's `server`, the session, the next
   instruction, and `notify: "grok"`. Otherwise tell me the result in two or
@@ -265,6 +277,7 @@ The Bot can take over a session you opened yourself, on any machine, as long as 
 - `list` with `opened_by: "person"` shows your sessions, each with its `workspace`, `state`, and `title`. `hide_idle: true` leaves out the ones in state `idle`, which also hides an older session you reopened and have not prompted since.
 - `read` shows what a session did. `watch` with `webhook: "grok"` has the hub tell the routine when it settles or needs you; `wait` follows it without a webhook.
 - `steer` adds to its running turn, `cancel` stops it, and `prompt` starts its next turn.
+- `answer` answers a question it waits on with the choice you told the Bot ([Questions and approvals](#approvals-stay-with-you)).
 
 A session you opened and a session the Bot started look the same to these tools. `opened_by` is how the Bot tells them apart. It sorts sessions by how they opened, not by who was at the keyboard: `person` is every session that was not opened through an MCP server or an agent's `sessions` tool, so one that an agent in your own session starts from its shell with `rho run --detach` is listed as `person` too. See [Sessions you opened yourself](/mcp-server#sessions-you-opened-yourself).
 
@@ -284,9 +297,11 @@ The public HTTPS URL is for a Bot that reaches the hub from the cloud. If the co
 
 The Bot starts the bridge on its own computer, and the bridge speaks to the hub over the private network. Webhooks still work: the hub posts to the routine's URL from its side, which needs only outbound internet access. The rest of the steps stay the same.
 
-## Approvals stay with you
+## Questions and approvals {#approvals-stay-with-you}
 
-A session that needs an approval or an answer waits. The Bot tells you, and you answer from `rho attach <session>` or the TUI on that machine. To let sessions work without asking, configure a [permission mode](/configuration/permissions) that doesn't ask for those workspaces, as you would for `rho run`.
+A session that asks a question, such as a `questionnaire`, waits, and the hub tells the Bot. The Bot shows you the questions and their choices; when you tell it your pick, it answers with `answer` ([Answering a session's questions](/mcp-server#answering-questions)), on any machine, for a session it started or one you opened yourself. The session's turn goes on at once. The question records that an agent answered, not you, so [auto mode](/configuration/permissions) never takes it as your consent.
+
+Approvals and plan approvals stay with you: no tool answers them. The Bot tells you, and you answer from `rho attach <session>` or the TUI on that machine. To let sessions work without asking, configure a [permission mode](/configuration/permissions) that doesn't ask for those workspaces, as you would for `rho run`.
 
 ## Costs and limits
 
@@ -299,5 +314,6 @@ A session that needs an approval or an answer waits. The Bot tells you, and you 
 
 - A hub with a public URL is on the internet behind a bearer token that can start agents on every machine it reaches, and read and drive the sessions you opened yourself in the workspaces it reaches. The Bot's token's workspaces limit it on the hub only; on each other machine, the token that machine issued the hub limits it, so keep those narrow too. Revoke the Bot's with `rho mcp token revoke grok` on the hub when you stop using it. `rho mcp token revoke hub` on another machine cuts the hub off from it.
 - The other machines speak plain HTTP to the hub on your private network. Anyone who can read that network's traffic can read their requests, tokens included, so use a network that encrypts it, such as NetBird or Tailscale.
+- A write token answers the questions of every session it reaches, the ones you opened included, as it can prompt them. It never answers an approval, a plan approval, or an MCP server's request for input.
 - The Bot only names a webhook target. The URL and key come from `rho mcp webhook add` on the hub, so a token holder cannot make it post anywhere else.
 - Webhook bodies carry final answers and approval summaries, including paths and commands, to Grok Bot.

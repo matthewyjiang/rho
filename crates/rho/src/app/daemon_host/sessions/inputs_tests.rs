@@ -11,7 +11,7 @@ use rho_protocol::{
 use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputResponse, HostInputSource};
 use tokio::sync::mpsc;
 
-use super::{Asker, Inputs};
+use super::{AgentAnswerer, Asker, Inputs};
 use crate::{
     app::{
         daemon_host::sessions::test_events::{
@@ -243,15 +243,36 @@ struct SessionAnswerRow {
     expected: Result<TurnControl, ErrorCode>,
 }
 
-// Covers: the path a session answers through takes only a question anyone
+// Covers: the path an agent answers through, as the session that started
+// the asker or as an agent outside any session, takes only a question anyone
 // but the user may answer: an approval, a plan approval, and an MCP
 // server's elicitation (user-only), the turn's own or one a subagent
 // forwards, are refused, stay open for a person, and reach no turn; a
-// question hands its turn the answers as a session's and tells clients a
-// session answered it.
+// question hands its turn the answers as that agent's, never the user's,
+// and tells clients who answered it.
 // Owner: daemon input requests.
 #[test]
-fn only_a_question_takes_a_sessions_answer() {
+fn only_a_question_takes_an_agents_answer() {
+    let answerers = [
+        (
+            AgentAnswerer::StartingSession,
+            HostInputSource::Session,
+            Resolution::AnsweredBySession,
+        ),
+        (
+            AgentAnswerer::Outside,
+            HostInputSource::Agent,
+            Resolution::AnsweredByAgent,
+        ),
+    ];
+    for (by, source, resolution) in answerers {
+        answer_rows(by, source, resolution);
+    }
+}
+
+/// Runs [`only_a_question_takes_an_agents_answer`]'s rows for `by`, whose
+/// answer to a question carries `source` and closes it as `resolution`.
+fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolution) {
     let yes = || QuestionAnswer::Answers {
         answers: [("answer".to_owned(), vec!["yes".to_owned()])].into(),
     };
@@ -302,7 +323,7 @@ fn only_a_question_takes_a_sessions_answer() {
                 id: question_id("q"),
                 answer: Ok(HostInputResponse::new()
                     .answer("answer", ["yes"])
-                    .with_source(HostInputSource::Session)),
+                    .with_source(source)),
             }),
         },
     ];
@@ -313,7 +334,7 @@ fn only_a_question_takes_a_sessions_answer() {
         let id = opened(&mut inputs).id;
 
         let result = inputs
-            .answer_question(id, row.answer)
+            .answer_question(id, row.answer, by)
             .map_err(|error| error.error_code());
         inputs.send_answers();
 
@@ -321,7 +342,7 @@ fn only_a_question_takes_a_sessions_answer() {
             Ok(delivered) => (
                 Ok(()),
                 Some(delivered),
-                vec![resolved(id, Resolution::AnsweredBySession)],
+                vec![resolved(id, resolution)],
                 false,
             ),
             Err(code) => (Err(Some(code)), None, Vec::new(), true),
@@ -334,7 +355,7 @@ fn only_a_question_takes_a_sessions_answer() {
                 inputs.open.contains_key(&id),
             ),
             expected,
-            "{}",
+            "{} by {by:?}",
             row.case
         );
     }

@@ -4,9 +4,10 @@
 //! client.
 //!
 //! Whoever asks opens and withdraws requests through its events; any client
-//! answers one with `rho/session/answer`, and the session that started this
-//! one may answer a question, never an approval nor a question only the
-//! user may answer, with `rho/session/answer_question` (see
+//! answers one with `rho/session/answer`. An agent may answer a question,
+//! never an approval nor a question only the user may answer: the session
+//! that started this one with `rho/session/answer_question`, and an agent
+//! outside any session with `rho/session/answer_question_by_agent` (see
 //! `answer_question`). The first answer
 //! takes the request out, so a later one finds it gone. Nothing answers a request
 //! because a client left: one with nobody attached stays open until someone
@@ -429,18 +430,19 @@ impl Inputs {
         self.hand_over(id, answer, Resolution::Answered)
     }
 
-    /// Takes question `id` out with `answer` from the session that started
-    /// this one, as [`Self::answer`] does a client's, with the answers'
-    /// source [`HostInputSource::Session`]: the saved tool result says a
-    /// session answered. Only a question takes it. An approval or a plan
-    /// approval waits for a person, and so does a question only the user may
-    /// answer ([`rho_sdk::HostInputRequest::is_user_only`]), as an MCP
-    /// server's elicitation is: each is refused and left open. The caller
-    /// checks that the answering session may answer.
+    /// Takes question `id` out with `answer` from agent `by`, as
+    /// [`Self::answer`] does a client's, with the answers' source `by`
+    /// names: the saved tool result says who answered. Only a question
+    /// takes it. An approval or a plan approval waits for a person, and so
+    /// does a question only the user may answer
+    /// ([`rho_sdk::HostInputRequest::is_user_only`]), as an MCP server's
+    /// elicitation is: each is refused and left open. The caller checks
+    /// that `by` may answer.
     pub(super) fn answer_question(
         &mut self,
         id: InputRequestId,
         answer: QuestionAnswer,
+        by: AgentAnswerer,
     ) -> Result<(), RpcError> {
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
         let answer = match &open.waiting {
@@ -449,16 +451,14 @@ impl Inputs {
                     "input request {id} is for the user alone: only a person answers it"
                 )))
             }
-            Waiting::Question { .. } => {
-                control_for(&open.waiting, answer.into(), HostInputSource::Session)?
-            }
+            Waiting::Question { .. } => control_for(&open.waiting, answer.into(), by.source())?,
             Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_) => {
                 return Err(invalid(format!(
                     "input request {id} is not a question: only a person answers an approval, a plan approval, or a secret ask"
                 )))
             }
         };
-        self.hand_over(id, answer, Resolution::AnsweredBySession)
+        self.hand_over(id, answer, by.resolution())
     }
 
     /// Marks secret ask `id` as storing the value a person gave, which the
@@ -679,6 +679,34 @@ fn control_for(
                 id: id.clone(),
                 answer,
             })
+        }
+    }
+}
+
+/// The agent that answers a question rather than a person
+/// ([`Inputs::answer_question`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AgentAnswerer {
+    /// The session that started the asking one
+    /// (`rho/session/answer_question`).
+    StartingSession,
+    /// An agent outside any session, as an MCP client of `rho mcp serve`
+    /// is (`rho/session/answer_question_by_agent`).
+    Outside,
+}
+
+impl AgentAnswerer {
+    fn source(self) -> HostInputSource {
+        match self {
+            Self::StartingSession => HostInputSource::Session,
+            Self::Outside => HostInputSource::Agent,
+        }
+    }
+
+    fn resolution(self) -> Resolution {
+        match self {
+            Self::StartingSession => Resolution::AnsweredBySession,
+            Self::Outside => Resolution::AnsweredByAgent,
         }
     }
 }

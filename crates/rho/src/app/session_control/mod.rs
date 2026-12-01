@@ -25,16 +25,19 @@
 //!
 //! No action answers a session's approvals or plan approvals: a turn that
 //! asks waits for a person, and `wait` reports it waiting for input. The
-//! one input an action answers is a question, and only one asked by a
-//! session the caller's session started: `answer`, which `wait`'s `inputs`
-//! name the question for (see [`answer`]). The daemon holds the core to
-//! that, and decides who may answer. Its connections declare an agent's
-//! role ([`ConnectAs::Agent`]), which the daemon refuses
-//! `rho/session/answer` and `rho/session/hold` from (#1780), and
-//! `rho/session/answer_question`, the one answering method open to an
-//! agent, takes only a question's answers, from the session whose job
-//! started the asker's, and never for a question only the user may answer,
-//! as an MCP server's elicitation is. `rho mcp serve` offers no `answer`.
+//! one input an action answers is a question: `answer`, which `wait`'s
+//! `inputs` name the question for (see [`answer`]). A calling session
+//! answers only the questions of sessions it started; an agent outside any
+//! session, as an MCP client of `rho mcp serve` is, answers those of any
+//! session its grant may drive, as it may prompt or steer them. The daemon
+//! holds the core to the rest. Its connections declare an agent's role
+//! ([`ConnectAs::Agent`]), which the daemon refuses `rho/session/answer`
+//! and `rho/session/hold` from (#1780); the answering methods open to an
+//! agent, `rho/session/answer_question` and
+//! `rho/session/answer_question_by_agent`, take only a question's answers,
+//! never for a question only the user may answer, as an MCP server's
+//! elicitation is, and the first takes them only from the session whose
+//! job started the asker's.
 //!
 //! The daemon is reached as [`Reach`] allows: `rho mcp serve` starts it
 //! when none runs, as any client does, and the native tool reaches only one

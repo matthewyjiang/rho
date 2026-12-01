@@ -20,13 +20,14 @@ use crate::{
         JobListParams, McpConfigGet, McpConfigGetParams, McpConfigSet, McpConfigSetParams, McpList,
         McpListParams, McpSecretDelete, McpSecretDeleteParams, McpSecretSet, McpSecretSetParams,
         ModelRefresh, ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
-        SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionParams,
-        SessionBackgroundHold, SessionBackgroundHoldParams, SessionBackgroundList,
-        SessionBackgroundListAnswered, SessionBackgroundListParams, SessionBackgroundStop,
-        SessionBackgroundStopParams, SessionCancel, SessionCancelParams, SessionConfigure,
-        SessionConfigureParams, SessionDelete, SessionDeleteParams, SessionFork, SessionForkParams,
-        SessionHold, SessionHoldParams, SessionHooksReload, SessionHooksReloadParams, SessionId,
-        SessionInspect, SessionInspectParams, SessionList, SessionListDetailed, SessionListParams,
+        SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionByAgent,
+        SessionAnswerQuestionByAgentParams, SessionAnswerQuestionParams, SessionBackgroundHold,
+        SessionBackgroundHoldParams, SessionBackgroundList, SessionBackgroundListAnswered,
+        SessionBackgroundListParams, SessionBackgroundStop, SessionBackgroundStopParams,
+        SessionCancel, SessionCancelParams, SessionConfigure, SessionConfigureParams,
+        SessionDelete, SessionDeleteParams, SessionFork, SessionForkParams, SessionHold,
+        SessionHoldParams, SessionHooksReload, SessionHooksReloadParams, SessionId, SessionInspect,
+        SessionInspectParams, SessionList, SessionListDetailed, SessionListParams,
         SessionMarkMethod, SessionMarkParams, SessionMcp, SessionMcpCatalogParams,
         SessionMcpCatalogRead, SessionMcpComplete, SessionMcpCompleteParams, SessionMcpParams,
         SessionMcpReload, SessionMcpReloadParams, SessionMcpResourceParams, SessionMcpResourceRead,
@@ -43,14 +44,15 @@ use crate::{
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP,
         HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, JOB_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET,
         MCP_LIST, MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER,
-        SESSION_ANSWER_QUESTION, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST,
-        SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK,
-        SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED,
-        SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD,
-        SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
-        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
-        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_BACKGROUND_HOLD,
+        SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE,
+        SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
+        SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
+        SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
+        SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK,
+        SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
+        SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
+        SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     methods::{
         PluginsInstall, PluginsInstallParams, PluginsList, PluginsListParams, PluginsRemove,
@@ -79,6 +81,7 @@ pub(crate) enum ServiceCall {
     UnsteerSession(SessionUnsteerParams),
     AnswerSession(SessionAnswerParams),
     AnswerQuestion(SessionAnswerQuestionParams),
+    AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams),
     HoldSession(SessionHoldParams),
     SurfaceAction(SessionSurfaceActionParams),
     ConfigureSession(SessionConfigureParams),
@@ -160,6 +163,10 @@ impl ServiceCall {
             SESSION_ANSWER => decode_params::<SessionAnswer>(params).map(Self::AnswerSession),
             SESSION_ANSWER_QUESTION => {
                 decode_params::<SessionAnswerQuestion>(params).map(Self::AnswerQuestion)
+            }
+            SESSION_ANSWER_QUESTION_BY_AGENT => {
+                decode_params::<SessionAnswerQuestionByAgent>(params)
+                    .map(Self::AnswerQuestionByAgent)
             }
             SESSION_HOLD => decode_params::<SessionHold>(params).map(Self::HoldSession),
             SESSION_SURFACE_ACTION => {
@@ -270,6 +277,7 @@ impl ServiceCall {
             | Self::UnsteerSession(SessionUnsteerParams { session, .. })
             | Self::AnswerSession(SessionAnswerParams { session, .. })
             | Self::AnswerQuestion(SessionAnswerQuestionParams { session, .. })
+            | Self::AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams { session, .. })
             | Self::HoldSession(SessionHoldParams { session, .. })
             | Self::SurfaceAction(SessionSurfaceActionParams { session, .. })
             | Self::SessionMcp(SessionMcpParams { session, .. })
@@ -376,6 +384,9 @@ impl ServiceCall {
             Self::AnswerQuestion(params) => {
                 encode_result::<SessionAnswerQuestion>(&service.answer_question(params).await?)
             }
+            Self::AnswerQuestionByAgent(params) => encode_result::<SessionAnswerQuestionByAgent>(
+                &service.answer_question_by_agent(params).await?,
+            ),
             Self::SurfaceAction(params) => {
                 encode_result::<SessionSurfaceAction>(&service.surface_action(params).await?)
             }
