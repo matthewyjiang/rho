@@ -203,6 +203,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             PathBuf::from("/work"),
             Some(session.clone()),
             "run".into(),
+            /*worktree*/ None,
         )
     };
     let interrupted = || Ends::Turn(TurnEnd::Interrupted);
@@ -371,6 +372,7 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
             PathBuf::from("/work"),
             Some(session.clone()),
             "run".into(),
+            /*worktree*/ None,
         )
     };
     let other = JobRecord::new_session(
@@ -566,8 +568,15 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
         PathBuf::from("/work"),
         crate::workflow::RunId::new(),
     );
-    let subagent =
-        |parent: JobId| JobRecord::new_subagent(parent, PathBuf::from("/work"), None, "run".into());
+    let subagent = |parent: JobId| {
+        JobRecord::new_subagent(
+            parent,
+            PathBuf::from("/work"),
+            /*session*/ None,
+            "run".into(),
+            /*worktree*/ None,
+        )
+    };
     let run = subagent(session.id.clone());
     let node = subagent(workflow.id.clone());
     let orphan = subagent(JobId::generate());
@@ -580,6 +589,7 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
             PathBuf::from("/work"),
             Some(written.clone()),
             "run".into(),
+            /*worktree*/ None,
         )
     };
     let ids = [&session, &workflow, &run, &node, &orphan].map(|record| record.id.clone());
@@ -651,6 +661,7 @@ fn only_the_starting_session_may_answer_with_write_access() {
         PathBuf::from("/work"),
         Some(rho_sdk::SessionId::new()),
         "run".into(),
+        /*worktree*/ None,
     );
     let subagents_worker = session(Some(&subagent.id), Access::Write);
     let siblings_subagent = JobRecord::new_subagent(
@@ -658,12 +669,14 @@ fn only_the_starting_session_may_answer_with_write_access() {
         PathBuf::from("/work"),
         Some(rho_sdk::SessionId::new()),
         "run".into(),
+        /*worktree*/ None,
     );
     let orphan_subagent = JobRecord::new_subagent(
         JobId::generate(),
         PathBuf::from("/work"),
         Some(rho_sdk::SessionId::new()),
         "run".into(),
+        /*worktree*/ None,
     );
     let orphan_subagents_worker = session(Some(&orphan_subagent.id), Access::Write);
     let cases = [

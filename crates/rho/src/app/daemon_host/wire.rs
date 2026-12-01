@@ -99,13 +99,20 @@ pub(super) fn job_summary(
         keeping: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
-    let (kind, run, workflow_run) = match subject {
-        JobSubject::Session { .. } => (wire::JobKind::Session, None, None),
-        JobSubject::Subagent { run, .. } => (wire::JobKind::Subagent, run, None),
+    // A session job's worktree is the record's; a subagent run's, its
+    // subject's.
+    let (kind, run, workflow_run, worktree) = match subject {
+        JobSubject::Session { .. } => (wire::JobKind::Session, None, None, worktree),
+        JobSubject::Subagent {
+            run,
+            worktree: run_worktree,
+            ..
+        } => (wire::JobKind::Subagent, run, None, run_worktree),
         JobSubject::Workflow { workflow_run } => (
             wire::JobKind::Workflow,
             None,
             Some(workflow_run.to_string()),
+            None,
         ),
     };
     wire::JobSummary {

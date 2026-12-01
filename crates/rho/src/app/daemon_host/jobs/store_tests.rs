@@ -81,3 +81,28 @@ fn unreadable_record_files_are_skipped() {
 
     assert_eq!(store.load().unwrap(), vec![kept]);
 }
+
+// Covers: a subagent run's worktree, kept on its subject, loads back there
+// and not as the record's own `worktree`, which only a session job's
+// worktree is: one the daemon owns, prunes, and restores.
+// Owner: daemon job store.
+#[test]
+fn a_subagent_runs_worktree_loads_back_as_its_own() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let worktree = rho_protocol::SessionWorktree {
+        branch: "rho/run".into(),
+        path: PathBuf::from("/home/.rho/worktrees/run"),
+        origin: PathBuf::from("/work/repository"),
+    };
+    let run = JobRecord::new_subagent(
+        JobId::generate(),
+        PathBuf::from("/home/.rho/worktrees/run"),
+        /*session*/ None,
+        "run".into(),
+        Some(worktree),
+    );
+    store.write(&run).unwrap();
+
+    assert_eq!(store.load().unwrap(), vec![run]);
+}
