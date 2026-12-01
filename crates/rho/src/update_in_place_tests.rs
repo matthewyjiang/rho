@@ -83,11 +83,45 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
     );
 
     // What an update killed before its swap staged goes too.
-    fs::write(sibling(&installed, "new-999"), "staged").unwrap();
+    let killed = exited_pid();
+    fs::write(sibling(&installed, &format!("new-{killed}")), "staged").unwrap();
     remove_update_leftovers(&installed);
     assert_eq!(
         names(dir.path()),
         ["rho.exe", "rho.old-mine.exe", "rho.txt"]
+    );
+}
+
+/// The pid of a process that ran and exited.
+fn exited_pid() -> u32 {
+    // This test binary prints its usage and exits.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    child.wait().unwrap();
+    child.id()
+}
+
+// Covers: a rho that starts while an update runs sweeps leftovers too, as
+// rho-ui's commands do during an update, and must not remove the file that
+// update staged but has not swapped in yet.
+// Owner: in-place update leftover sweep
+#[test]
+fn the_sweep_keeps_what_a_running_update_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("rho.exe");
+    fs::write(&installed, "old").unwrap();
+    // This test process stands in for the running update.
+    let staged = sibling(&installed, &format!("new-{}", std::process::id()));
+    fs::write(&staged, "new").unwrap();
+
+    remove_update_leftovers(&installed);
+
+    assert_eq!(
+        names(dir.path()),
+        sorted([file_name(&staged), "rho.exe".into()])
     );
 }
 

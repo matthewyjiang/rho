@@ -190,9 +190,21 @@ fn swap(installed: &Path, staged: &Path) -> Result<PathBuf, SwapError> {
 const MOVED_ASIDE: &str = "old-";
 const STAGED: &str = "new-";
 
-/// Removes the executables updates moved aside or staged from `installed`'s
-/// directory. One that a process still runs resists removal on Windows and
-/// is left for a later run.
+/// A file an update left beside the installed rho.
+#[derive(Debug, PartialEq, Eq)]
+enum Leftover {
+    /// The rho it replaced, `<stem>.old-<nanos>-<pid>`.
+    MovedAside,
+    /// The rho it staged, `<stem>.new-<pid>`, owned by the update in process
+    /// `pid` until it swaps it in or removes it.
+    Staged { pid: u32 },
+}
+
+/// Removes the executables updates moved aside, and those staged by updates
+/// that no longer run, from `installed`'s directory. Every rho start on
+/// Windows sweeps, also while an update runs, so a staged file whose
+/// update still runs is kept. One that a process still runs resists
+/// removal on Windows and is left for a later run.
 pub(crate) fn remove_update_leftovers(installed: &Path) {
     let Some(dir) = installed.parent() else {
         return;
@@ -201,46 +213,89 @@ pub(crate) fn remove_update_leftovers(installed: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        if !is_leftover(installed, &entry.file_name()) {
-            continue;
+        match leftover(installed, &entry.file_name()) {
+            None => continue,
+            Some(Leftover::Staged { pid }) if process_runs(pid) => continue,
+            Some(Leftover::MovedAside | Leftover::Staged { .. }) => {}
         }
         let path = entry.path();
         if let Err(error) = fs::remove_file(&path) {
-            tracing::debug!(path = %path.display(), %error, "kept a rho executable an update moved aside");
+            tracing::debug!(path = %path.display(), %error, "kept a rho executable an update left");
         }
     }
 }
 
-/// Whether `name` is one [`sibling`] made for an update of `installed`:
-/// `<stem>.old-<digits and dashes><.extension>`, or `new-` for a staged
-/// one. Anything else, such as a backup a person named `rho.old.exe`, stays.
-fn is_leftover(installed: &Path, name: &std::ffi::OsStr) -> bool {
-    let (Some(stem), Some(name)) = (installed.file_stem(), name.to_str()) else {
+/// What `name` is when [`sibling`] made it for an update of `installed`:
+/// `<stem>.old-<digits and dashes><.extension>`, or `<stem>.new-<pid>` for
+/// a staged one. Anything else, such as a backup a person named
+/// `rho.old.exe`, is none.
+fn leftover(installed: &Path, name: &std::ffi::OsStr) -> Option<Leftover> {
+    let stem = installed.file_stem()?.to_str()?;
+    let rest = name.to_str()?.strip_prefix(stem)?.strip_prefix('.')?;
+    let tagged = match installed.extension() {
+        Some(extension) => rest.strip_suffix(extension.to_str()?)?.strip_suffix('.')?,
+        None => rest,
+    };
+    if let Some(suffix) = tagged.strip_prefix(MOVED_ASIDE) {
+        let generated = !suffix.is_empty()
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'-');
+        return generated.then_some(Leftover::MovedAside);
+    }
+    let pid = tagged.strip_prefix(STAGED)?;
+    // `parse` alone would also take a leading `+`.
+    pid.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then_some(())?;
+    Some(Leftover::Staged {
+        pid: pid.parse().ok()?,
+    })
+}
+
+/// Whether process `pid` is running. A pid the OS since gave to another
+/// process reads as running, which only keeps a leftover until that one
+/// exits.
+#[cfg(unix)]
+fn process_runs(pid: u32) -> bool {
+    // `kill(0, _)` and negative pids address process groups, not one process.
+    let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return false;
     };
-    let Some(rest) = stem.to_str().and_then(|stem| name.strip_prefix(stem)) else {
+    // SAFETY: signal 0 only checks that the process exists and may be
+    // signalled; nothing is sent.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    // It exists, but belongs to another user.
+    io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether process `pid` is running. A pid the OS since gave to another
+/// process reads as running, which only keeps a leftover until that one
+/// exits.
+#[cfg(windows)]
+fn process_runs(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+    // SAFETY: the call takes no pointers.
+    let process = unsafe {
+        OpenProcess(PROCESS_SYNCHRONIZE, /*bInheritHandle*/ 0, pid)
+    };
+    if process.is_null() {
+        // No such process, or one this user cannot open, which an update
+        // of this user's rho is not.
         return false;
-    };
-    let rest = match installed
-        .extension()
-        .and_then(|extension| extension.to_str())
-    {
-        Some(extension) => rest
-            .strip_suffix(extension)
-            .and_then(|rest| rest.strip_suffix('.')),
-        None => Some(rest),
-    };
-    let Some(suffix) = rest.and_then(|rest| {
-        [MOVED_ASIDE, STAGED]
-            .into_iter()
-            .find_map(|tag| rest.strip_prefix('.')?.strip_prefix(tag))
-    }) else {
-        return false;
-    };
-    !suffix.is_empty()
-        && suffix
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+    }
+    // SAFETY: `process` is the open handle `OpenProcess` returned, closed
+    // once, after the wait.
+    unsafe {
+        let waited = WaitForSingleObject(process, /*dwMilliseconds*/ 0);
+        CloseHandle(process);
+        waited == WAIT_TIMEOUT
+    }
 }
 
 /// `<dir>/<stem>.<tag><.extension>`, beside `installed`: `rho.old-1.exe`.
