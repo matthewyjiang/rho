@@ -395,7 +395,7 @@ Use `/mcp` when you already have a session open. Use `rho mcp list` from a shell
 
 A session connects its servers when it opens. `/mcp reload` brings a running session's servers in line with the config as it is now, so a server you added, edited, enabled, or gave a [stored secret](#stored-secrets) reaches the session without opening a new one:
 
-- **Kept.** A server keeps running, with its state, when it is still connected and would start the same way: its config, the variables its `env_from_env` or `headers_from_env` name, and its stored secrets are unchanged, its tool list has not changed since it started, and its keepalive has not failed. A server that crashed restarts.
+- **Kept.** A server keeps running, with its state, when it is still connected and would start the same way: its config, the variables its `env_from_env` or `headers_from_env` name, and its stored secrets are unchanged, its tool list has not changed since it started, and its keepalive has not failed. A stdio server also keeps running only while the session's `PATH`, which finds its command, is unchanged. A server that crashed restarts. When the credential store cannot answer for a connected server, Rho cannot tell whether it would start the same way, so it keeps the server running rather than restart it into the same failure.
 - **Started.** Every other enabled server starts, restarting the ones that ran. Servers stop before any start, so one that holds a port or a profile lets go of it first.
 - **Stopped.** A server the config no longer enables closes, and its tools leave the session.
 
