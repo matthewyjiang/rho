@@ -229,15 +229,18 @@ A follow-up is refused, with the reason, when:
   saving anything;
 - the directory it worked in, such as a removed worktree, is gone;
 - the result has not reached the parent yet: read it with `agents status`
-  first, so the follow-up cannot replace a result nobody saw.
-- a person has the agent's session open in the daemon: the follow-up fails
-  until it closes, so two turns never write the session at once.
+  first, so the follow-up cannot replace a result nobody saw;
+- a person has its session open in the daemon (below): follow up once the
+  daemon [unloads](/daemon#unloading-idle-sessions) it, so two turns never
+  write the session together.
 
 You can follow up a finished Rho agent yourself, too: open its session with
-`/resume <session>` in the TUI or `rho attach <session>`, then prompt it. The
-daemon reopens the session as one of its own, which runs your turns with you
-answering its approvals and can't start agents. It refuses while the agent's
-run or a follow-up of it is still going.
+`/resume <session>` in the TUI, then prompt it. The daemon reopens the
+session as one of its own, which runs your turns with you answering its
+approvals, in the permission mode a new session starts in rather than the
+one the agent ran in, and can't start agents. It refuses while the agent's
+run or a follow-up of it is still going. Deleting the parent session
+deletes it too, unloading it first.
 
 ### Background delivery during a turn
 

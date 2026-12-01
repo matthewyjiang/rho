@@ -72,10 +72,10 @@ Prompting or attaching to a saved session reopens it in its own workspace, whate
 
 - another program, such as a foreground `rho run` or Rho 2, has the session open
 - a workflow node owns the session, since only the workflow that ran it can continue it
-- the session is a subagent's whose run is still going, or that a follow-up of the subagent has open
-
-A finished subagent's session reopens like any other, so you can prompt it with `rho attach` or the TUI's `/resume`. While it's open there, a follow-up of that subagent from its parent fails until the session closes.
+- a subagent's run, or a follow-up of it, is still writing the session
 - the agent the session was saved as has changed or no longer exists
+
+A finished subagent's session reopens like any other, so you can prompt it, for example with the TUI's `/resume <session>`. While it's loaded, its parent's follow-ups of that subagent are refused, until the daemon [unloads](#unloading-idle-sessions) the session.
 
 ### Sessions in worktrees
 

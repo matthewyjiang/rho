@@ -58,9 +58,10 @@ impl SubagentManager {
     /// title, with `message` as the session's next turn, and makes the new
     /// run the entry's, whose result is delivered when it ends. Refused for a
     /// run whose session cannot be continued (one on another runtime, one
-    /// never saved, or one whose directory is gone), and while the run's
-    /// result has not reached the parent, since the new run would replace
-    /// it. Runs under the registry lock, so two follow-ups of a run never
+    /// never saved, or one whose directory is gone), while a person's turns
+    /// in the daemon hold its session (see `session::lease`), and while the
+    /// run's result has not reached the parent, since the new run would
+    /// replace it. Runs under the registry lock, so two follow-ups of a run never
     /// both launch; the lock is held through the run's status write.
     fn follow_up(
         &self,
@@ -105,6 +106,11 @@ impl SubagentManager {
         anyhow::ensure!(
             crate::session::Session::is_saved_in_workspace(cwd, session.as_str())?,
             cannot("it ended before it saved its session; start a new run instead")
+        );
+        // Its open would be refused; the run's own open is what guards it.
+        anyhow::ensure!(
+            !crate::session::is_held_alone(cwd, session.as_str())?,
+            cannot("a person has its session open; follow it up once the daemon unloads it")
         );
         anyhow::ensure!(
             entry.observed,

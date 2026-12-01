@@ -69,7 +69,7 @@ pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
 pub(crate) use id_match::SavedInManyWorkspaces;
-pub(crate) use lease::SessionInUse;
+pub(crate) use lease::{is_held_alone, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
@@ -940,7 +940,7 @@ impl Session {
         cwd: PathBuf,
         id: String,
         path: PathBuf,
-        active_lease: SessionLease,
+        lease: SessionLease,
     ) -> Self {
         Self {
             workspace_key: workspace_key(&cwd),
@@ -949,13 +949,13 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
-            lease: active_lease,
+            lease,
         }
     }
 
     /// Holds this session alone in this process from now on (see
     /// [`SessionLease::hold_alone`]).
-    pub(crate) fn hold_alone(&self) -> anyhow::Result<()> {
+    pub(crate) fn hold_alone(&self) -> Result<(), SessionInUse> {
         self.lease.hold_alone()
     }
 

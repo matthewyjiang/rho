@@ -104,8 +104,8 @@ error_codes! {
         DaemonStopping = -32007,
         /// The daemon could not open the session, for example because the
         /// config is invalid, the agent a saved session was saved as changed
-        /// or is gone, or the session is a subagent's or workflow node's,
-        /// which only its parent continues (#1661).
+        /// or is gone, or the session is a workflow node's, which only its
+        /// workflow continues (#1661).
         SessionOpenFailed = -32008,
         /// The turn ended before its prompt was saved, as when a cancel
         /// arrives before the turn begins, its time limit passes, or it
@@ -118,7 +118,8 @@ error_codes! {
         InputNotOpen = -32011,
         /// Another rho process, such as the TUI, has the session open, or,
         /// for a delete, a session it started, so the daemon cannot reopen
-        /// or delete it (#1661). Close it there first.
+        /// or delete it (#1661). Close it there first. Also a subagent's
+        /// session while a run of the subagent in the daemon writes it.
         SessionInUse = -32012,
         /// A variable in the daemon's environment holds the auth profile's
         /// credential, or `RHO_CREDENTIAL_STORE` chooses the credential

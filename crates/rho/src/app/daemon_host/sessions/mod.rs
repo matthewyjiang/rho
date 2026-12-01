@@ -71,6 +71,7 @@ use crate::{
     config::Config,
     session::tree::ProjectedMessage,
 };
+use owner::Owner;
 
 mod answer_question;
 mod awaited;
@@ -100,6 +101,7 @@ mod next_turn;
 mod observe;
 mod open;
 mod options;
+mod owner;
 mod peer_wake;
 mod processes;
 mod prompt_keys;
@@ -233,9 +235,9 @@ struct LoadedSession {
     workspace: PathBuf,
     /// The setup it opened with, kept to reopen it (see [`pull_request_wake`]).
     setup: rho_protocol::SessionSetup,
-    /// The session it forks, for a fork (see [`fork`]), whose delete
-    /// unloads it first, so the store can delete its file too.
-    fork_of: Option<SessionId>,
+    /// The session whose delete takes it, which unloads it first, so the
+    /// store can delete its file too.
+    owner: Option<Owner>,
     /// The turn's cancel and the session's residency. A prompt's start, an
     /// attach, a turn's end, a cancel, and the idle unload are ordered by
     /// this lock.
@@ -443,7 +445,7 @@ impl LoadedSession {
             global,
             environment,
             setup,
-            fork_of,
+            owner,
             held_context,
         } = opened;
         let (feed, live, keys) = opening_feed(job, &runtime, &config, auths);
@@ -472,7 +474,7 @@ impl LoadedSession {
             settings: Arc::clone(settings),
             environment,
             setup,
-            fork_of,
+            owner,
             turn: Mutex::new(TurnSlot {
                 cancel: CancellationToken::new(),
                 kind: TurnKind::Prompt,

@@ -271,27 +271,31 @@ async fn a_reopened_fork_stays_supervised_and_goes_with_its_session() {
 }
 
 // Covers: what cannot be forked is refused before anything opens: a fork,
-// and a session that saved nothing.
+// a subagent's session, which a person prompts instead, and a session that
+// saved nothing.
 // Owner: daemon session opening (fork).
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fork_refuses_what_it_cannot_run_as() {
     let sandbox = Sandbox::new();
-    let client = sandbox.start_daemon("fixed").await;
+    // The fixture makes the call a prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let unsaved = sandbox.new_session(&client).await;
-    sandbox.prompt(&client, &session).await.unwrap();
-    settled_job(&sandbox, &client, &session).await;
+    let (_, subagent) =
+        super::sessions::delegate_and_deliver(&sandbox, &client, &session, "explorer").await;
+    let subagent = subagent.session.expect("a Rho subagent writes a session");
     let (forked, _) = fork(&sandbox, &client, &session).await.unwrap();
     sandbox.prompt(&client, &forked).await.unwrap();
     settled_job(&sandbox, &client, &forked).await;
 
     let mut codes = Vec::new();
-    for session in [&forked, &unsaved] {
+    for session in [&forked, &subagent, &unsaved] {
         codes.push(fork(&sandbox, &client, session).await.map(|_| ()));
     }
     assert_eq!(
         codes,
         [
+            Err(Some(ErrorCode::SessionOpenFailed)),
             Err(Some(ErrorCode::SessionOpenFailed)),
             Err(Some(ErrorCode::SessionNotFound)),
         ]

@@ -67,6 +67,8 @@ enum Holder {
     ThisProcessOpen,
     /// This process, which holds its open alone.
     ThisProcessAlone,
+    /// This process, which holds its open alone, and has dropped a clone.
+    ThisProcessAloneOnceCloned,
     ThisProcessDeleting,
     /// Another process that has the session open, or is deleting it.
     OtherProcess,
@@ -118,7 +120,7 @@ fn a_session_has_one_writer_process() {
         (
             Holder::ThisProcessOpen,
             Action::OpenAlone,
-            Err(InUseBy::OpenHere),
+            Err(InUseBy::SharedHere),
         ),
         (
             Holder::ThisProcessAlone,
@@ -129,6 +131,11 @@ fn a_session_has_one_writer_process() {
             Holder::ThisProcessAlone,
             Action::Delete,
             Err(InUseBy::OpenHere),
+        ),
+        (
+            Holder::ThisProcessAloneOnceCloned,
+            Action::Open,
+            Err(InUseBy::OpenAloneHere),
         ),
         (Holder::Nobody, Action::Delete, Ok(())),
         (
@@ -152,6 +159,12 @@ fn a_session_has_one_writer_process() {
                 session.hold_alone().unwrap();
                 Box::new(session)
             }
+            Holder::ThisProcessAloneOnceCloned => {
+                let session = saved.open().unwrap();
+                session.hold_alone().unwrap();
+                drop(session.clone());
+                Box::new(session)
+            }
             Holder::ThisProcessDeleting => Box::new(
                 acquire(
                     saved.root.path(),
@@ -165,7 +178,9 @@ fn a_session_has_one_writer_process() {
         };
         let actual = match action {
             Action::Open => outcome(saved.open()),
-            Action::OpenAlone => outcome(saved.open().and_then(|session| session.hold_alone())),
+            Action::OpenAlone => {
+                outcome(saved.open().and_then(|session| Ok(session.hold_alone()?)))
+            }
             Action::Delete => outcome(saved.delete()),
         };
         assert_eq!(actual, expected, "{holder:?} {action:?}");

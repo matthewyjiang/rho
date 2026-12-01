@@ -158,7 +158,7 @@ async fn loaded_session_under(
             global: Arc::new(Config::default()),
             environment: SessionEnvironment::default(),
             setup: rho_protocol::SessionSetup::default(),
-            fork_of: None,
+            owner: None,
             held_context: Default::default(),
         },
         /*auths*/ &[],

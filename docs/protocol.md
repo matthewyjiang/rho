@@ -820,10 +820,10 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32005 | `NotSteerable` | No model request is taking input. |
 | -32006 | `SteerRefused` | The running turn refused the steering input, or a request to withdraw a steer. |
 | -32007 | `DaemonStopping` | The daemon is stopping, or restarting in place, and starts nothing new. |
-| -32008 | `SessionOpenFailed` | The daemon could not open the session: for example, the config is invalid, the workspace does not define the agent a new session asks for, the agent a saved session was saved as, or the one `/agent:<name>` rebound it from, changed or is gone, or the session is a subagent's or workflow node's, which only its parent continues. |
+| -32008 | `SessionOpenFailed` | The daemon could not open the session: for example, the config is invalid, the workspace does not define the agent a new session asks for, the agent a saved session was saved as, or the one `/agent:<name>` rebound it from, changed or is gone, or the session is a workflow node's, which only its workflow continues. |
 | -32009 | `TurnEnded` | The turn ended before it began; `data` is its outcome. |
 | -32011 | `InputNotOpen` | The input request is not open: another client answered it first, it timed out, or the turn withdrew it. |
-| -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. |
+| -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. Also a subagent's session while a run of that subagent in the daemon writes it. |
 | -32013 | `EnvironmentOverride` | A variable in the asking client's environment holds the auth profile's credential, or `RHO_CREDENTIAL_STORE`, in that environment or the daemon's own, chooses the credential store, so saving or deleting one, or choosing another store, would change nothing; `data.variable` names it. |
 | -32014 | `KeyRefused` | The provider rejected the API key, and nothing was saved; the message says what failed. |
 | -32015 | `CredentialStoreUnavailable` | The credential store could not be opened, read, or written, as when the OS keyring is locked or the daemon has no session D-Bus to reach it. `rho/daemon/status` says why; `rho/auth/choose_store` chooses another store. |

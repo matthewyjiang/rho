@@ -1080,7 +1080,7 @@ fn mentions(sandbox: &Sandbox, session: &SessionId, text: &str) -> bool {
 /// fixture answers [`REPLY`], and waits until that result reached the
 /// parent, in a turn the daemon woke it for, and that turn ended. Returns
 /// the parent's job and the subagent's.
-async fn delegate_and_deliver(
+pub(super) async fn delegate_and_deliver(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
@@ -1307,31 +1307,31 @@ async fn a_finished_subagent_takes_a_follow_up() {
     );
 }
 
-/// Prompts the session of the finished subagent `first` with `text` as a
-/// person's client does, attached to it first, as the TUI's `/resume`; how
-/// the turn ended, and the job of the session's turns once it settled.
+/// Prompts the finished subagent's `session` with `text` as a person's
+/// client does, attached to it first, as the TUI's `/resume`, and returns
+/// the job of the session's turns once the turn, which answers, settled.
 async fn prompt_as_a_person(
     sandbox: &Sandbox,
     client: &Client,
-    first: &JobSummary,
+    session: &SessionId,
     text: &str,
-) -> (TurnOutcome, JobSummary) {
-    let child_session = first
-        .session
-        .as_ref()
-        .expect("a Rho subagent writes a session");
-    let (outcome, _events) = super::setup::turn(sandbox, client, child_session, text).await;
-    let job = settled(sandbox, client, |job| {
-        job.kind == JobKind::Session && job.session.as_ref() == Some(child_session)
+) -> JobSummary {
+    let (outcome, events) = super::setup::turn(sandbox, client, session, text).await;
+    assert!(
+        matches!(outcome, TurnOutcome::Answered { .. }),
+        "the person's turn ended {outcome:?}: {events:#?}"
+    );
+    settled(sandbox, client, |job| {
+        job.kind == JobKind::Session && job.session.as_ref() == Some(session)
     })
-    .await;
-    (outcome, job)
+    .await
 }
 
 // Covers: a person prompts a finished subagent's session from a client: the
 // daemon reopens it as a session of its own job, whose turn continues the
 // subagent's conversation, keeping its first turn, and, as the subagent's
-// did, starts no agents, though its agent's tools include them.
+// did, starts no agents, though its agent (`worker`, with every tool) has
+// the `agent` tool.
 // Owner: daemon session reopen (subagent sessions).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_prompts_a_finished_subagents_session() {
@@ -1346,7 +1346,7 @@ async fn a_person_prompts_a_finished_subagents_session() {
         "arguments": {"agent_id": "explorer", "prompt": "Look further."},
     });
 
-    let (outcome, job) = prompt_as_a_person(&sandbox, &client, &first, &delegate.to_string()).await;
+    let job = prompt_as_a_person(&sandbox, &client, &child_session, &delegate.to_string()).await;
     let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
     let started = jobs
         .jobs
@@ -1355,44 +1355,100 @@ async fn a_person_prompts_a_finished_subagents_session() {
         .count();
     assert_eq!(
         (
-            matches!(outcome, TurnOutcome::Answered { .. }),
             job.state,
             job.parent,
             started,
             mentions(&sandbox, &child_session, REPLY),
             mentions(&sandbox, &child_session, "delegate-again"),
         ),
-        (true, JobState::Completed, None, 0, true, true),
+        (JobState::Completed, None, 0, true, true),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
 }
 
-// Covers: while a person's client has a finished subagent's session open,
-// a follow-up of the subagent fails instead of writing beside the person's
-// turns in the same file, as two writers in the daemon's process would.
-// Owner: daemon session reopen (subagent sessions) and subagent follow-up.
+// Covers: while a person's client keeps a finished subagent's session
+// loaded, its parent's follow-up of the subagent is refused before any run
+// starts, as a run would write beside the person's turns in the daemon's
+// process; once the session unloads, the same follow-up runs.
+// Owner: subagent follow-up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_follow_up_waits_while_a_person_has_the_session_open() {
+async fn a_follow_up_is_refused_while_a_person_has_the_session_open() {
     const ANSWER: &str = "the follow-up's answer";
     let sandbox = Sandbox::new();
-    let client = sandbox.start_daemon("tool-call").await;
+    let client = sandbox
+        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
+        .await;
     let session = sandbox.new_session(&client).await;
+    // Followed, the parent stays loaded, and keeps its runs.
+    let (_parent, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     let notes = sandbox.workspace.join("follow-up.txt");
     std::fs::write(&notes, ANSWER).unwrap();
     let (_, first) = delegate_and_deliver(&sandbox, &client, &session, "explorer").await;
     let child_session = first.session.clone().unwrap();
-    prompt_as_a_person(&sandbox, &client, &first, "what did you find?").await;
-
+    // A client following the session keeps it loaded.
+    let (person, _) = Follower::attach(&sandbox, &child_session, Vec::new(), None).await;
+    prompt_as_a_person(&sandbox, &client, &child_session, "what did you find?").await;
     let read = serde_json::json!({
         "id": "read",
         "name": "read_file",
         "arguments": {"path": notes},
     });
+    let refused = serde_json::json!({
+        "id": "refused-follow-up",
+        "name": "agents",
+        "arguments": {"action": "message", "id": first.run, "message": read.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &session, &refused).await;
+    settled_job(&sandbox, &client, &session).await;
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let runs_while_open = jobs
+        .jobs
+        .iter()
+        .filter(|job| job.kind == JobKind::Subagent)
+        .count();
+    person.leave().await;
+    sandbox.wait_unloaded(&child_session, /*times*/ 1).await;
+
     let second = follow_up(&sandbox, &client, &session, &first, &read).await;
     assert_eq!(
-        (second.state, mentions(&sandbox, &child_session, ANSWER)),
-        (JobState::Failed, false),
+        (
+            runs_while_open,
+            second.state,
+            mentions(&sandbox, &child_session, ANSWER)
+        ),
+        (1, JobState::Completed, true),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: deleting a session while a person has its finished subagent's
+// session loaded unloads that session first, as it does the session's
+// forks, and deletes it with the rest, instead of being refused as long as
+// the daemon keeps it loaded.
+// Owner: daemon session delete (subagent sessions).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_session_unloads_its_reopened_subagents_session() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (_, first) = delegate_and_deliver(&sandbox, &client, &session, "explorer").await;
+    let child_session = first.session.clone().unwrap();
+    prompt_as_a_person(&sandbox, &client, &child_session, "what did you find?").await;
+
+    let deleted = client
+        .request::<rho_protocol::methods::SessionDelete>(&rho_protocol::SessionDeleteParams {
+            session: session.clone(),
+            unless_attached: false,
+            work: rho_protocol::DeleteWork::Refuse,
+        })
+        .await
+        .map(drop)
+        .map_err(|error| error.error_code());
+    assert_eq!(
+        (deleted, sandbox.session_dir(&child_session)),
+        (Ok(()), None),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

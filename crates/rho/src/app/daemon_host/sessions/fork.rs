@@ -121,7 +121,8 @@ impl Sessions {
 }
 
 /// Refuses to fork `stored`, whose origin is `origin`, when it is a fork
-/// itself or was rebound to another agent (see the module docs). Blocking.
+/// itself, a subagent's, or was rebound to another agent (see the module
+/// docs). Blocking.
 pub(super) fn refuse_unforkable(
     stored: &StoredSession,
     origin: Option<SessionOrigin>,
@@ -132,8 +133,22 @@ pub(super) fn refuse_unforkable(
             format!("could not fork session {}: {why}", stored.id()),
         ))
     };
-    if origin == Some(SessionOrigin::Fork) {
-        return refused("it is a fork itself; fork the session it forks".to_owned());
+    match origin {
+        Some(SessionOrigin::Fork) => {
+            return refused("it is a fork itself; fork the session it forks".to_owned());
+        }
+        Some(SessionOrigin::Subagent) => {
+            return refused("it is a subagent's session; prompt it instead".to_owned());
+        }
+        Some(
+            SessionOrigin::Interactive
+            | SessionOrigin::Acp
+            | SessionOrigin::Daemon
+            | SessionOrigin::Run
+            | SessionOrigin::WorkflowNode
+            | SessionOrigin::Unknown,
+        )
+        | None => {}
     }
     match stored.delegated_agent_id() {
         Ok(None) => Ok(()),
