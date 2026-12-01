@@ -274,6 +274,17 @@ impl Sandbox {
     pub(super) async fn poll_until<T>(
         &self,
         what: &str,
+        attempt: impl AsyncFnMut() -> Option<T>,
+    ) -> T {
+        self.poll_until_seeing(what, String::new, attempt).await
+    }
+
+    /// [`Self::poll_until`], whose failure also says what `seen` says the
+    /// last attempt saw.
+    pub(super) async fn poll_until_seeing<T>(
+        &self,
+        what: &str,
+        seen: impl Fn() -> String,
         mut attempt: impl AsyncFnMut() -> Option<T>,
     ) -> T {
         let started = Instant::now();
@@ -283,7 +294,8 @@ impl Sandbox {
             }
             assert!(
                 started.elapsed() < DEADLINE,
-                "timed out after {DEADLINE:?} waiting for {what}; daemon log:\n{}",
+                "timed out after {DEADLINE:?} waiting for {what}{}; daemon log:\n{}",
+                seen(),
                 self.isolated.daemon_log()
             );
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -565,10 +577,17 @@ pub(super) async fn settled(
     client: &Client,
     pick: impl Fn(&JobSummary) -> bool,
 ) -> JobSummary {
+    // What the last poll saw, which a timeout reports.
+    let last = std::sync::Mutex::new(None);
+    let seen = || match &*last.lock().unwrap() {
+        Some(job) => format!(" (last seen: {job:?})"),
+        None => " (never listed)".to_owned(),
+    };
     sandbox
-        .poll_until("the job to be listed and end", async || {
+        .poll_until_seeing("the job to be listed and end", seen, async || {
             let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
             let job = jobs.jobs.into_iter().find(&pick)?;
+            *last.lock().unwrap() = Some(job.clone());
             match job.state {
                 JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
                 JobState::Idle
@@ -1640,6 +1659,14 @@ async fn an_ended_external_workflow_nodes_session_replays() {
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
         .await;
     let parent = settled_job(&sandbox, &client, &session).await;
+    // A start the tool refused lists no workflow job to wait for.
+    let records = sandbox.session_records(&session);
+    assert_eq!(
+        tool_result_status(&records, "start"),
+        Some(serde_json::json!("Succeeded")),
+        "the workflow did not start; session records:\n{records:#?}\nlog:\n{}",
+        sandbox.isolated.daemon_log()
+    );
     let workflow = settled(&sandbox, &client, |job| {
         job.parent.as_ref() == Some(&parent.id)
     })

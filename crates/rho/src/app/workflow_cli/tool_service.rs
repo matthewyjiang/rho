@@ -634,7 +634,9 @@ fn diagnostic_summary(diagnostic: crate::workflow::Diagnostic) -> WorkflowDiagno
 /// host: most are the model's own input. A run that fails once started
 /// reports its full error through its workflow job instead.
 fn model_workflow_tool_error(error: anyhow::Error) -> ToolError {
-    tracing::debug!(error = format!("{error:#}"), "workflow tool call failed");
+    // Warned, not only told to the model: a daemon's log, at its default
+    // level, then says why a run never started.
+    tracing::warn!(error = format!("{error:#}"), "workflow tool call failed");
     let diagnostic = diagnostic_for_model_error(&error);
     ToolError::new(ToolErrorKind::Execution, diagnostic.message)
 }
