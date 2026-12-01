@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
         with:
-          # The merge commit and its first parent, the base. Trees only.
+          # The merge commit and its first parent, the base. The diff needs
+          # only their trees; the sparse path just keeps the checkout small.
           fetch-depth: 2
           filter: blob:none
           sparse-checkout: .github
@@ -36,13 +37,19 @@ jobs:
         # Nothing under docs/, no top-level Markdown file and neither npm
         # manifest (the docs site's) is compiled into a crate. The docs
         # workflow and the quality job's docs proof plate still run.
+        # The list goes through a file: piped into `grep -q`, a long one can
+        # kill git with SIGPIPE, which pipefail would read as docs-only. A
+        # failing git diff fails the job instead. --no-renames lists a moved
+        # file's old path too.
         run: |
-          if [[ "$EVENT_NAME" != pull_request ]] ||
-            git diff --name-only HEAD^1 HEAD | grep -qvE '^(docs/|[^/]+\.md$|package(-lock)?\.json$)'; then
-            echo platform=true >> "$GITHUB_OUTPUT"
-          else
-            echo platform=false >> "$GITHUB_OUTPUT"
+          platform=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            if ! grep -qvE '^(docs/|[^/]+\.md$|package(-lock)?\.json$)' "$RUNNER_TEMP/changed"; then
+              platform=false
+            fi
           fi
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
 
   quality:
     name: quality and workspace tests
@@ -94,8 +101,8 @@ jobs:
         # browser's executor (Client::handshake_with_io).
         run: cargo clippy -p rho-protocol --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Run workspace tests
-        # Linux leg of the native PTY suite (tui_pty_native); the platform job
-        # covers macOS and Windows. Nextest runs every test in its own process
+        # Linux leg of the native PTY suite (tui_pty_native); the platform and
+        # macos-pr jobs cover macOS and Windows. Nextest runs every test in its own process
         # and schedules across test binaries; doctests run in their own step.
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
@@ -192,6 +199,7 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
+          # macos-pr restores this job's macOS cache by this key.
           shared-key: platform-${{ matrix.os }}
           # Pull requests restore main's cache. Saving one per pull request
           # pushed the repository past its 10 GB cache limit and evicted it.
@@ -203,9 +211,12 @@ jobs:
       - name: Run Clippy
         # Lints the macOS-only code Linux's Clippy never compiles. Main runs
         # it too, so the cache macos-pr restores holds Clippy's dependencies.
+        # Keep it in step with macos-pr's Clippy step.
         if: runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Compile and test the workspace
+        # A macOS-only Clippy failure still leaves main's macOS tests running.
+        if: ${{ !cancelled() }}
         # tui_pty_native runs startup, multiline Unicode paste, navigation and
         # clean exit through portable-pty's ConPTY backend on Windows.
         env:
@@ -232,6 +243,8 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
+          # The platform job's macOS leg saves this key on main. Without it
+          # this job builds every dependency cold.
           shared-key: platform-macos-latest
           save-if: false
       - name: Install cargo-nextest
@@ -242,8 +255,10 @@ jobs:
         id: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # The suites below are the ones that failed on macOS while Linux passed,
-      # minus rho-coding-agent's unit tests: their test build alone costs
-      # macOS about 11 minutes, so they run on main only.
+      # minus rho-coding-agent's unit tests: the library test builds added
+      # 11.4 minutes on macOS (run 46641499085), most of it that crate's.
+      # Main's full macOS run is the backstop for them and for every suite
+      # not listed here.
       - name: Test the PTY, daemon, ACP and process suites
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
@@ -254,7 +269,9 @@ jobs:
           --test daemon_cli --test acp_server_cli
           --test uninstall_cli --test workflow_recovery_cli --test harness_self
       - name: Test the other libraries' unit tests
-        # Paths, sockets, child processes and rho-browser's pipes.
+        # Paths, sockets, child processes and rho-browser's pipes. Runs after
+        # a suite failure above, so one macOS run reports both; a Clippy
+        # failure skips every test to free the slot.
         if: ${{ !cancelled() && steps.clippy.outcome == 'success' }}
         run: cargo nextest run --locked --build-jobs 8 --no-fail-fast --workspace --exclude rho-coding-agent --lib
       - name: Upload native PTY failure artifacts
