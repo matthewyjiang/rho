@@ -117,16 +117,12 @@ fn running(pid: libc::pid_t) -> bool {
     // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
     // exists without sending anything.
     let exists = unsafe { libc::kill(pid, 0) } == 0;
-    #[cfg(target_os = "linux")]
-    {
-        exists
-            && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+    exists
+        && (!cfg!(target_os = "linux")
+            || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
                 stat.rsplit_once(") ")
                     .is_none_or(|(_, rest)| !rest.starts_with("Z "))
-            })
-    }
-    #[cfg(not(target_os = "linux"))]
-    exists
+            }))
 }
 
 /// Kills the sleeper still running when dropped, so a failed test leaves
