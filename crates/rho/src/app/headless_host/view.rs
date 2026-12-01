@@ -33,7 +33,7 @@ use crate::{
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
-    tools::plan_exit::PlanExitDecision,
+    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
 };
 
 /// A child run's prompt is its parent's task, which runs no command.
@@ -200,6 +200,14 @@ impl<'a> HeadlessView<'a> {
                     answer: PlanExitDecision::keep_planning(),
                 });
             }
+            // Nobody here can type a secret; such hosts are not given the
+            // tool that asks.
+            SessionEvent::SecretRequested { id, .. } => {
+                let _ = control.send(TurnControl::AnswerSecret {
+                    id,
+                    outcome: SecretOutcome::Declined,
+                });
+            }
             SessionEvent::QuestionAsked { id, request, .. } => match &self.parent {
                 Some(parent) => asked.ask(parent, id, request),
                 None => {
@@ -221,6 +229,7 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::BoundaryApplied { .. }
             | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
+            | SessionEvent::SecretWithdrawn { .. }
             | SessionEvent::Notice { .. }
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => {}

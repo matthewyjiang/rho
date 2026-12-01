@@ -22,7 +22,9 @@ use super::{
     login::secret_input_frame,
     login_presentation::login_composer_view,
     palette::{ActivePalette, PaletteFrame, PaletteRow},
-    questionnaire_frame, styled_line,
+    questionnaire_frame,
+    secret_ask::secret_ask_frame,
+    styled_line,
     text_input::text_input_frame,
     transcript_search::transcript_search_frame,
     truncate_one_line, App, ComposerMode, InputFrame, LineFill, Theme, MAX_COMMAND_SUGGESTIONS,
@@ -86,6 +88,7 @@ impl App {
         };
         match self.input_ui.composer_mut() {
             ComposerMode::SecretInput(input) => input.editor.retain_window(window),
+            ComposerMode::SecretAsk(ask) => ask.editor.retain_window(window),
             ComposerMode::TextInput(input) => input.editor.retain_window(window),
             ComposerMode::TranscriptSearch(search) => search.editor.retain_window(window),
             ComposerMode::Input
@@ -108,6 +111,7 @@ impl App {
             | ComposerMode::Side
             | ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
+            | ComposerMode::SecretAsk(_)
             | ComposerMode::InlineChoice(_)
             | ComposerMode::TranscriptSearch(_) => Theme::input_prompt(),
             ComposerMode::SecretInput(_)
@@ -235,6 +239,7 @@ impl App {
                 }
             }
             ComposerMode::SecretInput(secret) => secret_input_frame(secret, width),
+            ComposerMode::SecretAsk(ask) => secret_ask_frame(ask, width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),
             ComposerMode::InteractivePending(pending) => {

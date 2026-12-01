@@ -271,6 +271,7 @@ impl SessionRuntime {
         // Plan approvals belong to the tool set, which outlives this prompt
         // and is swapped by an agent rebind, so they are handed back after.
         let mut plan_approvals = self.built.tools.take_plan_permission_requests();
+        let mut secret_asks = self.built.tools.take_secret_requests();
         // Bound for this run, which stays open while the session's
         // subagents work, and only when a person can be asked: a subagent
         // of an unbound parent gets no questionnaire tool. A host that
@@ -292,6 +293,7 @@ impl SessionRuntime {
                 events: EventSource::Run(&mut run),
                 approvals: ApprovalSource::Receiver(approval_receiver.as_mut()),
                 plan_approvals: plan_approvals.as_mut(),
+                secret_asks: secret_asks.as_mut(),
                 displays: Some(AppliedDisplays {
                     offered: displays,
                     checkpoint,
@@ -314,6 +316,7 @@ impl SessionRuntime {
         self.built
             .tools
             .restore_plan_permission_requests(plan_approvals);
+        self.built.tools.restore_secret_requests(secret_asks);
         self.built.approval_receiver = approval_receiver;
         if let Err(error) = pumped {
             run.cancel();

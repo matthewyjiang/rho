@@ -82,6 +82,13 @@ pub struct SessionSetup {
     /// ([`Surfaces::Drawn`]).
     #[serde(default, skip_serializing_if = "Surfaces::is_unsupported")]
     pub surfaces: Surfaces,
+    /// Whether the client shows an [`crate::Ask::Secret`] with a masked
+    /// input: not, when absent, so the session has no `mcp_request_secret`
+    /// tool. A session that leaves out [`SessionPart::Questions`] has none
+    /// either. Like [`Self::child_threads`], it is the opening client's and
+    /// never saved.
+    #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
+    pub secret_asks: SecretAsks,
     /// Instructions the client gives the session's model at system level,
     /// as an ACP host's `systemPrompt` does: Rho's own prompt alone, when
     /// absent. One without text, or in a mode the daemon does not know, is
@@ -208,6 +215,29 @@ pub enum Surfaces {
 
 impl Surfaces {
     /// Whether the client draws none, so the wire leaves it out.
+    pub fn is_unsupported(&self) -> bool {
+        *self == Self::Unsupported
+    }
+}
+
+/// Whether a client shows secret asks ([`SessionSetup::secret_asks`]).
+///
+/// A client asks for them, so one that has never heard of them gets a
+/// session whose agent cannot ask, and a daemon that has never heard of
+/// them ignores the field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretAsks {
+    /// The client cannot mask input: a session it opens cannot ask.
+    #[default]
+    Unsupported,
+    /// The client shows a secret ask masked and answers it with
+    /// [`crate::InputAnswer::Secret`].
+    Shown,
+}
+
+impl SecretAsks {
+    /// Whether the client shows none, so the wire leaves it out.
     pub fn is_unsupported(&self) -> bool {
         *self == Self::Unsupported
     }

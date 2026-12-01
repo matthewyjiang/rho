@@ -193,6 +193,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/SecretAsk",
+          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -3996,7 +4010,24 @@
           "type": "object"
         },
         {
-          "description": "The user declined to answer the questions.",
+          "description": "The value the user typed for a [`Ask::Secret`]. Must not be empty.",
+          "properties": {
+            "kind": {
+              "const": "secret",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/SecretValue"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The user declined to answer the questions, or to give the secret.",
           "properties": {
             "kind": {
               "const": "decline",
@@ -8939,6 +8970,51 @@
       ],
       "description": "The replayed event that shows a message."
     },
+    "SecretAsk": {
+      "description": "The agent asks the user for the secret `name` that MCP server `server`\nreads, as its `env_from_secret` or `headers_from_secret` names it.",
+      "properties": {
+        "destination": {
+          "$ref": "#/$defs/SecretDestination",
+          "description": "Where the secret goes, as config names the server now. The agent\nmay have written that config, so show it with the ask: the person\nshould know what receives what they type."
+        },
+        "name": {
+          "description": "The variable or header the server reads it as.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the agent asks, in its words; absent when it gave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "The server's identity in config.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "name",
+        "destination"
+      ],
+      "type": "object"
+    },
+    "SecretAsks": {
+      "description": "Whether a client shows secret asks ([`SessionSetup::secret_asks`]).\n\nA client asks for them, so one that has never heard of them gets a\nsession whose agent cannot ask, and a daemon that has never heard of\nthem ignores the field.",
+      "oneOf": [
+        {
+          "const": "unsupported",
+          "description": "The client cannot mask input: a session it opens cannot ask.",
+          "type": "string"
+        },
+        {
+          "const": "shown",
+          "description": "The client shows a secret ask masked and answers it with\n[`crate::InputAnswer::Secret`].",
+          "type": "string"
+        }
+      ]
+    },
     "SecretComparison": {
       "description": "How one sealed item compares with this daemon's.",
       "properties": {
@@ -8954,6 +9030,65 @@
         "state"
       ],
       "type": "object"
+    },
+    "SecretDestination": {
+      "anyOf": [
+        {
+          "description": "A stdio server: the process Rho starts with this command line, which\nreads the secret from its environment.",
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "process",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A Streamable HTTP server: the secret goes as a header to `url`.",
+          "properties": {
+            "kind": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What receives a secret an MCP server reads."
     },
     "SecretItem": {
       "anyOf": [
@@ -9053,6 +9188,10 @@
           "type": "string"
         }
       ]
+    },
+    "SecretValue": {
+      "description": "A secret's value in an answer. `Debug` shows `[redacted]` in its place,\nso logging an answer never logs a secret.",
+      "type": "string"
     },
     "Selection": {
       "anyOf": [
@@ -12559,6 +12698,10 @@
             "$ref": "#/$defs/McpServer"
           },
           "type": "array"
+        },
+        "secret_asks": {
+          "$ref": "#/$defs/SecretAsks",
+          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved."
         },
         "sign_in": {
           "$ref": "#/$defs/SignIn",

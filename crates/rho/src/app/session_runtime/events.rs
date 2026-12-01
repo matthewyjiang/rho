@@ -15,7 +15,10 @@ use crate::{
     display_transcript::DisplayTranscript,
     permission::PermissionMode,
     session::tree::{DisplayRowOrigin, MessageKey},
-    tools::plan_exit::PlanExitDecision,
+    tools::{
+        mcp::secret_tool::{SecretOutcome, SecretRequest},
+        plan_exit::PlanExitDecision,
+    },
 };
 
 /// One tool approval a turn asked for, unique within the turn.
@@ -39,6 +42,19 @@ pub(crate) struct PlanApprovalId(pub(super) u64);
 impl PlanApprovalId {
     /// The id a turn gives its `n`th plan approval, counting from 0, for
     /// host tests that play the turn.
+    pub(crate) fn nth_for_tests(n: u64) -> Self {
+        Self(n)
+    }
+}
+
+/// One secret ask a turn opened, unique within the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SecretAskId(pub(super) u64);
+
+#[cfg(test)]
+impl SecretAskId {
+    /// The id a turn gives its `n`th secret ask, counting from 0, for host
+    /// tests that play the turn.
     pub(crate) fn nth_for_tests(n: u64) -> Self {
         Self(n)
     }
@@ -154,6 +170,16 @@ pub(crate) enum SessionEvent {
     /// The turn no longer waits on question `id`: it was cancelled or the
     /// run ended. Answers to it are ignored.
     QuestionWithdrawn { id: HostInputId },
+    /// `mcp_request_secret` asks the user for an MCP server's secret. The
+    /// host stores what they type and answers with
+    /// [`TurnControl::AnswerSecret`], which never carries the value.
+    SecretRequested {
+        id: SecretAskId,
+        request: SecretRequest,
+    },
+    /// The turn no longer waits on secret ask `id`: it was cancelled, or
+    /// the tool stopped waiting. Answers to it are ignored.
+    SecretWithdrawn { id: SecretAskId },
     /// Something to tell the user that is not part of the run, such as a
     /// note found when the session was reopened.
     Notice { text: String },
@@ -185,6 +211,10 @@ pub(crate) enum TurnControl {
     AnswerQuestion {
         id: HostInputId,
         answer: Result<HostInputResponse, HostInputRefusal>,
+    },
+    AnswerSecret {
+        id: SecretAskId,
+        outcome: SecretOutcome,
     },
     /// The host could not deliver what the turn reported. The turn cancels
     /// its run and fails with `message`, if it still reads controls: it

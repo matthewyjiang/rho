@@ -85,6 +85,7 @@ impl App {
             ComposerMode::InlineChoice(_) => self.handle_inline_choice_key(key, terminal).await,
             ComposerMode::Questionnaire(_) => self.handle_questionnaire_key(key),
             ComposerMode::SecretInput(_) => self.handle_secret_key(key, terminal).await,
+            ComposerMode::SecretAsk(_) => Ok(self.handle_secret_ask_key(key)),
             ComposerMode::TextInput(_) => self.handle_text_input_key(key),
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {

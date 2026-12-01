@@ -451,6 +451,11 @@ fn asked(ask: &Ask) -> String {
         }
         Ask::PlanApproval(_) => "its plan to be approved".to_owned(),
         Ask::Question(question) => format!("answers to \"{}\"", one_line(&question.title)),
+        Ask::Secret(secret) => format!(
+            "the secret {} for MCP server {}",
+            one_line(&secret.name),
+            one_line(&secret.server)
+        ),
         // `Ask` is non-exhaustive.
         _ => "input".to_owned(),
     }

@@ -14,7 +14,7 @@ use super::{
 
 /// What blocks the session on the user, while resting or during a turn.
 enum UserBlock<'a> {
-    /// An approval or questionnaire prompt is open.
+    /// An approval, questionnaire, or secret prompt is open.
     Prompt(UserWait),
     /// No provider is usable until the user signs in.
     Auth(&'a str),
@@ -33,7 +33,7 @@ impl<'a> UserBlock<'a> {
             Self::Prompt(wait) => ProgramStatus::Blocked {
                 kind: match wait {
                     UserWait::Approval => BlockedKind::Permission,
-                    UserWait::Questionnaire => BlockedKind::Question,
+                    UserWait::Questionnaire | UserWait::Secret => BlockedKind::Question,
                 },
                 message: wait.message().to_string(),
             },
@@ -527,6 +527,7 @@ impl App {
         let prompt = match self.input_ui.composer() {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
             ComposerMode::Questionnaire(_) => Some(UserWait::Questionnaire),
+            ComposerMode::SecretAsk(_) => Some(UserWait::Secret),
             ComposerMode::Input
             | ComposerMode::Picker(_)
             | ComposerMode::Panel(_)
@@ -560,11 +561,15 @@ impl App {
         // subagent rows are not an orphaned full-width strip.
         let phase = match self.input_ui.composer() {
             ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
-            ComposerMode::Questionnaire(_) => ActivityPhase::WaitingForInput,
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                ActivityPhase::WaitingForInput
+            }
             _ => self.turn.activity_phase(),
         };
         let retry = match self.input_ui.composer() {
-            ComposerMode::Approval(_) | ComposerMode::Questionnaire(_) => None,
+            ComposerMode::Approval(_)
+            | ComposerMode::Questionnaire(_)
+            | ComposerMode::SecretAsk(_) => None,
             _ => self.turn.provider_retry(),
         };
         ActivityStatus::from_parent_and_background(

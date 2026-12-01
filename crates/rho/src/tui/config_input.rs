@@ -3,7 +3,11 @@
 use crate::{keybindings::ReservedComposerKey, tui::DefaultTerminal};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{text_input::TextInputTarget, App, ComposerMode};
+use super::{
+    masked_input::{apply_masked_key, MaskedKey},
+    text_input::TextInputTarget,
+    App, ComposerMode,
+};
 
 impl App {
     pub(super) fn handle_interactive_pending_key(&mut self, key: KeyEvent) -> anyhow::Result<bool> {
@@ -60,57 +64,20 @@ impl App {
 
     /// Apply a keystroke to API-key secret input.
     fn apply_secret_key(&mut self, key: KeyEvent) -> SecretKeyResult {
-        if !matches!(self.input_ui.composer(), ComposerMode::SecretInput(_)) {
-            return SecretKeyResult::NotSecret;
-        }
-
-        // Restore before borrowing the secret buffer: Esc needs `&mut self`.
-        if matches!(key.code, KeyCode::Esc) {
-            self.restore_after_cancelled_login();
-            return SecretKeyResult::Handled;
-        }
-
         let ComposerMode::SecretInput(secret) = self.input_ui.composer_mut() else {
             return SecretKeyResult::NotSecret;
         };
-
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Enter) => {
+        match apply_masked_key(&mut secret.editor, key) {
+            MaskedKey::Handled => SecretKeyResult::Handled,
+            MaskedKey::Submit => {
                 let submission = secret.submission();
                 self.input_ui.set_composer(ComposerMode::Input);
                 SecretKeyResult::Submit(submission)
             }
-            (_, KeyCode::Backspace) => {
-                secret.editor.backspace();
+            MaskedKey::Cancel => {
+                self.restore_after_cancelled_login();
                 SecretKeyResult::Handled
             }
-            (_, KeyCode::Delete) => {
-                secret.editor.delete();
-                SecretKeyResult::Handled
-            }
-            (_, KeyCode::Left) => {
-                secret.editor.move_cursor_left();
-                SecretKeyResult::Handled
-            }
-            (_, KeyCode::Right) => {
-                secret.editor.move_cursor_right();
-                SecretKeyResult::Handled
-            }
-            (_, KeyCode::Home) => {
-                secret.editor.move_cursor_home();
-                SecretKeyResult::Handled
-            }
-            (_, KeyCode::End) => {
-                secret.editor.move_cursor_end();
-                SecretKeyResult::Handled
-            }
-            (modifiers, KeyCode::Char(ch))
-                if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                secret.editor.insert_char(ch);
-                SecretKeyResult::Handled
-            }
-            _ => SecretKeyResult::Handled,
         }
     }
 

@@ -10,6 +10,7 @@ use super::{
     composer_history::{history_step, HistoryStep},
     composer_layout::{content_width, prompt_width},
     composer_vim::{TextChange, VimMode, VimOutcome},
+    login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
     PasteBurstEnter, PasteBurstKey, PasteSegment,
@@ -81,6 +82,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Picker(_)
@@ -117,6 +119,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Picker(_)
@@ -137,6 +140,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::Picker(_)
@@ -496,6 +500,7 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_pasted_input_text(text),
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
+            ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
             ComposerMode::TranscriptSearch(search) => search.insert_text(text),
             ComposerMode::Questionnaire(questionnaire) => {
@@ -513,6 +518,19 @@ impl App {
     pub(super) fn apply_external_paste(&mut self, text: &str) {
         self.flush_pending_paste_burst();
         let text = normalize_paste(text);
+        // A secret goes straight into its masked field: never to a
+        // surface, and never read as a media path to attach.
+        match self.input_ui.composer_mut() {
+            ComposerMode::SecretInput(SecretInput { editor, .. }) => {
+                editor.insert_text(&text);
+                return;
+            }
+            ComposerMode::SecretAsk(ask) => {
+                ask.insert_text(&text);
+                return;
+            }
+            _ => {}
+        }
         if self.paste_into_surface(&text) {
             return;
         }

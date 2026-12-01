@@ -25,9 +25,10 @@ use rho_protocol::{
     methods::{
         SessionAnswer, SessionAttach, SessionCancel, SessionDelete, SessionFork, SessionPrompt,
     },
-    Ask, ClientEnvironment, ContentBlock, IdleWake, InputAnswer, InputRequest, SessionAnswerParams,
-    SessionAttachParams, SessionCancelParams, SessionDeleteParams, SessionEvent, SessionForkParams,
-    SessionId, SessionPart, SessionPromptParams, SessionSetup, Surfaces, ToolCallId, TurnOutcome,
+    Ask, ClientEnvironment, ContentBlock, IdleWake, InputAnswer, InputRequest, SecretAsks,
+    SessionAnswerParams, SessionAttachParams, SessionCancelParams, SessionDeleteParams,
+    SessionEvent, SessionForkParams, SessionId, SessionPart, SessionPromptParams, SessionSetup,
+    Surfaces, ToolCallId, TurnOutcome,
 };
 use tokio::sync::mpsc;
 
@@ -205,6 +206,7 @@ fn fork_setup(mut setup: SessionSetup) -> SessionSetup {
     // Only a new session takes it; the fork opens with it.
     setup.without.remove(&SessionPart::Saving);
     setup.surfaces = Surfaces::default();
+    setup.secret_asks = SecretAsks::default();
     setup.idle_wake = IdleWake::default();
     setup
 }
@@ -355,8 +357,8 @@ async fn apply(
 }
 
 /// Answers an input request of the fork as a read-only aside does: an
-/// approval is denied, and a plan stays a plan. Returns what the overlay
-/// shows of a denied approval.
+/// approval is denied, a plan stays a plan, and a secret is declined.
+/// Returns what the overlay shows of a denied approval.
 async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Option<SideChatEvent> {
     let (answer, shown) = match &request.ask {
         Ask::Approval(ask) => (
@@ -376,6 +378,8 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
         // The fork opens without questions; one asked all the same goes
         // unanswered by the person.
         Ask::Question(_) => (InputAnswer::Dismiss, None),
+        // Nor does it ask for secrets; one asked all the same is declined.
+        Ask::Secret(_) => (InputAnswer::Decline, None),
         // `Unknown`, or an ask a newer daemon sends: the turn waits on it
         // until the person cancels it.
         _ => return None,

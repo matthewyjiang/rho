@@ -1,12 +1,12 @@
 //! How the daemon shows a turn's input requests to clients (#1660): the
-//! runtime's approval, plan-approval, and question requests as the wire's
+//! runtime's approval, plan-approval, secret, and question requests as the wire's
 //! [`Ask`]s, and the permission modes a plan approval names.
 
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
     self as wire, ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, Operation,
-    PlanApprovalAsk, Question, QuestionAsk, Selection, SessionControlAction,
+    PlanApprovalAsk, Question, QuestionAsk, SecretAsk, Selection, SessionControlAction,
 };
 use rho_sdk::{
     ApprovalRequest, CapabilityOperation, CapabilitySource, DefaultSelection, HostInputRequest,
@@ -14,7 +14,17 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use crate::app::session_runtime::PlanApprovalRequest;
+use crate::{app::session_runtime::PlanApprovalRequest, tools::mcp::secret_tool::SecretRequest};
+
+/// The wire ask for an MCP server's secret.
+pub(super) fn secret(request: &SecretRequest) -> Ask {
+    Ask::Secret(SecretAsk {
+        server: request.server.clone(),
+        name: request.name.clone(),
+        reason: request.reason.clone(),
+        destination: request.destination.clone(),
+    })
+}
 
 /// The wire ask for a tool approval.
 pub(super) fn approval(request: &ApprovalRequest) -> Ask {

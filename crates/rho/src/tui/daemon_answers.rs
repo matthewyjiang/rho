@@ -1,6 +1,6 @@
 //! Answers the followed session's input requests from the TUI (#1667),
-//! with the approval prompt, the plan-approval questionnaire, and the
-//! questionnaire ([`super::daemon_asks`]).
+//! with the approval prompt, the plan-approval questionnaire, the
+//! questionnaire, and the secret prompt ([`super::daemon_asks`]).
 //!
 //! The TUI shows one request at a time, oldest first; the rest wait. Each
 //! prompt replies over a channel, read once the person's input is handled
@@ -32,7 +32,8 @@ use rho_sdk::{ApprovalDecision, HostInputRequest};
 use tokio::sync::oneshot;
 
 use super::{
-    daemon_asks::{approval_answer, plan_answer, questions_answer, DaemonPrompt},
+    daemon_asks::{approval_answer, plan_answer, questions_answer, secret_answer, DaemonPrompt},
+    secret_ask::SecretReply,
     App, ComposerMode, DefaultTerminal, Entry, QuestionAnswerRequest, QuestionnaireCancelReason,
     QuestionnaireReply, QuestionnaireResponseChannel,
 };
@@ -69,6 +70,7 @@ enum Reply {
         modes: Vec<PermissionMode>,
     },
     Questions(oneshot::Receiver<QuestionnaireReply>),
+    Secret(oneshot::Receiver<SecretReply>),
 }
 
 /// What the person did at the open prompt.
@@ -289,6 +291,10 @@ impl App {
                     | Reaction::Nothing) => reaction,
                 }
             }
+            Reply::Secret(reply) => match reply.now_or_never()? {
+                Ok(reply) => Reaction::Answer(secret_answer(reply)),
+                Err(_) => Reaction::Nothing,
+            },
         };
         let id = shown.id;
         self.daemon_answers.shown = None;
@@ -351,6 +357,11 @@ impl App {
                 .open_daemon_questionnaire(form, request.timeout.as_ref())
                 .await
                 .map(Reply::Questions),
+            DaemonPrompt::Secret(ask) => {
+                let (sender, reply) = oneshot::channel();
+                self.open_secret_ask(ask, sender).await;
+                Ok(Reply::Secret(reply))
+            }
         }
     }
 
@@ -389,6 +400,7 @@ impl App {
         match shown.reply {
             Reply::Approval(_) => self.withdraw_approval(),
             Reply::PlanApproval { .. } | Reply::Questions(_) => self.withdraw_questionnaire(),
+            Reply::Secret(_) => self.withdraw_secret_ask(),
         }
     }
 }

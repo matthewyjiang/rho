@@ -99,7 +99,7 @@ pub(crate) use delegation::BackgroundWait;
 use delegation::HeldNotices;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
-    SessionEvent, TurnControl, TurnKeys,
+    SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use host_prompt::saved as saved_host_prompt;

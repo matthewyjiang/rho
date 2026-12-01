@@ -24,6 +24,7 @@ mod stream_scenarios;
 mod streaming_controls;
 mod surface;
 mod todo;
+mod tools;
 mod workflow;
 mod write_stream;
 
@@ -155,6 +156,9 @@ async fn fixture_stream(
         return response;
     }
     if let Some(response) = remember::intercept(&prompt, &request) {
+        return response;
+    }
+    if let Some(response) = tools::intercept(&prompt, &request) {
         return response;
     }
     if let Some(response) = sessions::intercept(&prompt, &request) {

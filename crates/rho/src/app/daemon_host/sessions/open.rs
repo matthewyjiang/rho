@@ -392,6 +392,7 @@ async fn open_runtime(
         host_prompt,
         questions,
         surfaces,
+        secret_asks,
         children,
         idle_turns,
         added_dirs,
@@ -490,6 +491,7 @@ async fn open_runtime(
             host_prompt,
         },
         host: HostCapabilities {
+            secret_asks,
             questions,
             surfaces,
             pull_requests,

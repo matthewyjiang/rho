@@ -250,6 +250,9 @@ pub struct AppToolSet {
     /// The connected MCP servers, apart from `bundles`, shared with the
     /// `mcp_reload` tool so a reload can reconcile them during a turn.
     mcp: super::mcp::McpHost,
+    /// Asks of the `mcp_request_secret` tool for the host to answer, while
+    /// no turn holds them; `None` when the tool is not installed.
+    secret_requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
     /// Present only when the `sessions` tool is installed, since recall is
@@ -293,6 +296,7 @@ impl AppToolSet {
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
+            secret_requests: None,
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
             recall: None,
@@ -475,10 +479,41 @@ impl AppToolSet {
     /// `options`, those the session connected its servers with at start,
     /// once the session says how it finds them in config
     /// ([`super::mcp::McpHost::set_discovery`]). Registers the `mcp_reload`
-    /// tool, which reloads them.
-    pub(crate) fn allow_mcp_reload(&mut self, options: super::mcp::McpSessionOptions) {
-        self.mcp.allow_reload(options);
+    /// tool, which reloads them, and, when the host asks a person for
+    /// secrets (`secret_asks`), `mcp_request_secret`, whose secrets only a
+    /// reload brings to a running server.
+    pub(crate) fn allow_mcp_reload(
+        &mut self,
+        options: super::mcp::McpSessionOptions,
+        secret_asks: super::mcp::McpSecretAsks,
+    ) {
+        self.mcp.allow_reload(options, secret_asks);
         self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
+        match secret_asks {
+            super::mcp::McpSecretAsks::Available => {
+                let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                self.secret_requests = Some(receiver);
+                self.add_bundle(super::mcp::McpSecretBundle::new(self.mcp.clone(), sender));
+            }
+            super::mcp::McpSecretAsks::Unavailable => {}
+        }
+    }
+
+    /// Takes the secret asks the host answers, for one prompt;
+    /// [`Self::restore_secret_requests`] hands them back.
+    pub(crate) fn take_secret_requests(
+        &mut self,
+    ) -> Option<super::mcp::secret_tool::SecretRequestReceiver> {
+        self.secret_requests.take()
+    }
+
+    pub(crate) fn restore_secret_requests(
+        &mut self,
+        requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
+    ) {
+        if requests.is_some() {
+            self.secret_requests = requests;
+        }
     }
 
     /// The session's MCP servers, which a reload reconciles.

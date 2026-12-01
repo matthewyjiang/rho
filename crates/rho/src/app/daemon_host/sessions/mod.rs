@@ -109,6 +109,7 @@ mod queued;
 mod reopen;
 mod restart_resume;
 mod search;
+mod secret_answer;
 mod settle;
 mod setup;
 mod start;
@@ -706,7 +707,12 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Err(inputs::not_open(params.request));
         };
-        session.change_inputs(|inputs| inputs.answer(params.request, params.answer))?;
+        match params.answer {
+            rho_protocol::InputAnswer::Secret { value } => {
+                secret_answer::answer(&session, params.request, value).await?;
+            }
+            answer => session.change_inputs(|inputs| inputs.answer(params.request, answer))?,
+        }
         Ok(SessionAnswerResponse {})
     }
 

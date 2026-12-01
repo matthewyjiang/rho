@@ -232,8 +232,9 @@ fn find_question(
         .ok_or(Unanswerable::NotOpen)?;
     match input.ask {
         Ask::Question(question) => Ok(question),
-        // An approval, a plan approval, or a kind a newer protocol adds:
-        // none is a question an answer may name.
+        // Only a person answers these.
+        Ask::Approval(_) | Ask::PlanApproval(_) | Ask::Secret(_) => Err(Unanswerable::NotQuestion),
+        // A kind a newer protocol adds: not a question an answer may name.
         _ => Err(Unanswerable::NotQuestion),
     }
 }

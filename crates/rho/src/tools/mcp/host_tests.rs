@@ -143,7 +143,7 @@ async fn a_reload_its_caller_stops_waiting_for_still_puts_the_servers_back() {
     let host = McpHost::default();
     let connected = McpBundle::connect(&running, options.clone()).await;
     host.attach(connected.bundle, connected.catalog);
-    host.allow_reload(options);
+    host.allow_reload(options, crate::tools::mcp::McpSecretAsks::Unavailable);
     host.set_discovery(McpDiscovery::new(
         directory.path().join("config.toml"),
         Clone::clone,

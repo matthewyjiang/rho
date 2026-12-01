@@ -139,18 +139,19 @@ pub use methods::{
     MessageId, Operation, PathScope, PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry,
     PlanStatus, ProjectTrustMismatch, PromptAuthor, Question, QuestionAnswer, QuestionAsk,
     QueuePlace, ReplaceParams, ReplaceResponse, Replay, Resolution, RestartParams, RestartResponse,
-    RetryReason, Selection, Seq, SessionActivity, SessionAnswerParams, SessionAnswerQuestionParams,
-    SessionAnswerQuestionResponse, SessionAnswerResponse, SessionAttachParams,
-    SessionAttachResponse, SessionCancelParams, SessionCancelResponse, SessionControlAction,
-    SessionDetachParams, SessionDetachResponse, SessionDetachedParams, SessionEvent,
-    SessionEventEnvelope, SessionEventParams, SessionForkParams, SessionForkResponse, SessionGrant,
-    SessionHoldParams, SessionHoldResponse, SessionId, SessionNewParams, SessionNewResponse,
-    SessionObserveParams, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
-    SessionPromptSentParams, SessionPromptSentResponse, SessionRef, SessionSteerParams,
-    SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, SessionWorktree,
-    StatusParams, SteerId, StopParams, StopResponse, StreamId, ToolCallId, ToolCallUpdate,
-    ToolContent, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome, UncheckedKey,
-    UncheckedReason, UnsteerOutcome, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,
+    RetryReason, SecretAsk, SecretDestination, SecretValue, Selection, Seq, SessionActivity,
+    SessionAnswerParams, SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
+    SessionAnswerResponse, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
+    SessionCancelResponse, SessionControlAction, SessionDetachParams, SessionDetachResponse,
+    SessionDetachedParams, SessionEvent, SessionEventEnvelope, SessionEventParams,
+    SessionForkParams, SessionForkResponse, SessionGrant, SessionHoldParams, SessionHoldResponse,
+    SessionId, SessionNewParams, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
+    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionRef, SessionSteerParams, SessionSteerResponse, SessionUnsteerParams,
+    SessionUnsteerResponse, SessionWorktree, StatusParams, SteerId, StopParams, StopResponse,
+    StreamId, ToolCallId, ToolCallUpdate, ToolContent, ToolKind, ToolStatus, TurnError,
+    TurnErrorKind, TurnId, TurnOutcome, UncheckedKey, UncheckedReason, UnsteerOutcome,
+    SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,
 };
 pub use methods::{
     Applies, ClientName, ConfigCategory, ConfigChangedParams, ConfigError, ConfigGetParams,
@@ -196,8 +197,8 @@ pub use methods::{
     UntrackedEffect, UntrackedEffectKind, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
 };
 pub use methods::{
-    ChildThreads, IdleWake, McpServer, SecretMap, SessionPart, SessionSetup, SignIn, Surfaces,
-    SystemPrompt, SystemPromptMode,
+    ChildThreads, IdleWake, McpServer, SecretAsks, SecretMap, SessionPart, SessionSetup, SignIn,
+    Surfaces, SystemPrompt, SystemPromptMode,
 };
 pub use methods::{
     ClaudeCliModel, ModelList, ModelListKind, ModelListParams, ModelListRefresh,

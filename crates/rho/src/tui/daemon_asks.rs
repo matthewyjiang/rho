@@ -7,10 +7,12 @@
 //!   request's modes this rho knows; its feedback goes with the answer.
 //! - Questions are the questionnaire. A timeout's fallback answers show
 //!   with its countdown, but the form never submits them: the daemon does.
+//! - A secret is the masked secret prompt ([`super::secret_ask`]); its
+//!   value is the answer, and Esc declines.
 
 use rho_protocol::{
     self as wire, Ask, DefaultStyle, InputAnswer, InputRequest, InputTimeout, QuestionAsk,
-    Selection,
+    SecretAsk, Selection,
 };
 use rho_sdk::{
     ApprovalDecision, DefaultSelection, HostChoice, HostInputRequest, HostInputResponse,
@@ -18,7 +20,7 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use super::approval::ApprovalPrompt;
+use super::{approval::ApprovalPrompt, secret_ask::SecretReply};
 use crate::{permission::PermissionMode, tools::plan_exit};
 
 /// How the TUI puts a daemon input request to the person.
@@ -30,6 +32,7 @@ pub(super) enum DaemonPrompt {
         modes: Vec<PermissionMode>,
     },
     Questions(HostInputRequest),
+    Secret(SecretAsk),
 }
 
 impl DaemonPrompt {
@@ -53,6 +56,7 @@ impl DaemonPrompt {
             Ask::Question(ask) => questions(ask, request.timeout.as_ref())
                 .map(Self::Questions)
                 .map_err(|error| error.to_string()),
+            Ask::Secret(ask) => Ok(Self::Secret(ask.clone())),
             // `Unknown`, or an ask a newer daemon sends.
             _ => Err("this rho does not know what it asks; answer it from another client".into()),
         }
@@ -94,6 +98,14 @@ pub(super) fn plan_answer(response: &HostInputResponse, modes: &[PermissionMode]
 pub(super) fn questions_answer(response: &HostInputResponse) -> InputAnswer {
     InputAnswer::Answers {
         answers: response.answers().clone(),
+    }
+}
+
+/// The answer a secret prompt's `reply` gives.
+pub(super) fn secret_answer(reply: SecretReply) -> InputAnswer {
+    match reply {
+        SecretReply::Save(value) => InputAnswer::Secret { value },
+        SecretReply::Decline => InputAnswer::Decline,
     }
 }
 

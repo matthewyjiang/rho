@@ -276,6 +276,10 @@ async fn host_answer(
             let response = port.create_elicitation(form).await?;
             Ok(Some(elicitation::host_answer(ask, response, dialect)))
         }
+        // ACP has no masked field, so an ACP client never declares
+        // `secret_asks` and its sessions never ask; one that a client which
+        // masks opened is that client's to answer.
+        Ask::Secret(_) => Ok(None),
         // `Unknown`, or an ask a newer daemon sends: the host cannot answer
         // it, and another client may.
         _ => Ok(None),

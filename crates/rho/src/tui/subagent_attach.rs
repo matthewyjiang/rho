@@ -78,7 +78,10 @@ fn cycle_delta(key: KeyEvent) -> Option<isize> {
 fn composer_wait(composer: &ComposerMode) -> Option<ParentWait> {
     match composer {
         ComposerMode::Approval(_) => Some(ParentWait::Approval),
-        ComposerMode::Questionnaire(_) => Some(ParentWait::Questionnaire),
+        // A secret ask, like questions, waits on the person's input.
+        ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+            Some(ParentWait::Questionnaire)
+        }
         _ => None,
     }
 }
