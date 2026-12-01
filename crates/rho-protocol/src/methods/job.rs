@@ -195,7 +195,8 @@ pub struct JobSummary {
     /// Whether a [`JobKind::Session`] job's `worktree` is stale: still on
     /// disk, neither its session loaded nor a job in it under way, and no
     /// change to this job for 14 days. A subagent run's never is: the
-    /// daemon cleans it up as a worktree no session owns. The daemon's daily pass removes one that is clean and merged
+    /// daemon cleans it up as a worktree no session owns. The daemon's
+    /// daily pass removes one that is clean and merged
     /// ([`super::WORKTREE_PRUNE`]), so a stale one almost always holds
     /// uncommitted or unmerged work, and stays until a person merges or
     /// removes it.
