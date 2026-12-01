@@ -11,7 +11,6 @@ use super::acp_e2e::{self, FakeAcpAgent};
 const FAKE_ANTIGRAVITY: FakeAcpAgent = FakeAcpAgent {
     program: "agy",
     fixtures: "antigravity_acp",
-    recorded_env: None,
     acp_subcommand: Some("acp"),
     prelude: "",
 };
@@ -21,7 +20,7 @@ const FAKE_ANTIGRAVITY: FakeAcpAgent = FakeAcpAgent {
 /// (`rho __acp-fixture-agent`) -> mode, model option, permission answers ->
 /// artifacts -> parent completion.
 /// Offline; no real Antigravity server. Attach replay is shared ACP rendering
-/// covered by the Cursor scenario.
+/// covered by the Claude scenario.
 #[test]
 fn fake_antigravity_acp_runtime_end_to_end() {
     let home = IsolatedHome::new().unwrap();

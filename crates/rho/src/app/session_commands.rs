@@ -333,9 +333,7 @@ fn run_as_agent(
         .definition;
     match &definition.runtime {
         AgentRuntimeSpec::Rho { .. } => {}
-        AgentRuntimeSpec::ClaudeCli(_)
-        | AgentRuntimeSpec::Cursor(_)
-        | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
             return Err(rejected(format!(
                 "{agent_id} runs on {}, which {} cannot host",
                 definition.runtime.runtime(),

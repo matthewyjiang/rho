@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    AgentId, ClaudeAgentConfig, ClaudeToolPolicy, CursorAgentConfig, ModelPolicy, PromptPolicy,
-    ToolCapability,
+    AgentId, AntigravityAgentConfig, AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy,
+    ModelPolicy, PromptPolicy, ToolCapability,
 };
 
 fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
@@ -80,13 +80,13 @@ fn tools_picker_marks_current_allow_list_per_runtime() {
             expected_len: claude_tools::CLAUDE_TOOLS.len() + 2,
         },
         Case {
-            name: "cursor lists the closed set",
-            runtime: AgentRuntimeSpec::Cursor(CursorAgentConfig {
-                tools: vec![CursorTool::Grep],
+            name: "antigravity lists the closed set",
+            runtime: AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+                tools: vec![AntigravityTool::RunCommand],
                 model: None,
             }),
-            expected_on: vec![CursorTool::Grep.as_flag()],
-            expected_len: CursorTool::ALL.len(),
+            expected_on: vec![AntigravityTool::RunCommand.as_name()],
+            expected_len: AntigravityTool::ALL.len(),
         },
     ];
     for case in cases {
@@ -112,15 +112,17 @@ fn tools_picker_escape_rows_follow_runtime() {
         model: None,
         reasoning: None,
     })));
-    let cursor = agent_tools_picker(&draft(AgentRuntimeSpec::Cursor(CursorAgentConfig {
-        tools: vec![CursorTool::Read],
-        model: None,
-    })));
+    let antigravity = agent_tools_picker(&draft(AgentRuntimeSpec::Antigravity(
+        AntigravityAgentConfig {
+            tools: vec![AntigravityTool::ReadFile],
+            model: None,
+        },
+    )));
     let has = |picker: &UiPicker, value: &str| picker.items.iter().any(|item| item.value == value);
     assert!(has(&rho, AGENT_TOOL_ALL));
     assert!(!has(&rho, AGENT_TOOL_OTHER));
     assert!(!has(&claude, AGENT_TOOL_ALL));
     assert!(has(&claude, AGENT_TOOL_OTHER));
-    assert!(!has(&cursor, AGENT_TOOL_ALL));
-    assert!(!has(&cursor, AGENT_TOOL_OTHER));
+    assert!(!has(&antigravity, AGENT_TOOL_ALL));
+    assert!(!has(&antigravity, AGENT_TOOL_OTHER));
 }

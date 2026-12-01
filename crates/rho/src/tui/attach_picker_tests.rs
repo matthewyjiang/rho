@@ -176,7 +176,7 @@ fn run_card_facts_use_reported_values_and_mute_unknowns() {
         model: Some("opus".into()),
         runtime_model: Some("claude-opus-5-5".into()),
         reasoning: Some(rho_sdk::ReasoningLevel::High),
-        runtime: Some(crate::agent::AgentRuntime::ClaudeCli),
+        runtime: Some(crate::agent::AgentRuntime::ClaudeCli.into()),
         finished_at: Some(1_000),
         input_tokens: Some(48_200),
         output_tokens: Some(3_100),

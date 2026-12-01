@@ -72,7 +72,7 @@ pub(crate) async fn run_one_shot<P: AcpAgentPolicy>(
     let executable = policy
         .resolve_executable(environment)
         .map_err(OneShotError::Failed)?;
-    let plan = policy.spawn_plan(None).map_err(OneShotError::Failed)?;
+    let plan = policy.spawn_plan().map_err(OneShotError::Failed)?;
     let cwd = plan.cwd.clone();
     let (mut child, stdin, stdout) = spawn_agent(
         program,
@@ -196,10 +196,7 @@ async fn answer_update<P: AcpAgentPolicy>(
         .if_notification(async |notification: SessionNotification| {
             let (update, required_mode) = {
                 let policy = policy.lock().expect("ACP policy");
-                (
-                    policy.normalize_update(notification.update),
-                    policy.session_mode(),
-                )
+                (notification.update, policy.session_mode())
             };
             handshake::check_mode_update(&update, required_mode.as_ref())?;
             match update {

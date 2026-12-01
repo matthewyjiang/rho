@@ -178,9 +178,9 @@ impl UncertainAttempt {
             match leaf.execution {
                 LeafExecution::Command { .. } => reset(ResetReason::CommandNode),
                 LeafExecution::Agent { resolved, .. } => match resolved.runtime {
-                    AgentRuntime::ClaudeCli | AgentRuntime::Cursor | AgentRuntime::Antigravity => {
-                        reset(ResetReason::ForeignAgent)
-                    }
+                    AgentRuntime::ClaudeCli
+                    | AgentRuntime::Antigravity
+                    | AgentRuntime::RetiredCursor => reset(ResetReason::ForeignAgent),
                     // A session that cannot be reopened fails the continued
                     // attempt, as any other agent failure does.
                     AgentRuntime::Rho => {

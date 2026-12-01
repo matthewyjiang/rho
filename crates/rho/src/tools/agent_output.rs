@@ -236,14 +236,17 @@ fn run_model_line(status: &crate::subagent::RunStatus) -> Option<String> {
 fn push_cli_metadata(lines: &mut Vec<String>, snapshot: &SubagentSnapshot) {
     use crate::{
         agent::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
-        claude_runtime::session::CLAUDE_LABEL, cursor_runtime::models::CURSOR_LABEL,
-        session::SessionPersistence,
+        claude_runtime::session::CLAUDE_LABEL, session::SessionPersistence,
+        subagent::RecordedRuntime,
     };
 
     let label = match snapshot.status.runtime {
-        Some(AgentRuntime::Cursor) => CURSOR_LABEL,
-        Some(AgentRuntime::Antigravity) => ANTIGRAVITY_LABEL,
-        Some(AgentRuntime::ClaudeCli) | Some(AgentRuntime::Rho) | None => CLAUDE_LABEL,
+        Some(RecordedRuntime::Known(AgentRuntime::Antigravity)) => ANTIGRAVITY_LABEL,
+        Some(RecordedRuntime::Known(AgentRuntime::ClaudeCli | AgentRuntime::Rho)) | None => {
+            CLAUDE_LABEL
+        }
+        // Nothing this build ships can resume or price a retired runtime's run.
+        Some(RecordedRuntime::Retired(_)) => return,
     };
     // A run that saved nothing (`rho run --no-save`) discarded its session.
     let resume_command = match snapshot.persistence {

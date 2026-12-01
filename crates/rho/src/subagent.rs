@@ -89,9 +89,9 @@ pub struct RunStatus {
     /// runs that inherit Claude's default effort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
-    /// Backend that executes this run (`rho` or `claude-cli`).
+    /// Backend that executes this run (`rho`, `claude-cli` or `antigravity`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime: Option<AgentRuntime>,
+    pub runtime: Option<RecordedRuntime>,
     /// Unix seconds when the Starting boundary was first written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
@@ -125,8 +125,9 @@ pub struct RunStatus {
     /// means depends on [`Self::runtime`]: a `claude-cli` id resumes with
     /// `claude-agent-acp --cli --resume <id>`, unless the run discarded its
     /// session, which this status does not record (see the live
-    /// `SubagentSnapshot::persistence`); Cursor and Antigravity
-    /// ids are protocol metadata only. Absent for Rho runtime runs.
+    /// `SubagentSnapshot::persistence`); Antigravity ids and those of a
+    /// [`RecordedRuntime::Retired`] runtime are protocol metadata only.
+    /// Absent for Rho runtime runs.
     ///
     /// The alias reads `result.json` files written by rho 2.x; writes only
     /// use the new name.
@@ -317,6 +318,39 @@ fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io:
         crate::config_writer::WriteDurability::Replaceable
     };
     crate::config_writer::write_bytes_atomically_with_durability(path, &contents, durability)
+}
+
+/// The runtime a run's status recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RecordedRuntime {
+    Known(AgentRuntime),
+    /// A runtime this build no longer ships, such as `cursor` (removed in rho
+    /// 3.10). The run stays listed under its old name, but nothing about it
+    /// can be resumed or relabelled as a runtime that is still shipped.
+    Retired(RetiredRuntime),
+}
+
+/// Runtimes rho once shipped, kept only so their run records still read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RetiredRuntime {
+    Cursor,
+}
+
+impl RecordedRuntime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Known(runtime) => runtime.as_str(),
+            Self::Retired(RetiredRuntime::Cursor) => "cursor",
+        }
+    }
+}
+
+impl From<AgentRuntime> for RecordedRuntime {
+    fn from(runtime: AgentRuntime) -> Self {
+        Self::Known(runtime)
+    }
 }
 
 pub fn read_status(path: &Path) -> Option<RunStatus> {

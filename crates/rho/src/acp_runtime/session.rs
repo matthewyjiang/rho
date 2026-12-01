@@ -10,12 +10,9 @@ use super::{
 use crate::{
     agent::PromptPolicy,
     cli_runtime::{
-        agent_event::{render::EventRenderer, AgentEvent},
-        parent_messages::ParentMessageInbox,
-        read_log_tail,
-        status_sink::StatusSink,
-        stream_effect::TerminalResult,
-        BeforeSpawn, CliExecutable, CliSessionOverrides, OwnedChild,
+        agent_event::render::EventRenderer, parent_messages::ParentMessageInbox, read_log_tail,
+        status_sink::StatusSink, stream_effect::TerminalResult, BeforeSpawn, CliExecutable,
+        CliSessionOverrides, OwnedChild,
     },
     run_artifacts::RunArtifactIdentity,
     session_environment::Ambient,
@@ -73,16 +70,12 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
 fn prepare<P: AcpAgentPolicy>(
     request: &AcpSessionRequest,
     policy: &mut P,
-    renderer: &mut EventRenderer,
-    sink: &mut StatusSink,
 ) -> Result<String, String> {
     let run_dir = request
         .output_file
         .parent()
         .ok_or("acp: result path has no run directory")?;
-    for notice in policy.prepare(run_dir)? {
-        driver::render(renderer, sink, AgentEvent::Notice(notice));
-    }
+    policy.prepare(run_dir)?;
     match &request.system_prompt {
         PromptPolicy::Extend(system) if !system.trim().is_empty() => {
             Ok(format!("{system}\n\n{}", request.prompt))
@@ -103,12 +96,12 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     if request.cancellation.is_cancelled() {
         return Ok(stopped());
     }
-    let prompt = prepare(request, &mut policy, renderer, sink)?;
+    let prompt = prepare(request, &mut policy)?;
     let executable = match request.overrides.executable.take() {
         Some(executable) => executable,
         None => policy.resolve_executable(&request.environment)?,
     };
-    let plan = policy.spawn_plan(request.overrides.frozen_argv.take())?;
+    let plan = policy.spawn_plan()?;
     let log_path = policy.log_path(&request.output_file);
     let program = policy.label().program;
     let log = tokio::fs::OpenOptions::new()
@@ -151,7 +144,8 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         status = child.wait() => (driver.await, Some(status)),
     };
     if exit.is_none() {
-        // Cursor never exits on stdin EOF after a turn (10/10 spike runs).
+        // Cursor's agent never exited on stdin EOF after a turn (10/10 spike
+        // runs), and other agents may not either.
         // Always terminate, even on success; OwnedChild gives 200 ms then
         // kills the tree.
         child.terminate().await;
@@ -261,7 +255,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
 ) -> anyhow::Result<()> {
     let mut sink = open_sink(&mut request, &policy)?;
     let mut renderer = EventRenderer::new(request.cwd.clone());
-    let outcome = match prepare(&request, &mut policy, &mut renderer, &mut sink) {
+    let outcome = match prepare(&request, &mut policy) {
         Ok(prompt) => {
             driver::run(
                 channel,

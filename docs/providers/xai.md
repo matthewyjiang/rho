@@ -13,7 +13,7 @@ Both modes use `https://api.x.ai/v1` and the static model allowlist maintained b
 
 ## Sign in
 
-Run `/login`, select **SpaceXAI**, then choose **API Key** or **OAuth**. The same picker also offers **Cursor (delegation only)** for the [Cursor runtime](/subagents/cursor). `/login xai` opens the same method picker. You can also target either method directly:
+Run `/login`, select **SpaceXAI**, then choose **API Key** or **OAuth**. `/login xai` opens the same method picker. You can also target either method directly:
 
 ```text
 /login xai-api-key

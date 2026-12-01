@@ -90,7 +90,7 @@ pub(super) enum JobSubject {
     Session { session: rho_sdk::SessionId },
     /// One subagent run, started by the session or workflow job that is its
     /// parent. `session` is the Rho session it writes; `None` for a run on
-    /// another runtime (Claude, Cursor, Antigravity), which keeps its own.
+    /// another runtime (Claude, Antigravity), which keeps its own.
     /// `run` is the run's id, which names its artifact directory; `None`
     /// in a record written before jobs kept it.
     Subagent {

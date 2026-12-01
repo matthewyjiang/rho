@@ -47,7 +47,7 @@ fn read_attachment_events(output: &std::path::Path) -> Vec<AttachmentEvent> {
 }
 
 // Covers: paired attachment/status effects must not duplicate text in live or saved status.
-// Owner: shared CLI status sink for Claude and Cursor.
+// Owner: shared CLI status sink for Claude and Antigravity.
 #[tokio::test]
 async fn sink_applies_stream_effects_and_finalizes_success() {
     let directory = TempDir::new().unwrap();

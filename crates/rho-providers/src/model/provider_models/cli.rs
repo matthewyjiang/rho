@@ -1,4 +1,6 @@
-//! Cache writes for CLI-sourced model lists (for example Cursor Agent).
+//! Cache writes for CLI-sourced model lists. Rho itself stopped writing these
+//! when it removed the Cursor runtime (rho 3.10); the API stays public until
+//! the next major (see [`replace_cli_provider_models`]).
 //!
 //! These rows live in the same `provider-models.sqlite3` as HTTP discovery,
 //! keyed by a provider string that is not necessarily a Rho registry id.
@@ -34,11 +36,18 @@ pub struct CliProviderModel {
     pub raw_json: Value,
 }
 
-/// Replace cached rows for a CLI-sourced provider key such as `"cursor"`.
+/// Replace cached rows for a CLI-sourced provider key, such as a CLI's name.
 ///
 /// `raw_json` on each row holds CLI flags (default / current / zdr). Context is
 /// stored on the refresh row so a later account mismatch can treat the snapshot
 /// as stale.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): remove the CLI-sourced model cache API (`replace_cli_provider_models`, `cached_cli_provider_models`, `cli_provider_refresh_context`, `CliProviderModel`, `CliProviderRefreshContext`; keep `provider_models_are_fresh`, which HTTP discovery uses) and the `cursor_version` alias.
+///
+/// Its only caller was rho's Cursor runtime, removed in rho 3.10. The items are
+/// public, so removing them waits for a major.
 pub fn replace_cli_provider_models(
     provider: &str,
     models: Vec<CliProviderModel>,

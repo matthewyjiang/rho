@@ -1,5 +1,5 @@
 //! The launch for a bound agent: a Rho child, or the session request for a
-//! CLI runtime (Claude Code, Cursor, Antigravity) built from the bound agent
+//! CLI runtime (Claude Code, Antigravity) built from the bound agent
 //! plus what one run launches with, including the environment it runs in
 //! (#1659).
 
@@ -25,7 +25,6 @@ pub(crate) struct CliRunInputs {
 pub(in crate::app) enum Launch {
     Rho(BoundAgent),
     ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest),
-    Cursor(crate::cursor_runtime::session::CursorSessionRequest),
     Antigravity(crate::antigravity_runtime::session::AntigravitySessionRequest),
 }
 
@@ -72,32 +71,6 @@ impl BoundAgent {
                 overrides: Default::default(),
                 // A saved parent's; the executor sets the parent's own.
                 persistence: crate::session::SessionPersistence::Saved,
-                environment,
-            }),
-            BoundRuntime::Cursor {
-                tools,
-                permission_mode,
-                // Already in `identity`.
-                model: _,
-            } => Launch::Cursor(crate::cursor_runtime::session::CursorSessionRequest {
-                system_prompt: self.definition.prompt.clone(),
-                identity,
-                tools,
-                prompt,
-                output_file,
-                cwd,
-                permission_mode,
-                cancellation,
-                status_tx,
-                started_status,
-                parent_messages: None,
-                // No home dir leaves only `CURSOR_CONFIG_DIR` / XDG to find the
-                // user's config; a missing file derives the managed config from `{}`.
-                config_paths: crate::cursor_runtime::acp_config::CursorConfigPaths::from_env(
-                    &environment,
-                    crate::paths::home_dir().unwrap_or_default(),
-                ),
-                overrides: Default::default(),
                 environment,
             }),
             BoundRuntime::Antigravity {

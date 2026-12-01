@@ -112,9 +112,9 @@ impl PreparedInvocation {
                 // Only a Rho agent runs in a Rho session.
                 let session = match agent.runtime {
                     AgentRuntime::Rho => Some(session),
-                    AgentRuntime::ClaudeCli | AgentRuntime::Cursor | AgentRuntime::Antigravity => {
-                        None
-                    }
+                    AgentRuntime::ClaudeCli
+                    | AgentRuntime::Antigravity
+                    | AgentRuntime::RetiredCursor => None,
                 };
                 PreparedExecution::Agent(AgentInvocation {
                     agent: Box::new(agent.clone()),

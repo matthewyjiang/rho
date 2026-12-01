@@ -1,13 +1,10 @@
-//! Bind ACP subagent runtimes (Cursor, Antigravity).
+//! Bind ACP subagent runtimes (Antigravity).
 //!
-//! Both are delegated-only, take a pass-through model string, and support
+//! Antigravity is delegated-only, takes a pass-through model string, and supports
 //! only Plan and Bypass, which bind checks so launch never reaches spawn.
 
 use crate::{
-    agent::{
-        AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool, CursorAgentConfig,
-        CursorTool,
-    },
+    agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},
     antigravity_runtime::fence::AntigravityFence,
     config::Config,
     permission::PermissionMode,
@@ -15,28 +12,6 @@ use crate::{
 };
 
 use super::{AgentInvocation, AgentRole, BoundRuntime};
-
-pub(super) fn bind_cursor_runtime(
-    definition: &AgentDefinition,
-    config: &CursorAgentConfig,
-    invocation: &AgentInvocation,
-    host_config: &Config,
-) -> anyhow::Result<BoundRuntime> {
-    check_delegated_pass_through(
-        definition,
-        AgentRuntime::Cursor,
-        config.model.as_deref(),
-        invocation,
-        "gpt-5.3-codex",
-    )?;
-    crate::cursor_runtime::spawn::map_permission_mode(host_config.permission_mode, &config.tools)
-        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
-    Ok(BoundRuntime::Cursor {
-        model: config.model.clone(),
-        tools: config.tools.clone(),
-        permission_mode: host_config.permission_mode,
-    })
-}
 
 pub(super) fn bind_antigravity_runtime(
     definition: &AgentDefinition,
@@ -86,20 +61,6 @@ set a {runtime} model name (for example {model_example}), not '{model}'",
         );
     }
     Ok(())
-}
-
-pub(super) fn frozen_cursor_runtime(
-    frozen: &ResolvedAgent,
-    permission_mode: PermissionMode,
-) -> anyhow::Result<BoundRuntime> {
-    let tools = frozen_tools::<CursorTool>(frozen)?;
-    crate::cursor_runtime::spawn::map_permission_mode(permission_mode, &tools)
-        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?;
-    Ok(BoundRuntime::Cursor {
-        model: frozen.model.clone(),
-        tools,
-        permission_mode,
-    })
 }
 
 pub(super) fn frozen_antigravity_runtime(

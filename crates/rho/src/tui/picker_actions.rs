@@ -122,10 +122,6 @@ impl App {
             }
             PickerAction::LogoutProvider => match SignInTarget::parse(value) {
                 SignInTarget::ClaudeCode => self.execute_claude_code_logout().await,
-                SignInTarget::Cursor => {
-                    self.report_cursor_logout_unsupported();
-                    Ok(())
-                }
                 SignInTarget::Antigravity => {
                     self.report_antigravity_logout_unsupported();
                     Ok(())

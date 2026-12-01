@@ -4,8 +4,8 @@ use pretty_assertions::assert_eq;
 
 use super::parse_definition;
 use crate::agent::{
-    AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, CursorAgentConfig, CursorTool,
-    ModelPolicy, ModelSelection, ToolPolicy,
+    AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, ModelPolicy, ModelSelection,
+    ToolPolicy,
 };
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
@@ -284,32 +284,21 @@ fn fingerprint_changes_only_when_auth_is_pinned() {
     assert_ne!(without.fingerprint(), with_auth.fingerprint());
 }
 
-// Covers: closed-vocabulary runtimes (cursor, antigravity) take a nonempty
+// Covers: closed-vocabulary runtimes (antigravity) take a nonempty
 // known tool allow list with no reasoning, no replace prompt, and no
 // Claude-only fields; a model passes through byte-for-byte.
 // Owner: agent parser
 #[test]
 fn closed_tool_runtime_frontmatter_rules() {
-    let runtimes = [
-        (
-            "cursor",
-            "read_tool_call",
-            "task_tool_call",
-            AgentRuntimeSpec::Cursor(CursorAgentConfig {
-                tools: vec![CursorTool::Read],
-                model: Some("gpt-5.3-codex[effort=high,fast=false]".into()),
-            }),
-        ),
-        (
-            "antigravity",
-            "read_file",
-            "invoke_subagent",
-            AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
-                tools: vec![AntigravityTool::ReadFile],
-                model: Some("gpt-5.3-codex[effort=high,fast=false]".into()),
-            }),
-        ),
-    ];
+    let runtimes = [(
+        "antigravity",
+        "read_file",
+        "invoke_subagent",
+        AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            tools: vec![AntigravityTool::ReadFile],
+            model: Some("gpt-5.3-codex[effort=high,fast=false]".into()),
+        }),
+    )];
     for (runtime, tool, unknown, expected) in runtimes {
         let definition = parse(&format!(
             "---\ndescription: demo\nruntime: {runtime}\nmodel: \"gpt-5.3-codex[effort=high,fast=false]\"\ntools: [{tool}]\n---\nbody\n"
@@ -356,6 +345,23 @@ fn closed_tool_runtime_frontmatter_rules() {
         .expect_err("replace prompt");
         assert_eq!(error.field.as_deref(), Some("prompt"), "{runtime}: {error}");
     }
+}
+
+// Covers: a definition that still names the removed cursor runtime is told
+// it was removed, not that the runtime is unknown.
+// Owner: agent parser
+#[test]
+fn removed_cursor_runtime_says_it_was_removed() {
+    let error = parse("---\ndescription: demo\nruntime: cursor\ntools: [read_file]\n---\nbody\n")
+        .expect_err("cursor runtime");
+    assert_eq!(error.field.as_deref(), Some("runtime"));
+    assert_eq!(
+        error.message,
+        crate::agent::AgentRuntimeError::Removed {
+            value: "cursor".into()
+        }
+        .to_string()
+    );
 }
 
 // Covers: `fast` is Rho-only, needs a pinned model, and round-trips through

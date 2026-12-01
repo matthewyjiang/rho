@@ -4,9 +4,9 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, ClaudeAgentConfig, ClaudeToolPolicy,
-    CursorAgentConfig, CursorTool, ModelPolicy, ModelSelection, PromptPolicy, ToolCapability,
-    ToolCapabilitySet, ToolPolicy,
+    AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, AntigravityAgentConfig,
+    AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection,
+    PromptPolicy, ToolCapability, ToolCapabilitySet, ToolPolicy,
 };
 use crate::model_aliases::ModelAliases;
 use crate::tui::text_input::{AgentField, TextInput};
@@ -38,13 +38,13 @@ fn claude_draft() -> AgentDefinition {
     }
 }
 
-fn cursor_draft() -> AgentDefinition {
+fn antigravity_draft() -> AgentDefinition {
     AgentDefinition {
-        id: AgentId::new("cursor-draft").unwrap(),
-        description: "cursor draft".into(),
+        id: AgentId::new("antigravity-draft").unwrap(),
+        description: "antigravity draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
-        runtime: AgentRuntimeSpec::Cursor(CursorAgentConfig {
-            tools: vec![CursorTool::Read],
+        runtime: AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            tools: vec![AntigravityTool::ReadFile],
             model: None,
         }),
     }
@@ -153,8 +153,8 @@ fn field_picker_lists_runtime_specific_fields() {
             vec![AGENT_FIELD_MODEL_POLICY, AGENT_FIELD_PROVIDER],
         ),
         (
-            "cursor",
-            cursor_draft(),
+            "antigravity",
+            antigravity_draft(),
             vec![AGENT_FIELD_MODEL, AGENT_FIELD_TOOLS],
             vec![
                 AGENT_FIELD_REASONING,
@@ -175,23 +175,23 @@ fn field_picker_lists_runtime_specific_fields() {
     }
 }
 
-// Covers: cursor editor offers only extend and rejects unknown tools
+// Covers: antigravity editor offers only extend and rejects unknown tools
 // Owner: tui agent editor
 #[test]
-fn cursor_runtime_offers_extend_and_validates_tools() {
+fn antigravity_runtime_offers_extend_and_validates_tools() {
     let aliases = ModelAliases::default();
     let prompt_picker = agent_choice_picker(
         AgentChoiceField::PromptPolicy,
-        &cursor_draft(),
+        &antigravity_draft(),
         conversation("acme", "unlisted", &aliases),
     );
     assert_eq!(picker_labels(&prompt_picker), ["extend"]);
 
-    let mut draft = cursor_draft();
+    let mut draft = antigravity_draft();
     for (tools, expect_ok) in [
-        ("[read_tool_call, grep_tool_call]", true),
-        ("[readToolCall]", false),
-        ("[task_tool_call]", false),
+        ("[read_file, run_command]", true),
+        ("[readFile]", false),
+        ("[invoke_subagent]", false),
     ] {
         assert_eq!(draft.set_tools_text(tools).is_ok(), expect_ok, "{tools}");
     }

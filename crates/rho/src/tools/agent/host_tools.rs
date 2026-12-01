@@ -87,9 +87,7 @@ impl HostAgentTool {
         for entry in catalog.iter() {
             match &entry.definition.runtime {
                 AgentRuntimeSpec::Rho { .. } => {}
-                AgentRuntimeSpec::ClaudeCli(_)
-                | AgentRuntimeSpec::Cursor(_)
-                | AgentRuntimeSpec::Antigravity(_) => {
+                AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
                     advertised.apply(&AdvertisedChange::Unavailable {
                         agent_id: entry.definition.id.to_string(),
                     });
@@ -138,9 +136,7 @@ impl HostAgentTool {
         // Recheck at launch: the on-disk runtime may have changed since spec().
         match &definition.runtime {
             AgentRuntimeSpec::Rho { .. } => {}
-            AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => {
+            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
                 return Err(ToolError::new(
                     ToolErrorKind::InvalidArguments,
                     format!(

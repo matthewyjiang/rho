@@ -31,7 +31,6 @@ fi"#;
 pub const FAKE_CLAUDE: FakeAcpAgent = FakeAcpAgent {
     program: "claude-agent-acp",
     fixtures: "claude_acp",
-    recorded_env: None,
     acp_subcommand: None,
     prelude: SIGNED_IN_CLI_PRELUDE,
 };

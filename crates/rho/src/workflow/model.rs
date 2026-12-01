@@ -399,8 +399,11 @@ pub(crate) struct ResolvedAgent {
 pub(crate) enum AgentRuntime {
     Rho,
     ClaudeCli,
-    Cursor,
     Antigravity,
+    /// The Cursor runtime, removed in rho 3.10. Kept so plans and runs frozen
+    /// before then still load, list, and cancel; binding refuses it.
+    #[serde(rename = "cursor")]
+    RetiredCursor,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

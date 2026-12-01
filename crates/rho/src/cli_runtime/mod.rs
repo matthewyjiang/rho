@@ -7,12 +7,11 @@
 //! regardless of the agent on the other end. Tool-specific policy (which
 //! program, how to map a missing binary, what the session options mean, how
 //! to persist rate limits) stays with the runtime that owns the tool (Claude
-//! Code, Cursor, …).
+//! Code, Antigravity).
 
 pub(crate) mod agent_event;
 mod child;
 mod executable;
-mod frozen_args;
 pub(crate) mod line_decoder;
 mod log_tail;
 mod overrides;
@@ -26,7 +25,6 @@ mod windows_shim_args;
 
 pub(crate) use child::OwnedChild;
 pub(crate) use executable::{CliExecutable, CliExecutableError};
-pub(crate) use frozen_args::overlay_identity_flags;
 pub(crate) use log_tail::read_log_tail;
 pub(crate) use overrides::{BeforeSpawn, CliSessionOverrides};
 #[cfg(all(test, unix))]

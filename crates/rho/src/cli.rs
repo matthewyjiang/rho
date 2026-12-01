@@ -232,7 +232,7 @@ pub enum Command {
         /// Do not save the run's session or its Rho and Claude subagents'
         /// sessions, so none is left to export or resume.
         ///
-        /// Cursor and Antigravity subagents keep their own CLI sessions, and
+        /// Antigravity subagents keep their own CLI sessions, and
         /// workflow nodes the run starts save theirs as part of the workflow
         /// run's record.
         #[arg(long)]

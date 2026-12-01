@@ -21,7 +21,6 @@ use crate::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,
     config::Config,
-    cursor_runtime::auth::CursorProbeSnapshot,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +31,6 @@ pub(crate) enum DoctorProbeId {
     },
     /// `claude auth status` and `--version` through `claude-agent-acp --cli`.
     Claude,
-    /// `cursor-agent status --format json` and `cursor-agent --version`.
-    Cursor,
     /// `agy --version` and `agy models`.
     Antigravity,
     /// `rtk --version`.
@@ -50,7 +47,6 @@ pub(crate) enum DoctorProbeOutcome {
         health: ProviderModelHealth,
     },
     Claude(ClaudeProbeSnapshot),
-    Cursor(CursorProbeSnapshot),
     Antigravity(Result<AntigravityStatus, AntigravityProbeError>),
     Rtk {
         available: bool,
@@ -72,7 +68,7 @@ pub(crate) enum DoctorProbeGate {
 
 /// Probes this host should spawn: the active OpenAI-compatible endpoint when
 /// it is probeable, any other host the user configured an endpoint for, plus
-/// the Claude Code, Cursor, and Antigravity binaries, rtk unless
+/// the Claude Code and Antigravity binaries, rtk unless
 /// `[behavior].rtk` is off, and the daemon. Built-in defaults for unused keyless hosts are not
 /// probed; those would fail `rho doctor` on machines that never run them.
 ///
@@ -107,7 +103,6 @@ pub(crate) fn plan_probes(
         })
         .collect::<Vec<_>>();
     probes.push(DoctorProbeId::Claude);
-    probes.push(DoctorProbeId::Cursor);
     probes.push(DoctorProbeId::Antigravity);
     if config.rtk {
         probes.push(DoctorProbeId::Rtk);
@@ -127,9 +122,6 @@ pub(crate) async fn run_probe(
         }
         DoctorProbeId::Claude => {
             DoctorProbeOutcome::Claude(crate::claude_runtime::auth::probe_snapshot().await)
-        }
-        DoctorProbeId::Cursor => {
-            DoctorProbeOutcome::Cursor(crate::cursor_runtime::auth::probe_snapshot().await)
         }
         DoctorProbeId::Antigravity => {
             DoctorProbeOutcome::Antigravity(crate::antigravity_runtime::auth::query().await)
@@ -223,7 +215,6 @@ pub(crate) fn probe_checks(
             vec![checks::endpoint_check(provider, health, active_provider)]
         }
         DoctorProbeOutcome::Claude(snapshot) => checks::claude_checks(snapshot),
-        DoctorProbeOutcome::Cursor(snapshot) => vec![checks::cursor_check(snapshot)],
         DoctorProbeOutcome::Antigravity(status) => vec![checks::antigravity_check(status)],
         DoctorProbeOutcome::Rtk { available } => vec![checks::rtk_check(*available)],
         DoctorProbeOutcome::Daemon(observation) => observation.rows(),
@@ -258,7 +249,7 @@ fn failed_rows(
         }
         DoctorProbeId::ProviderEndpoint { .. } => DoctorStatus::Info,
         DoctorProbeId::Claude | DoctorProbeId::Rtk | DoctorProbeId::Daemon => DoctorStatus::Warn,
-        DoctorProbeId::Cursor | DoctorProbeId::Antigravity => DoctorStatus::Info,
+        DoctorProbeId::Antigravity => DoctorStatus::Info,
     };
     probe_rows(id)
         .into_iter()
@@ -281,7 +272,6 @@ fn probe_rows(id: &DoctorProbeId) -> Vec<(DoctorCheckId, String)> {
                 checks::CLAUDE_BINARY_LABEL.into(),
             ),
         ],
-        DoctorProbeId::Cursor => vec![(DoctorCheckId::Cursor, checks::CURSOR_LABEL.into())],
         DoctorProbeId::Antigravity => {
             vec![(DoctorCheckId::Antigravity, checks::ANTIGRAVITY_LABEL.into())]
         }

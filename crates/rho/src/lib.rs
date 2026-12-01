@@ -21,7 +21,6 @@ mod config;
 mod config_writer;
 mod control_chars;
 mod credential_store;
-mod cursor_runtime;
 mod daemon;
 mod decision;
 mod diagnostics;

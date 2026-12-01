@@ -84,7 +84,7 @@ impl RunArtifactIdentity {
             agent_fingerprint: Some(self.agent_fingerprint.clone()),
             provider: Some(self.provider.clone()),
             model: self.model.clone(),
-            runtime: Some(self.runtime),
+            runtime: Some(self.runtime.into()),
             reasoning: self.reasoning,
             started_at: Some(subagent::unix_now_secs()),
             last_activity: Some("starting".into()),

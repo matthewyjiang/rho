@@ -6,15 +6,14 @@ use super::{
     catalog::AgentCatalogError,
     definition::{
         AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
-        ClaudeAgentConfig, ClaudeToolPolicy, CursorAgentConfig, ModelPolicy, ModelSelection,
-        PromptPolicy, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+        ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, PromptPolicy,
+        ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
     },
 };
 
 const MAX_DESCRIPTION_LEN: usize = 1024;
 const RHO_TOOLS_EXAMPLE: &str = "tools: [read_file, shell]";
 const CLAUDE_TOOLS_EXAMPLE: &str = "tools: [Read, Edit, \"Bash(git *)\"]";
-const CURSOR_TOOLS_EXAMPLE: &str = "tools: [read_tool_call]";
 const ANTIGRAVITY_TOOLS_EXAMPLE: &str = "tools: [read_file]";
 
 #[derive(Default)]
@@ -92,7 +91,7 @@ pub(crate) fn parse_definition(
 
     match runtime {
         // ACP `session/prompt` has no system-role override.
-        AgentRuntime::Cursor | AgentRuntime::Antigravity => {
+        AgentRuntime::Antigravity => {
             if let PromptPolicy::Replace(_) = &prompt {
                 return Err(AgentCatalogError::at_field(
                     path.to_path_buf(),
@@ -135,9 +134,6 @@ fn parse_reasoning(
     reasoning: Option<String>,
 ) -> Result<Option<ReasoningLevel>, AgentCatalogError> {
     let unsupported = match runtime {
-        AgentRuntime::Cursor => Some(
-            "cursor has no reasoning flag; put effort in `model` (for example gpt-5.3-codex-high or name[effort=high])",
-        ),
         AgentRuntime::Antigravity => {
             Some("antigravity has no reasoning setting; it uses agy's default thinking level")
         }
@@ -442,10 +438,6 @@ fn parse_runtime_spec(
                 reasoning,
             }))
         }
-        AgentRuntime::Cursor => Ok(AgentRuntimeSpec::Cursor(CursorAgentConfig {
-            tools: parse_closed_tools(path, runtime, tools, CURSOR_TOOLS_EXAMPLE)?,
-            model: pass_through_model(model),
-        })),
         AgentRuntime::Antigravity => Ok(AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
             tools: parse_closed_tools(path, runtime, tools, ANTIGRAVITY_TOOLS_EXAMPLE)?,
             model: pass_through_model(model),

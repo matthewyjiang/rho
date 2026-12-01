@@ -354,6 +354,26 @@ fn old_status_files_without_parent_session_id_still_parse() {
     assert_eq!(status.finished_at, None);
 }
 
+// Covers: a run recorded by the removed cursor runtime still reads, so it
+// stays listed, and keeps its runtime name instead of passing for another.
+// Owner: subagent status storage
+#[test]
+fn a_run_recorded_by_a_retired_runtime_still_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(RESULT_FILE_NAME);
+    std::fs::write(
+        &path,
+        r#"{"state": "ok", "agent_id": "worker", "runtime": "cursor", "turns": 1}"#,
+    )
+    .unwrap();
+
+    let status = read_status(&path).unwrap();
+    assert_eq!(
+        status.runtime,
+        Some(RecordedRuntime::Retired(RetiredRuntime::Cursor))
+    );
+}
+
 #[test]
 fn runtime_and_timing_fields_round_trip_in_status_file() {
     let directory = tempfile::tempdir().unwrap();
@@ -361,14 +381,17 @@ fn runtime_and_timing_fields_round_trip_in_status_file() {
     let status = RunStatus {
         state: RunState::Ok,
         agent_id: Some("worker".into()),
-        runtime: Some(crate::agent::AgentRuntime::ClaudeCli),
+        runtime: Some(crate::agent::AgentRuntime::ClaudeCli.into()),
         started_at: Some(1_700_000_000),
         finished_at: Some(1_700_000_042),
         ..RunStatus::default()
     };
     initialize_status(&path, &status).unwrap();
     let loaded = read_status(&path).unwrap();
-    assert_eq!(loaded.runtime, Some(crate::agent::AgentRuntime::ClaudeCli));
+    assert_eq!(
+        loaded.runtime,
+        Some(crate::agent::AgentRuntime::ClaudeCli.into())
+    );
     assert_eq!(loaded.started_at, Some(1_700_000_000));
     assert_eq!(loaded.finished_at, Some(1_700_000_042));
     assert_eq!(

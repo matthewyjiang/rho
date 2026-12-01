@@ -10,9 +10,9 @@ use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
 
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
-    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
-    CursorAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability,
-    ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
+    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
@@ -50,7 +50,7 @@ impl AgentDefinition {
 
     /// Switches runtime, carrying compatible model/reasoning and resetting the rest.
     ///
-    /// Switching to an ACP runtime (Cursor, Antigravity) forces `prompt: extend`
+    /// Switching to Antigravity forces `prompt: extend`
     /// because ACP cannot replace the system prompt.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
@@ -63,7 +63,7 @@ impl AgentDefinition {
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
         match next {
-            AgentRuntime::Cursor | AgentRuntime::Antigravity => {
+            AgentRuntime::Antigravity => {
                 let _ = self.set_prompt_policy_kind("extend");
             }
             AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
@@ -123,9 +123,7 @@ impl AgentDefinition {
                 config.inherit_claude_config = inherit;
                 true
             }
-            AgentRuntimeSpec::Rho { .. }
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => false,
+            AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::Antigravity(_) => false,
         }
     }
 
@@ -144,9 +142,7 @@ impl AgentDefinition {
                 }
                 None => !enabled,
             },
-            AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => !enabled,
+            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => !enabled,
         }
     }
 
@@ -305,9 +301,7 @@ impl AgentDefinition {
         }
         match &mut self.runtime {
             AgentRuntimeSpec::Rho { model, .. } => *model = policy,
-            AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => {
+            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
                 unreachable!("external CLI runtimes expose a pass-through model")
             }
         }
@@ -321,7 +315,7 @@ impl AgentDefinition {
                     !matches!(level, ReasoningLevel::Off | ReasoningLevel::Minimal)
                 });
             }
-            AgentRuntimeSpec::Cursor(_) | AgentRuntimeSpec::Antigravity(_) => {}
+            AgentRuntimeSpec::Antigravity(_) => {}
         }
     }
 
@@ -351,10 +345,6 @@ impl AgentDefinition {
                 };
                 Ok(())
             }
-            AgentRuntimeSpec::Cursor(config) => {
-                config.tools = parse_closed_tools_text(AgentRuntime::Cursor, trimmed)?;
-                Ok(())
-            }
             AgentRuntimeSpec::Antigravity(config) => {
                 config.tools = parse_closed_tools_text(AgentRuntime::Antigravity, trimmed)?;
                 Ok(())
@@ -366,7 +356,7 @@ impl AgentDefinition {
     ///
     /// Rho `all` expands to the built-in set first so a single tool can be
     /// removed from it; [`Self::toggle_tools_all`] is the way back. Closed lists
-    /// (Cursor, Antigravity) may go empty here because `validate_for_edit`
+    /// (Antigravity) may go empty here because `validate_for_edit`
     /// rejects that at save.
     pub(crate) fn toggle_tool(&mut self, name: &str) -> Result<(), String> {
         match &mut self.runtime {
@@ -401,7 +391,6 @@ impl AgentDefinition {
                 };
                 Ok(())
             }
-            AgentRuntimeSpec::Cursor(config) => toggle_closed_tool(&mut config.tools, name),
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
         }
     }
@@ -422,9 +411,9 @@ impl AgentDefinition {
                     ToolPolicy::Allow(replaced) => ToolsAllToggle::TurnedOn { replaced },
                 }
             }
-            AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => ToolsAllToggle::Unsupported,
+            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+                ToolsAllToggle::Unsupported
+            }
         }
     }
 
@@ -449,15 +438,6 @@ impl AgentDefinition {
                 ClaudeToolPolicy::None => "[]".into(),
                 ClaudeToolPolicy::Allow(tools) => format!("[{}]", tools.join(", ")),
             },
-            AgentRuntimeSpec::Cursor(config) => format!(
-                "[{}]",
-                config
-                    .tools
-                    .iter()
-                    .map(|tool| tool.as_flag())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
             AgentRuntimeSpec::Antigravity(config) => format!(
                 "[{}]",
                 config
@@ -550,11 +530,6 @@ impl AgentDefinition {
                 ..
             } => tools.iter().map(ToString::to_string).collect(),
             AgentRuntimeSpec::ClaudeCli(config) => config.tools.as_slice().to_vec(),
-            AgentRuntimeSpec::Cursor(config) => config
-                .tools
-                .iter()
-                .map(|tool| tool.label().to_string())
-                .collect(),
             AgentRuntimeSpec::Antigravity(config) => config
                 .tools
                 .iter()
@@ -601,7 +576,6 @@ impl AgentDefinition {
             ));
         }
         let closed_tools_empty = match &self.runtime {
-            AgentRuntimeSpec::Cursor(config) => config.tools.is_empty(),
             AgentRuntimeSpec::Antigravity(config) => config.tools.is_empty(),
             AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::ClaudeCli(_) => return None,
         };
@@ -648,15 +622,6 @@ fn build_runtime_spec(
                 reasoning,
             })
         }
-        AgentRuntime::Cursor => {
-            let model = model_policy
-                .selection()
-                .map(|selection| selection.model.clone());
-            AgentRuntimeSpec::Cursor(CursorAgentConfig {
-                tools: Vec::new(),
-                model,
-            })
-        }
         AgentRuntime::Antigravity => {
             let model = model_policy
                 .selection()
@@ -669,7 +634,7 @@ fn build_runtime_spec(
     }
 }
 
-/// Parse editor text into a closed vocabulary list (Cursor, Antigravity),
+/// Parse editor text into a closed vocabulary list (Antigravity),
 /// which has no `all` and must be nonempty.
 fn parse_closed_tools_text<T>(runtime: AgentRuntime, text: &str) -> Result<Vec<T>, String>
 where

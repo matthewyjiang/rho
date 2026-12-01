@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use rho_providers::reasoning::ReasoningLevel;
 
-use super::{AntigravityTool, CursorTool};
+use super::AntigravityTool;
 
 macro_rules! define_tool_capabilities {
     ($($variant:ident => $name:literal : $detail:literal),+ $(,)?) => {
@@ -269,9 +269,8 @@ pub enum ToolPolicy {
 ///
 /// Runtime is independent of model selection. `Rho` uses Rho's own loop and
 /// tool vocabulary. `ClaudeCli` delegates the loop to Claude Code over
-/// `claude-agent-acp` and uses Claude Code tool names. `Cursor` delegates the loop to `cursor-agent`
-/// and uses the closed Cursor tool vocabulary. `Antigravity` delegates the
-/// loop to `agy acp` and uses the closed Antigravity tool vocabulary.
+/// `claude-agent-acp` and uses Claude Code tool names. `Antigravity` delegates
+/// the loop to `agy acp` and uses the closed Antigravity tool vocabulary.
 #[derive(
     Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -280,7 +279,6 @@ pub enum AgentRuntime {
     #[default]
     Rho,
     ClaudeCli,
-    Cursor,
     Antigravity,
 }
 
@@ -289,7 +287,6 @@ impl AgentRuntime {
         match self {
             Self::Rho => "rho",
             Self::ClaudeCli => "claude-cli",
-            Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
         }
     }
@@ -301,7 +298,7 @@ impl AgentRuntime {
     pub fn is_external_cli(self) -> bool {
         match self {
             Self::Rho => false,
-            Self::ClaudeCli | Self::Cursor | Self::Antigravity => true,
+            Self::ClaudeCli | Self::Antigravity => true,
         }
     }
 }
@@ -319,19 +316,28 @@ impl FromStr for AgentRuntime {
         match value {
             "rho" => Ok(Self::Rho),
             "claude-cli" => Ok(Self::ClaudeCli),
-            "cursor" => Ok(Self::Cursor),
             "antigravity" => Ok(Self::Antigravity),
-            _ => Err(AgentRuntimeError {
+            REMOVED_CURSOR_RUNTIME => Err(AgentRuntimeError::Removed {
+                value: value.to_string(),
+            }),
+            _ => Err(AgentRuntimeError::Unknown {
                 value: value.to_string(),
             }),
         }
     }
 }
 
+/// The `runtime:` value of the Cursor Agent runtime, which rho no longer
+/// ships. A definition that still names it gets [`AgentRuntimeError::Removed`]
+/// rather than the generic unknown-runtime error.
+const REMOVED_CURSOR_RUNTIME: &str = "cursor";
+
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
-#[error("unknown runtime '{value}'; expected rho, claude-cli, cursor, or antigravity")]
-pub struct AgentRuntimeError {
-    value: String,
+pub enum AgentRuntimeError {
+    #[error("unknown runtime '{value}'; expected rho, claude-cli, or antigravity")]
+    Unknown { value: String },
+    #[error("runtime '{value}' was removed in rho 3.10; use claude-cli or antigravity")]
+    Removed { value: String },
 }
 
 /// Validated Claude Code tool policy.
@@ -380,19 +386,6 @@ pub struct ClaudeAgentConfig {
     pub reasoning: Option<ReasoningLevel>,
 }
 
-/// Settings that only the Cursor Agent runtime understands.
-///
-/// Built at parse time with a nonempty closed tool allow list. Each run derives
-/// Cursor's managed-config fence and permission answers from `tools`. Cursor has no reasoning flag; effort
-/// lives in the model id or a bracket override.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CursorAgentConfig {
-    /// Nonempty closed allow list. Enforced at parse and edit validation.
-    pub tools: Vec<CursorTool>,
-    /// Pass-through `--model` value. `None` omits the flag.
-    pub model: Option<String>,
-}
-
 /// Settings that only the Antigravity runtime understands.
 ///
 /// Built at parse time with a nonempty closed tool allow list. Each run
@@ -418,7 +411,6 @@ pub enum AgentRuntimeSpec {
         reasoning: Option<ReasoningLevel>,
     },
     ClaudeCli(ClaudeAgentConfig),
-    Cursor(CursorAgentConfig),
     Antigravity(AntigravityAgentConfig),
 }
 
@@ -437,20 +429,18 @@ impl AgentRuntimeSpec {
         match self {
             Self::Rho { .. } => AgentRuntime::Rho,
             Self::ClaudeCli(_) => AgentRuntime::ClaudeCli,
-            Self::Cursor(_) => AgentRuntime::Cursor,
             Self::Antigravity(_) => AgentRuntime::Antigravity,
         }
     }
 
-    /// Pass-through model for external runtimes: `--model` for Cursor, the
-    /// session `model` option for Claude Code and Antigravity.
+    /// Pass-through model for external runtimes: the session `model` option
+    /// for Claude Code and Antigravity.
     ///
     /// `Some` for every external runtime (inner `None` keeps its default).
     /// `None` for Rho, which uses [`ModelPolicy`] instead.
     pub fn pass_through_model(&self) -> Option<&Option<String>> {
         match self {
             Self::ClaudeCli(config) => Some(&config.model),
-            Self::Cursor(config) => Some(&config.model),
             Self::Antigravity(config) => Some(&config.model),
             Self::Rho { .. } => None,
         }
@@ -460,7 +450,6 @@ impl AgentRuntimeSpec {
     pub fn pass_through_model_mut(&mut self) -> Option<&mut Option<String>> {
         match self {
             Self::ClaudeCli(config) => Some(&mut config.model),
-            Self::Cursor(config) => Some(&mut config.model),
             Self::Antigravity(config) => Some(&mut config.model),
             Self::Rho { .. } => None,
         }
@@ -485,9 +474,7 @@ impl AgentDefinition {
             Some(model) => Cow::Owned(pass_through_model_policy(model.as_deref())),
             None => match &self.runtime {
                 AgentRuntimeSpec::Rho { model, .. } => Cow::Borrowed(model),
-                AgentRuntimeSpec::ClaudeCli(_)
-                | AgentRuntimeSpec::Cursor(_)
-                | AgentRuntimeSpec::Antigravity(_) => {
+                AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
                     unreachable!("external CLI runtimes expose a pass-through model")
                 }
             },
@@ -499,7 +486,7 @@ impl AgentDefinition {
         match &self.runtime {
             AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning,
             AgentRuntimeSpec::ClaudeCli(config) => config.reasoning,
-            AgentRuntimeSpec::Cursor(_) | AgentRuntimeSpec::Antigravity(_) => None,
+            AgentRuntimeSpec::Antigravity(_) => None,
         }
     }
 
@@ -529,9 +516,7 @@ impl AgentDefinition {
             AgentRuntimeSpec::Rho { tools, .. } => {
                 Some(self.hash_semantic(FingerprintEncoding::LegacyV1 { tools }))
             }
-            AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Cursor(_)
-            | AgentRuntimeSpec::Antigravity(_) => None,
+            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => None,
         }
     }
 
@@ -595,12 +580,6 @@ impl AgentDefinition {
                         hash_field(&mut hash, b"tools:claude");
                         for tool in config.tools.as_slice() {
                             hash_field(&mut hash, tool.as_bytes());
-                        }
-                    }
-                    AgentRuntimeSpec::Cursor(config) => {
-                        hash_field(&mut hash, b"tools:cursor");
-                        for tool in &config.tools {
-                            hash_field(&mut hash, tool.as_flag().as_bytes());
                         }
                     }
                     AgentRuntimeSpec::Antigravity(config) => {

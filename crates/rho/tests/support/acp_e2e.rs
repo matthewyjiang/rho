@@ -17,14 +17,12 @@ use std::{
 
 use serde_json::Value;
 
-/// One vendor shim: binary name, fixture directory under `tests/fixtures`,
-/// and the environment variable whose spawn-time value is recorded, if any.
+/// One vendor shim: binary name and fixture directory under `tests/fixtures`.
 pub struct FakeAcpAgent {
     pub program: &'static str,
     pub fixtures: &'static str,
-    pub recorded_env: Option<&'static str>,
     /// Required argument of the ACP spawn, when the vendor binary also serves
-    /// other commands (Cursor's and agy's model and status probes) that must
+    /// other commands (agy's model and status probes) that must
     /// fail fast instead of overwriting the spawn record.
     pub acp_subcommand: Option<&'static str>,
     /// Shell run first, for non-ACP commands the shim answers itself (such as
@@ -65,7 +63,6 @@ impl FakeAcpAgent {
             bin_dir,
             argv_path: record_dir.join("argv"),
             cwd_path: record_dir.join("cwd"),
-            env_path: record_dir.join("env"),
             journal_path: record_dir.join("journal.jsonl"),
         };
         let guard = match self.acp_subcommand {
@@ -89,16 +86,10 @@ set -eu
 {guard}: > {argv}
 for arg in "$@"; do printf '%s\0' "$arg" >> {argv}; done
 pwd > {cwd}
-{record_env} > {env_record}
 exec {rho} __acp-fixture-agent --script {script} --journal {journal}
 "#,
             argv = quote(&paths.argv_path),
             cwd = quote(&paths.cwd_path),
-            record_env = match self.recorded_env {
-                Some(env) => format!("printf '%s' \"${{{env}-}}\""),
-                None => ":".to_owned(),
-            },
-            env_record = quote(&paths.env_path),
             rho = quote(rho),
             script = quote(&self.fixture_dir().join(script)),
             journal = quote(&paths.journal_path),
@@ -121,7 +112,6 @@ pub struct FakeAcpPaths {
     pub program: PathBuf,
     argv_path: PathBuf,
     cwd_path: PathBuf,
-    env_path: PathBuf,
     journal_path: PathBuf,
 }
 
@@ -130,8 +120,6 @@ pub struct FakeAcpPaths {
 pub struct AcpSpawnRecord {
     pub args: Vec<String>,
     pub cwd: PathBuf,
-    /// The recorded environment variable; empty when unset or not recorded.
-    pub env: String,
 }
 
 impl FakeAcpPaths {
@@ -147,7 +135,6 @@ impl FakeAcpPaths {
         AcpSpawnRecord {
             args,
             cwd: PathBuf::from(read(&self.cwd_path).trim()),
-            env: read(&self.env_path),
         }
     }
 

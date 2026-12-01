@@ -11,11 +11,11 @@ use crate::{
     session_environment::SessionEnvironment,
     workflow::{
         normalize_workflow, validate_runtime_budgets, validate_workflow, verify_directory_identity,
-        verify_executable_identity, CollectedSources, Digest, FrozenSchedulerSettings,
-        FrozenWorkflow, HandleLaunch, InputName, Inventory, PlanConsent, PlanId, PlanInventory,
-        PlannerIdentity, PlanningLimits, ResolvedNode, RunId, RunInventory, RunLifecycle,
-        SourceCollector, StoredPlan, StoredRun, WorkflowService, WorkflowStore, WorkflowValue,
-        FROZEN_WORKFLOW_SCHEMA_VERSION,
+        verify_executable_identity, AgentRuntime, CollectedSources, Digest,
+        FrozenSchedulerSettings, FrozenWorkflow, HandleLaunch, InputName, Inventory, PlanConsent,
+        PlanId, PlanInventory, PlannerIdentity, PlanningLimits, ResolvedNode, RunId, RunInventory,
+        RunLifecycle, SourceCollector, StoredPlan, StoredRun, WorkflowService, WorkflowStore,
+        WorkflowValue, FROZEN_WORKFLOW_SCHEMA_VERSION,
     },
     workspace::ProjectTrusts,
 };
@@ -381,12 +381,31 @@ pub(crate) fn workspace_identity(path: &Path) -> anyhow::Result<String> {
     Ok(crate::paths::display(&path.canonicalize()?))
 }
 
+/// Refuses a plan with an agent frozen for a runtime rho no longer ships,
+/// before anything else is checked: that runtime's frozen executable may be
+/// gone or changed, and the plan cannot run either way.
+fn refuse_retired_runtimes(graph: &FrozenWorkflow) -> anyhow::Result<()> {
+    for resolved in graph.resolved_nodes.values() {
+        let ResolvedNode::Agent(agent) = resolved else {
+            continue;
+        };
+        match agent.runtime {
+            AgentRuntime::RetiredCursor => {
+                return Err(crate::app::agent_binding::retired_runtime_refusal(agent))
+            }
+            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {}
+        }
+    }
+    Ok(())
+}
+
 fn recheck_frozen_graph(
     graph: &FrozenWorkflow,
     config_path: Option<PathBuf>,
     search_path: Option<&OsStr>,
     project_trust: ProjectTrusts,
 ) -> anyhow::Result<()> {
+    refuse_retired_runtimes(graph)?;
     validate_workflow(graph)?;
     validate_runtime_budgets(graph, &planner_worker::planning_limits()?)?;
     let config = crate::app::config_repository::ConfigRepository::new(config_path).load()?;

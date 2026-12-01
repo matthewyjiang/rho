@@ -4,9 +4,9 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    parse_definition, AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, ClaudeAgentConfig,
-    ClaudeToolPolicy, CursorAgentConfig, CursorTool, ModelPolicy, ModelSelection, PromptPolicy,
-    ReasoningLevel, ToolCapability, ToolPolicy,
+    parse_definition, AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec,
+    AntigravityAgentConfig, AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
+    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
 };
 
 fn rho_draft() -> AgentDefinition {
@@ -72,13 +72,13 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
     }
 }
 
-// Covers: switching to cursor drops reasoning and starts with no tools so
-// save cannot emit an unfenced Cursor agent.
+// Covers: switching to antigravity drops reasoning, forces an extend prompt
+// and starts with no tools so save cannot emit an unfenced agent.
 // Owner: agent edit
 #[test]
-fn switching_to_cursor_resets_reasoning_and_requires_tools() {
+fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
     let mut draft = AgentDefinition {
-        id: AgentId::new("switch-cursor").unwrap(),
+        id: AgentId::new("switch-antigravity").unwrap(),
         description: "switch agent".into(),
         prompt: PromptPolicy::Replace("body".into()),
         runtime: AgentRuntimeSpec::Rho {
@@ -97,32 +97,32 @@ fn switching_to_cursor_resets_reasoning_and_requires_tools() {
         },
     };
 
-    assert!(draft.switch_runtime_kind("cursor"));
+    assert!(draft.switch_runtime_kind("antigravity"));
     assert_eq!(draft.prompt, PromptPolicy::Extend("body".into()));
     match &draft.runtime {
-        AgentRuntimeSpec::Cursor(config) => {
+        AgentRuntimeSpec::Antigravity(config) => {
             assert_eq!(config.model.as_deref(), Some("gpt-5.3-codex-high"));
-            assert_eq!(config.tools, Vec::<CursorTool>::new());
+            assert_eq!(config.tools, Vec::<AntigravityTool>::new());
         }
-        other => panic!("expected cursor runtime, got {other:?}"),
+        other => panic!("expected antigravity runtime, got {other:?}"),
     }
     assert_eq!(draft.reasoning(), None);
     assert_eq!(
         draft.validate_for_edit().as_deref(),
-        Some("cursor agents need at least one tool")
+        Some("antigravity agents need at least one tool")
     );
-    draft.set_tools_text("[read_tool_call]").unwrap();
+    draft.set_tools_text("[read_file]").unwrap();
     assert_eq!(
         draft.runtime,
-        AgentRuntimeSpec::Cursor(CursorAgentConfig {
-            tools: vec![CursorTool::Read],
+        AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            tools: vec![AntigravityTool::ReadFile],
             model: Some("gpt-5.3-codex-high".into()),
         })
     );
     assert_eq!(draft.validate_for_edit(), None);
     assert_eq!(
         draft.set_tools_text("[]").unwrap_err(),
-        "cursor agents need at least one tool"
+        "antigravity agents need at least one tool"
     );
 }
 
@@ -327,14 +327,14 @@ fn toggle_tool_flips_membership_per_runtime() {
         ToolsAllToggle::Unsupported
     );
 
-    let mut cursor = rho_draft();
-    assert!(cursor.switch_runtime_kind("cursor"));
-    assert!(cursor.toggle_tool("task_tool_call").is_err());
-    cursor.toggle_tool("grep_tool_call").unwrap();
-    cursor.toggle_tool("read_tool_call").unwrap();
-    assert_eq!(cursor.tools_text(), "[grep_tool_call, read_tool_call]");
-    cursor.toggle_tool("grep_tool_call").unwrap();
-    assert_eq!(cursor.tools_text(), "[read_tool_call]");
+    let mut antigravity = rho_draft();
+    assert!(antigravity.switch_runtime_kind("antigravity"));
+    assert!(antigravity.toggle_tool("invoke_subagent").is_err());
+    antigravity.toggle_tool("run_command").unwrap();
+    antigravity.toggle_tool("read_file").unwrap();
+    assert_eq!(antigravity.tools_text(), "[run_command, read_file]");
+    antigravity.toggle_tool("run_command").unwrap();
+    assert_eq!(antigravity.tools_text(), "[read_file]");
 }
 
 // Covers: prompt policy preserves body

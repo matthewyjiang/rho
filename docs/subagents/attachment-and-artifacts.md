@@ -30,11 +30,11 @@ Parentless runs, and runs started by `rho run --no-save`, remain under `~/.rho/s
 
 Each run directory can contain:
 
-- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, `cursor`, or `antigravity`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
+- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, or `antigravity`; records from older releases may also say `cursor`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
 - `events.jsonl` - append-only display history used by attachment replay
 - `tool-previews.json` - replaceable live tool-argument cards, when arguments stream;
   attach combines these with the journal without retaining every growing snapshot
-- `log.txt` - `claude-agent-acp` stderr for `runtime: claude-cli` runs, Cursor stderr for `runtime: cursor` runs, `agy acp` stderr for `runtime: antigravity` runs
+- `log.txt` - `claude-agent-acp` stderr for `runtime: claude-cli` runs, `agy acp` stderr for `runtime: antigravity` runs
 
 On a slow disk, terminal status can appear before the background writer appends
 its terminal display event. If recording cannot keep up, `attachment_error` in

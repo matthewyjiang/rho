@@ -67,7 +67,7 @@ pub(super) fn identity_line(
         parts.push(reasoning.to_string());
     }
     if let Some(runtime) = status.runtime {
-        parts.push(runtime.as_str().to_string());
+        parts.push(runtime.as_str().to_owned());
     }
     parts.push(format!("turn {}", status.turns));
     if let Some(elapsed) = status

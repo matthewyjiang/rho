@@ -440,9 +440,8 @@ async fn dispatch_update<P: AcpAgentPolicy>(
         .if_notification(async |notification: SessionNotification| {
             let (mut update, required_mode, status) = {
                 let policy = policy.lock().expect("ACP policy");
-                let update = policy.normalize_update(notification.update);
-                let status = policy.status_effects(&update);
-                (update, policy.session_mode(), status)
+                let status = policy.status_effects(&notification.update);
+                (notification.update, policy.session_mode(), status)
             };
             for effect in status {
                 sink.apply_effect(effect);
