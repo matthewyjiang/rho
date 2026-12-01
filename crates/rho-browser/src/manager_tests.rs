@@ -27,6 +27,8 @@ struct Fakes {
     close_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// Notified as a browser starts to close.
     close_seen: Arc<tokio::sync::Notify>,
+    /// Browsers launched from now on answer this method with an error.
+    refuse: Mutex<Option<&'static str>>,
 }
 
 /// The test's hold on one fake browser.
@@ -72,6 +74,7 @@ impl Engine for Arc<Fakes> {
             hung: self.hung.load(Ordering::Relaxed),
             create_gate: self.create_gate.lock().unwrap().take(),
             create_seen: Arc::clone(&self.create_seen),
+            refuse: *self.refuse.lock().unwrap(),
         };
         std::thread::spawn({
             let handle = handle.clone();
@@ -107,6 +110,7 @@ struct Script {
     hung: bool,
     create_gate: Option<std::sync::mpsc::Receiver<()>>,
     create_seen: Arc<tokio::sync::Notify>,
+    refuse: Option<&'static str>,
 }
 
 /// Answers each command until rho's end of the pipe closes:
@@ -131,7 +135,11 @@ fn answer(requests: PipeReader, browser: &FakeHandle, script: &Script) {
             }
             _ => json!({}),
         };
-        let reply = json!({ "id": request["id"], "result": result });
+        let reply = if request["method"].as_str() == script.refuse {
+            json!({ "id": request["id"], "error": { "code": -32000, "message": "refused" } })
+        } else {
+            json!({ "id": request["id"], "result": result })
+        };
         browser.sent.lock().unwrap().push(request);
         if script.hung {
             continue;
@@ -252,6 +260,49 @@ async fn a_lost_browser_starts_again_and_says_the_context_was_replaced() {
         assert_eq!(fakes.launches(), 2, "{loss:?}");
         assert_eq!(next.opened(), Opened::Replaced, "{loss:?}");
     }
+}
+
+// Covers: a user's context denies downloads, so a page cannot write files
+// even through a full Chrome that would save them to the user's Downloads.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_denies_downloads() {
+    let (core, fakes) = manager();
+    let context = within(core.context(&"a")).await.unwrap();
+
+    let sent = fakes.browser(0).sent.lock().unwrap().clone();
+    let set: Vec<&Value> = sent
+        .iter()
+        .filter(|request| request["method"] == "Browser.setDownloadBehavior")
+        .map(|request| &request["params"])
+        .collect();
+    assert_eq!(
+        set,
+        [&json!({ "behavior": "deny", "browserContextId": id(&context) })]
+    );
+}
+
+// Covers: a context whose downloads could not be denied is disposed of,
+// not handed out or left behind in the browser.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_that_cannot_deny_downloads_is_disposed_of() {
+    let (core, fakes) = manager();
+    *fakes.refuse.lock().unwrap() = Some("Browser.setDownloadBehavior");
+
+    let refused = within(core.context(&"a")).await;
+
+    assert!(
+        matches!(refused, Err(ManagerError::Context(_))),
+        "{refused:?}"
+    );
+    let sent = fakes.browser(0).sent.lock().unwrap().clone();
+    let disposed: Vec<&Value> = sent
+        .iter()
+        .filter(|request| request["method"] == "Target.disposeBrowserContext")
+        .map(|request| &request["params"])
+        .collect();
+    assert_eq!(disposed, [&json!({ "browserContextId": "C0" })]);
 }
 
 // Covers: releasing a user disposes of its context in the browser, so its

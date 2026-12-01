@@ -52,6 +52,16 @@ pub struct Event {
 }
 
 impl Event {
+    /// A browser-level event, for tests that feed events to a consumer.
+    #[cfg(test)]
+    pub(crate) fn new(method: &str, params: Value) -> Self {
+        Self {
+            method: method.to_owned(),
+            params,
+            session: None,
+        }
+    }
+
     /// Decodes the event as `E`, or returns `None` when it is another event.
     pub fn parse<E: EventKind>(&self) -> Option<Result<E, CdpError>> {
         (self.method == E::METHOD).then(|| {
