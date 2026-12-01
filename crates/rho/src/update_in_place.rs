@@ -190,21 +190,20 @@ fn swap(installed: &Path, staged: &Path) -> Result<PathBuf, SwapError> {
 const MOVED_ASIDE: &str = "old-";
 const STAGED: &str = "new-";
 
-/// A file an update left beside the installed rho.
+/// A file an update left beside the installed rho: the old rho it moved
+/// aside, `<stem>.old-<nanos>-<pid>`, which it needs to roll back until it
+/// ends, or the new one it staged, `<stem>.new-<pid>`, until it swaps it in.
 #[derive(Debug, PartialEq, Eq)]
-enum Leftover {
-    /// The rho it replaced, `<stem>.old-<nanos>-<pid>`.
-    MovedAside,
-    /// The rho it staged, `<stem>.new-<pid>`, owned by the update in process
-    /// `pid` until it swaps it in or removes it.
-    Staged { pid: u32 },
+struct Leftover {
+    /// The process of the update that made it.
+    update_pid: u32,
 }
 
-/// Removes the executables updates moved aside, and those staged by updates
-/// that no longer run, from `installed`'s directory. Every rho start on
-/// Windows sweeps, also while an update runs, so a staged file whose
-/// update still runs is kept. One that a process still runs resists
-/// removal on Windows and is left for a later run.
+/// Removes the executables updates that no longer run moved aside or
+/// staged from `installed`'s directory. Every rho start on Windows sweeps,
+/// also while an update runs, so what a running update still needs is
+/// kept. One that a process still runs resists removal on Windows and is
+/// left for a later run.
 pub(crate) fn remove_update_leftovers(installed: &Path) {
     let Some(dir) = installed.parent() else {
         return;
@@ -214,9 +213,8 @@ pub(crate) fn remove_update_leftovers(installed: &Path) {
     };
     for entry in entries.flatten() {
         match leftover(installed, &entry.file_name()) {
-            None => continue,
-            Some(Leftover::Staged { pid }) if process_runs(pid) => continue,
-            Some(Leftover::MovedAside | Leftover::Staged { .. }) => {}
+            Some(Leftover { update_pid }) if !process_runs(update_pid) => {}
+            Some(_) | None => continue,
         }
         let path = entry.path();
         if let Err(error) = fs::remove_file(&path) {
@@ -225,10 +223,9 @@ pub(crate) fn remove_update_leftovers(installed: &Path) {
     }
 }
 
-/// What `name` is when [`sibling`] made it for an update of `installed`:
-/// `<stem>.old-<digits and dashes><.extension>`, or `<stem>.new-<pid>` for
-/// a staged one. Anything else, such as a backup a person named
-/// `rho.old.exe`, is none.
+/// What `name` is when [`sibling`] made it for an update of `installed`,
+/// in exactly the format [`swap`] and [`stage`] write. Anything else, such
+/// as a backup a person named `rho.old-2026-12-01.exe`, is none.
 fn leftover(installed: &Path, name: &std::ffi::OsStr) -> Option<Leftover> {
     let stem = installed.file_stem()?.to_str()?;
     let rest = name.to_str()?.strip_prefix(stem)?.strip_prefix('.')?;
@@ -236,21 +233,24 @@ fn leftover(installed: &Path, name: &std::ffi::OsStr) -> Option<Leftover> {
         Some(extension) => rest.strip_suffix(extension.to_str()?)?.strip_suffix('.')?,
         None => rest,
     };
-    if let Some(suffix) = tagged.strip_prefix(MOVED_ASIDE) {
-        let generated = !suffix.is_empty()
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'-');
-        return generated.then_some(Leftover::MovedAside);
+    let update_pid = match tagged.strip_prefix(MOVED_ASIDE) {
+        Some(suffix) => {
+            let (nanos, pid) = suffix.split_once('-')?;
+            number::<u128>(nanos)?;
+            number(pid)?
+        }
+        None => number(tagged.strip_prefix(STAGED)?)?,
+    };
+    Some(Leftover { update_pid })
+}
+
+/// `text` as a number, when it is nothing but ASCII digits: `parse` alone
+/// also takes a leading `+`.
+fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
-    let pid = tagged.strip_prefix(STAGED)?;
-    // `parse` alone would also take a leading `+`.
-    pid.bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then_some(())?;
-    Some(Leftover::Staged {
-        pid: pid.parse().ok()?,
-    })
+    text.parse().ok()
 }
 
 /// Whether process `pid` is running. A pid the OS since gave to another
@@ -316,7 +316,8 @@ fn sibling_prefix(installed: &Path, tag: &str) -> Option<OsString> {
     Some(prefix)
 }
 
-/// Distinct for each update: the time in nanoseconds and this process.
+/// Distinct for each update: the time in nanoseconds and this process,
+/// `<nanos>-<pid>`, as [`leftover`] reads it back.
 fn unique_suffix() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

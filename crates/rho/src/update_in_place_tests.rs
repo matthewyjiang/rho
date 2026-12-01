@@ -59,12 +59,11 @@ fn installed_and_staged(dir: &Path) -> (PathBuf, PathBuf) {
     (installed, staged)
 }
 
-// Covers: the new rho takes the installed name, the old one survives
-// beside it until a later run removes it with any staged leftover, and the
-// cleanup touches nothing else.
+// Covers: the new rho takes the installed name, and the old one survives
+// beside it, which a rollback and the processes still running it need.
 // Owner: in-place update swap
 #[test]
-fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
+fn swap_puts_the_new_rho_in_place_and_keeps_the_old_beside_it() {
     let dir = tempfile::tempdir().unwrap();
     let (installed, staged) = installed_and_staged(dir.path());
 
@@ -81,15 +80,6 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
             "rho.old-mine.exe".into()
         ])
     );
-
-    // What an update killed before its swap staged goes too.
-    let killed = exited_pid();
-    fs::write(sibling(&installed, &format!("new-{killed}")), "staged").unwrap();
-    remove_update_leftovers(&installed);
-    assert_eq!(
-        names(dir.path()),
-        ["rho.exe", "rho.old-mine.exe", "rho.txt"]
-    );
 }
 
 /// The pid of a process that ran and exited.
@@ -104,25 +94,40 @@ fn exited_pid() -> u32 {
     child.id()
 }
 
-// Covers: a rho that starts while an update runs sweeps leftovers too, as
-// rho-ui's commands do during an update, and must not remove the file that
-// update staged but has not swapped in yet.
+// Covers: every rho start sweeps, also while an update runs, as rho-ui's
+// commands do during one. The sweep keeps what a running update moved
+// aside (its rollback) or staged (its swap), removes what an update that
+// ended left, and leaves files a person named alike.
 // Owner: in-place update leftover sweep
 #[test]
-fn the_sweep_keeps_what_a_running_update_staged() {
+fn the_sweep_removes_only_what_ended_updates_left() {
     let dir = tempfile::tempdir().unwrap();
     let installed = dir.path().join("rho.exe");
-    fs::write(&installed, "old").unwrap();
+    fs::write(&installed, "rho").unwrap();
     // This test process stands in for the running update.
-    let staged = sibling(&installed, &format!("new-{}", std::process::id()));
-    fs::write(&staged, "new").unwrap();
+    let running = std::process::id();
+    let ended = exited_pid();
+    let kept = [
+        format!("rho.old-1796147852247597900-{running}.exe"),
+        format!("rho.new-{running}.exe"),
+        "rho.old-2026-12-01.exe".to_owned(),
+        "rho.old-mine.exe".to_owned(),
+        "rho.new-+1.exe".to_owned(),
+    ];
+    let removed = [
+        format!("rho.old-1796147852247597900-{ended}.exe"),
+        format!("rho.new-{ended}.exe"),
+    ];
+    for name in kept.iter().chain(&removed) {
+        fs::write(dir.path().join(name), "left").unwrap();
+    }
 
     remove_update_leftovers(&installed);
 
-    assert_eq!(
-        names(dir.path()),
-        sorted([file_name(&staged), "rho.exe".into()])
-    );
+    let mut expected = kept.to_vec();
+    expected.push("rho.exe".to_owned());
+    expected.sort();
+    assert_eq!(names(dir.path()), expected);
 }
 
 // Covers: a swap that fails at either step leaves the installed rho as it
@@ -164,8 +169,8 @@ fn failed_swap_leaves_the_installed_rho() {
 }
 
 // Covers: Windows lets a running program's file move aside but not be
-// removed, so the swap works under a running rho and the cleanup waits
-// until that program exits.
+// removed, so the swap works under a running rho and the cleanup of an
+// ended update's file waits until the program running it exits.
 // Owner: in-place update swap, Windows file semantics
 #[cfg(windows)]
 #[test]
@@ -205,12 +210,16 @@ fn swap_moves_a_running_program_aside_and_removes_it_once_it_exits() {
         "the program still runs"
     );
 
+    // Once the update ended, only the program still running the file
+    // keeps it: Windows refuses to delete a running program's file.
+    let ended = sibling(&installed, &format!("old-1-{}", exited_pid()));
+    fs::rename(&aside, &ended).unwrap();
     remove_update_leftovers(&installed);
-    assert!(aside.exists(), "a running program's file is kept");
+    assert!(ended.exists(), "a running program's file is kept");
 
     drop(running);
     remove_update_leftovers(&installed);
-    assert!(!aside.exists(), "removed once nothing runs it");
+    assert!(!ended.exists(), "removed once nothing runs it");
 }
 
 // Covers: the archive is trusted only when its SHA-256 matches the

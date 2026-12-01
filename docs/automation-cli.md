@@ -386,7 +386,7 @@ Set `RHO_INSTALL_METHOD` to `cargo`, `pacman`, `dnf`, `scoop`, `scoop-global`, o
 {"current":"3.1.0","latest":"3.1.1","update_available":true,"method":"script","command":"RHO_INSTALL_DIR=... sh -c '...'","needs_terminal":false}
 ```
 
-`method` is `cargo`, `mise`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script`. `command` is `null` when no update is available. `needs_terminal` is `true` when `rho update` cannot finish unattended: pacman and dnf ask for your sudo password, and on Windows, for every method but `script`, it only prints the command. For a Windows `script` install, `command` is the `install.ps1` command that updates by hand. Unlike `rho update`, which goes on when the release lookup fails, `--check` exits with status 1.
+`method` is `cargo`, `mise`, `pacman`, `dnf`, `scoop`, `scoop-global`, or `script`. `command` is `null` when no update is available. `needs_terminal` is `true` when `rho update` cannot finish unattended: pacman and dnf ask for your sudo password, and on Windows, for every method but `script`, it only prints the command. For a Windows `script` install, `command` is the `install.ps1` command that updates by hand. When the release lookup fails, `--check` exits with status 1. `rho update` then goes on with the install method's command, pinned to `main`, except for a Windows `script` install: it has no release to download, so it changes nothing and exits with status 1 too.
 
 ## `rho uninstall`
 
