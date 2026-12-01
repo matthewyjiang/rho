@@ -55,7 +55,7 @@ use super::{
     daemon_events::{DaemonEvents, DaemonView, LoginUpdate, Rest, TurnState},
     daemon_requests::{DaemonRequests, Target},
     daemon_settings::DaemonSettings,
-    daemon_settings_read::settings_loaded,
+    daemon_settings_read::{load_settings, settings_loaded},
 };
 use crate::{
     app::{
@@ -212,16 +212,21 @@ impl DaemonSession {
     ) -> anyhow::Result<Self> {
         let Connection {
             daemon,
-            link: _,
+            link: settings_link,
             settings_changes,
-            settings: read,
         } = Connection::open().await?;
+        // The daemon answers requests concurrently: the settings read
+        // while the session attaches.
+        let (read, attached) = tokio::join!(
+            load_settings(&settings_link),
+            Self::attach(&daemon, id, /*opened*/ None, &launch, settings),
+        );
         let Attached {
             attachment,
             link,
             views,
             queued,
-        } = Self::attach(&daemon, id, /*opened*/ None, &launch, settings).await?;
+        } = attached?;
         // `/new` opens in the followed session's workspace, where the TUI
         // moves to follow a session found elsewhere (`/jobs`, `--resume`).
         let launch = DaemonLaunch {
