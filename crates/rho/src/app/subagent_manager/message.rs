@@ -8,7 +8,7 @@ use std::time::Instant;
 use super::{AgentEntry, SubagentManager, ValidatedMessage};
 use crate::{
     app::{
-        agent_executor::{AgentRunHandle, ChildConversation},
+        agent_executor::{AgentRunHandle, ChildConversation, LaunchWorkspace},
         subagent_pool::{child_events, StartedSubagent},
     },
     session::SessionPersistence,
@@ -84,15 +84,22 @@ impl SubagentManager {
             launch.persistence == SessionPersistence::Saved,
             cannot("its session was not saved; start a new run instead")
         );
+        // Where the run worked and saved its session: the executor's own
+        // directory, which may be spelled otherwise than the workspace the
+        // run is listed in, or its worktree.
+        let cwd = match &launch.workspace {
+            LaunchWorkspace::Executor => self.executor.cwd(),
+            LaunchWorkspace::Worktree { cwd, .. } => cwd,
+        };
         anyhow::ensure!(
-            launch.works_in.is_dir(),
+            cwd.is_dir(),
             cannot(&format!(
                 "the directory it worked in, {}, is gone",
-                launch.works_in.display()
+                cwd.display()
             ))
         );
         anyhow::ensure!(
-            crate::session::Session::is_saved_in_workspace(&launch.works_in, session.as_str())?,
+            crate::session::Session::is_saved_in_workspace(cwd, session.as_str())?,
             cannot("it ended before it saved its session; start a new run instead")
         );
         anyhow::ensure!(

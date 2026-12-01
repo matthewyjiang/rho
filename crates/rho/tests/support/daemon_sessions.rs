@@ -1128,10 +1128,18 @@ async fn follow_up(
     sandbox.prompt_tool_call(client, session, &follow_up).await;
     // The call starts the second run before the parent's turn ends.
     settled_job(sandbox, client, session).await;
-    settled(sandbox, client, |job| {
-        job.kind == JobKind::Subagent && job.id != first.id
-    })
-    .await
+    let second = |job: &JobSummary| job.kind == JobKind::Subagent && job.id != first.id;
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    if !jobs.jobs.iter().any(second) {
+        let answer = sandbox
+            .session_records(session)
+            .into_iter()
+            .map(|record| record.to_string())
+            .filter(|record| record.contains("\"follow-up\""))
+            .collect::<Vec<_>>();
+        panic!("the follow-up started no run; the parent's records of it: {answer:#?}");
+    }
+    settled(sandbox, client, second).await
 }
 
 // Covers: `agents message` to a subagent whose run ended follows it up: a

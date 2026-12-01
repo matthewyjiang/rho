@@ -97,7 +97,7 @@ struct RunLaunch {
     persistence: SessionPersistence,
     output_file: PathBuf,
     workspace: LaunchWorkspace,
-    /// Where the run works: its parent's workspace, or its worktree.
+    /// The workspace the run is listed in: its parent's, or its worktree.
     works_in: PathBuf,
 }
 
