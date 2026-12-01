@@ -54,7 +54,7 @@ fn installed_and_staged(dir: &Path) -> (PathBuf, PathBuf) {
     fs::write(&installed, "old").unwrap();
     let staged = sibling(&installed, "new-1");
     fs::write(&staged, "new").unwrap();
-    fs::write(dir.join("rho.exe.config"), "kept").unwrap();
+    fs::write(dir.join("rho.txt"), "kept").unwrap();
     fs::write(dir.join("rho.old-mine.exe"), "kept").unwrap();
     (installed, staged)
 }
@@ -77,7 +77,7 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
         sorted([
             file_name(&aside),
             "rho.exe".into(),
-            "rho.exe.config".into(),
+            "rho.txt".into(),
             "rho.old-mine.exe".into()
         ])
     );
@@ -87,7 +87,7 @@ fn swap_puts_the_new_rho_in_place_and_a_later_run_removes_the_old() {
     remove_update_leftovers(&installed);
     assert_eq!(
         names(dir.path()),
-        ["rho.exe", "rho.exe.config", "rho.old-mine.exe"]
+        ["rho.exe", "rho.old-mine.exe", "rho.txt"]
     );
 }
 
@@ -110,7 +110,7 @@ fn failed_swap_leaves_the_installed_rho() {
         sorted([
             file_name(&staged),
             "rho.exe".into(),
-            "rho.exe.config".into(),
+            "rho.txt".into(),
             "rho.old-mine.exe".into(),
         ])
     );
@@ -123,7 +123,7 @@ fn failed_swap_leaves_the_installed_rho() {
         sorted([
             file_name(&staged),
             "rho.exe".into(),
-            "rho.exe.config".into(),
+            "rho.txt".into(),
             "rho.old-mine.exe".into(),
         ])
     );
