@@ -98,10 +98,15 @@ impl FinishedCalls {
         let finished = match result.status {
             Some(ToolStatus::Completed) => true,
             Some(ToolStatus::Failed) => self.held.len() == 1,
-            Some(ToolStatus::Cancelled | ToolStatus::Pending | ToolStatus::InProgress) | None => {
-                false
-            }
-            // A status a newer protocol adds.
+            // rho-ui shows `cancelled` only on a call it saw running.
+            Some(ToolStatus::Cancelled) => false,
+            Some(ToolStatus::Pending | ToolStatus::InProgress) | None => false,
+            // Daemons never send it; were one replayed, how a client shows
+            // it is the client's call, so the call goes as it went.
+            Some(ToolStatus::Unknown) => false,
+            // `ToolStatus` is `#[non_exhaustive]`, so the compiler needs this
+            // arm; a variant added to it later lands here until a case is
+            // written for it above.
             Some(_) => false,
         };
         finished && result.display.is_some()
