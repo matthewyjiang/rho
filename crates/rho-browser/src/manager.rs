@@ -485,8 +485,15 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
     }
 
     /// Closes the running browser, and waits for any other this manager is
-    /// closing, as when it went idle, so no browser is left exiting.
-    pub(crate) async fn close(&self) {
+    /// closing, as when it went idle, so no browser is left exiting. The
+    /// close runs in a task of its own, so a caller that gives up does not
+    /// leave the browser half closed and uncounted.
+    pub(crate) async fn close(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        detached(async move { core.shut_down().await }).await;
+    }
+
+    async fn shut_down(&self) {
         let mut state = self.state.lock().await;
         if let Some(browser) = state.running.take() {
             self.closing(browser).close().await;
@@ -525,9 +532,11 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
                 return IdleCheck::Wait(later(now, self.unload_idle_after));
             }
             // Compared as durations, so a limit too long for an `Instant`
-            // to reach never closes the browser early.
-            if now.saturating_duration_since(usage.last_used) < self.unload_idle_after {
-                return IdleCheck::Wait(later(usage.last_used, self.unload_idle_after));
+            // to reach never closes the browser early, and the next check is
+            // scheduled from now, so it is never in the past.
+            let idle_for = now.saturating_duration_since(usage.last_used);
+            if idle_for < self.unload_idle_after {
+                return IdleCheck::Wait(later(now, self.unload_idle_after - idle_for));
             }
             state.running.take().map(|browser| self.closing(browser))
         };

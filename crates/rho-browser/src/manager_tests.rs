@@ -379,10 +379,40 @@ async fn an_endless_idle_limit_never_closes_the_browser() {
     let generation = core.generation().await.unwrap();
 
     let years_later = Instant::now() + Duration::from_secs(10 * 365 * 24 * 60 * 60);
-    assert!(matches!(
-        core.unload_if_idle(generation, years_later).await,
-        IdleCheck::Wait(_)
-    ));
+    let check = core.unload_if_idle(generation, years_later).await;
+    assert!(
+        matches!(check, IdleCheck::Wait(next) if next > years_later),
+        "the browser waits, and checks again later rather than at once: {check:?}"
+    );
+}
+
+// Covers: a close whose caller gave up still finishes, and a later close
+// waits for it, so no browser or profile outlives the close.
+// Owner: browser manager
+#[tokio::test]
+async fn a_close_whose_caller_gave_up_still_finishes() {
+    let (core, fakes) = manager();
+    let (finish, gate) = tokio::sync::oneshot::channel();
+    *fakes.close_gate.lock().unwrap() = Some(gate);
+    drop(within(core.context(&"a")).await.unwrap());
+
+    tokio::select! {
+        () = core.close() => panic!("the browser has not closed yet"),
+        () = fakes.close_seen.notified() => {}
+    }
+    // Every task waits on the gate, so the paused clock jumps to the
+    // timeout: the second close is still waiting for the first.
+    tokio::time::pause();
+    let early = tokio::time::timeout(Duration::from_secs(1), core.close()).await;
+    tokio::time::resume();
+    assert!(
+        early.is_err(),
+        "close returned while the browser was closing"
+    );
+    finish.send(()).unwrap();
+    within(core.close()).await;
+
+    assert!(fakes.browser(0).closed.load(Ordering::Relaxed));
 }
 
 // Covers: only a browser killed by SIGTRAP while starting is blamed on the
