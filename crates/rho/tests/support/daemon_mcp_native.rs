@@ -17,32 +17,13 @@ use rho_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::{bash, call, elsewhere, stdio_server, McpClient, Sandbox, BLOCKED, DEADLINE};
+use super::{bash, call, elsewhere, stdio_server, stopped, McpClient, Sandbox, BLOCKED, DEADLINE};
 use crate::sessions::{Follower, REPLY};
 
 /// A `tool-call` fixture prompt that calls the native `sessions` tool with
 /// `arguments`.
 fn native(arguments: Value) -> Value {
     json!({"id": "sessions", "name": "sessions", "arguments": arguments})
-}
-
-/// Waits for `session`'s turn to stop, through `host`, and returns the
-/// last `wait`.
-async fn stopped(host: &McpClient, session: &SessionId) -> Value {
-    let started = std::time::Instant::now();
-    let mut cursor = Value::Null;
-    loop {
-        let mut arguments = json!({"session": session, "timeout_secs": 50});
-        if cursor.is_string() {
-            arguments["cursor"] = cursor.clone();
-        }
-        let waited = call(host, "wait", arguments).await.unwrap();
-        if waited["done"] == json!(true) {
-            return waited;
-        }
-        assert!(started.elapsed() < DEADLINE, "{session} still runs");
-        cursor = waited["cursor"].clone();
-    }
 }
 
 /// The final answer of `session`'s turn, once it ended.

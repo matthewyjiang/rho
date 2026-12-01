@@ -20,6 +20,7 @@
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerParams`] | [`SessionAnswerResponse`] |
 //! | [`SESSION_ANSWER_QUESTION`] | [`SessionAnswerQuestionParams`] | [`SessionAnswerQuestionResponse`] |
+//! | [`SESSION_ANSWER_QUESTION_BY_AGENT`] | [`SessionAnswerQuestionByAgentParams`] | [`SessionAnswerQuestionByAgentResponse`] |
 //! | [`SESSION_HOLD`] | [`SessionHoldParams`] | [`SessionHoldResponse`] |
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
 //! | [`SESSION_ATTACH`] | [`SessionAttachParams`] | [`SessionAttachResponse`] |
@@ -197,9 +198,11 @@ pub use input::{
     ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
     InputRequest, InputRequestId, InputTimeout, Operation, PathScope, PermissionMode,
     PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, SecretAsk,
-    SecretDestination, SecretValue, Selection, SessionAnswerParams, SessionAnswerQuestionParams,
-    SessionAnswerQuestionResponse, SessionAnswerResponse, SessionControlAction, SessionHoldParams,
-    SessionHoldResponse, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_HOLD,
+    SecretDestination, SecretValue, Selection, SessionAnswerParams,
+    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
+    SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
+    SessionControlAction, SessionHoldParams, SessionHoldResponse, SESSION_ANSWER,
+    SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_HOLD,
 };
 pub use inspect::{
     CompactionCheck, CompactionContextSize, CompactionExtent, CompactionReread, CompactionRun,
@@ -475,6 +478,7 @@ protocol! {
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         SessionAnswer = SESSION_ANSWER: SessionAnswerParams => SessionAnswerResponse,
         SessionAnswerQuestion = SESSION_ANSWER_QUESTION: SessionAnswerQuestionParams => SessionAnswerQuestionResponse,
+        SessionAnswerQuestionByAgent = SESSION_ANSWER_QUESTION_BY_AGENT: SessionAnswerQuestionByAgentParams => SessionAnswerQuestionByAgentResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
         SessionAttach = SESSION_ATTACH: SessionAttachParams => SessionAttachResponse,

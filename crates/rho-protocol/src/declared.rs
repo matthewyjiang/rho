@@ -122,7 +122,10 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// Answering, holding and acting on a surface are gated.
 /// `rho/session/answer_question` needs none: an agent's session answers
 /// through it a question asked by a session it started, never an approval,
-/// and the daemon checks that against its job records.
+/// and the daemon checks that against its job records. Nor does
+/// `rho/session/answer_question_by_agent`, through which an agent outside
+/// any session answers a question of a session its caller may drive: it
+/// never reaches an approval either.
 ///
 /// So are the methods that could pull a secret out or send it elsewhere; a
 /// model driving session control must not do either through the protocol:

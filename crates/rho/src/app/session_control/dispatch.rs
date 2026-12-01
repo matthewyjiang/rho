@@ -41,12 +41,19 @@ impl Action {
                  and none rho will start for its background work, or to stop for a person's \
                  input, a subagent's question included. Returns its state, how its last turn \
                  ended with its final answer when it did, and a `cursor`; while `done` is false, \
-                 call again with the cursor. Approvals and plan approvals can only be answered \
-                 by a person in rho; a question only by a person or the session that started \
-                 the one asking."
+                 call again with the cursor. `inputs` lists what it waits on, each with its \
+                 `id`. Answer a question with `answer`; approvals and plan approvals can only \
+                 be answered by a person in rho."
             }
-            // Read only by `rho mcp serve`, which does not serve it.
-            Self::Answer => "Answer a question a session you started asks.",
+            // `rho mcp serve`'s; the native `sessions` tool describes its own.
+            Self::Answer => {
+                "Answer a question a rho session waits on: a `question` in the `inputs` `wait` \
+                 returned, by its `id` as `request`. Give `answers` by question id, or \
+                 `decline: true`. For a session a person opened, answer only with what they \
+                 chose. Approvals and plan approvals can only be answered by a person in rho. \
+                 The first answer wins: a question already answered, timed out, or withdrawn is \
+                 refused."
+            }
         }
     }
 

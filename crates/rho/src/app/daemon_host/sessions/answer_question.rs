@@ -1,18 +1,30 @@
-//! `rho/session/answer_question`: a question answered by the session that
-//! started the asking one through session control, rather than by a person
-//! (#1714). An agent's connection may call it, so the daemon checks the
-//! answering session against its own job records before it answers
-//! (`JobRegistry::may_answer`, the one copy of the rule). Only then does it look at the request, which must be
-//! a question anyone but the user may answer (see `inputs`): approvals,
-//! plan approvals, and MCP servers' elicitations wait for a person whoever
-//! asks.
+//! Questions answered by an agent rather than a person.
 //!
-//! The answering session is the one the caller declares, as a new session's
-//! parent is: the daemon cannot tell who sends a request.
+//! `rho/session/answer_question`: the session that started the asking one
+//! through session control answers (#1714). An agent's connection may call
+//! it, so the daemon checks the answering session against its own job
+//! records before it answers (`JobRegistry::may_answer`, the one copy of
+//! the rule). The answering session is the one the caller declares, as a
+//! new session's parent is: the daemon cannot tell who sends a request.
+//!
+//! `rho/session/answer_question_by_agent`: an agent outside any session
+//! answers, as an MCP client of `rho mcp serve` does. Like a prompt or a
+//! steer, it is the caller's to hold to who may drive the session: the
+//! daemon checks only the request.
+//!
+//! Either way the request must be a question anyone but the user may
+//! answer (see `inputs`): approvals, plan approvals, and MCP servers'
+//! elicitations wait for a person whoever asks.
 
-use rho_protocol::{RpcError, SessionAnswerQuestionParams, SessionAnswerQuestionResponse};
+use rho_protocol::{
+    RpcError, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
+    SessionAnswerQuestionParams, SessionAnswerQuestionResponse,
+};
 
-use super::{inputs, reopen, Sessions};
+use super::{
+    inputs::{self, AgentAnswerer},
+    reopen, Sessions,
+};
 use crate::app::daemon_host::jobs::AnswerRefused;
 
 impl Sessions {
@@ -48,7 +60,31 @@ impl Sessions {
                     ),
                 })
             })?;
-        asking.change_inputs(|inputs| inputs.answer_question(request, answer))?;
+        asking.change_inputs(|inputs| {
+            inputs.answer_question(request, answer, AgentAnswerer::StartingSession)
+        })?;
         Ok(SessionAnswerQuestionResponse {})
+    }
+
+    /// Hands an outside agent's answer to one of a session's open
+    /// questions. The first answer wins, whoever sends it: a later one
+    /// finds the request gone.
+    pub(in crate::app::daemon_host) async fn answer_question_by_agent(
+        &self,
+        params: SessionAnswerQuestionByAgentParams,
+    ) -> Result<SessionAnswerQuestionByAgentResponse, RpcError> {
+        let SessionAnswerQuestionByAgentParams {
+            session,
+            request,
+            answer,
+            ..
+        } = params;
+        let Some(asking) = self.loaded_session(&session).await? else {
+            return Err(inputs::not_open(request));
+        };
+        asking.change_inputs(|inputs| {
+            inputs.answer_question(request, answer, AgentAnswerer::Outside)
+        })?;
+        Ok(SessionAnswerQuestionByAgentResponse::default())
     }
 }

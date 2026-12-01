@@ -47,8 +47,8 @@ pub(crate) const META_KEY: &str = "rho/caller";
 pub(crate) enum Access {
     /// List, read, and wait for sessions.
     Read,
-    /// Also start, prompt, steer, and cancel them, and answer the questions
-    /// of sessions they started.
+    /// Also start, prompt, steer, and cancel them, and answer their
+    /// questions: a session's agent only those of sessions it started.
     Write,
 }
 

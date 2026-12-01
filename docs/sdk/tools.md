@@ -308,8 +308,9 @@ schema leaves `if_unanswered` and `assumption` out. The older form-level
 `on_timeout` object (`answers` by question id, and a `reason`) is still accepted
 and read as the same fallback.
 
-Tool output keeps the existing `answers` array and adds `source`, either `user`
-or `timeout_fallback`. An expired form's output also carries a `note` telling the
+Tool output keeps the existing `answers` array and adds `source`: `user`,
+`timeout_fallback`, `session` when the session that started this one answered,
+or `agent` when an agent outside any session answered. An expired form's output also carries a `note` telling the
 model the user did not answer and these are its own fallback answers. Existing
 answer values retain their representation.
 

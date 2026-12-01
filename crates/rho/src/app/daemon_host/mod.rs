@@ -528,6 +528,13 @@ impl Service for DaemonHost {
         self.sessions.answer_question(params).await
     }
 
+    async fn answer_question_by_agent(
+        &self,
+        params: rho_protocol::SessionAnswerQuestionByAgentParams,
+    ) -> Result<rho_protocol::SessionAnswerQuestionByAgentResponse, RpcError> {
+        self.sessions.answer_question_by_agent(params).await
+    }
+
     async fn surface_action(
         &self,
         params: SessionSurfaceActionParams,

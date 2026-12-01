@@ -12,9 +12,11 @@ use rho_protocol::{Ask, InputRequest, InputRequestId, QuestionAnswer, QuestionAs
 use serde_json::{Map, Value};
 
 use super::{
-    answer::not_open, canonical, dispatch::parse_arguments, prompt_content, Action, AnswerParams,
-    Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams, ReadParams, Refusal,
-    SessionControl, SteerParams, WaitParams,
+    answer::{by_choice_values, not_open, Answerer},
+    canonical,
+    dispatch::parse_arguments,
+    prompt_content, Action, AnswerParams, Caller, CancelParams, ControlError, ListParams,
+    NewParams, PromptParams, ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
 };
 
 /// A call that passed [`SessionControl::check`].
@@ -36,13 +38,12 @@ pub(super) enum CheckedCall {
     Steer(SteerParams),
     Cancel(CancelParams),
     Wait(WaitParams),
-    /// `by`, the calling session, gives `answer` to question `request` of
-    /// `session`.
+    /// `by` gives `answer` to question `request` of `session`.
     Answer {
         session: SessionId,
         request: InputRequestId,
         answer: QuestionAnswer,
-        by: SessionId,
+        by: Answerer,
     },
 }
 
@@ -72,10 +73,12 @@ impl SessionControl {
     /// whether its grant allows the action and reaches the session's
     /// workspace, the session is one the daemon knows, a prompt is not
     /// empty, a start or prompt stays within the nesting depth, and an
-    /// answer gives answers or declines, from a calling session, to a
-    /// question the session has open. Whether that session may answer is
-    /// the daemon's to decide, when it answers, and so is whether only the
-    /// user may answer the question, which its wire ask does not say.
+    /// answer gives answers or declines, from a calling session or an agent
+    /// outside any, to a question the session has open, naming its choices
+    /// by value or label. Whether a calling session may answer is the
+    /// daemon's to decide, when it answers, and so is whether the answers
+    /// fit the questions, and whether only the user may answer the
+    /// question, which its wire ask does not say.
     ///
     /// An answer's check reads the asking session's open inputs as `wait`
     /// does, on a connection of its own that replays the session's events
@@ -155,13 +158,10 @@ impl SessionControl {
             Action::Answer => {
                 let params: AnswerParams = parse_arguments(action.name(), arguments)?;
                 let answer = params.answer()?;
-                let by = caller.session.clone().ok_or_else(|| {
-                    ControlError::Invalid(
-                        "`answer` needs a calling session: only the session that started another may answer its questions".into(),
-                    )
-                })?;
+                let by = Answerer::of(caller)?;
                 let workspace = self.reach_session(caller, &params.session).await?;
                 let question = self.open_question(&params.session, params.request).await?;
+                let answer = by_choice_values(answer, &question);
                 let text = answer_text(&params, &question, &answer);
                 let target = target(Some(params.session.clone()), workspace, Some(text));
                 let AnswerParams {

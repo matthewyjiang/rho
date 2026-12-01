@@ -153,7 +153,9 @@ impl QuestionnaireResponse {
                 "The user did not answer before the form expired. These are your own if_unanswered answers, not the user's: carry on with your assumption, and say what you assumed so the user can correct it."
                     .to_owned(),
             ),
-            rho_sdk::HostInputSource::User | rho_sdk::HostInputSource::Session => None,
+            rho_sdk::HostInputSource::User
+            | rho_sdk::HostInputSource::Session
+            | rho_sdk::HostInputSource::Agent => None,
             // A source newer than this host says nothing more.
             _ => None,
         };

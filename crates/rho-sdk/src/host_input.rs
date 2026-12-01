@@ -370,8 +370,16 @@ impl HostInputRequest {
             .keys()
             .find(|id| !self.questions.iter().any(|question| &question.id == *id))
         {
+            let asked: Vec<String> = self
+                .questions
+                .iter()
+                .map(|question| format!("'{}'", question.id))
+                .collect();
             return Err(Error::InvalidHostResponse {
-                message: format!("host response contains unknown question '{question_id}'"),
+                message: format!(
+                    "host response contains unknown question '{question_id}'; it asks {}",
+                    asked.join(", ")
+                ),
             });
         }
         for question in &self.questions {
@@ -402,8 +410,17 @@ impl HostInputRequest {
                     .iter()
                     .any(|choice| choice.value == *answer);
                 if !known && !question.allow_other {
+                    let offered: Vec<String> = question
+                        .choices
+                        .iter()
+                        .map(|choice| format!("'{}'", choice.value))
+                        .collect();
                     return Err(Error::InvalidHostResponse {
-                        message: format!("unknown answer for question '{}'", question.id),
+                        message: format!(
+                            "unknown answer '{answer}' for question '{}'; it takes no text of its own, only one of {}",
+                            question.id,
+                            offered.join(", ")
+                        ),
                     });
                 }
             }
@@ -413,7 +430,8 @@ impl HostInputRequest {
 }
 
 /// Origin of host answers. Only [`Self::User`] is the user's: neither a
-/// timeout fallback nor another session's answer is user authorization.
+/// timeout fallback nor another session's or an agent's answer is user
+/// authorization.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -425,6 +443,10 @@ pub enum HostInputSource {
     /// asking one may answer its questions. Never answers a request that is
     /// [`HostInputRequest::is_user_only`].
     Session,
+    /// An agent outside any session answered, as an MCP client of
+    /// `rho mcp serve` may answer the questions of a session it may drive.
+    /// Never answers a request that is [`HostInputRequest::is_user_only`].
+    Agent,
 }
 
 /// Why a host answered a host input request without answers.

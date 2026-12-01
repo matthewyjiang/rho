@@ -339,13 +339,14 @@ pub(crate) struct CancelResult {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerParams {
-    /// A session this one started.
+    /// The session whose question this answers.
     pub(crate) session: SessionId,
     /// The question's `id`, from the `inputs` that `wait` returned.
     pub(crate) request: InputRequestId,
-    /// The answers, by question `id`: the `value` of each choice picked, or
-    /// your own text where the question allows other answers. Leave out to
-    /// decline.
+    /// The answers, by question `id`: the `label` or `value` of each choice
+    /// picked, one for a question whose `selection` is `one`, or your own
+    /// text where the question has `allow_other`. To decline, leave it out
+    /// and set `decline: true`.
     #[serde(default)]
     pub(crate) answers: Option<BTreeMap<String, Vec<String>>>,
     /// Decline to answer the questions, instead of giving `answers`.

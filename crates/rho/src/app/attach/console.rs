@@ -529,6 +529,7 @@ fn resolved(resolution: Resolution) -> &'static str {
         Resolution::TimedOut => "the daemon answered it at its timeout",
         Resolution::Withdrawn => "it was withdrawn",
         Resolution::AnsweredBySession => "the session that started this one answered it",
+        Resolution::AnsweredByAgent => "an agent outside rho answered it",
         // `Resolution` is non-exhaustive.
         _ => "it closed",
     }

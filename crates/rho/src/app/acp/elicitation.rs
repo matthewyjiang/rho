@@ -24,6 +24,7 @@ use rho_protocol::{
 };
 
 use super::host_features::FormDialect;
+use crate::app::question_choices::{choice_value, find_choice};
 
 /// Suffix of the free-text property beside a choice question that also
 /// accepts its own answer, on hosts that draw the standard schema.
@@ -395,27 +396,6 @@ fn t3_choices(question: &Question, selection: Selection, values: Vec<String>) ->
             _ => vec![value],
         });
     dedup(pieces.map(|value| choice_value(question, value)))
-}
-
-/// The choice `text` names: its exact displayed label first, since T3 Code
-/// answers with labels, then its value, then its label in any case.
-fn find_choice<'a>(question: &'a Question, text: &str) -> Option<&'a Choice> {
-    let choices = &question.choices;
-    choices
-        .iter()
-        .find(|choice| choice.label == text)
-        .or_else(|| choices.iter().find(|choice| choice.value == text))
-        .or_else(|| {
-            choices
-                .iter()
-                .find(|choice| choice.label.eq_ignore_ascii_case(text))
-        })
-}
-
-/// The value of the choice `text` names by value or label, or `text` itself
-/// as the user's own answer.
-fn choice_value(question: &Question, text: String) -> String {
-    find_choice(question, &text).map_or(text, |choice| choice.value.clone())
 }
 
 fn dedup(values: impl IntoIterator<Item = String>) -> Vec<String> {

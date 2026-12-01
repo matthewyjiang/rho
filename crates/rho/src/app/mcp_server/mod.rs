@@ -14,10 +14,10 @@
 //! whatever the listener's own. The context's scope narrows the grant; over
 //! HTTP it can never widen a token's.
 //!
-//! No tool answers a session's approvals or questions: the server serves
-//! the core's actions but `answer` (`tool::served_actions`), whose caller
-//! must be the session that started the asker, and an unknown tool name is
-//! refused before anything runs.
+//! The server serves every core action ([`Action::ALL`]), and an
+//! unknown tool name is refused before anything runs. `answer` answers a
+//! session's questions, as the caller's grant allows a prompt; no tool
+//! answers its approvals or plan approvals, which wait for a person.
 //!
 //! Over HTTP the server adds webhook watches (`watch/`): `watch` and
 //! `unwatch`, and `notify` on `new` and `prompt`, which have it POST a
@@ -63,8 +63,9 @@ use watch::{WatchMode, Watches};
 const INSTRUCTIONS: &str = "Start, drive, and follow rho agent sessions through the rho daemon. \
     `new` starts a session in a workspace with a first prompt; `wait` follows it until it \
     settles or needs a person, returning a cursor to call again while `done` is false; `read` \
-    pages through a transcript. A turn that needs an approval or an answer waits for a person in rho: no tool \
-    here can answer it.";
+    pages through a transcript. `answer` answers a question a session waits on, by the `id` in \
+    `wait`'s `inputs`. A turn that needs an approval waits for a person in rho: no tool here can \
+    answer it.";
 
 /// The MCP handler: every tool call goes to the core for its caller.
 #[derive(Clone)]
@@ -159,7 +160,8 @@ impl ServerHandler for SessionTools {
     ) -> Result<ListToolsResult, ErrorData> {
         let watching = self.transport.watches().is_some();
         let machines = self.servers.load(Arrival::of(&context.meta)).await;
-        let mut tools: Vec<Tool> = tool::served_actions()
+        let mut tools: Vec<Tool> = Action::ALL
+            .into_iter()
             .map(|action| {
                 let schema = action.input_schema();
                 let schema = if watching {
