@@ -1,7 +1,9 @@
 //! Registry of in-process delegated agent runs.
 //!
-//! Spawn, observe, stop, cost accounting, host-input bind, notices, and rail
-//! summaries live here so tools call a manager API instead of executor internals.
+//! Spawn, observe, stop, follow-up, cost accounting, host-input bind, notices,
+//! and rail summaries live here so tools call a manager API instead of
+//! executor internals. A parent's messages to its runs, which follow up a
+//! finished run, are in `follow_up`.
 
 use std::{
     collections::HashMap,
@@ -14,7 +16,7 @@ use {
     crate::agent::AgentDefinition,
     crate::app::{
         agent_executor::{
-            AgentExecutor, AgentLaunchRequest, AgentRunHandle, DelegatedBinding, LaunchWorkspace,
+            AgentExecutor, AgentRunHandle, ChildConversation, DelegatedBinding, LaunchWorkspace,
         },
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
@@ -25,6 +27,9 @@ use {
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
+
+mod follow_up;
+use follow_up::RunLaunch;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -77,6 +82,9 @@ struct AgentEntry {
     explicitly_observed: bool,
     /// The tool call that started the run, when one did.
     started_by: Option<String>,
+    /// What the run launched with, which a follow-up launches with again;
+    /// `None` only for a run a test registers without launching it.
+    launch: Option<RunLaunch>,
 }
 
 impl AgentEntry {
@@ -395,20 +403,20 @@ impl SubagentManager {
             subagent::reserve_run_directory(&placement, &run_cwd)
         })
         .await??;
-        let output_file = directory.join(subagent::RESULT_FILE_NAME);
-        let (events, followed) = child_events(self.observer.as_ref());
-        let launch = AgentLaunchRequest {
+        let launch = RunLaunch {
             binding,
-            prompt: prompt.to_string(),
-            run_id: id.clone(),
             parent_session_id,
             parent_workspace,
             persistence,
-            output_file,
-            events,
+            output_file: directory.join(subagent::RESULT_FILE_NAME),
             workspace,
+            works_in,
         };
-        let handle = match self.executor.spawn(launch) {
+        let (events, followed) = child_events(self.observer.as_ref());
+        let request = launch
+            .clone()
+            .request(&id, prompt, events, ChildConversation::New);
+        let handle = match self.executor.spawn(request) {
             Ok(handle) => handle,
             Err(error) => {
                 let cleanup_id = id.clone();
@@ -426,9 +434,14 @@ impl SubagentManager {
             }
         };
         if let Some(observer) = &self.observer {
-            observer.subagent_started(StartedSubagent::of(id.clone(), works_in, &handle, followed));
+            observer.subagent_started(StartedSubagent::of(
+                id.clone(),
+                launch.works_in.clone(),
+                &handle,
+                followed,
+            ));
         }
-        let mut ending = handle.clone();
+        let ending = handle.clone();
         self.inner.lock().expect("delegated registry lock").insert(
             id.clone(),
             AgentEntry {
@@ -445,16 +458,23 @@ impl SubagentManager {
                 observed: false,
                 explicitly_observed: false,
                 started_by: None,
+                launch: Some(launch),
             },
         );
+        self.registered(ending);
+        Ok(id)
+    }
+
+    /// Wakes whoever waits for a run to start, and later for it to end, once
+    /// the run `handle` drives is registered, so whoever the notice wakes
+    /// finds it.
+    fn registered(&self, mut handle: AgentRunHandle) {
         self.started.notify_waiters();
-        // Once the run is registered, so whoever the notice wakes finds it.
         let ended = Arc::clone(&self.ended);
         tokio::spawn(async move {
-            ending.wait().await;
+            handle.wait().await;
             ended.notify_waiters();
         });
-        Ok(id)
     }
 
     #[cfg(test)]
@@ -510,6 +530,7 @@ impl SubagentManager {
                 observed: false,
                 explicitly_observed: false,
                 started_by: None,
+                launch: None,
             },
         );
     }
@@ -832,20 +853,6 @@ impl SubagentManager {
         // as delivered and is not repeated by automatic notification.
         self.observe(&id)
             .ok_or_else(|| anyhow::anyhow!("delegated run '{id}' disappeared"))
-    }
-
-    /// Stages a parent plain-text message for a running delegated agent.
-    pub(crate) async fn message(&self, id: &str, message: &ValidatedMessage) -> anyhow::Result<()> {
-        let id = crate::subagent::normalize_id(id)?;
-        let handle = self
-            .inner
-            .lock()
-            .expect("delegated registry lock")
-            .get(&id)
-            .ok_or_else(|| anyhow::anyhow!("unknown delegated run '{id}'"))?
-            .handle
-            .clone();
-        handle.message_from_parent(message).await
     }
 
     pub async fn shutdown(&self) {

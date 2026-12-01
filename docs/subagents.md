@@ -204,6 +204,24 @@ update does not imply that the child finished or paused.
 
 Neither tool waits for a reply. Use `questionnaire` when a human must answer before the child can proceed; use `agents` action `message` to steer a child in response to an action request. Both child messaging tools and `agents` action `message` reject bodies over 8 KiB after trimming. Queued notices retain their end-to-end queue budget until delivery or discard. Ordinary notices are admitted while fewer than 32 notices are outstanding; action requests can use one additional reserved slot, so an ordinary backlog cannot prevent the request that wakes the parent to deliver it. Both tools fail explicitly when their allowance is full.
 
+### Following up a finished agent
+
+Once a Rho agent finished and its result reached the parent, `agents` action
+`message` follows it up: the agent continues its own session, with everything
+it already read and did, taking the message as its next turn. The follow-up
+runs under the same run ID, title, and workspace (its worktree, if it had
+one), its turn appends to the run's attach view, and its result is delivered
+like the first. Daemon job lists show it as another run of the same agent
+session.
+
+A follow-up is refused, with the reason, when:
+
+- the result has not reached the parent yet: read it with `agents status`
+  first, so the follow-up cannot replace a result nobody saw;
+- the agent ran on another runtime, such as Claude Code or Antigravity;
+- its session was not saved, as under `rho run --no-save`;
+- the directory it worked in, such as a removed worktree, is gone.
+
 ### Background delivery during a turn
 
 The interactive parent collects child notices, agent completions, workflow results,

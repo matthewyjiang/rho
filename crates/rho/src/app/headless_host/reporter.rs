@@ -9,9 +9,7 @@ use std::{
 };
 
 use crate::{
-    app::subagent_messaging::SteeringSlot,
-    run_artifacts::RunArtifactIdentity,
-    subagent::{RunState, RunStatus},
+    app::subagent_messaging::SteeringSlot, run_artifacts::RunArtifactIdentity, subagent::RunState,
 };
 
 /// Keeps one run's status file and event log as its events arrive.
@@ -49,26 +47,16 @@ impl RunReporter {
         })
     }
 
-    /// Resume after the executor already wrote the Starting boundary,
-    /// publishing each status to the parent's `status_tx` and taking the
-    /// title the parent names the run with from `live_title`.
-    pub(crate) fn continue_from(
-        path: PathBuf,
-        started_status: RunStatus,
+    /// Resume after the executor already wrote the Starting boundary, into
+    /// `sink`, which [`crate::run_artifacts::RunArtifactSink::continue_from`]
+    /// opened to publish each status to the parent and take the title the
+    /// parent names the run with.
+    pub(crate) fn continue_into(
+        sink: crate::run_artifacts::RunArtifactSink,
         cwd: PathBuf,
-        prompt: &str,
-        status_tx: tokio::sync::watch::Sender<RunStatus>,
-        live_title: crate::run_artifacts::LiveRunTitle,
         steering_slot: Option<SteeringSlot>,
-    ) -> anyhow::Result<Self> {
-        let sink = crate::run_artifacts::RunArtifactSink::continue_from(
-            path,
-            started_status,
-            prompt,
-            Some(status_tx),
-            Some(live_title),
-        )?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             sink,
             adapter: crate::tui::event_adapter::SdkEventAdapter::new(
                 cwd,
@@ -76,7 +64,7 @@ impl RunReporter {
             ),
             stream_output: false,
             steering_slot,
-        })
+        }
     }
 
     /// Identify the session's MCP calls on progress cards once they connect.
@@ -152,7 +140,7 @@ impl RunReporter {
     }
 
     #[cfg(test)]
-    pub(crate) fn status(&self) -> &RunStatus {
+    pub(crate) fn status(&self) -> &crate::subagent::RunStatus {
         &self.sink.status
     }
 

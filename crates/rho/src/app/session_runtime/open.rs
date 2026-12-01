@@ -5,7 +5,9 @@
 //! a session nobody prompts leaves none. A reopened session runs as the
 //! agent it was saved as, and its host may show its saved conversation to
 //! its client before the first prompt. A workflow node's session is found
-//! by [`NodeSession::find`] instead, which holds it to the node's agent.
+//! by [`NodeSession::find`] instead, which holds it to the node's agent, and
+//! a finished subagent's by [`subagent_session`], which holds it to the
+//! subagent's.
 
 use std::path::Path;
 
@@ -91,6 +93,32 @@ impl NodeSession {
             None => Self::Saved(stored),
         })
     }
+}
+
+/// The session a finished subagent run saved under `id` in `cwd`'s
+/// workspace, for a follow-up of that run to continue: it must be a
+/// subagent's session, saved as `agent` exactly as it is bound, which
+/// [`SessionRuntime::open_saved`] then opens it as, the launch agent of a
+/// subagent's root session.
+pub(crate) fn subagent_session(
+    cwd: &Path,
+    id: &SessionId,
+    agent: &BoundAgent,
+) -> anyhow::Result<StoredSession> {
+    let Some((stored, _history)) = StoredSession::open_exact_in_workspace(cwd, id.as_str())? else {
+        anyhow::bail!("subagent session '{id}' is no longer saved");
+    };
+    let saved_as = |(saved_id, fingerprint): (String, String)| {
+        saved_id == agent.id().as_str() && fingerprint == agent.fingerprint().to_string()
+    };
+    anyhow::ensure!(
+        stored.origin()? == Some(SessionOrigin::Subagent)
+            && stored.delegated_agent_id()?.is_none()
+            && stored.stored_agent_identity()?.is_some_and(saved_as),
+        "session '{id}' is not a session of subagent '{}' as it was launched; refusing to follow it up",
+        agent.id(),
+    );
+    Ok(stored)
 }
 
 /// The text of the agent's final reply when `history` ends in one: a

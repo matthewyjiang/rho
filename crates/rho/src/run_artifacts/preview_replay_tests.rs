@@ -52,7 +52,9 @@ fn stale_snapshots_obey_durable_key_and_reset_boundaries() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(subagent::ATTACHMENT_FILE_NAME);
         let snapshot_path = directory.path().join("tool-previews.json");
-        let mut writer = AttachmentWriter::create(&directory.path().join("result.json")).unwrap();
+        let mut writer =
+            AttachmentWriter::open(&directory.path().join("result.json"), JournalStart::New)
+                .unwrap();
         let prompt = AttachmentEvent::Prompt("task".into());
         writer.write_event(&prompt).unwrap();
         writer.write_event(&a).unwrap();
@@ -114,7 +116,7 @@ fn latest_uncommitted_input_is_saved_at_lifecycle_boundaries() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let result = directory.path().join("result.json");
-        let mut writer = AttachmentWriter::create(&result).unwrap();
+        let mut writer = AttachmentWriter::open(&result, JournalStart::New).unwrap();
         writer.write_event(&first).unwrap();
         writer.write_event(&latest).unwrap();
         if let Some(event) = &terminal {
@@ -138,7 +140,7 @@ fn preview_transport_failures_leave_history_readable_and_writable() {
         let directory = tempfile::tempdir().unwrap();
         let result = directory.path().join("result.json");
         let sidecar = directory.path().join("tool-previews.json");
-        let mut writer = AttachmentWriter::create(&result).unwrap();
+        let mut writer = AttachmentWriter::open(&result, JournalStart::New).unwrap();
         let prompt = AttachmentEvent::Prompt("task".into());
         writer.write_event(&prompt).unwrap();
         if invalid_file {
@@ -172,4 +174,32 @@ fn preview_transport_failures_leave_history_readable_and_writable() {
             );
         }
     }
+}
+
+// Covers: a follow-up continues the journal its run's earlier turn wrote, so
+// a reader following the run sees the earlier turn, then the follow-up's
+// prompt and its live preview, which the earlier turn's end must not hide.
+// Owner: attachment journal continuation.
+#[test]
+fn a_continued_journal_keeps_history_and_shows_new_previews() {
+    let directory = tempfile::tempdir().unwrap();
+    let result = directory.path().join("result.json");
+    let first = AttachmentEvent::Prompt("task".into());
+    let mut writer = AttachmentWriter::open(&result, JournalStart::New).unwrap();
+    writer.write_event(&first).unwrap();
+    writer.write_event(&AttachmentEvent::Completed).unwrap();
+    drop(writer);
+    let mut reader = AttachmentReader::new(result.with_file_name(subagent::ATTACHMENT_FILE_NAME));
+    assert_eq!(
+        reader.read_new().unwrap(),
+        vec![first, AttachmentEvent::Completed]
+    );
+
+    let follow_up = AttachmentEvent::Prompt("follow-up".into());
+    let live = preview("preview:0", "partial");
+    let mut writer = AttachmentWriter::open(&result, JournalStart::Continue).unwrap();
+    writer.write_event(&follow_up).unwrap();
+    writer.write_event(&live).unwrap();
+
+    assert_eq!(reader.read_new().unwrap(), vec![follow_up, live]);
 }

@@ -27,7 +27,7 @@ use crate::subagent::{self, RunState, RunStatus};
 /// channel stays one-way.
 pub(crate) type LiveRunTitle = Arc<Mutex<Option<String>>>;
 
-use super::journal::{AttachmentEvent, AttachmentWriter};
+use super::journal::{AttachmentEvent, AttachmentWriter, JournalStart};
 
 /// Longest a status-file write is deferred while text streams.
 const REPORT_THROTTLE: Duration = Duration::from_secs(2);
@@ -154,22 +154,24 @@ impl RunArtifactSink {
     ) -> anyhow::Result<Self> {
         let status = identity.starting_status();
         subagent::initialize_status(&path, &status)?;
-        Self::from_started(path, status, prompt, status_tx, None)
+        Self::from_started(path, status, prompt, status_tx, None, JournalStart::New)
     }
 
     /// Continue after the launcher already wrote the Starting boundary.
     ///
     /// Used when the executor stamps `result.json` before the task runs so the
     /// handle and external attach see identity immediately. Skips a second
-    /// force-replace; still creates the journal and background writer.
+    /// force-replace; still opens the journal where `journal` says and
+    /// starts the background writer.
     pub(crate) fn continue_from(
         path: PathBuf,
         status: RunStatus,
         prompt: &str,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
+        journal: JournalStart,
     ) -> anyhow::Result<Self> {
-        Self::from_started(path, status, prompt, status_tx, live_title)
+        Self::from_started(path, status, prompt, status_tx, live_title, journal)
     }
 
     fn from_started(
@@ -178,8 +180,9 @@ impl RunArtifactSink {
         prompt: &str,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
+        journal: JournalStart,
     ) -> anyhow::Result<Self> {
-        let (attachment, attachment_error) = match AttachmentWriter::create(&path) {
+        let (attachment, attachment_error) = match AttachmentWriter::open(&path, journal) {
             Ok(mut writer) => {
                 match writer.write_event(&AttachmentEvent::Prompt(prompt.to_string())) {
                     Ok(()) => (Some(writer), None),

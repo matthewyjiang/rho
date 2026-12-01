@@ -82,15 +82,36 @@ enum PreviewPublication {
     Disabled,
 }
 
+/// Where a run's attach journal starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JournalStart {
+    /// A new journal, the run's first.
+    New,
+    /// After what an earlier run under the same id recorded, as a follow-up
+    /// of a finished subagent does, so its attach view shows every turn.
+    Continue,
+}
+
 impl AttachmentWriter {
-    /// Open `events.jsonl` beside `result_path` as a private file.
-    pub(crate) fn create(result_path: &Path) -> anyhow::Result<Self> {
+    /// Open `events.jsonl` beside `result_path` where `start` says: a new
+    /// private file, or the end of the one an earlier run wrote.
+    pub(crate) fn open(result_path: &Path, start: JournalStart) -> anyhow::Result<Self> {
         let path = result_path.with_file_name(subagent::ATTACHMENT_FILE_NAME);
-        let file = subagent::create_private_file(&path)?;
+        let (file, journal_offset) = match start {
+            JournalStart::New => (subagent::create_private_file(&path)?, 0),
+            JournalStart::Continue => {
+                let file = subagent::append_private_file(&path)?;
+                let written = file.metadata()?.len();
+                (file, written)
+            }
+        };
         Ok(Self {
             file,
             path,
-            previews: ToolPreviews::default(),
+            previews: ToolPreviews {
+                journal_offset,
+                ..ToolPreviews::default()
+            },
             preview_publication: PreviewPublication::Unused,
         })
     }

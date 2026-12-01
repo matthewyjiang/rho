@@ -76,8 +76,14 @@ impl StatusSink {
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
         status.last_activity = Some(label.starting_activity.into());
-        let mut inner =
-            RunArtifactSink::continue_from(path, status, prompt, status_tx, live_title)?;
+        let mut inner = RunArtifactSink::continue_from(
+            path,
+            status,
+            prompt,
+            status_tx,
+            live_title,
+            crate::run_artifacts::JournalStart::New,
+        )?;
         inner.publish();
         Ok(Self { inner, rate_limits })
     }
