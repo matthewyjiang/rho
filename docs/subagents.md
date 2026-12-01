@@ -212,7 +212,9 @@ it already read and did, taking the message as its next turn. The follow-up
 runs under the same run ID, title (a new one, if it had none), and workspace
 (its worktree, if it had one), its turn appends to the run's attach view, and
 its result is delivered like the first. Daemon job lists show it as another
-run of the same agent session, and the rail shows it again while it works.
+run of the same agent session. The rail shows it again if it is still working
+when the rail next refreshes; a follow-up that finishes sooner shows only as
+its delivered result.
 
 A follow-up runs in the permission mode its first run ran in or the
 parent's mode now, whichever is narrower, so switching the parent to plan or
