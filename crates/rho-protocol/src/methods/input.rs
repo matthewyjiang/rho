@@ -674,10 +674,7 @@ pub struct SessionAnswerQuestionResponse {}
 /// included), as [`SESSION_ANSWER_QUESTION`] does, but for no answering
 /// session: whoever may drive `session` may answer it. The caller holds
 /// itself to that, as it does for [`super::SESSION_PROMPT`] and
-/// [`super::SESSION_STEER`]: `rho mcp serve` takes it only from a caller
-/// whose grant writes to `session`'s workspace, and never from a caller
-/// inside a rho session, which answers through [`SESSION_ANSWER_QUESTION`]
-/// instead. Refused like [`SESSION_ANSWER_QUESTION`]: an approval, a plan
+/// [`super::SESSION_STEER`]. Refused like [`SESSION_ANSWER_QUESTION`]: an approval, a plan
 /// approval, or a question only the user may answer with
 /// [`crate::ErrorCode::InvalidParams`], answers that do not fit the
 /// questions with [`crate::ErrorCode::InvalidParams`], and a request that is
@@ -693,16 +690,29 @@ pub struct SessionAnswerQuestionResponse {}
 /// `#[non_exhaustive]`, so `by` cannot become optional in a minor. Until
 /// then an answer with no answering session is this method.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionAnswerQuestionByAgentParams {
     pub session: SessionId,
     pub request: InputRequestId,
     pub answer: QuestionAnswer,
 }
 
+impl SessionAnswerQuestionByAgentParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId, request: InputRequestId, answer: QuestionAnswer) -> Self {
+        Self {
+            session,
+            request,
+            answer,
+        }
+    }
+}
+
 /// Result of [`SESSION_ANSWER_QUESTION_BY_AGENT`]: the answer won, and the
 /// daemon handed it to whoever asked. Every attached client of the asking
 /// session saw the request close as [`Resolution::AnsweredByAgent`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionAnswerQuestionByAgentResponse {}
 
 /// Params of [`SESSION_HOLD`].

@@ -370,8 +370,16 @@ impl HostInputRequest {
             .keys()
             .find(|id| !self.questions.iter().any(|question| &question.id == *id))
         {
+            let asked: Vec<String> = self
+                .questions
+                .iter()
+                .map(|question| format!("'{}'", question.id))
+                .collect();
             return Err(Error::InvalidHostResponse {
-                message: format!("host response contains unknown question '{question_id}'"),
+                message: format!(
+                    "host response contains unknown question '{question_id}'; it asks {}",
+                    asked.join(", ")
+                ),
             });
         }
         for question in &self.questions {
@@ -402,8 +410,17 @@ impl HostInputRequest {
                     .iter()
                     .any(|choice| choice.value == *answer);
                 if !known && !question.allow_other {
+                    let offered: Vec<String> = question
+                        .choices
+                        .iter()
+                        .map(|choice| format!("'{}'", choice.value))
+                        .collect();
                     return Err(Error::InvalidHostResponse {
-                        message: format!("unknown answer for question '{}'", question.id),
+                        message: format!(
+                            "unknown answer '{answer}' for question '{}'; it takes no text of its own, only one of {}",
+                            question.id,
+                            offered.join(", ")
+                        ),
                     });
                 }
             }

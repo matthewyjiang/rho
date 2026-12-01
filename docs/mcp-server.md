@@ -96,11 +96,13 @@ When a turn asks a question, such as a `questionnaire`, `wait` returns with `don
 
 - Name a choice by its `label` or its `value`. A question whose `selection` is `one` takes one; `many` takes several. Where `allow_other` is true, an answer may be your own text instead.
 - `decline: true` in place of `answers` declines the questions.
-- `answer` checks the answers against the questions before it sends anything. An unknown question id, or text a question without `allow_other` does not take, is refused with the questions or choices it does take.
+- Answers that don't fit the questions, such as an unknown question id or text a question without `allow_other` does not take, are refused with the questions or choices it does take, and the question stays open.
 - The first answer wins, whether a person's in the TUI, yours, or a timeout's. A request already answered, timed out, or withdrawn is refused as not open. Call `wait` again to see what is open now.
 - The session's turn goes on as soon as the answer is in, and the next `wait` follows it. The asking tool sees the answers marked as an agent's, not the user's: a questionnaire's saved result records `"source": "agent"`, attached frontends show that an agent outside Rho answered, and the [auto mode](/configuration/permissions) classifier never counts it as your consent.
 
-Answering needs `write` access to the session's workspace, as `prompt` and `steer` do, so a token reaches the questions of every session it may prompt, including ones you opened yourself ([Sessions you opened yourself](#sessions-you-opened-yourself)). An agent working inside a Rho session answers only the questions of sessions it started, with the [`sessions` tool](/sessions#starting-and-driving-other-sessions)'s `answer`; over this server its `answer` is refused.
+Answering needs `write` access to the session's workspace, as `prompt` and `steer` do, so a token reaches the questions of every session it may prompt, including ones you opened yourself ([Sessions you opened yourself](#sessions-you-opened-yourself)). A Rho agent should answer with its [`sessions` tool](/sessions#starting-and-driving-other-sessions)'s `answer`, which reaches only the sessions it started. Over this server, a caller whose context says it runs in a session another session started (depth 1 or more) is refused. A session you opened yourself runs at depth 0 and sends no context, so it answers here as any outside agent does, as it can already prompt and steer here. Like the [limits](#limits), the depth is the caller's own word, not a sandbox.
+
+A machine whose Rho predates `answer` refuses it: a hub's remote answers that it has no such tool, and an older daemon behind a newer server says to upgrade. Upgrade Rho on that machine and restart its daemon.
 
 `list` shows a session waiting on you as `state: "waiting_for_input"`. To read what it asks without waiting, call `wait` with `timeout_secs: 0`.
 

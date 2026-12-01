@@ -3,8 +3,9 @@
 //! `answer` to a question a session this one started asks. A thin adapter
 //! over the session-control core (`app::session_control`), which `rho mcp
 //! serve` adapts too, so both answer the same call the same way under one
-//! policy; only this tool offers `answer`, since only it knows the calling
-//! session.
+//! policy. Its `answer` answers as this session, which the daemon holds to
+//! the sessions it started; `rho mcp serve`'s answers as an agent outside
+//! any session.
 //!
 //! The caller is this session's agent: its own holder, at the depth and
 //! within the scope its environment carries (`crate::caller_context`), and

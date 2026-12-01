@@ -406,7 +406,7 @@ A refused answer leaves the request open. A request that is not open gets `Input
 
 ### An agent answering a question
 
-An agent outside any session, such as a host of `rho mcp serve`, answers a question with `rho/session/answer_question_by_agent`: `session`, `request`, and `answer`, which takes `answers` or `decline` as `rho/session/answer_question`'s does. There is no `by`, and the daemon checks no job: like `rho/session/prompt` and `rho/session/steer`, whoever may drive the session may answer, and the caller holds itself to that. `rho mcp serve` takes `answer` only from a caller whose grant writes to the session's workspace, and refuses a caller inside a Rho session, which answers through `rho/session/answer_question` instead.
+An agent outside any session, such as a host of `rho mcp serve`, answers a question with `rho/session/answer_question_by_agent`: `session`, `request`, and `answer`, which takes `answers` or `decline` as `rho/session/answer_question`'s does. There is no `by`, and the daemon checks no job: like `rho/session/prompt` and `rho/session/steer`, whoever may drive the session may answer, and the caller holds itself to that. `rho mcp serve` takes `answer` only from a caller whose grant writes to the session's workspace and that declares no nested session's depth.
 
 The daemon still refuses, with `InvalidParams`, an approval, a plan approval, a secret ask, an MCP server's elicitation, and answers that do not fit the questions, and leaves the request open. A request that is not open gets `InputNotOpen`, and the first answer wins. An accepted answer closes the request with `answered_by_agent`, and the asking tool gets the answers marked as an agent's, not the user's: a questionnaire's result records `"source": "agent"`.
 

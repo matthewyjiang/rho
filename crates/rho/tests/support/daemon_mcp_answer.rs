@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 use super::{call, stdio_server, stopped, Sandbox};
 use crate::sessions::Follower;
 
-// Covers: a person's session waits on a single-choice questionnaire that
-// takes text of its own; an MCP host finds the request id and questions in
-// `wait`'s `inputs`, has an answer naming no choice of a question that
-// takes no text refused before anything is sent, answers by the choice's
-// label, and the asking tool gets the answers with source `agent`; every
-// attached client sees the question closed by an agent; a second answer
-// finds the question closed.
+// Covers: a person's session waits on a questionnaire; an MCP host finds the
+// request id and questions in `wait`'s `inputs`, has an answer naming no
+// choice of a question that takes no text refused with the question left
+// open, answers a yes/no question by its label `Yes` (value `yes`) and a
+// question that takes text by a choice, and the asking tool gets the
+// answers with source `agent`; every attached client sees the question
+// closed by an agent; a second answer finds the question closed.
 // Owner: rho mcp serve `answer`, daemon
 // `rho/session/answer_question_by_agent`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -36,7 +36,7 @@ async fn an_mcp_host_answers_a_persons_sessions_question() {
                     "choices": ["Compact", "Comfortable"],
                     "allow_other": true,
                 },
-                {"id": "ship", "question": "Ship it?", "choices": ["Now", "Later"]},
+                {"id": "ship", "question": "Ship it?", "type": "confirm"},
             ],
         },
     });
@@ -53,11 +53,11 @@ async fn an_mcp_host_answers_a_persons_sessions_question() {
         )
     };
     let unfit = answer(json!({"height": ["Comfortable"], "ship": ["Tomorrow"]})).await;
-    let answered = answer(json!({"height": ["Comfortable"], "ship": ["Now"]})).await;
+    let answered = answer(json!({"height": ["Comfortable"], "ship": ["Yes"]})).await;
     watcher
         .read_until(|event| matches!(event, SessionEvent::InputResolved { .. }))
         .await;
-    let again = answer(json!({"height": ["Compact"], "ship": ["Now"]})).await;
+    let again = answer(json!({"height": ["Compact"], "ship": ["No"]})).await;
     let ended = stopped(&host, &session).await;
     let result: Value = serde_json::from_str(ended["outcome"]["text"].as_str().unwrap()).unwrap();
 
@@ -84,7 +84,7 @@ async fn an_mcp_host_answers_a_persons_sessions_question() {
             json!({
                 "answers": [
                     {"id": "height", "answer": "Comfortable"},
-                    {"id": "ship", "answer": "Now"},
+                    {"id": "ship", "answer": "yes"},
                 ],
                 "source": "agent",
             }),

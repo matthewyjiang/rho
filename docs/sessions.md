@@ -332,8 +332,7 @@ offers, with the same rules. Know these before you approve one:
   [auto mode](/configuration/permissions) classifier never counts such an
   answer as your consent. An agent outside Rho, such as a host of
   [`rho mcp serve`](/mcp-server#answering-questions), may answer the
-  questions of any session its access reaches; through that server, an
-  agent inside a Rho session is held to the sessions it started.
+  questions of any session its access reaches.
 
 Limits apply:
 

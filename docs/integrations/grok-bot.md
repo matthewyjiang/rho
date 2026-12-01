@@ -299,7 +299,7 @@ The Bot starts the bridge on its own computer, and the bridge speaks to the hub 
 
 ## Questions and approvals {#approvals-stay-with-you}
 
-A session that asks a question, such as a `questionnaire`, waits, and the hub tells the Bot. The Bot shows you the questions and their choices; when you tell it your pick, it answers with `answer` ([Answering a session's questions](/mcp-server#answering-questions)), on any machine, for a session it started or one you opened yourself. The session's turn goes on at once. The question records that an agent answered, not you, so [auto mode](/configuration/permissions) never takes it as your consent.
+A session that asks a question, such as a `questionnaire`, waits, and the hub tells the Bot. The Bot shows you the questions and their choices; when you tell it your pick, it answers with `answer` ([Answering a session's questions](/mcp-server#answering-questions)), on any machine, for a session it started or one you opened yourself. The session's turn goes on at once. The question records that an agent answered, not you, so [auto mode](/configuration/permissions) never takes it as your consent. Each machine answers with its own `rho mcp serve`, so upgrade Rho on the hub and every remote before the Bot answers there.
 
 Approvals and plan approvals stay with you: no tool answers them. The Bot tells you, and you answer from `rho attach <session>` or the TUI on that machine. To let sessions work without asking, configure a [permission mode](/configuration/permissions) that doesn't ask for those workspaces, as you would for `rho run`.
 

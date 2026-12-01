@@ -77,6 +77,7 @@ impl Sessions {
             session,
             request,
             answer,
+            ..
         } = params;
         let Some(asking) = self.loaded_session(&session).await? else {
             return Err(inputs::not_open(request));
@@ -84,6 +85,6 @@ impl Sessions {
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::Outside)
         })?;
-        Ok(SessionAnswerQuestionByAgentResponse {})
+        Ok(SessionAnswerQuestionByAgentResponse::default())
     }
 }
