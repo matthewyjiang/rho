@@ -174,6 +174,9 @@ pub(super) enum DaemonView {
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.
     ConfigureFinished,
+    /// The daemon refused this TUI's rewind of the checkpoint because the
+    /// conversation moved on since its preview: it previews again.
+    RewindMoved(rho_protocol::TreeNodeId),
     /// Whether a turn runs, as the job's state says.
     Turn(TurnState),
     /// The steer the TUI sent with this id applied: the user row that

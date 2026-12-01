@@ -52,7 +52,7 @@ mod tools;
 
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
-pub(crate) use replay::{row_locations, SavedTranscript, SavedTurn};
+pub(crate) use replay::{row_locations, row_user_message_id, SavedTranscript, SavedTurn};
 
 /// A wire event, with what a client is sent beside it
 /// ([`rho_protocol::SessionEventEnvelope`]): when it happened, in unix

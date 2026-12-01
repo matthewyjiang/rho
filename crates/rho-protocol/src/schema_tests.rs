@@ -40,6 +40,10 @@ use crate::methods::{
     HooksFileScope, HooksFileStatus, McpServerSource, McpTransport, PluginScope, PluginSource,
     PluginStatus, PluginUpdateOutcome,
 };
+use crate::methods::{
+    RewindAction, RewindConversation, RewoundConversation, RewoundFileResult, TreeRowContent,
+    TreeTurnEnd, UntrackedEffectKind,
+};
 
 // Covers: the committed schema/protocol.json is what the wire types
 // generate, so clients that generate types from it speak the daemon's wire.
@@ -78,7 +82,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 121] = [
+    let cases: [(&str, bool); 128] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -394,6 +398,28 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "RevertOutcome",
             reads_as(unseen_tag(), RevertOutcome::Unknown),
+        ),
+        (
+            "TreeRowContent",
+            reads_as(unseen_kind(), TreeRowContent::Unknown),
+        ),
+        ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        (
+            "UntrackedEffectKind",
+            reads_as(unseen(), UntrackedEffectKind::Unknown),
+        ),
+        ("RewindAction", reads_as(unseen(), RewindAction::Unknown)),
+        (
+            "RewindConversation",
+            reads_as(unseen_kind(), RewindConversation::Unknown),
+        ),
+        (
+            "RewoundFileResult",
+            reads_as(unseen_kind(), RewoundFileResult::Unknown),
+        ),
+        (
+            "RewoundConversation",
+            reads_as(unseen_kind(), RewoundConversation::Unknown),
         ),
     ];
 
