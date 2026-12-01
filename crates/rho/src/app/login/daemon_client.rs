@@ -40,12 +40,11 @@ use rho_providers::{
 use super::{
     drive,
     relay_wire::{flow_to_wire, prompt_from_wire},
-    secret,
     store_choice::{self, StoreOffers},
     SignIn, Target,
 };
 use crate::{
-    app::{credential_writes, daemon_cli},
+    app::{credential_writes, daemon_cli, secret_input},
     credential_store,
     daemon::Connection,
     login_prompt_print::eprint_login_prompt,
@@ -81,7 +80,7 @@ fn refuse_shell_override(
 /// Reads the key before reaching the daemon, so a slow start does not hold
 /// up the prompt.
 async fn save_key(auth: String, entry_label: &str) -> anyhow::Result<()> {
-    let key = secret::read(entry_label).await?;
+    let key = secret_input::read(entry_label).await?;
     let Connection { client, .. } = daemon_cli::connect().await?;
     let os_store = ensure_store(&client).await?;
     let saved = client

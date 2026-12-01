@@ -1,6 +1,6 @@
 //! CLI handlers for `rho mcp`: `list` and `show` inspect the MCP servers
-//! rho connects to; `serve`, `token`, `webhook`, and `remote` run rho's
-//! sessions as one (`app::mcp_server`).
+//! rho connects to, and `secret` stores what they read; `serve`, `token`,
+//! `webhook`, and `remote` run rho's sessions as one (`app::mcp_server`).
 
 use serde::Serialize;
 
@@ -18,6 +18,8 @@ use super::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 
 #[path = "mcp_cli_remote.rs"]
 mod remote;
+#[path = "mcp_cli_secret.rs"]
+mod secret;
 #[path = "mcp_cli_serve.rs"]
 mod serve;
 #[path = "mcp_cli_webhook.rs"]
@@ -35,6 +37,7 @@ pub(super) async fn run(command: &McpCommand, cli: &Cli) -> anyhow::Result<()> {
         McpCommand::Token { command } => serve::token(command, cli),
         McpCommand::Webhook { command } => webhook::webhook(command, cli),
         McpCommand::Remote { command } => remote::remote(command, cli).await,
+        McpCommand::Secret { command } => secret::secret(command).await,
     }
 }
 
@@ -62,21 +65,22 @@ async fn inventory(view: Inventory<'_>, connect: bool, cli: &Cli) -> anyhow::Res
     } else {
         McpSessionPlan::Inventory(McpLoadMode::Native)
     };
-    let outcome = McpConnectOutcome::run(
-        plan,
-        &mcp_config,
-        // `--connect` reports reachability; it never starts a browser login,
-        // so an unauthorized server is reported as failed rather than
-        // blocking the command on a person.
-        McpSessionOptions::new(
-            config.max_output_bytes,
-            McpRoots::for_workspace(&cwd),
-            McpAuthorizationMode::NonInteractive,
-            // The command runs in the shell that started it (#1659).
-            SessionEnvironment::new(Ambient::ThisProcess),
-        ),
+    // `--connect` reports reachability; it never starts a browser login, so
+    // an unauthorized server is reported as failed rather than blocking the
+    // command on a person.
+    let options = McpSessionOptions::new(
+        config.max_output_bytes,
+        McpRoots::for_workspace(&cwd),
+        McpAuthorizationMode::NonInteractive,
+        // The command runs in the shell that started it (#1659).
+        SessionEnvironment::new(Ambient::ThisProcess),
     )
-    .await;
+    // Secrets are stored through the daemon, so the probe reads its store,
+    // whatever this shell's `RHO_CREDENTIAL_STORE` says.
+    .with_secret_store(std::sync::Arc::new(
+        crate::credential_store::DaemonCredentialStore,
+    ));
+    let outcome = McpConnectOutcome::run(plan, &mcp_config, options).await;
     let result = match view {
         Inventory::List { json } => print_list(&outcome.report, json),
         Inventory::Show { id, json } => print_show(&outcome.report, &outcome.catalog, id, json),

@@ -82,6 +82,7 @@ async fn disabled_servers_are_reported_without_runtime() {
                     cwd: None,
                     env: BTreeMap::new(),
                     env_from_env: BTreeMap::new(),
+                    env_from_secret: Vec::new(),
                 },
                 filesystem: None,
             },
@@ -103,7 +104,9 @@ async fn disabled_servers_are_reported_without_runtime() {
     );
 }
 
-// Covers: one malformed server must not prevent valid sibling config from loading.
+// Covers: one malformed server must not prevent valid sibling config from loading;
+// a stored secret (#2103) gives a variable or header its only source and
+// survives a round trip.
 // Owner: MCP configuration parser.
 #[test]
 fn malformed_servers_are_isolated() {
@@ -133,6 +136,34 @@ fn malformed_servers_are_isolated() {
         [servers."bad id"]
         transport = "stdio"
         command = "server"
+
+        [servers.secret-stdio]
+        transport = "stdio"
+        command = "server"
+        env_from_secret = ["EXA_API_KEY"]
+
+        [servers.secret-http]
+        transport = "streamable_http"
+        url = "https://example.com/mcp"
+        headers = { X-Tenant = "public" }
+        headers_from_secret = ["Authorization"]
+
+        [servers.secret-env-collision]
+        transport = "stdio"
+        command = "server"
+        env_from_env = { TOKEN = "TOKEN" }
+        env_from_secret = ["TOKEN"]
+
+        [servers.secret-header-collision]
+        transport = "streamable_http"
+        url = "https://example.com/mcp"
+        headers_from_env = { Authorization = "TOKEN" }
+        headers_from_secret = ["authorization"]
+
+        [servers.secret-bad-name]
+        transport = "stdio"
+        command = "server"
+        env_from_secret = ["API KEY"]
         "#,
     )
     .unwrap();
@@ -147,13 +178,20 @@ fn malformed_servers_are_isolated() {
                 .collect::<Vec<_>>()
         ),
         (
-            vec!["good".to_string()],
+            vec![
+                "good".to_string(),
+                "secret-http".to_string(),
+                "secret-stdio".to_string(),
+            ],
             vec![
                 "bad".to_string(),
                 "bad id".to_string(),
                 "blank".to_string(),
                 "cleartext".to_string(),
                 "duplicate-header".to_string(),
+                "secret-bad-name".to_string(),
+                "secret-env-collision".to_string(),
+                "secret-header-collision".to_string(),
             ],
         )
     );
@@ -161,8 +199,16 @@ fn malformed_servers_are_isolated() {
     let persisted = toml::to_string(&config).unwrap();
     let reloaded: McpConfig = toml::from_str(&persisted).unwrap();
     assert_eq!(
-        reloaded.servers.keys().cloned().collect::<Vec<_>>(),
-        vec!["good"]
+        reloaded
+            .servers
+            .iter()
+            .map(|(identity, server)| (identity.as_str(), server.transport.secret_names()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("good", &[][..]),
+            ("secret-http", &["Authorization".to_string()][..]),
+            ("secret-stdio", &["EXA_API_KEY".to_string()][..]),
+        ]
     );
     assert!(reloaded.invalid_servers.is_empty());
 }
@@ -183,6 +229,7 @@ fn package_filesystem_policy_is_internal_only() {
             cwd: None,
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: Some(McpFilesystemPolicy {
             directory_root: "/private/plugins".into(),
@@ -223,6 +270,7 @@ fn package_filesystem_rejects_observed_symlink_escape() {
             cwd: Some(plugin.clone()),
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: Some(McpFilesystemPolicy {
             directory_root: storage.clone(),
@@ -429,6 +477,7 @@ async fn streamable_http_discovery() {
                     url: format!("http://{address}/mcp"),
                     headers: BTreeMap::new(),
                     headers_from_env: BTreeMap::new(),
+                    headers_from_secret: Vec::new(),
                     oauth: None,
                     allow_insecure_http: false,
                 },
@@ -519,6 +568,7 @@ open(sys.argv[1], "w").close()
             cwd: None,
             env: BTreeMap::from([("PLUGIN_DATA".into(), data.display().to_string())]),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: Some(McpFilesystemPolicy {
             directory_root: directory.path().to_path_buf(),
@@ -537,6 +587,7 @@ open(sys.argv[1], "w").close()
             cwd: None,
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: None,
     };
@@ -721,6 +772,7 @@ for line in sys.stdin:
                     cwd: None,
                     env: BTreeMap::new(),
                     env_from_env: BTreeMap::new(),
+                    env_from_secret: Vec::new(),
                 },
                 filesystem: None,
             },
@@ -895,6 +947,7 @@ while True:
             cwd: None,
             env: BTreeMap::new(),
             env_from_env: BTreeMap::new(),
+            env_from_secret: Vec::new(),
         },
         filesystem: None,
     };

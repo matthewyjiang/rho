@@ -8,12 +8,12 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete,
+        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
+        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcp,
     },
-    BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, SessionBackgroundHoldParams,
-    SessionBackgroundListParams, SessionBackgroundStopParams, SessionCancelParams,
-    SessionDeleteParams, SessionSetup,
+    BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretSetParams,
+    SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
+    SessionCancelParams, SessionDeleteParams, SessionMcpParams, SessionMcpStatus, SessionSetup,
 };
 use serde_json::json;
 
@@ -589,6 +589,87 @@ timeout = "10s"
             format!("{bin}|token-1659\n"),
             format!("{bin}|first-1659\n{bin}|second-1659\n"),
         ],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a daemon session's stdio MCP server takes `env_from_secret` from
+// the daemon's own credential store, stored over `rho/mcp/secret/set`, and
+// from no client's environment; until one is stored the server is not
+// started and reads `needs_secret` (#2103).
+// Owner: MCP stored secrets, daemon user path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let root = sandbox.workspace.parent().unwrap().to_path_buf();
+    let bin = root.join("client-bin-2103");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = root.join("mcp.txt");
+    // Records what it was started with, then exits: the session goes on
+    // without its tools.
+    let server = bin.join("probe-mcp-2103");
+    std::fs::write(
+        &server,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{TOKEN-unset}}\" >> {}\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sandbox.set_config(
+        "bypass",
+        r#"
+[mcp.servers.probe]
+transport = "stdio"
+command = "probe-mcp-2103"
+env_from_secret = ["TOKEN"]
+"#,
+    );
+    let client = sandbox.start_daemon("tool-call").await;
+    // A client variable of the same name is no source for it.
+    let environment = || client_environment_with_bin(&sandbox, &bin, &[("TOKEN", "from-client")]);
+    let call = json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}});
+    // Prompts wait for the session's servers, so each has started, or not,
+    // by the time its turn settles.
+    let run_session = || async {
+        let session = sandbox
+            .new_session_with_environment(&client, environment())
+            .await;
+        sandbox
+            .prompt_tool_call_with_environment(&client, &session, &call, environment())
+            .await;
+        settled_job(&sandbox, &client, &session).await;
+        session
+    };
+
+    let unkeyed = run_session().await;
+    let inventory = client
+        .request::<SessionMcp>(&SessionMcpParams { session: unkeyed })
+        .await
+        .unwrap();
+    client
+        .request::<McpSecretSet>(&McpSecretSetParams::new("probe", "TOKEN", "token-2103"))
+        .await
+        .unwrap();
+    run_session().await;
+
+    assert_eq!(
+        (
+            inventory
+                .servers
+                .iter()
+                .map(|server| (server.identity.as_str(), server.status))
+                .collect::<Vec<_>>(),
+            std::fs::read_to_string(&log).unwrap_or_default(),
+        ),
+        (
+            vec![("probe", SessionMcpStatus::NeedsSecret)],
+            "token-2103\n".to_owned(),
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

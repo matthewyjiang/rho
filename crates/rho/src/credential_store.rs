@@ -204,6 +204,40 @@ pub(crate) fn probe(backend: CredentialStoreBackend) -> CredentialStoreProbe {
     probe_credential_store(backend)
 }
 
+/// The store a daemon started from this process keeps secrets in: the one
+/// the default config saves, without this process's `RHO_CREDENTIAL_STORE`,
+/// which such a daemon does not inherit (#1779). Opened at each access, so a
+/// default config that does not load fails only the reads that need it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DaemonCredentialStore;
+
+impl DaemonCredentialStore {
+    fn store(self) -> CredentialResult<Arc<dyn CredentialStore>> {
+        let saved = saved_policy_backend(None).map_err(|error| {
+            CredentialError::StoreUnavailable(format!("the daemon's config: {error:#}"))
+        })?;
+        open_credential_store(StoreSelection::resolve(None, saved).backend)
+    }
+}
+
+impl CredentialStore for DaemonCredentialStore {
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.store()?.get_secret(account)
+    }
+
+    fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.store()?.get_secret_fresh(account)
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        self.store()?.set_secret(account, secret)
+    }
+
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        self.store()?.delete_secret(account)
+    }
+}
+
 /// Backend saved in config, ignoring env overrides.
 ///
 /// `None` means the setting is unset and the OS store is used by default.

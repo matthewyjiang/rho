@@ -34,6 +34,7 @@ pub(crate) mod prompt_command;
 pub(crate) mod report;
 pub(crate) mod result;
 pub(crate) mod roots;
+pub(crate) mod secrets;
 pub(crate) mod session;
 mod tool;
 pub(crate) mod validate;
@@ -50,7 +51,8 @@ pub(crate) use report::{
 pub(crate) use roots::McpRoots;
 pub(crate) use validate::{
     parse_remote_url, parse_remote_url_with, validate_environment_header_names, validate_identity,
-    validate_literal_headers, validate_oauth_client, validate_stdio_environment, McpHttpSecurity,
+    validate_literal_headers, validate_oauth_client, validate_secret_header_names,
+    validate_secret_name, validate_stdio_environment, McpHttpSecurity,
 };
 
 use session::{ConnectResult, ConnectedServer, McpSession, SessionMaintenance};
@@ -71,7 +73,7 @@ pub(crate) enum McpSessionPlan {
 /// serve them, such as the `rho mcp` inventory pass, gets the safe shape without
 /// saying anything. Every caller names the session environment servers start
 /// in, so none falls back to this process's by omission (#1659).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct McpSessionOptions {
     pub(crate) max_output_bytes: usize,
     /// Filesystem roots advertised through `roots/list`.
@@ -83,6 +85,23 @@ pub(crate) struct McpSessionOptions {
     /// and `headers_from_env` from, the one current when they connect, and
     /// each tool call sends the caller context current when it runs.
     environment: SessionEnvironment,
+    /// Where servers' `env_from_secret` and `headers_from_secret` values are
+    /// stored ([`secrets`]): this process's own store, whatever store the
+    /// session's client chose.
+    secrets: Arc<dyn rho_providers::credentials::CredentialStore>,
+}
+
+impl std::fmt::Debug for McpSessionOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpSessionOptions")
+            .field("max_output_bytes", &self.max_output_bytes)
+            .field("roots", &self.roots)
+            .field("authorization", &self.authorization)
+            .field("services", &self.services)
+            .field("environment", &self.environment)
+            .finish_non_exhaustive()
+    }
 }
 
 impl McpSessionOptions {
@@ -102,7 +121,17 @@ impl McpSessionOptions {
                 elicitation: McpElicitationSupport::Unavailable,
             },
             environment,
+            secrets: Arc::new(crate::credential_store::UntrackedCredentialStore),
         }
+    }
+
+    /// Read stored secrets from `store` instead of this process's own.
+    pub(crate) fn with_secret_store(
+        mut self,
+        store: Arc<dyn rho_providers::credentials::CredentialStore>,
+    ) -> Self {
+        self.secrets = store;
+        self
     }
 
     /// Declare that this run can put a server's question in front of a person.
@@ -218,6 +247,11 @@ impl McpBundle {
                         transport,
                         error.to_string(),
                     ));
+                    continue;
+                }
+                ConnectResult::NeedsSecrets { names } => {
+                    tracing::warn!(server = %identity, missing = ?names, "MCP server needs stored secrets");
+                    servers.push(McpServerReport::needs_secrets(identity, transport, &names));
                     continue;
                 }
                 ConnectResult::TimedOut => {

@@ -260,6 +260,10 @@ pub use methods::{
     MCP_CONFIG_SET,
 };
 pub use methods::{
+    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
+    MCP_SECRET_DELETE, MCP_SECRET_SET,
+};
+pub use methods::{
     NewSessionMark, SessionMark, SessionMarkParams, SessionMarkResponse, SESSION_MARK,
 };
 pub use methods::{

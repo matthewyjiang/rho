@@ -36,7 +36,7 @@ allow = ["read_file", "list_directory"]
 deny = []
 ```
 
-Rho starts the child with the same sanitized base environment hooks use (paths, home, locale, and on Windows the loader/interpreter variables). It also sets `RHO_HOME` and `XDG_RUNTIME_DIR`, so a [`rho mcp serve`](../mcp-server.md#registering-over-stdio) child reaches the session's daemon. It does not copy credentials or other variables by default. `env` adds literal values. Use `env_from_env` for secrets so they do not enter the config file. Its keys are child variable names and its values are ambient variable names:
+Rho starts the child with the same sanitized base environment hooks use (paths, home, locale, and on Windows the loader/interpreter variables). It also sets `RHO_HOME` and `XDG_RUNTIME_DIR`, so a [`rho mcp serve`](../mcp-server.md#registering-over-stdio) child reaches the session's daemon. It does not copy credentials or other variables by default. `env` adds literal values. Keep secrets out of the config file with [`env_from_secret`](#stored-secrets), or with `env_from_env`. Its keys are child variable names and its values are ambient variable names:
 
 ```toml
 [mcp.servers.github]
@@ -46,7 +46,7 @@ args = ["stdio"]
 env_from_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "GITHUB_TOKEN" }
 ```
 
-In a [daemon](../daemon.md) session, the ambient environment is that of the client that opened the session. Rho finds `command` on its `PATH` and reads `env_from_env` and `headers_from_env` from it. A running server keeps that environment. See [Environment](../daemon.md#environment).
+In a [daemon](../daemon.md) session, the ambient environment is that of the client that opened the session. Rho finds `command` on its `PATH` and reads `env_from_env` and `headers_from_env` from it. A running server keeps that environment. [Stored secrets](#stored-secrets) come from the daemon instead, whichever client opened the session. See [Environment](../daemon.md#environment).
 
 The explicit overlay is applied after sanitization, so it may intentionally restore a variable under the name a server expects. **Configuration is the trust boundary:** enabling a server is permission to start it for discovery and to expose its tools. Tool calls are RPCs on that already-running session; they do not re-request process or network capabilities and are not blocked by plan mode. The process is not an operating-system sandbox and runs with the current user's rights.
 
@@ -80,6 +80,37 @@ allow_insecure_http = true
 `headers` supplies literal header values with the configuration. Prefer `headers_from_env` for anything secret. On a name collision, environment-derived headers override literal ones.
 
 As with stdio, configuration is the trust boundary for the remote session; tool calls do not re-request network capability.
+
+## Stored secrets
+
+`env_from_secret` and `headers_from_secret` read secrets Rho stores for the server, instead of variables of your environment. Each lists names, and each name is both the secret's and the child variable's or header's:
+
+```toml
+[mcp.servers.exa]
+transport = "stdio"
+command = "npx"
+args = ["-y", "exa-mcp-server"]
+env_from_secret = ["EXA_API_KEY"]
+
+[mcp.servers.linear]
+transport = "streamable_http"
+url = "https://mcp.linear.app/mcp"
+headers_from_secret = ["Authorization"]
+```
+
+Store each value with `rho mcp secret set`. It reads the value hidden from the terminal, or from standard input when that is not a terminal, so a script can pipe it in:
+
+```bash
+rho mcp secret set exa EXA_API_KEY
+printf 'Bearer %s' "$LINEAR_TOKEN" | rho mcp secret set linear Authorization
+rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
+```
+
+- **Where they live.** In the credential store of the [daemon](../daemon.md), under the server's identity, beside its [OAuth](#oauth) tokens: the store the daemon's config selects, never one a client's `RHO_CREDENTIAL_STORE` names. Secrets live on the machine that runs the server, so they work the same from a remote client or a service, whose environment you cannot easily change.
+- **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session's servers keep what they started with.
+- **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store. `rho mcp list --connect` starts the servers itself and reads the store this machine's daemon uses, so run it where the daemon runs; from a remote client, use `/mcp`.
+- **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
+- **Scope.** A server reads only the secrets stored for its own identity. Plugin servers cannot declare either field. Deleting a server from config leaves its secrets stored; remove them with `rho mcp secret delete`.
 
 ## OAuth
 
@@ -355,7 +386,7 @@ Rho 2.x answered sampling for a server set to `sampling = "ask"`. Rho 3 still ac
 There is no marketplace in Rho. Configure servers in the selected config file, then inspect config or live load status:
 
 - **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/doctor` includes an MCP health row.
-- **CLI:** `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
+- **CLI:** `rho mcp secret set` and `rho mcp secret delete` store and delete a server's [stored secrets](#stored-secrets). `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
 - **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session, and a loaded session's live status with `rho/session/mcp`.
 
 Use `/mcp` when you already have a session open. Use `rho mcp list` from a shell to verify config before starting the TUI, and `rho mcp list --connect` when you need a live probe.

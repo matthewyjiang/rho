@@ -35,6 +35,7 @@ use super::{
     oauth::{self, McpAuthorizationMode, McpHttpClient},
     progress::McpProgressRouter,
     report::McpLiveServerState,
+    secrets::{self, StoredSecrets},
     tool::McpToolSlot,
     validate, McpSessionOptions,
 };
@@ -60,7 +61,13 @@ const MCP_MAINTENANCE_REQUEST_BUDGET: std::time::Duration = std::time::Duration:
 
 pub(super) enum ConnectResult {
     Ready(Box<ConnectedServer>),
-    Failed { error: anyhow::Error },
+    /// Secrets the server reads are not stored, so it was not started.
+    NeedsSecrets {
+        names: Vec<String>,
+    },
+    Failed {
+        error: anyhow::Error,
+    },
     TimedOut,
 }
 
@@ -144,6 +151,32 @@ pub(super) async fn connect_server_bounded(
     options: &McpSessionOptions,
 ) -> ConnectResult {
     let environment = &options.environment.current();
+    // A server missing a stored secret would fail anyway, as a less telling
+    // error, so it is not started. A store that stops answering, as a
+    // keyring can, must not hold the session's other servers, so the read
+    // gets the startup budget; its blocking thread ends when the store does.
+    let secrets = match tokio::time::timeout(
+        MCP_SERVER_STARTUP_BUDGET,
+        secrets::resolve(
+            Arc::clone(&options.secrets),
+            identity,
+            server.transport.secret_names(),
+        ),
+    )
+    .await
+    {
+        Ok(Ok(StoredSecrets::Ready(values))) => values,
+        Ok(Ok(StoredSecrets::Missing(names))) => return ConnectResult::NeedsSecrets { names },
+        Ok(Err(error)) => return ConnectResult::Failed { error },
+        Err(_) => {
+            return ConnectResult::Failed {
+                error: anyhow::anyhow!(
+                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
+                    MCP_SERVER_STARTUP_BUDGET.as_secs()
+                ),
+            }
+        }
+    };
     // Authorization runs before the startup clock. It carries its own budgets,
     // and a browser login is a person's pace, not a server's.
     let http_client = match resolve_http_client(
@@ -151,6 +184,7 @@ pub(super) async fn connect_server_bounded(
         server,
         options.authorization,
         environment,
+        &secrets,
         options.environment.untracked_credentials(),
     )
     .await
@@ -178,7 +212,14 @@ pub(super) async fn connect_server_bounded(
     );
     let session = match tokio::time::timeout_at(
         deadline,
-        establish_session(identity, server, handler, http_client, environment),
+        establish_session(
+            identity,
+            server,
+            handler,
+            http_client,
+            environment,
+            &secrets,
+        ),
     )
     .await
     {
@@ -318,12 +359,14 @@ async fn resolve_http_client(
     server: &McpServerConfig,
     authorization: McpAuthorizationMode,
     environment: &Ambient,
+    secrets: &BTreeMap<String, String>,
     tokens: Arc<dyn rho_providers::credentials::CredentialStore>,
 ) -> anyhow::Result<McpHttpClient> {
     let McpTransport::StreamableHttp {
         url,
         headers: literal_headers,
         headers_from_env,
+        headers_from_secret: _,
         oauth: oauth_config,
         allow_insecure_http,
     } = &server.transport
@@ -334,7 +377,7 @@ async fn resolve_http_client(
         url,
         validate::McpHttpSecurity::from_allow_insecure_http(*allow_insecure_http),
     )?;
-    let headers = resolve_headers(literal_headers, headers_from_env, environment)?;
+    let headers = resolve_headers(literal_headers, headers_from_env, environment, secrets)?;
     oauth::prepare_http_client(
         identity,
         url,
@@ -352,6 +395,7 @@ async fn establish_session(
     handler: McpClientHandler,
     http_client: McpHttpClient,
     environment: &Ambient,
+    secrets: &BTreeMap<String, String>,
 ) -> anyhow::Result<McpSession> {
     prepare_server_filesystem(server)?;
     match &server.transport {
@@ -361,6 +405,7 @@ async fn establish_session(
             cwd,
             env,
             env_from_env,
+            env_from_secret: _,
         } => {
             if command.trim().is_empty() {
                 bail!("stdio command must not be empty");
@@ -383,6 +428,7 @@ async fn establish_session(
                 &mut command,
                 env,
                 env_from_env,
+                secrets,
                 environment,
                 crate::child_env::rho_home().as_deref(),
             )?;
@@ -401,6 +447,7 @@ async fn establish_session(
             url,
             headers: literal_headers,
             headers_from_env,
+            headers_from_secret: _,
             oauth: _,
             allow_insecure_http,
         } => {
@@ -408,7 +455,7 @@ async fn establish_session(
                 url,
                 validate::McpHttpSecurity::from_allow_insecure_http(*allow_insecure_http),
             )?;
-            let headers = resolve_headers(literal_headers, headers_from_env, environment)?;
+            let headers = resolve_headers(literal_headers, headers_from_env, environment, secrets)?;
             // Redirects are disabled on every client used here, so configured
             // headers and bearer tokens never cross origins through a
             // redirect. This satisfies the Agent Plugins header-forwarding
@@ -424,10 +471,15 @@ async fn establish_session(
     }
 }
 
+/// The headers a Streamable HTTP server is sent: `literal_headers`, then
+/// `headers_from_env` read from `environment`, then `secrets`, the values of
+/// its `headers_from_secret` by name, which config keeps apart from the
+/// others.
 fn resolve_headers(
     literal_headers: &BTreeMap<String, String>,
     headers_from_env: &BTreeMap<String, String>,
     environment: &Ambient,
+    secrets: &BTreeMap<String, String>,
 ) -> anyhow::Result<std::collections::HashMap<HeaderName, HeaderValue>> {
     validate::validate_literal_headers(literal_headers)?;
     validate::validate_environment_header_names(headers_from_env)?;
@@ -442,6 +494,9 @@ fn resolve_headers(
             format!("environment variable `{variable}` for MCP header `{name}` is not set")
         })?;
         headers.insert(header_name(name)?, header_value(name, &value)?);
+    }
+    for (name, value) in secrets {
+        headers.insert(header_name(name)?, header_value(name, value)?);
     }
     Ok(headers)
 }
@@ -668,11 +723,13 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
 /// Gives a stdio server the base set from `environment`, which says where the
 /// session's daemon is (`rho_home`, see [`crate::child_env::apply_base`]), and
 /// the session's caller context, then its config's `env`, then its
-/// `env_from_env` read from `environment`.
+/// `env_from_env` read from `environment`, then `secrets`, the values of its
+/// `env_from_secret` by name.
 fn apply_stdio_environment(
     command: &mut tokio::process::Command,
     env: &BTreeMap<String, String>,
     env_from_env: &BTreeMap<String, String>,
+    secrets: &BTreeMap<String, String>,
     environment: &Ambient,
     rho_home: Option<&Path>,
 ) -> anyhow::Result<()> {
@@ -692,6 +749,7 @@ fn apply_stdio_environment(
         })?;
         command.env(name, value);
     }
+    command.envs(secrets);
     Ok(())
 }
 
