@@ -40,13 +40,18 @@
     },
     {
       "manifest": "crates/rho-protocol/Cargo.toml",
-      "packages": ["rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools"],
+      "packages": ["rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "frontends depend on the protocol, so an SDK or app major must never break their build"
     },
     {
       "manifest": "crates/rho-a2ui/Cargo.toml",
-      "packages": ["rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol"],
+      "packages": ["rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-browser", "rho-tui-pty"],
       "reason": "clients such as rho-ui use the A2UI core without the rest of rho, so it depends on no other rho crate"
+    },
+    {
+      "manifest": "crates/rho-browser/Cargo.toml",
+      "packages": ["rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-tui-pty"],
+      "reason": "the browser driver is generic infrastructure: tools, permissions and sessions build on it, never the reverse"
     }
   ],
   "forbidden_source_patterns": [

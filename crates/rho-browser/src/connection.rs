@@ -1,0 +1,288 @@
+use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
+use crate::{CdpError, CloseReason};
+use serde_json::{json, Value};
+use shared::{Reply, Shared};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use tokio::sync::oneshot;
+
+pub use events::{EventStream, StreamEnd, EVENT_BUFFER};
+
+mod events;
+mod shared;
+mod wire;
+
+/// One CDP connection to a browser, multiplexed over its pipe.
+///
+/// Cloning is cheap and every clone shares the pipe. Calls may overlap: each
+/// pairs with its response by id, in whatever order the browser answers.
+/// When the last clone is dropped the pipe closes, and the browser exits.
+#[derive(Clone)]
+pub struct Connection {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connection").finish_non_exhaustive()
+    }
+}
+
+struct Inner {
+    next_id: AtomicU64,
+    frames: mpsc::Sender<Vec<u8>>,
+    shared: Arc<Shared>,
+}
+
+/// Where a call goes and whose events a subscriber gets: the browser itself,
+/// or one attached session.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Scope {
+    Browser,
+    Session(SessionId),
+}
+
+/// A CDP event, as the browser sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub method: String,
+    pub params: Value,
+    session: Option<SessionId>,
+}
+
+impl Event {
+    /// Decodes the event as `E`, or returns `None` when it is another event.
+    pub fn parse<E: EventKind>(&self) -> Option<Result<E, CdpError>> {
+        (self.method == E::METHOD).then(|| {
+            E::deserialize(&self.params).map_err(|error| CdpError::Decode {
+                method: E::METHOD.to_owned(),
+                detail: error.to_string(),
+            })
+        })
+    }
+}
+
+impl Connection {
+    /// Starts the pipe's reader and writer threads over rho's ends of the
+    /// pipe: `reader` carries what the browser writes, `writer` what it
+    /// reads. When the browser closes its end, the connection closes with
+    /// [`CloseReason::PipeClosed`].
+    #[cfg(test)]
+    pub(crate) fn spawn(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start(reader, writer, Shared::new(/*pipe_end*/ None))
+    }
+
+    /// Like [`Connection::spawn`], for a browser a process watcher owns: when
+    /// the browser closes its end, [`PipeEnd`] tells the watcher, which closes
+    /// the connection with the browser's exit.
+    pub(crate) fn spawn_watched(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+    ) -> std::io::Result<(Self, PipeEnd)> {
+        let (pipe_end, ended) = oneshot::channel();
+        let connection = Self::start(reader, writer, Shared::new(Some(pipe_end)))?;
+        Ok((connection, PipeEnd(ended)))
+    }
+
+    fn start(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        shared: Shared,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(shared);
+        let (frames, outgoing) = mpsc::channel();
+        let read_shared = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("rho-browser-read".to_owned())
+            .spawn(move || wire::read_loop(reader, read_shared))?;
+        let write_shared = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("rho-browser-write".to_owned())
+            .spawn(move || wire::write_loop(writer, outgoing, write_shared))?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                next_id: AtomicU64::new(1),
+                frames,
+                shared,
+            }),
+        })
+    }
+
+    /// Sends a browser-level command and decodes its result.
+    pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
+        self.call_in(&Scope::Browser, command).await
+    }
+
+    /// Sends a browser-level command outside the typed subset in [`cdp`].
+    pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
+        self.request(&Scope::Browser, method, params).await
+    }
+
+    /// Browser-level events, such as `Target.*`, from now on. The stream ends
+    /// when the connection closes, or with [`StreamEnd::Lagged`] if it falls
+    /// [`EVENT_BUFFER`] events behind.
+    pub fn events(&self) -> EventStream {
+        self.inner.shared.subscribe(&Scope::Browser)
+    }
+
+    /// Attaches to a target in flattened mode, so its commands and events
+    /// share this connection.
+    pub async fn attach(&self, target_id: &TargetId) -> Result<PageSession, CdpError> {
+        let attached = self
+            .call(&cdp::target::AttachToTarget {
+                target_id: target_id.clone(),
+            })
+            .await?;
+        Ok(PageSession {
+            connection: self.clone(),
+            target_id: target_id.clone(),
+            session_id: attached.session_id,
+        })
+    }
+
+    /// A handle that can close this connection without keeping its pipe
+    /// open.
+    pub(crate) fn closer(&self) -> Closer {
+        Closer(Arc::clone(&self.inner.shared))
+    }
+
+    async fn call_in<C: Command>(
+        &self,
+        scope: &Scope,
+        command: &C,
+    ) -> Result<C::Response, CdpError> {
+        let params = serde_json::to_value(command).map_err(|error| CdpError::Encode {
+            method: C::METHOD.to_owned(),
+            detail: error.to_string(),
+        })?;
+        let result = self.request(scope, C::METHOD, params).await?;
+        serde_json::from_value(result).map_err(|error| CdpError::Decode {
+            method: C::METHOD.to_owned(),
+            detail: error.to_string(),
+        })
+    }
+
+    async fn request(&self, scope: &Scope, method: &str, params: Value) -> Result<Value, CdpError> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Scope::Session(session) = scope {
+            message["sessionId"] = json!(session);
+        }
+        let closed = |reason| CdpError::Closed {
+            method: method.to_owned(),
+            reason,
+        };
+        let mut frame = message.to_string().into_bytes();
+        frame.push(0);
+        let reply = match self.inner.shared.register(id, scope) {
+            Ok(receiver) => {
+                // Forgets the call if this future is dropped before the reply.
+                let _forget = Forget {
+                    shared: &self.inner.shared,
+                    id,
+                };
+                // The writer only stops after closing the connection, which
+                // answers this call as closed, so a failed send needs no
+                // handling of its own.
+                let _ = self.inner.frames.send(frame);
+                receiver.await
+            }
+            Err(reply) => Ok(reply),
+        };
+        match reply {
+            Ok(Reply::Result(result)) => Ok(result),
+            Ok(Reply::Error { code, message }) => Err(CdpError::Protocol {
+                method: method.to_owned(),
+                code,
+                message,
+            }),
+            Ok(Reply::Closed(reason)) => Err(closed(reason)),
+            Ok(Reply::Detached) => Err(CdpError::Detached {
+                method: method.to_owned(),
+            }),
+            // Unreachable: every path that removes a waiting call replies
+            // first, and this call's connection keeps the state alive.
+            Err(_) => Err(closed(CloseReason::PipeClosed)),
+        }
+    }
+}
+
+/// Removes a call from the waiting calls when dropped. After the reply has
+/// arrived, it is already gone and this does nothing.
+struct Forget<'a> {
+    shared: &'a Shared,
+    id: u64,
+}
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        self.shared.forget(self.id);
+    }
+}
+
+/// Resolves when the browser closes its end of the pipe, or when the pipe
+/// fails.
+pub(crate) struct PipeEnd(pub(crate) oneshot::Receiver<()>);
+
+/// Closes a connection. Unlike a [`Connection`], it does not keep the pipe
+/// open, so the process watcher can hold one.
+pub(crate) struct Closer(Arc<Shared>);
+
+impl Closer {
+    /// Fails every waiting and later call with `reason`.
+    pub(crate) fn close(&self, reason: CloseReason) {
+        self.0.close(reason);
+    }
+}
+
+/// An attached target, such as a tab: calls go to it and events come from it.
+#[derive(Clone, Debug)]
+pub struct PageSession {
+    connection: Connection,
+    target_id: TargetId,
+    session_id: SessionId,
+}
+
+impl PageSession {
+    pub fn target_id(&self) -> &TargetId {
+        &self.target_id
+    }
+
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+
+    /// Sends a command to this target and decodes its result.
+    pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
+        self.connection
+            .call_in(&Scope::Session(self.session_id.clone()), command)
+            .await
+    }
+
+    /// Sends a command to this target outside the typed subset in [`cdp`].
+    pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
+        self.connection
+            .request(&Scope::Session(self.session_id.clone()), method, params)
+            .await
+    }
+
+    /// This target's events from now on, with the same lag rule as
+    /// [`Connection::events`]. The stream ends when the browser detaches the
+    /// session, for example because the tab closed, or when the connection
+    /// closes. Subscribe before sending the command whose events you wait
+    /// for.
+    pub fn events(&self) -> EventStream {
+        self.connection
+            .inner
+            .shared
+            .subscribe(&Scope::Session(self.session_id.clone()))
+    }
+}
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;

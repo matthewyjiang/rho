@@ -89,6 +89,17 @@ It is tested against the conformance suites Google publishes with A2UI, vendored
 crates/rho-a2ui/scripts/vendor-a2ui.sh <upstream-checkout>
 ```
 
+### Changing the browser driver
+
+`crates/rho-browser` launches chrome-headless-shell and speaks the Chrome DevTools Protocol to it over `--remote-debugging-pipe`, so the browser opens no debug port. It knows nothing about tools, permissions or sessions, and depends on no other rho crate. It is released and published on its own as `rho-browser`. Its [README](https://github.com/matthewyjiang/rho/blob/main/crates/rho-browser/README.md) describes the pipe on each platform.
+
+`cargo test -p rho-browser` runs the connection against a fake browser on real pipes. The tests that drive a real browser are ignored by default; point `RHO_BROWSER_EXECUTABLE` at a chrome-headless-shell and run them:
+
+```bash
+RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
+  cargo test -p rho-browser --test live_browser -- --ignored
+```
+
 ## Crate publish preparation
 
 CI runs `scripts/check_crate_publish_prep.sh` before release packaging. That
@@ -321,7 +332,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - Existing oversized production files are listed explicitly in `legacy_file_budgets`. Their ceilings prevent further growth and should be lowered or removed as the files are split.
 - `crates/rho-providers/src/credentials` must remain independent of `model`, keeping credential storage separate from model runtime metadata (`forbidden_dependencies`).
 - `crates/rho/src/main.rs` has a 50-line thin-binary budget so application orchestration remains in the library (`thin_binary_budgets`).
-- Package dependency boundaries are also declared in `forbidden_package_dependencies` so lower-level crates cannot depend on the application or reverse the intended layering. `crates/rho-protocol` depends on no other rho crate, so an SDK or application major release cannot break frontends that only speak the daemon protocol. `crates/rho-a2ui` depends on no other rho crate either, so clients such as rho-ui can use the A2UI core without the rest of rho.
+- Package dependency boundaries are also declared in `forbidden_package_dependencies` so lower-level crates cannot depend on the application or reverse the intended layering. `crates/rho-protocol` depends on no other rho crate, so an SDK or application major release cannot break frontends that only speak the daemon protocol. `crates/rho-a2ui` depends on no other rho crate either, so clients such as rho-ui can use the A2UI core without the rest of rho. `crates/rho-browser` depends on no other rho crate, so the browser driver stays generic: tools, permissions and sessions build on it.
 
 Current legacy file budgets are: none.
 

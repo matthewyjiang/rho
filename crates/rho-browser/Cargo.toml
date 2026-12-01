@@ -1,0 +1,32 @@
+[package]
+name = "rho-browser"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+description = "Rho's browser engine driver: chrome-headless-shell over the Chrome DevTools Protocol pipe"
+license = "MIT"
+repository = "https://github.com/matthewyjiang/rho"
+readme = "README.md"
+keywords = ["agent", "browser", "cdp", "chrome", "devtools"]
+categories = ["asynchronous", "web-programming"]
+include = ["/src/**", "/tests/**", "/CHANGELOG.md", "/README.md", "/LICENSE"]
+
+# Generic browser infrastructure: it knows nothing about tools, permissions or
+# sessions, so it depends on no other rho crate. scripts/architecture.json
+# enforces that boundary.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1.36", features = ["macros", "process", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+
+[dev-dependencies]
+pretty_assertions = "1"
+tempfile = "3"
+tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "time"] }
