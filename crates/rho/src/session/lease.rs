@@ -113,7 +113,7 @@ pub(crate) enum InUseBy {
 }
 
 impl SessionInUse {
-    #[cfg(test)]
+    /// What holds the session.
     pub(crate) fn by(&self) -> InUseBy {
         self.by
     }

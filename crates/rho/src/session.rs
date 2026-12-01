@@ -69,7 +69,7 @@ pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
 pub(crate) use id_match::SavedInManyWorkspaces;
-pub(crate) use lease::{is_held_alone, SessionInUse};
+pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
@@ -537,6 +537,11 @@ impl Session {
     /// The session this one forks, or `None` when it is not a fork.
     pub(crate) fn forked_from(&self) -> anyhow::Result<Option<SessionTarget>> {
         agent_identity::read_forked_from(&self.path)
+    }
+
+    /// [`Self::subagent_parent_by_id`] of this session.
+    pub(crate) fn subagent_parent(&self) -> anyhow::Result<Option<SessionTarget>> {
+        agent_identity::read_subagent_parent(&self.path)
     }
 
     /// The child agent id when the session was rebound as a delegated agent.

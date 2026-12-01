@@ -7,7 +7,7 @@ use rho_sdk::provider::ModelProvider;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use super::{background::SessionBackground, open::OpenedSession, LoadedSession, Sessions};
+use super::{background::SessionBackground, open::OpenedSession, LoadedSession, Owner, Sessions};
 use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, TurnRecord},
@@ -67,6 +67,23 @@ pub(super) async fn load_waiting_on(
         sessions,
         LoadedSession {
             background,
+            ..session
+        },
+    )
+}
+
+/// A saved session loaded in `sessions` as [`load`] loads it, owned by
+/// `owner`, as a fork or a subagent's session a person reopened is.
+pub(super) async fn load_owned(
+    sessions: &Sessions,
+    root: &TempDir,
+    owner: Owner,
+) -> Arc<LoadedSession> {
+    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    insert(
+        sessions,
+        LoadedSession {
+            owner: Some(owner),
             ..session
         },
     )

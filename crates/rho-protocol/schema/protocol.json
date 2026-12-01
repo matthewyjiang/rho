@@ -2765,7 +2765,7 @@
       "description": "How a client offers a question's suggested answer."
     },
     "DeleteWork": {
-      "description": "What [`SESSION_DELETE`] does with a session's work: its turn under way,\nwhichever client started it, and its background work, the processes,\nworkflow runs and subagents its turns started and the results of\nfinished work no turn took yet. The session's loaded forks, deleted with\nit, are treated the same. The daemon reads it, so it has no `Unknown`.",
+      "description": "What [`SESSION_DELETE`] does with a session's work: its turn under way,\nwhichever client started it, and its background work, the processes,\nworkflow runs and subagents its turns started and the results of\nfinished work no turn took yet. The loaded sessions it owns, its forks\nand its subagents' sessions a person reopened, deleted with it, are\ntreated the same. The daemon reads it, so it has no `Unknown`.",
       "oneOf": [
         {
           "const": "refuse",

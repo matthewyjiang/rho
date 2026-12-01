@@ -557,21 +557,18 @@ pub(super) async fn settled_job(
     settled(sandbox, client, |job| job.session.as_ref() == Some(session)).await
 }
 
-/// Polls `rho/job/list` until the job `pick` picks is in a state other than
-/// queued, running, or waiting for input, and returns the job then.
+/// Polls `rho/job/list` until it lists the job `pick` picks, in a state
+/// other than queued, running, or waiting for input, and returns the job
+/// then. A job not listed yet is polled for as one still running is.
 pub(super) async fn settled(
     sandbox: &Sandbox,
     client: &Client,
     pick: impl Fn(&JobSummary) -> bool,
 ) -> JobSummary {
     sandbox
-        .poll_until("the job to end", async || {
+        .poll_until("the job to be listed and end", async || {
             let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
-            let job = jobs
-                .jobs
-                .into_iter()
-                .find(&pick)
-                .expect("the daemon lists the job");
+            let job = jobs.jobs.into_iter().find(&pick)?;
             match job.state {
                 JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
                 JobState::Idle

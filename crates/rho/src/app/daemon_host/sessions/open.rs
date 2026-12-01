@@ -532,7 +532,8 @@ async fn open_runtime(
         Opening::Fork(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(parent.id())?)),
         Opening::Saved(stored) => match stored.forked_from()? {
             Some(parent) => Some(Owner::Forked(rho_sdk::SessionId::from_string(&parent.id)?)),
-            None => StoredSession::subagent_parent_by_id(stored.cwd(), stored.id())?
+            None => stored
+                .subagent_parent()?
                 .map(|parent| rho_sdk::SessionId::from_string(&parent.id).map(Owner::Delegated))
                 .transpose()?,
         },

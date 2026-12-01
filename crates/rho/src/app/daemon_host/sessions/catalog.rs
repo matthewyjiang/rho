@@ -11,9 +11,10 @@
 //! nothing else refuses, or one with a settings change queued or applying,
 //! or whose delete the store would refuse, holds it from prompts and
 //! changes while it tears it down, and then detaches its clients as
-//! `deleted`. The session's loaded forks, whose
-//! files the store deletes with it, are checked and unloaded with it: one
-//! that refuses refuses the delete, and leaves them all loaded.
+//! `deleted`. The loaded sessions it owns, at any depth, its forks and the
+//! subagents' sessions a person reopened, whose files the store deletes
+//! with it, are checked and unloaded with it: one that refuses refuses the
+//! delete, and leaves them all loaded.
 
 use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 
@@ -141,14 +142,7 @@ impl Sessions {
         // is not, and the store refuses the delete while it holds its file.
         let _unloading = self.unloading.read().await;
         let _reopening = self.reopening.lock(&id).await;
-        let owned: Vec<(SessionId, Owner)> = self
-            .loaded()
-            .values()
-            .filter_map(|session| {
-                let owner = session.owner.as_ref()?;
-                (owner.session() == &id).then(|| (session.id.clone(), owner.clone()))
-            })
-            .collect();
+        let owned = self.owned_by(&id);
         let mut _reopening_owned = Vec::with_capacity(owned.len());
         for (child, _) in &owned {
             _reopening_owned.push(self.reopening.lock(child).await);
@@ -238,12 +232,12 @@ impl Sessions {
             .collect();
         self.subagents.feeds().forget(&owners);
         // A T3 wake watcher's recorded wait, and the pull requests a session
-        // linked, go with it and its forks.
-        let forks = unloaded
+        // linked, go with it and the sessions it owns.
+        let owned = unloaded
             .iter()
             .map(|session| &session.id)
-            .filter(|fork| **fork != id);
-        for gone in std::iter::once(&id).chain(forks) {
+            .filter(|owned| **owned != id);
+        for gone in std::iter::once(&id).chain(owned) {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
         }
@@ -449,10 +443,37 @@ impl Drop for HeldToDelete {
     }
 }
 
-/// `error`, which a fork of session `id` refused its delete with, said of
-/// that fork: forks are not listed, so the person knows it as a side chat.
-/// `error`, said of a session `owner` owns, which the delete of `owner`'s
-/// session reached.
+impl Sessions {
+    /// The loaded sessions session `id` owns, at any depth, as the store
+    /// deletes them with it, each with its own owner: its forks, the
+    /// subagents' sessions a person reopened, and theirs.
+    fn owned_by(&self, id: &SessionId) -> Vec<(SessionId, Owner)> {
+        let loaded = self.loaded();
+        let mut owned: Vec<(SessionId, Owner)> = Vec::new();
+        let mut owners = vec![id.clone()];
+        // Each pass takes the sessions the last one found own; a session
+        // owns no session that owns it, so the passes end.
+        while !owners.is_empty() {
+            let found: Vec<(SessionId, Owner)> = loaded
+                .values()
+                .filter_map(|session| {
+                    let owner = session.owner.as_ref()?;
+                    owners
+                        .contains(owner.session())
+                        .then(|| (session.id.clone(), owner.clone()))
+                })
+                .filter(|(child, _)| child != id && owned.iter().all(|(seen, _)| seen != child))
+                .collect();
+            owners = found.iter().map(|(child, _)| child.clone()).collect();
+            owned.extend(found);
+        }
+        owned
+    }
+}
+
+/// `error`, which a session the delete reached refused it with, said of
+/// that session by what `owner`, its own owner, makes it: neither forks nor
+/// subagents' sessions are listed, so the person knows them so.
 fn in_owned(error: RpcError, owner: &Owner) -> RpcError {
     let message = match owner {
         Owner::Forked(id) => format!("a side chat forked from session {id}: {}", error.message),

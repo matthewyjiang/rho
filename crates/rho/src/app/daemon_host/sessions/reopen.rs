@@ -39,7 +39,7 @@ use crate::{
         jobs::{JobId, JobRecord, SessionJob},
         wire::session_from_wire,
     },
-    session::{Session as StoredSession, SessionInUse, SessionOrigin},
+    session::{InUseBy, Session as StoredSession, SessionInUse, SessionOrigin},
 };
 
 impl Sessions {
@@ -252,7 +252,7 @@ pub(super) async fn saved_session(
 pub(super) async fn saved_to_read(id: &SessionId) -> Result<StoredSession, RpcError> {
     let cwd = saved_workspace(id).await?;
     let id = id.clone();
-    tokio::task::spawn_blocking(move || open_exact(&cwd, &id))
+    tokio::task::spawn_blocking(move || open_exact(&cwd, &id).map_err(RpcError::from))
         .await
         .map_err(|error| store_failed(LOOK_UP, &error.into()))?
 }
@@ -260,16 +260,32 @@ pub(super) async fn saved_to_read(id: &SessionId) -> Result<StoredSession, RpcEr
 /// What a failed lookup of a saved session could not do.
 const LOOK_UP: &str = "look the session up";
 
+/// Why [`open_exact`] could not open a session.
+enum NotOpened {
+    /// Something else holds it.
+    InUse(SessionInUse),
+    Refused(RpcError),
+}
+
+impl From<NotOpened> for RpcError {
+    fn from(not_opened: NotOpened) -> Self {
+        match not_opened {
+            NotOpened::InUse(in_use) => in_use_error(&in_use),
+            NotOpened::Refused(error) => error,
+        }
+    }
+}
+
 /// Opens the session saved under `id` in `cwd`'s workspace, unless another
 /// process has it open, or this one alone. Blocking.
-fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, RpcError> {
+fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, NotOpened> {
     match StoredSession::open_exact_in_workspace(cwd, id.as_str()) {
         Ok(Some((stored, _history))) => Ok(stored),
         // Deleted since the index named it.
-        Ok(None) => Err(not_found(id)),
+        Ok(None) => Err(NotOpened::Refused(not_found(id))),
         Err(error) => match error.downcast::<SessionInUse>() {
-            Ok(in_use) => Err(in_use_error(&in_use)),
-            Err(error) => Err(open_failed(error)),
+            Ok(in_use) => Err(NotOpened::InUse(in_use)),
+            Err(error) => Err(NotOpened::Refused(open_failed(error))),
         },
     }
 }
@@ -277,7 +293,14 @@ fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, RpcError> {
 /// [`open_exact`], for `purpose`, unless `purpose` refuses it (see
 /// [`SavedFor`]). Blocking.
 fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSession, RpcError> {
-    let stored = open_exact(cwd, id)?;
+    let stored = open_exact(cwd, id).map_err(|not_opened| match (purpose, not_opened) {
+        // Only a subagent's session is held alone (below), which no fork
+        // takes, so the fork is refused as for good, not as for now.
+        (SavedFor::Fork, NotOpened::InUse(in_use)) if in_use.by() == InUseBy::OpenAloneHere => {
+            super::fork::unforkable(id.as_str(), super::fork::SUBAGENTS)
+        }
+        (_, not_opened) => not_opened.into(),
+    })?;
     let origin = stored.origin().map_err(open_failed)?;
     match (origin, purpose) {
         (Some(SessionOrigin::WorkflowNode), SavedFor::Turns | SavedFor::Fork) => {
