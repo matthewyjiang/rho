@@ -71,9 +71,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         executable::resolve(environment).map_err(|error| error.to_string())
     }
 
-    /// Argv carries no identity (the model is a config option), so frozen
-    /// workflow argv has nothing to overlay.
-    fn spawn_plan(&self, _frozen: Option<Vec<String>>) -> Result<AcpSpawnPlan, String> {
+    fn spawn_plan(&self) -> Result<AcpSpawnPlan, String> {
         let prepared = self
             .prepared
             .as_ref()
@@ -85,7 +83,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         })
     }
 
-    fn prepare(&mut self, run_dir: &Path) -> Result<Vec<String>, String> {
+    fn prepare(&mut self, run_dir: &Path) -> Result<(), String> {
         // Binding refuses these first; checking again keeps a run that skipped
         // binding closed, and fails through the terminal artifact.
         let fence = AntigravityFence::new(self.permission_mode, &self.tools)
@@ -94,7 +92,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             format!("antigravity: could not write the run's agy agent: {error}")
         })?;
         self.prepared = Some(Prepared { fence, agent });
-        Ok(Vec::new())
+        Ok(())
     }
 
     fn log_path(&self, output_file: &Path) -> PathBuf {

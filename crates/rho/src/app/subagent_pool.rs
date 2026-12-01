@@ -139,7 +139,7 @@ pub(crate) struct StartedSubagent {
     /// The run's id among its parent session's runs.
     pub(crate) run_id: String,
     /// The Rho session the run writes; `None` for a run on another runtime
-    /// (Claude, Cursor, Antigravity), which keeps that runtime's own.
+    /// (Claude, Antigravity), which keeps that runtime's own.
     pub(crate) session: Option<rho_sdk::SessionId>,
     /// The directory the run works in.
     pub(crate) workspace: PathBuf,

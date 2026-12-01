@@ -21,7 +21,7 @@ use crate::{
     agent::AgentRuntime,
     claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
     config::{Config, InternalAgentModelConfig, InternalAgentTarget},
-    subagent::RunStatus,
+    subagent::{RecordedRuntime, RunStatus},
 };
 
 /// The model behind one piece of work, named for prompt and status text.
@@ -36,7 +36,7 @@ use crate::{
 pub(crate) enum PromptModel {
     /// A model Rho drives through one of its providers.
     Rho { provider: String, model: String },
-    /// An external CLI runtime (Claude Code, Cursor Agent, or Antigravity).
+    /// An external CLI runtime (Claude Code or Antigravity).
     ///
     /// `runtime` is any runtime but [`AgentRuntime::Rho`].
     /// `requested` is the model Rho passes through, or `None` when the runtime
@@ -89,16 +89,17 @@ impl PromptModel {
     /// nothing resolved yet, the label still says the CLI chooses.
     pub(crate) fn from_run_status(status: &RunStatus) -> Option<Self> {
         match status.runtime {
-            Some(
-                runtime @ (AgentRuntime::ClaudeCli
-                | AgentRuntime::Cursor
-                | AgentRuntime::Antigravity),
-            ) => Some(Self::ExternalCli {
+            Some(RecordedRuntime::Known(
+                runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity),
+            )) => Some(Self::ExternalCli {
                 runtime,
                 requested: non_empty(status.model.as_deref()),
                 resolved: non_empty(status.runtime_model.as_deref()),
             }),
-            Some(AgentRuntime::Rho) | None => Some(Self::Rho {
+            // A retired runtime's run shows its recorded provider and model, when
+            // both are set; this build no longer knows how it chose a model.
+            Some(RecordedRuntime::Known(AgentRuntime::Rho) | RecordedRuntime::Retired(_))
+            | None => Some(Self::Rho {
                 provider: non_empty(status.provider.as_deref())?,
                 model: non_empty(status.model.as_deref())?,
             }),
@@ -125,7 +126,6 @@ impl PromptModel {
                 AgentRuntime::ClaudeCli => {
                     describe_claude_cli(requested.as_deref(), resolved.as_deref())
                 }
-                AgentRuntime::Cursor => describe_cursor(requested.as_deref(), resolved.as_deref()),
                 AgentRuntime::Antigravity => describe_antigravity(requested.as_deref()),
                 AgentRuntime::Rho => {
                     unreachable!("PromptModel::ExternalCli is only for external runtimes")
@@ -170,14 +170,6 @@ fn one_line(text: String) -> String {
 /// ids are looked up under Anthropic even though `claude-code` is what Rho
 /// shows as the source.
 const CLAUDE_CATALOG_PROVIDER: &str = "anthropic";
-
-fn describe_cursor(requested: Option<&str>, resolved: Option<&str>) -> String {
-    use crate::cursor_runtime::models::CURSOR_SOURCE_LABEL;
-    match resolved.or(requested) {
-        Some(model) => rho_providers::provider::model_reference(CURSOR_SOURCE_LABEL, model),
-        None => format!("{CURSOR_SOURCE_LABEL} (no model pinned; Cursor chooses)"),
-    }
-}
 
 /// Antigravity reports no resolved model id; the pin is what runs.
 fn describe_antigravity(requested: Option<&str>) -> String {

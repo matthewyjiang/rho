@@ -6,18 +6,18 @@ use super::{format_snapshot, SnapshotFormat};
 use crate::{
     agent::AgentRuntime,
     session::SessionPersistence,
-    subagent::{RunState, RunStatus},
+    subagent::{RecordedRuntime, RetiredRuntime, RunState, RunStatus},
     tools::agent::SubagentSnapshot,
 };
 
 // Covers: a session line offers a resume command only for a session that can
-// be resumed: a Cursor ACP id is not a `cursor-agent --resume` id, and a
-// Claude session a `--no-save` run discarded is gone, so a hint would send
-// the model astray.
+// be resumed: Rho offers no resume command for an Antigravity ACP id, a
+// Claude session a `--no-save` run discarded is gone, and a retired runtime's
+// id is not a Claude one, so a hint would send the model astray.
 // Owner: agent output
 #[test]
 fn session_line_offers_resume_only_for_a_resumable_session() {
-    let session_line = |runtime: AgentRuntime, persistence: SessionPersistence| {
+    let session_line = |runtime: RecordedRuntime, persistence: SessionPersistence| {
         let snapshot = SubagentSnapshot {
             prior_notices: Vec::new(),
             persistence,
@@ -40,17 +40,25 @@ fn session_line_offers_resume_only_for_a_resumable_session() {
     };
     assert_eq!(
         [
-            session_line(AgentRuntime::Cursor, SessionPersistence::Saved),
-            session_line(AgentRuntime::ClaudeCli, SessionPersistence::Saved),
-            session_line(AgentRuntime::ClaudeCli, SessionPersistence::Ephemeral),
+            session_line(AgentRuntime::Antigravity.into(), SessionPersistence::Saved),
+            session_line(AgentRuntime::ClaudeCli.into(), SessionPersistence::Saved),
+            session_line(
+                AgentRuntime::ClaudeCli.into(),
+                SessionPersistence::Ephemeral
+            ),
+            session_line(
+                RecordedRuntime::Retired(RetiredRuntime::Cursor),
+                SessionPersistence::Saved,
+            ),
         ],
         [
-            Some("cursor session: sess-1".to_owned()),
+            Some("antigravity session: sess-1".to_owned()),
             Some(
                 "claude session: sess-1 (resume with `claude-agent-acp --cli --resume sess-1`)"
                     .to_owned()
             ),
             Some("claude session: sess-1".to_owned()),
+            None,
         ]
     );
 }

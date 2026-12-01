@@ -1,8 +1,8 @@
 //! `rho __acp-fixture-agent`: the scripted ACP agent on stdio, debug builds only.
 //!
-//! PTY end-to-end tests put a `cursor-agent` shim on PATH that execs this, so
-//! the real delegated path (binding, spawn, fence, ACP driver, artifacts) runs
-//! offline against a deterministic peer.
+//! PTY end-to-end tests put a vendor shim (`claude-agent-acp`, `agy`) on PATH
+//! that execs this, so the real delegated path (binding, spawn, fence, ACP
+//! driver, artifacts) runs offline against a deterministic peer.
 
 use agent_client_protocol::Stdio;
 

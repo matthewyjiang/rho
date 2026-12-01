@@ -291,9 +291,6 @@ fn resolve_agent(
         BoundRuntime::ClaudeCli {
             permission_mode, ..
         }
-        | BoundRuntime::Cursor {
-            permission_mode, ..
-        }
         | BoundRuntime::Antigravity {
             permission_mode, ..
         } => permission_mode.to_string(),
@@ -304,7 +301,6 @@ fn resolve_agent(
         runtime: match bound.runtime() {
             BoundRuntime::Rho { .. } => crate::workflow::AgentRuntime::Rho,
             BoundRuntime::ClaudeCli { .. } => crate::workflow::AgentRuntime::ClaudeCli,
-            BoundRuntime::Cursor { .. } => crate::workflow::AgentRuntime::Cursor,
             BoundRuntime::Antigravity { .. } => crate::workflow::AgentRuntime::Antigravity,
         },
         source_origin,
@@ -363,35 +359,6 @@ fn resolve_agent(
                 executable_identity: Some(executable_identity),
                 // The adapter takes no arguments; the session carries identity.
                 arguments: Vec::new(),
-                ..common
-            }
-        }
-        BoundRuntime::Cursor {
-            model,
-            tools,
-            permission_mode,
-        } => {
-            let (executable, executable_identity) =
-                host.resolve_executable(crate::cursor_runtime::models::CURSOR_PROGRAM)?;
-            let allowed =
-                crate::cursor_runtime::spawn::map_permission_mode(*permission_mode, tools)?;
-            let capabilities = allowed
-                .tools()
-                .iter()
-                .map(|tool| tool.as_flag().to_owned())
-                .collect();
-            let plan = crate::cursor_runtime::spawn::build_spawn_plan(
-                &crate::cursor_runtime::spawn::CursorSpawnRequest {
-                    model: model.clone(),
-                    cwd: host.workspace().to_path_buf(),
-                },
-            );
-            ResolvedAgent {
-                model: model.clone(),
-                capabilities,
-                executable: Some(crate::paths::display(&executable)),
-                executable_identity: Some(executable_identity),
-                arguments: plan.args,
                 ..common
             }
         }
@@ -456,7 +423,7 @@ fn resolve_executable_path(
     let path = Path::new(executable);
     // Every branch canonicalizes: validation requires the frozen path to equal
     // the identity's canonical path, and PATH entries are often symlinks
-    // (`~/.local/bin/cursor-agent -> versions/<v>/cursor-agent`).
+    // (`~/.local/bin/agy -> versions/<v>/agy`).
     let resolved = if path.components().count() == 1 {
         crate::executable::find_on(executable, search_path)
             .ok_or_else(|| anyhow::anyhow!("executable '{executable}' was not found on PATH"))?

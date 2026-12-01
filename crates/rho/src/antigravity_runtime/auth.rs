@@ -16,7 +16,7 @@ use crate::session_environment::Ambient;
 
 use super::executable::{self, AntigravityExecutableError, AGY_PROGRAM};
 
-/// Same budget as the Claude and Cursor probes: cold starts and keychain
+/// Same budget as the Claude probe: cold starts and keychain
 /// access can take seconds.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 

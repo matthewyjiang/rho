@@ -49,15 +49,15 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Anthropic"),
     Step::AssertText("Moonshot AI"),
     Step::Custom(assert_claude_code_absent_from_login_groups),
-    // Cursor is a delegated runtime nested under SpaceXAI, not a top-level row;
-    // searching for it still lands on the owning group.
-    Step::TypeIntoField("cursor"),
+    // Antigravity is a delegated runtime nested under Google, not a top-level
+    // row; searching for it still lands on the owning group.
+    Step::TypeIntoField("antigravity"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Select SpaceXAI login method",
+        text: "Select Google login method",
         timeout: SETTLE,
     },
-    Step::AssertText("Cursor (delegation only)"),
+    Step::AssertText("Antigravity (delegation only)"),
     Step::Key(Key::Esc),
     Step::WaitText {
         text: "Select provider to login",
@@ -116,7 +116,8 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::AssertText("Uses Claude Code through"),
-    Step::AssertText("Claude Code manages credentials"),
+    // The pane ends the detail with an ellipsis at the default width.
+    Step::AssertText("Claude Code manages"),
     // Choose API Key deliberately after browsing methods, not by default selection.
     Step::TypeIntoField("API Key"),
     Step::WaitText {

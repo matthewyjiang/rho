@@ -5,18 +5,14 @@ use rho_providers::credentials::CredentialStore;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec,
-        AntigravityTool, CursorTool, ModelPolicy, PromptPolicy, ReasoningLevel, ToolCapability,
-        ToolPolicy,
+        AntigravityTool, ModelPolicy, PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
     },
     config::Config,
 };
 
 #[path = "agent_binding_acp.rs"]
 mod acp;
-use acp::{
-    bind_antigravity_runtime, bind_cursor_runtime, frozen_antigravity_runtime,
-    frozen_cursor_runtime,
-};
+use acp::{bind_antigravity_runtime, frozen_antigravity_runtime};
 #[path = "agent_binding_model_override.rs"]
 mod model_override;
 pub(crate) use model_override::ModelOverride;
@@ -97,7 +93,6 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
 pub(crate) enum CapacityClass {
     Rho,
     Claude,
-    Cursor,
     Antigravity,
 }
 
@@ -125,15 +120,6 @@ pub(crate) enum BoundRuntime {
         /// Definition `reasoning:`. `None` inherits Claude's default effort.
         reasoning: Option<crate::agent::ReasoningLevel>,
     },
-    Cursor {
-        /// Cursor `--model` value, byte-for-byte from the definition when set.
-        /// `None` means inherit Cursor's own default (no `--model` flag).
-        model: Option<String>,
-        tools: Vec<CursorTool>,
-        /// Snapshot of the parent permission mode at bind time. Cursor spawn
-        /// maps this; Auto / Allow edits / Supervised already failed at bind.
-        permission_mode: crate::permission::PermissionMode,
-    },
     Antigravity {
         /// Session `model` config option. `None` keeps the server default.
         model: Option<String>,
@@ -149,7 +135,6 @@ impl BoundRuntime {
         match self {
             Self::Rho { .. } => CapacityClass::Rho,
             Self::ClaudeCli { .. } => CapacityClass::Claude,
-            Self::Cursor { .. } => CapacityClass::Cursor,
             Self::Antigravity { .. } => CapacityClass::Antigravity,
         }
     }
@@ -184,9 +169,7 @@ impl BoundAgent {
     pub(crate) fn rho_config(&self) -> Option<&Config> {
         match &self.runtime {
             BoundRuntime::Rho { config, .. } => Some(config.as_ref()),
-            BoundRuntime::ClaudeCli { .. }
-            | BoundRuntime::Cursor { .. }
-            | BoundRuntime::Antigravity { .. } => None,
+            BoundRuntime::ClaudeCli { .. } | BoundRuntime::Antigravity { .. } => None,
         }
     }
 
@@ -204,11 +187,6 @@ impl BoundAgent {
                 requested: model.clone(),
                 resolved: None,
             },
-            BoundRuntime::Cursor { model, .. } => PromptModel::ExternalCli {
-                runtime: crate::agent::AgentRuntime::Cursor,
-                requested: model.clone(),
-                resolved: None,
-            },
             BoundRuntime::Antigravity { model, .. } => PromptModel::ExternalCli {
                 runtime: crate::agent::AgentRuntime::Antigravity,
                 requested: model.clone(),
@@ -221,9 +199,7 @@ impl BoundAgent {
     pub(crate) fn rho_capabilities(&self) -> Option<&AgentCapabilities> {
         match &self.runtime {
             BoundRuntime::Rho { capabilities, .. } => Some(capabilities),
-            BoundRuntime::ClaudeCli { .. }
-            | BoundRuntime::Cursor { .. }
-            | BoundRuntime::Antigravity { .. } => None,
+            BoundRuntime::ClaudeCli { .. } | BoundRuntime::Antigravity { .. } => None,
         }
     }
 
@@ -258,15 +234,6 @@ impl BoundAgent {
                 model: Some(config.model.clone()),
                 runtime: crate::agent::AgentRuntime::Rho,
                 reasoning: Some(config.reasoning),
-            },
-            BoundRuntime::Cursor { model, .. } => crate::run_artifacts::RunArtifactIdentity {
-                agent_id: self.id().to_string(),
-                agent_fingerprint: self.fingerprint().to_string(),
-                provider: crate::cursor_runtime::models::CURSOR_SOURCE_LABEL.into(),
-                // `None` means no `--model` pin; Cursor chooses.
-                model: model.clone(),
-                runtime: crate::agent::AgentRuntime::Cursor,
-                reasoning: None,
             },
             BoundRuntime::Antigravity { model, .. } => crate::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
@@ -367,9 +334,6 @@ impl AgentBinder {
             AgentRuntimeSpec::ClaudeCli(config) => {
                 bind_claude_runtime(&definition, config, &invocation, host_config)?
             }
-            AgentRuntimeSpec::Cursor(config) => {
-                bind_cursor_runtime(&definition, config, &invocation, host_config)?
-            }
             AgentRuntimeSpec::Antigravity(config) => {
                 bind_antigravity_runtime(&definition, config, &invocation, host_config)?
             }
@@ -432,11 +396,11 @@ impl AgentBinder {
                     capabilities,
                 }
             }
-            crate::workflow::AgentRuntime::Cursor => {
-                frozen_cursor_runtime(frozen, permission_mode)?
-            }
             crate::workflow::AgentRuntime::Antigravity => {
                 frozen_antigravity_runtime(frozen, permission_mode)?
+            }
+            crate::workflow::AgentRuntime::RetiredCursor => {
+                return Err(retired_runtime_refusal(frozen))
             }
             crate::workflow::AgentRuntime::ClaudeCli => {
                 // Plans frozen for the retired `claude -p` runtime recorded its
@@ -872,6 +836,17 @@ set a Claude model name or alias (for example opus), not '{model}'",
             .expect("run step limit fits in u64"),
         reasoning,
     })
+}
+
+/// Why a frozen agent planned for a runtime rho no longer ships cannot run.
+/// Workflow recheck reports it before verifying the plan's executables, and
+/// binding reports it again for any path that skipped the recheck.
+pub(crate) fn retired_runtime_refusal(frozen: &crate::workflow::ResolvedAgent) -> anyhow::Error {
+    anyhow::anyhow!(
+        "frozen agent '{}' was planned for the retired {} runtime; plan the workflow again",
+        frozen.agent_id,
+        frozen.runtime
+    )
 }
 
 #[cfg(test)]

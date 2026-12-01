@@ -7,9 +7,6 @@ use super::CliExecutable;
 pub(crate) struct CliSessionOverrides {
     /// Binary to run instead of the resolved one.
     pub(crate) executable: Option<CliExecutable>,
-    /// Frozen workflow identity arguments. Permission-sensitive flags are not
-    /// reused as-is; launch regenerates those from the effective bound mode.
-    pub(crate) frozen_argv: Option<Vec<String>>,
     /// Title generated for this run. The artifact sink reads it; the watch
     /// channel stays one-way.
     pub(crate) live_title: Option<crate::run_artifacts::LiveRunTitle>,

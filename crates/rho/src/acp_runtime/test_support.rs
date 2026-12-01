@@ -68,15 +68,15 @@ impl AcpAgentPolicy for TestPolicy {
     ) -> Result<CliExecutable, String> {
         Err("test must inject executable".into())
     }
-    fn spawn_plan(&self, _frozen: Option<Vec<String>>) -> Result<AcpSpawnPlan, String> {
+    fn spawn_plan(&self) -> Result<AcpSpawnPlan, String> {
         Ok(AcpSpawnPlan {
             argv: self.argv.clone(),
             cwd: self.cwd.clone(),
             env: self.env.clone(),
         })
     }
-    fn prepare(&mut self, _run_dir: &Path) -> Result<Vec<String>, String> {
-        Ok(vec![])
+    fn prepare(&mut self, _run_dir: &Path) -> Result<(), String> {
+        Ok(())
     }
     fn log_path(&self, output: &Path) -> PathBuf {
         output.with_file_name("fake.stderr.log")
@@ -108,7 +108,7 @@ pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessi
             agent_fingerprint: "test-fingerprint".into(),
             provider: "fake-acp".into(),
             model: None,
-            runtime: AgentRuntime::Cursor,
+            runtime: AgentRuntime::Antigravity,
             reasoning: None,
         },
         prompt: "task".into(),

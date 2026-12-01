@@ -76,8 +76,8 @@ rho sessions rename <ID> <TITLE>   # runs get no automatic title
 sessions.
 
 `rho run --no-save` leaves nothing to export or resume. Its Rho and
-`claude-cli` subagents don't save either, but `cursor` and `antigravity`
-subagents and workflow nodes still do. This is not a privacy mode. Providers
+`claude-cli` subagents don't save either, but `antigravity` subagents and
+workflow nodes still do. This is not a privacy mode. Providers
 still receive requests, and usage records, logs, and hooks may keep their own
 data.
 
@@ -315,8 +315,8 @@ and leaves the turn running.
 | A detached run hit its `--timeout` | `timeout` | `124` |
 
 Pass a subagent's job id to watch its run. Watching is read-only, because the
-run's questions go to the session that started it. Rho can't follow Claude,
-Cursor, or Antigravity subagents, and the error names the session to attach to
+run's questions go to the session that started it. Rho can't follow Claude
+or Antigravity subagents, and the error names the session to attach to
 instead.
 
 `rho attach` fails with exit code `1` when no daemon is running, because it

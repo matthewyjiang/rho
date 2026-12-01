@@ -46,11 +46,11 @@ fn prepared_run_pins_agent_mode_permissions_and_model() {
             PermissionDecision::Reject,
             "{mode}: before prepare"
         );
-        assert!(policy.spawn_plan(None).is_err(), "{mode}: before prepare");
-        assert_eq!(policy.prepare(run_dir.path()), Ok(vec![]));
+        assert!(policy.spawn_plan().is_err(), "{mode}: before prepare");
+        assert_eq!(policy.prepare(run_dir.path()), Ok(()));
         let agent = policy.prepared.as_ref().unwrap().agent.clone();
         assert_eq!(agent.root, run_dir.path().join("agy"));
-        let argv = policy.spawn_plan(None).unwrap().argv;
+        let argv = policy.spawn_plan().unwrap().argv;
         assert_eq!(
             (
                 argv,

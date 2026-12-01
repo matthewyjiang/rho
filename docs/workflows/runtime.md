@@ -127,7 +127,7 @@ command execution fails closed on other targets, such as macOS and Windows.
 Those targets do not use the verified original path because their current
 process adapter cannot keep the same handle-based guarantee. There,
 `workflow validate`, `plan`, and `start` reject a workflow with a command node
-or an external CLI agent node (Claude CLI, Cursor, or Antigravity) before you
+or an external CLI agent node (Claude CLI or Antigravity) before you
 approve it, with the same error a launch would give. Workflows with only
 in-process Rho agent nodes remain available there.
 

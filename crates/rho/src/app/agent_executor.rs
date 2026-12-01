@@ -103,7 +103,6 @@ impl MessagingSupport {
     fn for_runtime(runtime: &super::agent_binding::BoundRuntime) -> RuntimeMessagingPorts {
         match runtime {
             super::agent_binding::BoundRuntime::ClaudeCli { .. }
-            | super::agent_binding::BoundRuntime::Cursor { .. }
             | super::agent_binding::BoundRuntime::Antigravity { .. } => {
                 let (handle, inbox) = crate::cli_runtime::parent_messages::message_channel();
                 RuntimeMessagingPorts {
@@ -404,9 +403,10 @@ impl AgentExecutor {
                 (None, session)
             }
             // The launch's session is a Rho child's; these runtimes ignore it.
+            // `bind_frozen` above already refused a retired runtime.
             crate::workflow::AgentRuntime::ClaudeCli
-            | crate::workflow::AgentRuntime::Cursor
-            | crate::workflow::AgentRuntime::Antigravity => (
+            | crate::workflow::AgentRuntime::Antigravity
+            | crate::workflow::AgentRuntime::RetiredCursor => (
                 // Checked now to fail the node early; `apply_frozen` checks
                 // again just before spawn, on the launch's own `PATH`.
                 Some(frozen_cli_launch(
@@ -559,15 +559,6 @@ impl AgentExecutor {
                     }
                     crate::claude_runtime::session::run_session(session).await
                 }
-                Launch::Cursor(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.parent_messages = parent_rx;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
-                    if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
-                    }
-                    crate::cursor_runtime::session::run_session(session).await
-                }
                 Launch::Antigravity(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
                     session.parent_messages = parent_rx;
@@ -668,8 +659,8 @@ struct BoundLaunchRequest {
     /// A subagent with its parent, or a workflow node.
     role: SessionRole,
     /// Whether the child's session is saved: a Rho runtime child's session
-    /// file, or a Claude child's Claude session. Cursor and Antigravity have
-    /// no unsaved session, so their children keep theirs either way.
+    /// file, or a Claude child's Claude session. Antigravity has no unsaved
+    /// session, so its children keep theirs either way.
     persistence: SessionPersistence,
     output_file: PathBuf,
     /// Whether a parent session listens for this child's questionnaires.
@@ -690,9 +681,6 @@ struct BoundLaunchRequest {
 struct FrozenCliLaunch {
     /// Frozen image, wrapped in its interpreter when the binary is a script.
     executable: crate::cli_runtime::CliExecutable,
-    /// The CLI's own frozen argv; never contains the interpreter prefix, so
-    /// runtimes can regenerate argv and overlay identity flags from it.
-    arguments: Vec<String>,
     executable_identity: crate::workflow::ExecutableIdentity,
     // Keep descriptor-backed paths alive until the child has exited.
     _verified_executable: crate::workflow::VerifiedExecutable,
@@ -731,7 +719,6 @@ fn frozen_cli_launch(
     };
     Ok(FrozenCliLaunch {
         executable,
-        arguments: agent.arguments,
         executable_identity: identity.clone(),
         _verified_executable: verified_executable,
     })
@@ -748,7 +735,6 @@ fn apply_frozen(
     let expected_identity = frozen.executable_identity;
     let verified_executable = frozen._verified_executable;
     overrides.executable = Some(frozen.executable);
-    overrides.frozen_argv = Some(frozen.arguments);
     overrides.before_spawn = Some(Box::new(move |command| {
         crate::workflow::verify_executable_identity(&expected_identity, search_path.as_deref())
             .map_err(std::io::Error::other)?;

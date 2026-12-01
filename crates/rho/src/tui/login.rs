@@ -155,10 +155,6 @@ impl App {
         }
         match login_target::SignInTarget::parse(&invocation.args) {
             login_target::SignInTarget::ClaudeCode => self.execute_claude_code_logout().await,
-            login_target::SignInTarget::Cursor => {
-                self.report_cursor_logout_unsupported();
-                Ok(())
-            }
             login_target::SignInTarget::Antigravity => {
                 self.report_antigravity_logout_unsupported();
                 Ok(())
@@ -267,7 +263,6 @@ impl App {
             login_target::SignInTarget::ClaudeCode => {
                 self.execute_claude_code_login(terminal).await
             }
-            login_target::SignInTarget::Cursor => self.execute_cursor_login(terminal).await,
             login_target::SignInTarget::Antigravity => {
                 self.execute_antigravity_login(terminal).await
             }
@@ -341,9 +336,8 @@ impl App {
         providers.dedup();
         let providers = providers.join(", ");
         self.insert_entry(&Entry::Error(format!(
-            "unsupported login provider '{provider}'. Use {providers}, /login {}, /login {}, /login {}",
+            "unsupported login provider '{provider}'. Use {providers}, /login {}, /login {}",
             claude_login::CLAUDE_CODE_TARGET,
-            crate::agent::AgentRuntime::Cursor.as_str(),
             crate::agent::AgentRuntime::Antigravity.as_str()
         )));
         self.set_status("login failed");

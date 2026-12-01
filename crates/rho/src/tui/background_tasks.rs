@@ -30,7 +30,6 @@ pub(super) enum TaskId {
     CatalogHydrate,
     UpdateNotice,
     CustomModels,
-    CursorModels,
     SyntaxWarmup,
     InteractiveLogin,
     GithubPr,
@@ -70,7 +69,6 @@ pub(super) enum SessionOutput {
     CatalogHydrate,
     UpdateNotice(Result<Option<String>, JoinError>),
     CustomModels,
-    CursorModels(Result<crate::cursor_runtime::models::RefreshResult, JoinError>),
     SyntaxWarmup,
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
 }
@@ -328,10 +326,6 @@ impl App {
                 Ok(false)
             }
             SessionOutput::CustomModels => Ok(false),
-            SessionOutput::CursorModels(result) => {
-                self.apply_cursor_model_refresh(result);
-                Ok(false)
-            }
             SessionOutput::SyntaxWarmup => {
                 // Rebuild history once the dump is ready so a plain first
                 // paint gets roles.

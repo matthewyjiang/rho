@@ -89,7 +89,6 @@ pub(crate) use upgrade_2x_note::take_upgrade_note;
 /// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
 pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
-pub(crate) const CURSOR_RUNTIME_KEY: &str = "cursor";
 
 /// The conversation model a fresh install starts on.
 pub(crate) const DEFAULT_PROVIDER: &str = "openai";

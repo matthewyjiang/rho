@@ -46,7 +46,8 @@ pub(super) const AGENT_FIELD_CANCEL: &str = "agent_field:cancel";
 pub(super) enum AgentEditPhase {
     Fields,
     Choosing(AgentChoiceField),
-    PickingModel(ModelPickerKind),
+    /// The Rho model catalog.
+    PickingModel,
     /// Multi-select tool list: Enter/Space toggles a row and the picker stays
     /// open; Esc returns to the field list with the toggled draft.
     PickingTools,
@@ -58,13 +59,6 @@ pub(super) const AGENT_TOOL_ROW_PREFIX: &str = "agent_tool:";
 pub(super) const AGENT_TOOL_ALL: &str = "agent_tool_all";
 /// Row that falls back to the bracket-list text input (specifiers, MCP names).
 pub(super) const AGENT_TOOL_OTHER: &str = "agent_tool_other";
-
-/// Which model list the `PickingModel` phase is showing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ModelPickerKind {
-    RhoCatalog,
-    CursorCached,
-}
 
 /// Choice sub-picker fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -392,23 +386,6 @@ pub(super) fn agent_field_picker(draft: &AgentDefinition) -> UiPicker {
                 AGENT_FIELD_INHERIT_CLAUDE_CONFIG,
             ));
         }
-        AgentRuntime::Cursor => {
-            items.push(field_item(
-                "Model",
-                "Cached cursor-agent models, grouped by family. Other… types an id or a bracket override such as name[effort=high,fast=false]. Empty lets Cursor choose.",
-                Some(draft.model_badge()),
-                AGENT_FIELD_MODEL,
-            ));
-            items.push(field_item(
-                "Tools",
-                format!(
-                    "Cursor tools this agent may call. At least one is required.\n\nCurrent\n{}",
-                    draft.tools_summary()
-                ),
-                Some(draft.tools_badge()),
-                AGENT_FIELD_TOOLS,
-            ));
-        }
         AgentRuntime::Antigravity => {
             items.push(field_item(
                 "Model",
@@ -523,9 +500,7 @@ fn agent_choice_picker(
                 PromptPolicy::Replace(_) => "replace",
             };
             let options: &[(&str, &str)] = match draft.runtime.runtime() {
-                AgentRuntime::Cursor | AgentRuntime::Antigravity => {
-                    &[("extend", "Add the body to the system prompt.")]
-                }
+                AgentRuntime::Antigravity => &[("extend", "Add the body to the system prompt.")],
                 AgentRuntime::Rho | AgentRuntime::ClaudeCli => &[
                     ("extend", "Add the body to the system prompt."),
                     (
@@ -551,10 +526,6 @@ fn agent_choice_picker(
                             "Delegate the loop to Claude Code (claude-agent-acp).",
                         ),
                         (
-                            AgentRuntime::Cursor.as_str(),
-                            "Delegate the loop to cursor-agent with a closed tool allow list.",
-                        ),
-                        (
                             AgentRuntime::Antigravity.as_str(),
                             "Delegate the loop to agy acp with a closed tool allow list.",
                         ),
@@ -567,7 +538,7 @@ fn agent_choice_picker(
         AgentChoiceField::ModelPolicy => {
             let current = draft.model_policy_badge();
             let options: &[(&str, &str)] = match draft.runtime.runtime() {
-                AgentRuntime::ClaudeCli | AgentRuntime::Cursor => &[
+                AgentRuntime::ClaudeCli => &[
                     ("inherit", "Inherit the runtime's default model."),
                     ("select", "Pin a model name as --model."),
                 ],
@@ -600,9 +571,9 @@ fn agent_choice_picker(
                     detail: Some(
                         match draft.runtime.runtime() {
                             AgentRuntime::ClaudeCli => "Claude effort level.",
-                            AgentRuntime::Rho
-                            | AgentRuntime::Cursor
-                            | AgentRuntime::Antigravity => "Reasoning level for this agent.",
+                            AgentRuntime::Rho | AgentRuntime::Antigravity => {
+                                "Reasoning level for this agent."
+                            }
                         }
                         .into(),
                     ),
@@ -616,7 +587,6 @@ fn agent_choice_picker(
             let current = match &draft.runtime {
                 AgentRuntimeSpec::ClaudeCli(config) if config.inherit_claude_config => "yes",
                 AgentRuntimeSpec::ClaudeCli(_)
-                | AgentRuntimeSpec::Cursor(_)
                 | AgentRuntimeSpec::Antigravity(_)
                 | AgentRuntimeSpec::Rho { .. } => "no",
             };
@@ -713,16 +683,14 @@ fn selectable_agent_reasoning_levels(
     conversation: ConversationModelView<'_>,
 ) -> Vec<ReasoningLevel> {
     // Claude Code efforts are fixed; Claude model ids are not resolved through
-    // models.dev provider rows in this editor. Cursor and Antigravity take no
+    // models.dev provider rows in this editor. Antigravity takes no
     // reasoning setting.
     let (capabilities, fallback) = match draft.runtime.runtime() {
         AgentRuntime::ClaudeCli => (
             ReasoningCapabilities::Unknown,
             crate::claude_runtime::fence::CLAUDE_EFFORT_LEVELS.levels(),
         ),
-        AgentRuntime::Cursor | AgentRuntime::Antigravity => {
-            (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel])
-        }
+        AgentRuntime::Antigravity => (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel]),
         AgentRuntime::Rho => (
             draft_model_reasoning_capabilities(draft, conversation),
             ReasoningLevel::ALL.as_slice(),

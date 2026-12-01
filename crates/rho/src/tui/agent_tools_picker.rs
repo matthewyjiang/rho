@@ -2,8 +2,8 @@
 //!
 //! Each runtime has its own vocabulary: Rho capabilities (plus `all`), the
 //! offered Claude Code tool names (plus an `Other…` escape to free text for
-//! specifiers and MCP names), and the closed Cursor and Antigravity allow
-//! lists. Rows carry an
+//! specifiers and MCP names), and the closed Antigravity allow
+//! list. Rows carry an
 //! `on` badge when the draft allows them; confirming a row toggles it and the
 //! picker stays open.
 
@@ -12,8 +12,7 @@ use super::{
     PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::agent::{
-    AgentDefinition, AgentRuntimeSpec, AntigravityTool, CursorTool, ToolPolicy,
-    BUILTIN_TOOL_CAPABILITIES,
+    AgentDefinition, AgentRuntimeSpec, AntigravityTool, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 use crate::claude_runtime::tools as claude_tools;
 
@@ -22,7 +21,6 @@ pub(super) fn agent_tools_picker(draft: &AgentDefinition) -> UiPicker {
     let items = match &draft.runtime {
         AgentRuntimeSpec::Rho { tools, .. } => rho_items(tools),
         AgentRuntimeSpec::ClaudeCli(config) => claude_items(config.tools.as_slice()),
-        AgentRuntimeSpec::Cursor(config) => cursor_items(&config.tools),
         AgentRuntimeSpec::Antigravity(config) => antigravity_items(&config.tools),
     };
     UiPicker::edit_agent("tools", items)
@@ -106,20 +104,6 @@ fn claude_items(current: &[String]) -> Vec<PickerItem> {
         ..PickerItem::new("Other…".into(), AGENT_TOOL_OTHER.into())
     });
     items
-}
-
-fn cursor_items(current: &[CursorTool]) -> Vec<PickerItem> {
-    CursorTool::ALL
-        .iter()
-        .map(|tool| {
-            tool_row(
-                tool.label(),
-                format!("{} ({})", tool.detail(), tool.capability_kind().label()),
-                current.contains(tool),
-                format!("{AGENT_TOOL_ROW_PREFIX}{}", tool.as_flag()),
-            )
-        })
-        .collect()
 }
 
 fn antigravity_items(current: &[AntigravityTool]) -> Vec<PickerItem> {

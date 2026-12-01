@@ -107,8 +107,6 @@ mod chrome_pointer;
 mod claude_login;
 mod composer_layout;
 mod copy_actions;
-mod cursor_login;
-mod cursor_model_picker;
 mod custom_provider_login;
 mod during_turn;
 mod exclusive_screen;

@@ -38,9 +38,11 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-// Receipt: OwnedChild's 200 ms termination grace. A cooperative cancel was
-// observed at ~4 ms in the spike; share the existing shutdown budget before
-// forcing termination, rather than leave a hung agent immortal after cancel.
+// Receipt: OwnedChild's 200 ms termination grace. A recorded ACP agent
+// answered `session/cancel` with `stopReason: cancelled` in 4 ms (see the
+// commit that removed the cursor runtime); share the existing shutdown budget
+// before forcing termination, rather than leave a hung agent immortal after
+// cancel.
 pub(super) const CANCEL_DRAIN_BUDGET: Duration = Duration::from_millis(200);
 
 pub(super) struct DriverOutcome {
@@ -440,9 +442,8 @@ async fn dispatch_update<P: AcpAgentPolicy>(
         .if_notification(async |notification: SessionNotification| {
             let (mut update, required_mode, status) = {
                 let policy = policy.lock().expect("ACP policy");
-                let update = policy.normalize_update(notification.update);
-                let status = policy.status_effects(&update);
-                (update, policy.session_mode(), status)
+                let status = policy.status_effects(&notification.update);
+                (notification.update, policy.session_mode(), status)
             };
             for effect in status {
                 sink.apply_effect(effect);

@@ -128,9 +128,7 @@ fn listed(
                                 &format!("/agent:{} <task>", definition.id),
                             )
                         }),
-                        AgentRuntimeSpec::ClaudeCli(_)
-                        | AgentRuntimeSpec::Cursor(_)
-                        | AgentRuntimeSpec::Antigravity(_) => None,
+                        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => None,
                     }
                 }));
             }

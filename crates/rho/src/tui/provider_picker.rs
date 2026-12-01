@@ -56,7 +56,6 @@ fn login_group_search_terms(group: &catalog::LoginGroup) -> Vec<String> {
     for method in delegated_methods(&group.id) {
         terms.push(method.label());
         terms.push(method.value.into());
-        terms.extend(method.aliases.iter().map(|alias| alias.to_string()));
     }
     terms
 }
@@ -238,15 +237,13 @@ mod tests {
             super::super::custom_provider_login::NEW_CUSTOM_RESPONSES_HOST_VALUE,
         ];
         for (filter, expected) in [
-            ("cursor", vec!["xai"]),
-            ("cursor-agent", vec!["xai"]),
             ("antigravity", vec!["google"]),
             ("gemini", vec!["google"]),
             ("claude-code", vec!["anthropic"]),
             ("kimi", vec!["moonshot"]),
             ("muse", vec!["meta"]),
             ("zen", vec!["opencode"]),
-            ("delegation", vec!["anthropic", "google", "xai"]),
+            ("delegation", vec!["anthropic", "google"]),
             ("api", [custom_hosts.as_slice(), &["meta"]].concat()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),

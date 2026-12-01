@@ -33,10 +33,11 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// The agent's program on the `PATH` of `environment`, the one it will
     /// run in (#1659).
     fn resolve_executable(&self, environment: &Ambient) -> Result<CliExecutable, String>;
-    /// Regenerate permission-sensitive flags; frozen argv overlays identity only.
-    fn spawn_plan(&self, frozen: Option<Vec<String>>) -> Result<AcpSpawnPlan, String>;
-    /// Per-run setup; returned notices are rendered before the agent is spawned.
-    fn prepare(&mut self, run_dir: &Path) -> Result<Vec<String>, String>;
+    /// Argv, cwd, and environment for this run, with permission-sensitive
+    /// flags derived from the bound mode.
+    fn spawn_plan(&self) -> Result<AcpSpawnPlan, String>;
+    /// Per-run setup, done before the agent is spawned.
+    fn prepare(&mut self, run_dir: &Path) -> Result<(), String>;
     fn log_path(&self, output_file: &Path) -> PathBuf;
     fn auth_method(&self, advertised: &[AuthMethod]) -> Option<AuthMethodId>;
     /// A required mode must be advertised and successfully set before prompting,
@@ -58,9 +59,6 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// Answer any blocking extension request, including methods without a
     /// session id or underscore prefix. None replies method_not_found.
     fn answer_extension(&self, method: &str, params: &Value) -> Option<ExtensionAnswer>;
-    fn normalize_update(&self, update: SessionUpdate) -> SessionUpdate {
-        update
-    }
     /// Where this agent's subscription rate-limit observations are kept.
     /// `None` records nothing.
     fn rate_limit_recorder(&self) -> Option<Box<dyn RateLimitRecorder>> {

@@ -158,7 +158,7 @@ fn model_pin_outranks_claude_settings() {
         );
         shape.model = model.map(str::to_owned);
         ClaudeAcpPolicy::headless(shape, dir.path().into())
-            .spawn_plan(None)
+            .spawn_plan()
             .unwrap()
             .env
     };

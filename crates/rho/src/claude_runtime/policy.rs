@@ -169,7 +169,7 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
     /// session model from that variable, then the user's `settings.model`
     /// (read whatever `settingSources` says), and never from the `model`
     /// option, so without it a settings file would replace the pin.
-    fn spawn_plan(&self, _frozen: Option<Vec<String>>) -> Result<AcpSpawnPlan, String> {
+    fn spawn_plan(&self) -> Result<AcpSpawnPlan, String> {
         let env = self
             .shape
             .model
@@ -185,11 +185,8 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
 
     /// Binding refuses these modes first; failing here keeps a run that
     /// skipped binding closed.
-    fn prepare(&mut self, _run_dir: &Path) -> Result<Vec<String>, String> {
-        self.fence
-            .as_ref()
-            .map(|_| Vec::new())
-            .map_err(ToString::to_string)
+    fn prepare(&mut self, _run_dir: &Path) -> Result<(), String> {
+        self.fence.as_ref().map(|_| ()).map_err(ToString::to_string)
     }
 
     fn log_path(&self, output_file: &Path) -> PathBuf {

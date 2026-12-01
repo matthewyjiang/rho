@@ -114,7 +114,7 @@ async fn successful_turn_has_one_terminal_write() {
             vec![AttachmentEvent::Completed]
         )
     );
-    // The method sequence is asserted end to end by the Cursor PTY scenario;
+    // The method sequence is asserted end to end by the Antigravity PTY scenario;
     // here only the exact payloads. Rho names itself and claims no client
     // filesystem or terminal support.
     let record = record.lock().unwrap();
@@ -197,9 +197,9 @@ async fn session_parameters_reach_the_agent_before_the_prompt() {
 }
 
 // Covers: a rejected request answers with the agent's own reject option id,
-// and Cursor's later `completed` update for that call cannot masquerade as a
-// successful tool run. The allow path is covered end to end by the Cursor PTY
-// scenario. Owner: ACP request/update loop; the selection table is separate.
+// and the agent's later `completed` update for that call cannot masquerade as
+// a successful tool run. The allow path is covered end to end by the
+// Antigravity PTY scenario. Owner: ACP request/update loop; the selection table is separate.
 #[tokio::test]
 async fn rejected_permission_replies_and_fails_the_completed_card() {
     let dir = tempfile::tempdir().unwrap();
@@ -267,7 +267,7 @@ async fn rejected_permission_replies_and_fails_the_completed_card() {
 
 // Covers: a blocking non-underscore/no-sessionId extension receives either a
 // policy reply or method_not_found, and neither path hangs the prompt turn.
-// Owner: ACP catch-all request routing, not Cursor extension policy.
+// Owner: ACP catch-all request routing, not any agent's extension policy.
 #[tokio::test]
 async fn extension_requests_are_always_answered() {
     let dir = tempfile::tempdir().unwrap();

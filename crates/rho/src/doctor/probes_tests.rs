@@ -18,7 +18,6 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         plan_probes(&config, &config.provider, DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
-            DoctorProbeId::Cursor,
             DoctorProbeId::Antigravity,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
@@ -32,7 +31,6 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         plan_probes(&rtk_off, &rtk_off.provider, DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
-            DoctorProbeId::Cursor,
             DoctorProbeId::Antigravity,
             DoctorProbeId::Daemon,
         ]
@@ -78,7 +76,6 @@ fn assert_endpoint_then_binaries(config: &Config, active_provider: &str, provide
         &probes[1..],
         &[
             DoctorProbeId::Claude,
-            DoctorProbeId::Cursor,
             DoctorProbeId::Antigravity,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,

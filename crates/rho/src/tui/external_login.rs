@@ -29,7 +29,7 @@ pub(super) enum LoginConfirm<S, E> {
         failed_status: &'static str,
         is_binary_missing: fn(&E) -> bool,
     },
-    /// Hand off immediately (Cursor).
+    /// Hand off immediately (Antigravity).
     Direct,
 }
 
@@ -38,7 +38,7 @@ pub(super) enum LoginConfirm<S, E> {
 pub(super) enum CompleteAnnouncement {
     /// Status bar only (Claude already inserted a handoff notice).
     StatusOnly,
-    /// Transcript notice plus status bar (Cursor).
+    /// Transcript notice plus status bar (Antigravity).
     NoticeAndStatus,
 }
 

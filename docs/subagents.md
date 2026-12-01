@@ -21,7 +21,7 @@ rho run --agent worker "address the issue"
 
 Agent switching within an active session is intentionally unsupported.
 
-Unknown frontmatter keys and invalid values make a definition invalid. Rho skips that file and lists it in `/agents`; the rest of the catalog still loads. The field contract is on [definition schema](/subagents/definition-schema). Runtimes and attachment are on [Claude Code](/subagents/claude-cli), [Cursor](/subagents/cursor), [Antigravity](/subagents/antigravity), and [attachment and artifacts](/subagents/attachment-and-artifacts).
+Unknown frontmatter keys and invalid values make a definition invalid. Rho skips that file and lists it in `/agents`; the rest of the catalog still loads. The field contract is on [definition schema](/subagents/definition-schema). Runtimes and attachment are on [Claude Code](/subagents/claude-cli), [Antigravity](/subagents/antigravity), and [attachment and artifacts](/subagents/attachment-and-artifacts).
 
 Use `/agents create` or `/create-agent` to define an agent through a guided questionnaire. Use bare `/agents` to inspect the loaded catalog. Press Enter on an internal agent, or on a Rho-runtime agent from an [Agent Plugin](/integrations/plugins#plugin-agent-models), to set its model override. Press Enter on an agent loaded from `~/.rho/agents` or a trusted project `.agents/agents` directory to edit its definition, or press Delete to remove it after confirmation. Frontmatter fields use structured TUI controls, while the prompt body opens in `$VISUAL` or `$EDITOR`. Review the draft and choose **Save** to validate and write the source file. Agents loaded from `~/.agents/agents`, Agent Plugins, workflows, and built-ins remain read-only; press Enter on one to read its full prompt. A Rho-runtime plugin agent shows its full prompt in the detail pane instead, since Enter sets its model.
 
@@ -73,7 +73,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | --- | --- | --- |
 | `id` | no | Stable lowercase identifier; defaults to the file name |
 | `description` | yes | Description shown by the `agent` tool |
-| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, or `cursor` |
+| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, or `antigravity` |
 | `prompt` | no | `extend` (default) or `replace` |
 | `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For `runtime: claude-cli`: omit, `inherit`, or `select` |
 | `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On `runtime: claude-cli`, the value is passed through as the Claude session `model` option and must be a Claude model name or Claude alias such as `claude-opus-5` (Rho `@alias` references are rejected) |
@@ -134,7 +134,7 @@ cached models, missing credentials, and provider failures are explicit errors, n
 fallback to the parent or pinned model. An available credential does not guarantee
 the account has access; provider-side auth/access errors still fail the child.
 
-Per-call overrides require `runtime: rho`. Claude CLI, Cursor, and Antigravity use
+Per-call overrides require `runtime: rho`. Claude CLI and Antigravity use
 different model namespaces and reject this field; their existing definition-based
 selection is unchanged. CLI, TUI, and ACP native delegation use the same binder.
 
@@ -153,7 +153,7 @@ session; switching sessions does not transfer their notifications to the new one
 
 Parents can steer a running Rho-runtime child with `agents` action `message`, applied at the child's next provider turn. Claude children have neither `message_parent` nor `request_parent_action`.
 
-ACP children (Claude Code, Cursor, Antigravity) take parent messages the same way. An ACP agent that advertises steering (`_session/steering` in `initialize`) receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
+ACP children (Claude Code and Antigravity) take parent messages the same way. An ACP agent that advertises steering (`_session/steering` in `initialize`) receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
 
 In Supervised mode, Rho-runtime-delegated Write and Process operations fail closed. Claude-cli agents refuse to spawn under Supervised mode because Rho cannot ask a human to approve a Claude tool call. Auto and Allow edits spawn only when `tools:` are bare names and `inherit_claude_config` is false. Claude auto-approves read-only Bash and `allowedTools` entries, so a specifier such as `Bash(git *)` (which exposes the Bash base tool) or inherited Claude settings would run actions outside the bound set and is refused. Those runs load no Claude settings (`settingSources: []`) so project hooks cannot widen the child, and Rho rejects every permission request. See [Claude permission modes](/subagents/claude-cli#permission-modes). Interactive permission-mode changes apply to delegated agents launched after the change. An already-running delegated agent keeps the launch-time mode because it cannot be retroactively sandboxed; future launches receive the changed mode.
 
@@ -242,14 +242,6 @@ Rho can hand a **delegated** agent to Claude Code, through the `claude-agent-acp
 Quick path: install `claude-agent-acp`, run `/login claude-code`, define an agent with `runtime: claude-cli`, then launch it through the `agent` tool under Plan or Bypass. Auto and Allow edits work only for proven no-prompt `tools:` with `inherit_claude_config: false`; unknown Claude, plugin, and MCP names fail closed.
 
 Full guide: [Claude Code as a delegated runtime](/subagents/claude-cli).
-
-## Cursor Agent as a delegated runtime
-
-Rho can hand a **delegated** agent to the installed `cursor-agent` binary so a child run can use a Cursor sign-in while the parent stays in Rho. This is not available as the root session runtime.
-
-Quick path: install `cursor-agent`, run `/login cursor`, define an agent with `runtime: cursor` and a nonempty classified `tools:` list, then launch it through the `agent` tool under Plan or Bypass. Auto, Allow edits, and Supervised refuse at bind. Rho drives Cursor over ACP; parent messages arrive as the child's next turn.
-
-Full guide: [Cursor Agent as a delegated runtime](/subagents/cursor).
 
 ## Google Antigravity as a delegated runtime
 

@@ -358,7 +358,7 @@ impl Tool for AgentsTool {
                     },
                     "message": {
                         "type": "string",
-                        "description": "Plain-text parent message (required for message). Rho children apply it at the next provider turn; Claude-cli, Cursor, and Antigravity children queue it as their next user turn."
+                        "description": "Plain-text parent message (required for message). Rho children apply it at the next provider turn; Claude-cli and Antigravity children queue it as their next user turn."
                     }
                 },
                 "required": ["action"],

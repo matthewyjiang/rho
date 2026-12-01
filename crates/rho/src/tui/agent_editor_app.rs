@@ -119,8 +119,8 @@ impl App {
                 self.submit_agent_field_choice(field, value);
                 Ok(())
             }
-            AgentEditPhase::PickingModel(kind) => {
-                self.submit_agent_model_selection(kind, value);
+            AgentEditPhase::PickingModel => {
+                self.submit_agent_model_selection(value);
                 Ok(())
             }
             AgentEditPhase::PickingTools => {
@@ -248,65 +248,47 @@ impl App {
         self.reopen_agent_field_picker(field.field_value());
     }
 
-    fn submit_agent_model_selection(&mut self, kind: ModelPickerKind, value: &str) {
-        match kind {
-            ModelPickerKind::CursorCached => {
-                if value == crate::tui::cursor_model_picker::CURSOR_MODEL_OTHER {
-                    let current = self
-                        .agent_editor_session
-                        .as_ref()
-                        .map(|session| session.draft().model_text())
-                        .unwrap_or_default();
-                    self.open_agent_text_input(AgentField::Model, current);
-                    return;
-                }
-                if let Some(session) = &mut self.agent_editor_session {
-                    session.with_draft_mut(|draft| draft.set_model_text(value.to_string()));
-                }
-                self.reopen_agent_field_picker(AGENT_FIELD_MODEL);
+    /// Applies a row of the Rho model catalog picker to the draft.
+    fn submit_agent_model_selection(&mut self, value: &str) {
+        let Some(mut draft) = self
+            .agent_editor_session
+            .as_ref()
+            .map(|session| session.draft().clone())
+        else {
+            self.cancel_agent_editor();
+            return;
+        };
+        self.refresh_available_auths();
+        let current = draft.current_selection();
+        let current_provider = current
+            .provider
+            .as_deref()
+            .unwrap_or(&self.info.runtime.provider);
+        let current_auth = self.info.runtime.auth.clone();
+        match self.resolve_model_selection(value, current_provider, &current_auth) {
+            Ok(resolved) => {
+                let catalog = &resolved.selection;
+                let mut selection = current;
+                selection.provider = Some(catalog.provider.clone());
+                selection.model = catalog.model.clone();
+                // Model picker resolves runtime auth; only keep an existing agent
+                // pin when it still belongs on the chosen provider.
+                selection.auth = selection.auth.filter(|auth| {
+                    rho_providers::provider::provider_accepts_auth(&catalog.provider, auth)
+                });
+                draft.set_model_selection(Some(selection));
             }
-            ModelPickerKind::RhoCatalog => {
-                let Some(mut draft) = self
-                    .agent_editor_session
-                    .as_ref()
-                    .map(|session| session.draft().clone())
-                else {
-                    self.cancel_agent_editor();
-                    return;
-                };
-                self.refresh_available_auths();
-                let current = draft.current_selection();
-                let current_provider = current
-                    .provider
-                    .as_deref()
-                    .unwrap_or(&self.info.runtime.provider);
-                let current_auth = self.info.runtime.auth.clone();
-                match self.resolve_model_selection(value, current_provider, &current_auth) {
-                    Ok(resolved) => {
-                        let catalog = &resolved.selection;
-                        let mut selection = current;
-                        selection.provider = Some(catalog.provider.clone());
-                        selection.model = catalog.model.clone();
-                        // Model picker resolves runtime auth; only keep an existing agent
-                        // pin when it still belongs on the chosen provider.
-                        selection.auth = selection.auth.filter(|auth| {
-                            rho_providers::provider::provider_accepts_auth(&catalog.provider, auth)
-                        });
-                        draft.set_model_selection(Some(selection));
-                    }
-                    Err(err) => {
-                        self.insert_entry(&Entry::Error(err.to_string()));
-                        self.reopen_agent_field_picker(AGENT_FIELD_MODEL);
-                        self.set_status("agent model switch failed");
-                        return;
-                    }
-                }
-                if let Some(session) = &mut self.agent_editor_session {
-                    session.with_draft_mut(|session_draft| *session_draft = draft);
-                }
+            Err(err) => {
+                self.insert_entry(&Entry::Error(err.to_string()));
                 self.reopen_agent_field_picker(AGENT_FIELD_MODEL);
+                self.set_status("agent model switch failed");
+                return;
             }
         }
+        if let Some(session) = &mut self.agent_editor_session {
+            session.with_draft_mut(|session_draft| *session_draft = draft);
+        }
+        self.reopen_agent_field_picker(AGENT_FIELD_MODEL);
     }
 
     fn open_agent_tools_picker(&mut self, draft: &crate::agent::AgentDefinition) {
@@ -387,10 +369,6 @@ impl App {
                 self.open_agent_choice(AgentChoiceField::ClaudeModel, draft);
                 return;
             }
-            AgentRuntime::Cursor => {
-                self.open_cursor_agent_model(draft);
-                return;
-            }
             // The server advertises models only after `session/new`, so
             // there is no list to pick from before a run.
             AgentRuntime::Antigravity => {
@@ -411,7 +389,7 @@ impl App {
         }
         let picker = catalog.into_edit_agent().with_fuzzy_filter();
         if let Some(session) = &mut self.agent_editor_session {
-            session.set_phase(AgentEditPhase::PickingModel(ModelPickerKind::RhoCatalog));
+            session.set_phase(AgentEditPhase::PickingModel);
         }
         self.open_child_picker(picker);
         self.set_status("select model");
@@ -431,89 +409,6 @@ impl App {
         }
         self.input_ui.set_composer(ComposerMode::TextInput(input));
         self.set_status(format!("edit {}", field.label()));
-    }
-
-    fn open_cursor_agent_model(&mut self, draft: &crate::agent::AgentDefinition) {
-        let models = crate::cursor_runtime::models::cached();
-        self.spawn_cursor_model_refresh_if_needed();
-        if models.is_empty() {
-            self.open_agent_text_input(AgentField::Model, draft.model_text());
-            return;
-        }
-        self.open_cursor_model_picker(&models, &draft.model_text());
-    }
-
-    fn open_cursor_model_picker(
-        &mut self,
-        models: &[crate::cursor_runtime::models::CursorModel],
-        current: &str,
-    ) {
-        let picker = crate::tui::cursor_model_picker::cursor_model_picker(models, current);
-        if let Some(session) = &mut self.agent_editor_session {
-            session.set_phase(AgentEditPhase::PickingModel(ModelPickerKind::CursorCached));
-        }
-        if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
-            self.open_child_picker(picker);
-        } else {
-            self.input_ui.set_composer(ComposerMode::Picker(picker));
-        }
-        self.set_status("select model");
-    }
-
-    /// Refresh the cached Cursor list off the UI thread when it is empty,
-    /// stale, or belongs to another account. The account check needs a probe,
-    /// so the whole decision runs inside the task.
-    fn spawn_cursor_model_refresh_if_needed(&mut self) {
-        use crate::tui::background_tasks::{SessionOutput, TaskId};
-        if self.tasks.contains(|id| *id == TaskId::CursorModels) {
-            return;
-        }
-        self.tasks.spawn(
-            TaskId::CursorModels,
-            crate::cursor_runtime::models::refresh_if_stale(),
-            |result| SessionOutput::CursorModels(result).into(),
-        );
-    }
-
-    pub(in crate::tui) fn apply_cursor_model_refresh(
-        &mut self,
-        result: Result<crate::cursor_runtime::models::RefreshResult, tokio::task::JoinError>,
-    ) {
-        let Ok(Ok(models)) = result else {
-            return;
-        };
-        if models.is_empty() {
-            return;
-        }
-        let ComposerMode::TextInput(input) = self.input_ui.composer() else {
-            return;
-        };
-        if !matches!(
-            input.target,
-            crate::tui::text_input::TextInputTarget::AgentField(AgentField::Model)
-        ) {
-            return;
-        }
-        let Some(session) = self.agent_editor_session.as_ref() else {
-            return;
-        };
-        if session.draft().runtime.runtime() != AgentRuntime::Cursor {
-            return;
-        }
-        let current = session.draft().model_text();
-        let parent = match self.input_ui.take_composer() {
-            ComposerMode::TextInput(mut input) => input.take_return_picker(),
-            composer => {
-                self.input_ui.set_composer(composer);
-                return;
-            }
-        };
-        self.input_ui.set_composer(
-            parent
-                .map(ComposerMode::Picker)
-                .unwrap_or(ComposerMode::Input),
-        );
-        self.open_cursor_model_picker(&models, &current);
     }
 
     pub(in crate::tui) fn reopen_agent_field_picker(&mut self, selected_value: &str) {
@@ -628,7 +523,7 @@ impl App {
             Some(AgentEditPhase::PickingTools) => {
                 self.reopen_agent_field_picker(AGENT_FIELD_TOOLS);
             }
-            Some(AgentEditPhase::Choosing(_) | AgentEditPhase::PickingModel(_)) => {
+            Some(AgentEditPhase::Choosing(_) | AgentEditPhase::PickingModel) => {
                 if self.pop_picker_level() {
                     if let Some(session) = &mut self.agent_editor_session {
                         session.set_phase(AgentEditPhase::Fields);

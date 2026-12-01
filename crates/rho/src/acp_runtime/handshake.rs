@@ -13,8 +13,10 @@ use agent_client_protocol::{
 };
 use std::{future::Future, sync::Mutex, time::Duration};
 
-// Receipt: Cursor ACP spike n=14: initialize 420–503 ms, session/new
-// 2411–3381 ms. Ten seconds is approximately 3x the worst cold handshake.
+// Receipt: a recorded ACP agent (Cursor, n=14) took 420–503 ms to
+// `initialize` and 2411–3381 ms for `session/new`; ten seconds is about 3x the
+// worst cold handshake. The recordings are in the history of the commit that
+// removed the cursor runtime.
 pub(super) const HANDSHAKE_STEP_BUDGET: Duration = Duration::from_secs(10);
 
 pub(super) fn error(message: impl Into<String>) -> Error {

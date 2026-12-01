@@ -218,10 +218,6 @@ fn model_override_rejects_unavailable_selections_and_external_runtimes() {
             model: None,
             reasoning: None,
         }),
-        AgentRuntimeSpec::Cursor(crate::agent::CursorAgentConfig {
-            tools: vec![crate::agent::CursorTool::Read],
-            model: None,
-        }),
         AgentRuntimeSpec::Antigravity(crate::agent::AntigravityAgentConfig {
             tools: vec![crate::agent::AntigravityTool::ReadFile],
             model: None,

@@ -2,7 +2,7 @@
 //! order runs joined them.
 //!
 //! One global pool (`behavior.agent_concurrency`) covers every delegated run
-//! (Rho, Claude, Cursor, and Antigravity). Claude-cli runs also take a nested
+//! (Rho, Claude, and Antigravity). Claude-cli runs also take a nested
 //! Claude permit first (`RHO_CLAUDE_AGENT_CONCURRENCY`) so queued Claude work
 //! cannot occupy spare global slots.
 //!
@@ -295,7 +295,7 @@ pub(crate) struct QueuedRun {
 
 /// The queues a run waits in, by its capacity class.
 enum Line {
-    /// Rho, Cursor, Antigravity: the global queue only. No nested pool:
+    /// Rho, Antigravity: the global queue only. No nested pool:
     /// unlike Claude, there is no measured subscription fan-out limit to
     /// size one against.
     Global(Waiting),
@@ -391,9 +391,7 @@ impl AgentConcurrency {
                 claude: self.claude.join(),
                 global: Arc::clone(&self.total),
             },
-            CapacityClass::Rho | CapacityClass::Cursor | CapacityClass::Antigravity => {
-                Line::Global(self.total.join())
-            }
+            CapacityClass::Rho | CapacityClass::Antigravity => Line::Global(self.total.join()),
         };
         let watch = QueueWatch::default();
         let (Line::Global(first) | Line::ClaudeThenGlobal { claude: first, .. }) = &line;
