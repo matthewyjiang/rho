@@ -294,9 +294,9 @@ async fn start(
                 ));
                 continue;
             }
-            ConnectResult::NeedsSecrets { names } => {
-                tracing::warn!(server = %identity, missing = ?names, "MCP server needs stored secrets");
-                servers.push(McpServerReport::needs_secrets(identity, transport, &names));
+            ConnectResult::NeedsSecrets { missing } => {
+                tracing::warn!(server = %identity, missing = ?missing, "MCP server needs stored secrets");
+                servers.push(McpServerReport::needs_secrets(identity, transport, missing));
                 continue;
             }
             ConnectResult::TimedOut => {

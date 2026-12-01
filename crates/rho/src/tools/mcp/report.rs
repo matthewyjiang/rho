@@ -2,9 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use rho_protocol::{
-    McpSecretKind, McpSecretSlot, SessionMcpInventory, SessionMcpMode, SessionMcpStatus,
-};
+use rho_protocol::{McpSecretSlot, SessionMcpInventory, SessionMcpMode, SessionMcpStatus};
 use serde::Serialize;
 
 use super::{
@@ -129,16 +127,6 @@ impl McpTransportSummary {
         match self {
             Self::Stdio { .. } => "stdio",
             Self::StreamableHttp { .. } => "streamable_http",
-        }
-    }
-
-    /// Where a stored secret the server reads goes: a stdio server's
-    /// `env_from_secret` sets variables, a Streamable HTTP server's
-    /// `headers_from_secret` headers.
-    pub(crate) const fn secret_kind(&self) -> McpSecretKind {
-        match self {
-            Self::Stdio { .. } => McpSecretKind::Env,
-            Self::StreamableHttp { .. } => McpSecretKind::Header,
         }
     }
 
@@ -438,26 +426,23 @@ impl McpServerReport {
         }
     }
 
-    /// A server not started because the stored secrets `names` hold no
-    /// value; its error says how to store them.
+    /// A server not started because the stored secrets `missing` hold no
+    /// value: the report names each slot, and its error says how to store
+    /// them.
     pub(crate) fn needs_secrets(
         identity: impl Into<String>,
         transport: McpTransportSummary,
-        names: &[String],
+        missing: Vec<McpSecretSlot>,
     ) -> Self {
         let identity = identity.into();
         let error = McpServerError::new(&format!(
             "needs stored secret {}; store each with `rho mcp secret set {identity} <name>`",
-            names
+            missing
                 .iter()
-                .map(|name| format!("`{name}`"))
+                .map(|slot| format!("`{}`", slot.name))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
-        let missing = names
-            .iter()
-            .map(|name| McpSecretSlot::new(transport.secret_kind(), name))
-            .collect();
         Self {
             identity,
             transport: Some(transport),

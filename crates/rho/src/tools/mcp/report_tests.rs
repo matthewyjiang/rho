@@ -117,7 +117,7 @@ fn inventory_summary_matches_the_session_report() {
 // and none to a server without one or with a blank one, so a client can lead
 // with it without parsing `detail`; a server waiting for stored secrets also
 // names each, with where its value goes, so a client can offer a field for
-// it without parsing `error`.
+// it without parsing `error`, in the inventory and in the CLI's JSON.
 // Owner: MCP inventory
 #[test]
 fn inventory_rows_carry_each_problem_servers_error() {
@@ -134,7 +134,11 @@ fn inventory_rows_carry_each_problem_servers_error() {
             McpServerReport::failed("down", http(), "connection refused:\n  port 443"),
             McpServerReport::timed_out("stuck", http(), 30),
             McpServerReport::failed("mute", http(), " \n"),
-            McpServerReport::needs_secrets("vault", http(), &["Authorization".into()]),
+            McpServerReport::needs_secrets(
+                "vault",
+                http(),
+                vec![McpSecretSlot::new(McpSecretKind::Header, "Authorization")],
+            ),
         ],
     };
 
@@ -188,6 +192,11 @@ fn inventory_rows_carry_each_problem_servers_error() {
                 &header[..]
             ),
         ]
+    );
+    // `rho mcp list --connect --json` lists the same slots.
+    assert_eq!(
+        serde_json::to_value(report.find("vault").unwrap()).unwrap()["missing_secrets"],
+        serde_json::json!([{"kind": "header", "name": "Authorization"}])
     );
 }
 

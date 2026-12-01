@@ -63,8 +63,8 @@ use crate::{
         SESSION_TREE, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
-    BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, ErrorCode, FrameError, Message,
-    MessageReader, MessageWriter, ProtocolVersion, Response, RestartCost, RpcError,
+    BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, FrameError, MessageReader,
+    MessageWriter, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol

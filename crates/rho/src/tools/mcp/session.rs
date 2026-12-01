@@ -63,7 +63,7 @@ pub(super) enum ConnectResult {
     Ready(Box<ConnectedServer>),
     /// Secrets the server reads are not stored, so it was not started.
     NeedsSecrets {
-        names: Vec<String>,
+        missing: Vec<rho_protocol::McpSecretSlot>,
     },
     Failed {
         error: anyhow::Error,
@@ -236,7 +236,15 @@ pub(super) async fn connect_server_bounded(
     .await
     {
         Ok(Ok(StoredSecrets::Ready(values))) => values,
-        Ok(Ok(StoredSecrets::Missing(names))) => return ConnectResult::NeedsSecrets { names },
+        Ok(Ok(StoredSecrets::Missing(names))) => {
+            let kind = server.transport.secret_kind();
+            return ConnectResult::NeedsSecrets {
+                missing: names
+                    .into_iter()
+                    .map(|name| rho_protocol::McpSecretSlot::new(kind, name))
+                    .collect(),
+            };
+        }
         Ok(Err(error)) => return ConnectResult::Failed { error },
         Err(_) => {
             return ConnectResult::Failed {

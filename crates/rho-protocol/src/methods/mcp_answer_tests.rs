@@ -25,7 +25,7 @@ fn a_session_mcp_servers_missing_secrets_ride_beside_it() {
     let server = server(SessionMcpStatus::NeedsSecret, Some("needs stored secret"));
     let answer = SessionMcpServerAnswer::new(
         server.clone(),
-        vec![McpSecretSlot::new(McpSecretKind::Env, "TOKEN")],
+        vec![McpSecretSlot::new(McpSecretKind::Header, "Authorization")],
     );
     let wire = json!({
         "identity": "github",
@@ -34,7 +34,7 @@ fn a_session_mcp_servers_missing_secrets_ride_beside_it() {
         "tool_count": 0,
         "detail": "streamable HTTP · https://example.com/mcp",
         "error": "needs stored secret",
-        "missing_secrets": [{"kind": "env", "name": "TOKEN"}],
+        "missing_secrets": [{"kind": "header", "name": "Authorization"}],
     });
     let mut predating = wire.clone();
     predating.as_object_mut().unwrap().remove("missing_secrets");
