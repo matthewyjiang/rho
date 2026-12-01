@@ -94,6 +94,7 @@ mod inputs;
 mod inspect;
 mod marks;
 mod mcp;
+mod mcp_reload;
 mod new;
 mod next_turn;
 mod observe;

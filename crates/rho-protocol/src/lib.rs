@@ -288,6 +288,9 @@ pub use methods::{
     SESSION_MCP,
 };
 pub use methods::{
+    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse, SESSION_MCP_RELOAD,
+};
+pub use methods::{
     SessionSurfaceActionParams, SessionSurfaceActionResponse, SESSION_SURFACE_ACTION,
 };
 pub use methods::{

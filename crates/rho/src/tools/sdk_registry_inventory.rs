@@ -46,6 +46,13 @@ impl ToolInventory {
         self.mutate(|all| all.extend(tools.iter().cloned()));
     }
 
+    /// Removes `tools`, matched by identity, as their owner closed them.
+    pub(super) fn remove(&mut self, tools: &[Arc<dyn Tool>]) {
+        let removed = |tool: &Arc<dyn Tool>| tools.iter().any(|gone| Arc::ptr_eq(gone, tool));
+        self.hidden.retain(|tool| !removed(tool));
+        self.mutate(|all| all.retain(|tool| !removed(tool)));
+    }
+
     pub(super) fn mutate<T>(&mut self, mutation: impl FnOnce(&mut Vec<Arc<dyn Tool>>) -> T) -> T {
         let result = mutation(&mut self.tools);
         self.names = self.tools.iter().map(|tool| tool.spec().name).collect();

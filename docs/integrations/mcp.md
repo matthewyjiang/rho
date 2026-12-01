@@ -107,7 +107,7 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 ```
 
 - **Where they live.** In the credential store of the [daemon](../daemon.md), under the server's identity, beside its [OAuth](#oauth) tokens: the store the daemon's config selects, never one a client's `RHO_CREDENTIAL_STORE` names. Secrets live on the machine that runs the server, so they work the same from a remote client or a service, whose environment you cannot easily change.
-- **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session's servers keep what they started with.
+- **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session picks up a stored or changed secret on [`/mcp reload`](#reloading-servers), which restarts the servers that read it.
 - **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store. `rho mcp list --connect` starts the servers itself and reads the store this machine's daemon uses, so run it where the daemon runs; from a remote client, use `/mcp`.
 - **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
 - **Scope.** A server reads only the secrets stored for its own identity. Plugin servers cannot declare either field. Deleting a server from config leaves its secrets stored; remove them with `rho mcp secret delete`.
@@ -233,7 +233,7 @@ A server that declares `tools.listChanged` may send `notifications/tools/list_ch
 
 - **Revised tools** keep working. A new description or input schema reaches the model on the next turn, because Rho reads each tool's definition when it builds a turn.
 - **Withdrawn tools** stay registered under their exported name and fail with a clear reason if called.
-- **Added tools** cannot join the registry mid-session, because a session's tool set is fixed once it starts. `/mcp` and `rho mcp show` list them and say a restart is needed.
+- **Added tools** do not join a running server's tools. `/mcp` and `rho mcp show` list them, and [`/mcp reload`](#reloading-servers) restarts the server so the model can call them.
 
 ## Prompts
 
@@ -385,11 +385,21 @@ Rho 2.x answered sampling for a server set to `sampling = "ask"`. Rho 3 still ac
 
 There is no marketplace in Rho. Configure servers in the selected config file, then inspect config or live load status:
 
-- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/doctor` includes an MCP health row.
+- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first. `/doctor` includes an MCP health row.
 - **CLI:** `rho mcp secret set` and `rho mcp secret delete` store and delete a server's [stored secrets](#stored-secrets). `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
-- **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session, and a loaded session's live status with `rho/session/mcp`.
+- **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session, and a loaded session's live status with `rho/session/mcp`. `rho/session/mcp/reload` reloads its servers.
 
 Use `/mcp` when you already have a session open. Use `rho mcp list` from a shell to verify config before starting the TUI, and `rho mcp list --connect` when you need a live probe.
+
+## Reloading servers
+
+A session connects its servers when it opens. `/mcp reload` brings a running session's servers in line with the config as it is now, so a server you added, edited, enabled, or gave a [stored secret](#stored-secrets) reaches the session without opening a new one:
+
+- **Kept.** A server keeps running, with its state, when it is still connected and would start the same way: its config, the variables its `env_from_env` or `headers_from_env` name, and its stored secrets are unchanged, its tool list has not changed since it started, and its keepalive has not failed. A stdio server also keeps running only while the session's `PATH`, which finds its command, is unchanged. A server that crashed restarts. When the credential store cannot answer for a connected server, Rho cannot tell whether it would start the same way, so it keeps the server running rather than restart it into the same failure.
+- **Started.** Every other enabled server starts, restarting the ones that ran. Servers stop before any start, so one that holds a port or a profile lets go of it first.
+- **Stopped.** A server the config no longer enables closes, and its tools leave the session.
+
+The model sees the new tools on its next request. A reload that started or stopped a server rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
 
 ## Runtime differences
 

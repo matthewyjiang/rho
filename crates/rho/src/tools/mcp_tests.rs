@@ -12,7 +12,8 @@ use super::{
     exported_name::namespaced_tool_name,
     parse_remote_url, parse_remote_url_with,
     validate::McpHttpSecurity,
-    McpBundle, McpRoots, McpServerStatus, McpSessionOptions, MCP_RUNTIME_CONSTRUCTIONS,
+    McpBundle, McpRoots, McpServerStatus, McpSessionOptions, MCP_CONNECT_TEST_LOCK,
+    MCP_RUNTIME_CONSTRUCTIONS,
 };
 #[cfg(unix)]
 use super::{
@@ -21,17 +22,12 @@ use super::{
     session::prepare_server_filesystem,
     tool::{call_remote_tool, CallBudget, McpCall, MCP_TOOL_CALL_BUDGET},
 };
-use crate::{
-    config::CodemodeMode,
-    tools::sdk_registry::{AppToolSet, ToolBundle},
-};
+use crate::{config::CodemodeMode, tools::sdk_registry::AppToolSet};
 #[cfg(unix)]
 use rho_sdk::{
     tool::{ToolContext, ToolErrorKind},
     CancellationToken,
 };
-
-static MCP_CONNECT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Connect options for tests: a generous output cap and no advertised roots, so
 /// nothing depends on the machine's working directory.
@@ -629,7 +625,7 @@ open(sys.argv[1], "w").close()
             ("failed", McpServerStatus::Failed),
         ]
     );
-    let peer = bundle.sessions.lock().await[0].peer().clone();
+    let peer = bundle.peer("devtools/validator").await;
     let progress = McpProgressRouter::new();
     let budget = CallBudget::new(MCP_TOOL_CALL_BUDGET);
     let echo_call = || McpCall {
@@ -668,7 +664,7 @@ open(sys.argv[1], "w").close()
         .unwrap_err();
     assert_eq!(error.kind(), ToolErrorKind::Cancelled);
 
-    bundle.shutdown().await;
+    bundle.close().await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !closed.exists() {
         if std::time::Instant::now() >= deadline {
@@ -849,7 +845,7 @@ for line in sys.stdin:
     assert_eq!(cancelled.unwrap_err().kind(), ToolErrorKind::Cancelled);
     await_condition("cancellation notification", || cancelled_marker.exists()).await;
 
-    bundle.shutdown().await;
+    bundle.close().await;
 }
 
 // Covers: Rho declares elicitation when the run can ask a person and sampling
@@ -1002,7 +998,7 @@ while True:
         assert_eq!(refused["code"], serde_json::json!(-32601), "{server}");
     }
 
-    bundle.shutdown().await;
+    bundle.close().await;
 }
 
 /// One MCP invocation with no arguments.

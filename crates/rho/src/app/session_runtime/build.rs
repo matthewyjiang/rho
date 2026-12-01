@@ -486,9 +486,17 @@ pub(super) fn with_plan_exit(
 
 /// The process config with the host's MCP servers merged in.
 pub(crate) fn session_config(process: &Config, host_mcp: &McpConfig) -> Config {
-    let mut config = process.clone();
-    overlay_host_mcp(&mut config.mcp, host_mcp.clone());
-    config
+    Config {
+        mcp: session_mcp(&process.mcp, host_mcp),
+        ..process.clone()
+    }
+}
+
+/// The process's MCP servers with the host's merged in.
+pub(super) fn session_mcp(process: &McpConfig, host_mcp: &McpConfig) -> McpConfig {
+    let mut mcp = process.clone();
+    overlay_host_mcp(&mut mcp, host_mcp.clone());
+    mcp
 }
 
 /// Overlays a host's MCP servers onto the process MCP config for one

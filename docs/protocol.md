@@ -75,6 +75,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/session/mcp/catalog` | `session` | Lists the prompts and resources a loaded session's MCP servers offer, without waiting for its active turn ([below](#session-mcp-prompts-and-resources)). |
 | `rho/session/mcp/resource` | `session`, `server`, `uri`, `max_text_bytes`? | Reads one resource from one of a loaded session's MCP servers and returns its `contents` ([below](#session-mcp-prompts-and-resources)). |
 | `rho/session/mcp/complete` | `session`, `server`, `prompt`, `argument`, `value` | Asks one of a loaded session's MCP servers for `values` of a prompt argument ([below](#session-mcp-prompts-and-resources)). |
+| `rho/session/mcp/reload` | `session` | Reconciles a loaded session's MCP servers with the config as it is now, between its turns, and returns an `outcome` and the `inventory` afterwards ([below](#reloading-a-session-s-mcp-servers)). |
 | `rho/session/processes` | `session`, `output`? | Reads a loaded session's background processes, and one's retained output, without waiting for its active turn ([below](#session-processes)). |
 | `rho/session/background/list` | | `sessions`: each loaded session with background work, by session id: its `session` and its `work`, each item saying whether the session waits on it (`awaited`) ([below](#session-background-work)). |
 | `rho/session/background/stop` | `session`, `work` | Stops one item of a loaded session's background work and returns `{}` ([below](#session-background-work)). |
@@ -160,6 +161,12 @@ What a session runs, and what its job states mean, is described in [Sessions and
 - `tool_sources_loading`: `true` while the session still loads the tool sources it opened with, its MCP servers and OpenAPI sources. Its prompts wait until it has. An OpenAPI source is not a server, so with only OpenAPI sources this is the one sign that the session loads. Omitted when `false`.
 
 Details include transport, startup errors, exported tools, tools added or withdrawn since startup, the last failed keepalive ping, current MCP prompt commands, and resource counts. Treat `detail` as presentation text, not a machine-readable contract. `status` describes startup; subsequent reachability is reported in the details. Reissue the request for a fresh snapshot; no inventory subscription is created. It reads shared maintenance handles rather than locking the runtime, so a running model turn or a queued configure does not delay it.
+
+### Reloading a session's MCP servers
+
+`rho/session/mcp/reload` brings a loaded session's MCP servers in line with the daemon's `config.toml` as it is now, as the TUI's `/mcp reload` does. A server keeps running when it is still connected, its config, the variables it reads, and its [stored secrets](#stored-mcp-secrets) are unchanged, and its tool list and reachability are as they were at start. Every other enabled server starts, restarting the ones that ran, and a server the config no longer enables stops. Servers stop before any start. When any started or stopped, the session's system prompt, which names its servers, is rewritten, and its next model request sees the new tools.
+
+The response has an `outcome` and the session's `inventory` afterwards, shaped as [`rho/session/mcp`](#session-mcp-inventory) returns it. `outcome` is `reloaded`, with the server identities it `kept`, `started`, and `stopped`, or `refused` with a `reason`, leaving the servers as they were, when `config.toml` does not load, the session connects no MCP servers, or its servers are still connecting. A session in a turn gets `SessionBusy`; an unloaded one `SessionNotLoaded`. A daemon that predates it answers `MethodNotFound`.
 
 ### Session MCP prompts and resources
 

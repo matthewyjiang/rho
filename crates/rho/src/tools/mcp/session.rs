@@ -83,6 +83,76 @@ pub(super) struct ConnectedServer {
     pub(super) calls: McpInFlightCalls,
     pub(super) events: McpEventReceiver,
     pub(super) offers: McpServerOffers,
+    /// What it started from, which a reload compares with what it would
+    /// start from now.
+    pub(super) launch: McpLaunch,
+}
+
+/// Everything a server's start reads: its config, the variables its
+/// `env_from_env` and `headers_from_env` name as the session's environment
+/// held them, the `PATH` a stdio command is looked up on, and its stored
+/// secrets. A reload keeps a running server only while all of it is
+/// unchanged, so a changed config, variable, executable, or secret reaches
+/// the server. Not `Debug`: it holds secret values.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct McpLaunch {
+    server: McpServerConfig,
+    variables: BTreeMap<String, Option<String>>,
+    path: Option<std::ffi::OsString>,
+    secrets: BTreeMap<String, String>,
+}
+
+impl McpLaunch {
+    fn of(
+        server: &McpServerConfig,
+        environment: &Ambient,
+        secrets: BTreeMap<String, String>,
+    ) -> Self {
+        let (named, path) = match &server.transport {
+            McpTransport::Stdio { env_from_env, .. } => (env_from_env.values(), environment.path()),
+            McpTransport::StreamableHttp {
+                headers_from_env, ..
+            } => (headers_from_env.values(), None),
+        };
+        Self {
+            server: server.clone(),
+            variables: named
+                .map(|variable| (variable.clone(), environment.read(variable)))
+                .collect(),
+            path,
+            secrets,
+        }
+    }
+
+    /// What `server` would start from now under `options`. An error, such
+    /// as a credential store that fails or does not answer within the
+    /// startup budget, means it cannot be known; a reload then keeps the
+    /// running server, since a restart would fail the same way.
+    pub(super) async fn now(
+        identity: &str,
+        server: &McpServerConfig,
+        options: &McpSessionOptions,
+    ) -> anyhow::Result<Self> {
+        let read = secrets::resolve(
+            Arc::clone(&options.secrets),
+            identity,
+            server.transport.secret_names(),
+        );
+        let secrets = match tokio::time::timeout(MCP_SERVER_STARTUP_BUDGET, read)
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
+                    MCP_SERVER_STARTUP_BUDGET.as_secs()
+                )
+            })??
+        {
+            StoredSecrets::Ready(values) => values,
+            // Its start would differ: it would not start at all.
+            StoredSecrets::Missing(_) => BTreeMap::new(),
+        };
+        Ok(Self::of(server, &options.environment.current(), secrets))
+    }
 }
 
 /// Selected, validated definitions and the tools excluded by configuration.
@@ -177,6 +247,7 @@ pub(super) async fn connect_server_bounded(
             }
         }
     };
+    let launch = McpLaunch::of(server, environment, secrets.clone());
     // Authorization runs before the startup clock. It carries its own budgets,
     // and a browser login is a person's pace, not a server's.
     let http_client = match resolve_http_client(
@@ -244,6 +315,7 @@ pub(super) async fn connect_server_bounded(
             calls,
             events,
             offers,
+            launch,
         })),
         Err(ToolDiscoveryError::Failed(error)) => {
             close_session(session).await;

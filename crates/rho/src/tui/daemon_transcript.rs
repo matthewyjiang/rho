@@ -181,6 +181,7 @@ impl App {
                 DaemonView::Title(title) => self.daemon_title = Some(title),
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
+                DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
                 DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),

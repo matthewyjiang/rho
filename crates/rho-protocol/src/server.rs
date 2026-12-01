@@ -12,30 +12,30 @@ use tokio::{
 
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
 use crate::server_codec::{encode_result, unsupported};
-use crate::server_outbox::{Outbox, Outgoing, Responder};
+use crate::server_outbox::{self, Outbox, Outgoing, Responder};
 use crate::server_route::{Connection, Route};
 use crate::server_settings::{self, SettingsService};
 use crate::server_streams::{attach, login};
 use crate::{
-    forward::{notification, Forwarders},
+    forward::Forwarders,
     login_relay::LoginStream,
     methods::{
         AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
         AuthListParams, AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse,
         AuthLoginParams, AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, ClientInfo,
-        DaemonStoppingNotification, DaemonStoppingParams, JobListResponse, SessionAnswerParams,
-        SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
-        SessionAttachParams, SessionAttachResponse, SessionBackgroundHoldParams,
-        SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListResponse,
-        SessionBackgroundStopParams, SessionBackgroundStopResponse, SessionCancelParams,
-        SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse,
-        SessionDeleteParams, SessionDeleteResponse, SessionDetach, SessionDetachParams,
-        SessionDetachResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
-        SessionHoldResponse, SessionHooksReloadParams, SessionHooksReloadResponse,
-        SessionInspectParams, SessionInspectResponse, SessionListDetailedResponse,
-        SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
-        SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
-        SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams,
+        JobListResponse, SessionAnswerParams, SessionAnswerQuestionParams,
+        SessionAnswerQuestionResponse, SessionAnswerResponse, SessionAttachParams,
+        SessionAttachResponse, SessionBackgroundHoldParams, SessionBackgroundHoldResponse,
+        SessionBackgroundListAnswer, SessionBackgroundListResponse, SessionBackgroundStopParams,
+        SessionBackgroundStopResponse, SessionCancelParams, SessionCancelResponse,
+        SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
+        SessionDeleteResponse, SessionDetach, SessionDetachParams, SessionDetachResponse,
+        SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
+        SessionHooksReloadParams, SessionHooksReloadResponse, SessionInspectParams,
+        SessionInspectResponse, SessionListDetailedResponse, SessionListParams,
+        SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionMcpCatalog,
+        SessionMcpCatalogParams, SessionMcpCompleteParams, SessionMcpCompleteResponse,
+        SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams, SessionMcpReloadResponse,
         SessionMcpResourceParams, SessionMcpResourceResponse, SessionNewParams, SessionNewResponse,
         SessionObserveParams, SessionProcessesParams, SessionProcessesResponse,
         SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
@@ -53,8 +53,8 @@ use crate::{
         SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL,
         SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD,
         SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP,
-        SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
+        SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE,
+        SESSION_NEW, SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
         SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
         SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_REWIND,
         SESSION_REWIND_PREVIEW, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
@@ -375,6 +375,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionMcpCompleteResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP_COMPLETE)
+    }
+
+    /// Handles `rho/session/mcp/reload`: reconcile the loaded session's MCP
+    /// servers with the config as it is now, between its turns.
+    fn session_mcp_reload(
+        &self,
+        params: SessionMcpReloadParams,
+    ) -> impl Future<Output = Result<SessionMcpReloadResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_MCP_RELOAD)
     }
 
     /// Handles `rho/session/processes`: read the loaded session's background
@@ -801,7 +811,7 @@ where
             drop(outbox);
             read.map(drop)
         },
-        write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
+        server_outbox::write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
     );
     // After a failed write, calls may still be running; their answers go
     // nowhere, but they finish.
@@ -947,42 +957,6 @@ where
         // iteration observes.
         let _ = outbox.send(Outgoing::Response(response));
     }
-}
-
-/// Writes queued messages in order until every sender is gone or a write
-/// fails, or, once `closing` is set, a write does not finish within
-/// [`CLOSE_GRACE`]. Returning drops `inbox`, which tells the reader to stop.
-async fn write_messages<W: AsyncWrite + Unpin>(
-    mut writer: MessageWriter<W>,
-    mut inbox: mpsc::UnboundedReceiver<Outgoing>,
-    closing: watch::Receiver<bool>,
-) -> Result<(), FrameError> {
-    while let Some(outgoing) = inbox.recv().await {
-        // The permit returns to the queue once the line is written.
-        let (message, _permit) = match outgoing {
-            Outgoing::Response(response) => (Message::Response(response), None),
-            Outgoing::Notification(notification, permit) => {
-                (Message::Notification(notification), Some(permit))
-            }
-            Outgoing::Stopping(ending) => {
-                let params = DaemonStoppingParams::new(ending);
-                let notice = notification::<DaemonStoppingNotification>(&params)
-                    .expect("a stopping notice holds only JSON data");
-                (Message::Notification(notice), None)
-            }
-        };
-        let mut closing = closing.clone();
-        let stalled = async {
-            // The sender outlives the writer, so this only waits.
-            let _ = closing.wait_for(|closing| *closing).await;
-            tokio::time::sleep(CLOSE_GRACE).await;
-        };
-        tokio::select! {
-            written = writer.write(&message) => written?,
-            () = stalled => return Err(FrameError::Stalled { grace: CLOSE_GRACE }),
-        }
-    }
-    Ok(())
 }
 
 /// A connection whose hello the service heard, which hears that it left

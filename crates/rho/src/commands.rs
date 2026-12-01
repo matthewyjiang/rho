@@ -132,6 +132,12 @@ const AGENTS_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoic
     description: "create an agent through a guided questionnaire",
 }];
 
+const MCP_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoice {
+    completion: "/mcp reload",
+    usage: "/mcp reload",
+    description: "start, restart, or stop servers to match config",
+}];
+
 const ADVISOR_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
     CommandArgumentChoice {
         completion: "/advisor on",
@@ -408,9 +414,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::Mcp,
         name: "mcp",
-        usage: "/mcp",
+        usage: "/mcp [reload]",
         description: "show configured MCP servers and session load status",
-        argument_choices: &[],
+        argument_choices: MCP_ARGUMENT_CHOICES,
     },
     CommandSpec {
         id: CommandId::Model,

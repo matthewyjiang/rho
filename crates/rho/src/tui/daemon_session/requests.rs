@@ -34,6 +34,17 @@ impl DaemonSession {
             .request_mcp()
     }
 
+    /// Ask the daemon to reload the session's MCP servers, whose answer
+    /// arrives as `DaemonView::McpReloaded`; the daemon refuses during a
+    /// turn.
+    pub(in crate::tui) fn reload_mcp(&self) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .reload_mcp()
+    }
+
     /// Ask for a report on the session, which arrives as
     /// `DaemonView::Report`; the daemon refuses during a turn.
     pub(in crate::tui) fn inspect(
