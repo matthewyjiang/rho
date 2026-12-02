@@ -452,6 +452,17 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         .publish([rests].into_iter().chain(usage).chain(unread));
 }
 
+/// Runs `title`, the job naming `session`, beside its turn (see
+/// [`report_title`]).
+pub(super) fn spawn_title(session: &Arc<LoadedSession>, title: TitleJob) {
+    tokio::spawn(report_title(
+        Arc::downgrade(session),
+        Arc::clone(&session.jobs),
+        session.job.clone(),
+        title,
+    ));
+}
+
 /// Generates the title the session's first prompt asked for, which saves
 /// it, and tells the session's clients (#1670). It runs beside the turn
 /// and lands seconds into it; a session the daemon unloaded by then is

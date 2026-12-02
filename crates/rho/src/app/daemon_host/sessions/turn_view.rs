@@ -15,7 +15,7 @@ use super::{
         prompt_keys::PromptMessage,
         LoadedSession,
     },
-    failed, report_title, PromptStart, UNEXPECTED_STOP,
+    failed, spawn_title, PromptStart, UNEXPECTED_STOP,
 };
 use crate::{
     app::{
@@ -195,12 +195,7 @@ impl DaemonView {
             };
             let event = match event {
                 Some(SessionEvent::TitleRequested(title)) => {
-                    tokio::spawn(report_title(
-                        Arc::downgrade(&self.session),
-                        Arc::clone(&self.session.jobs),
-                        self.session.job.clone(),
-                        *title,
-                    ));
+                    spawn_title(&self.session, *title);
                     continue;
                 }
                 Some(event) => event,

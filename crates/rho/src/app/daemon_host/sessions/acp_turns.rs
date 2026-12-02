@@ -18,6 +18,13 @@
 //! ([`AGENT_SETTINGS_FILE`]). A person who attends the session answers what
 //! the agent asks them (see `acp_asks.rs`). The session serves the agent
 //! tools of rho's, whose calls run in the session (see `acp_tools.rs`).
+//!
+//! Its agent names no session, so rho's title agent names it from its first
+//! message, as a session of rho's is named (see `session_runtime/title.rs`):
+//! asked at the first prompt the session saves while loaded, on rho's
+//! model and the session's credentials. A failed turn does not ask again,
+//! as a session of rho's does: what failed it was the agent, not rho's
+//! model.
 
 use std::path::{Path, PathBuf};
 
@@ -36,15 +43,19 @@ use super::{
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
-    turn::{DaemonView, Ran},
+    turn::{spawn_title, DaemonView, Ran},
+    LoadedSession,
 };
 use crate::{
     acp_runtime::person::{Attendance, Heard, Person},
+    added_dirs::AddedDirs,
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, wire::state_event},
         prompt_content::Prompt,
         session_events::{external_options, runtime_model, ExternalEvents},
+        session_runtime::{first_user_message, TitleJob, TitleState},
+        title_agent::TitleRequest,
     },
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
@@ -149,6 +160,8 @@ pub(super) struct AcpTurns {
     allowed: AllowedForSession,
     /// The tools of rho's the session serves the agent, if any.
     tools: Option<ServedTools>,
+    /// Whether the session asked rho's title agent to name it yet.
+    title: TitleState,
 }
 
 impl AcpTurns {
@@ -181,6 +194,7 @@ impl AcpTurns {
             agent_session: None,
             allowed: AllowedForSession::default(),
             tools: None,
+            title: TitleState::Unasked,
         })
     }
 
@@ -219,6 +233,7 @@ impl AcpTurns {
             agent_session,
             allowed: AllowedForSession::default(),
             tools: None,
+            title: TitleState::Unasked,
         })
     }
 
@@ -387,6 +402,9 @@ impl AcpTurns {
             self.history.pop();
             return Err(failed(format!("could not save the prompt: {error:#}")));
         }
+        if let Some(title) = self.request_title(&view.session).await {
+            spawn_title(&view.session, title);
+        }
         let (status, reply, left_plan_for) = self.run(view, sent, environment, cancel).await?;
         // The agent left plan mode as the person approved: so do its later
         // turns, and the session's clients see it.
@@ -443,6 +461,31 @@ impl AcpTurns {
                 Ok(Ran::Cancelled)
             }
         }
+    }
+
+    /// The job that names `session`, when it has yet to ask for one while
+    /// loaded, from the first message it saved, on the global config as it
+    /// is now, whose model is rho's. The job costs no model call once the
+    /// session has a title.
+    async fn request_title(&mut self, session: &LoadedSession) -> Option<TitleJob> {
+        if !self.title.ask() {
+            return None;
+        }
+        let first = first_user_message(&self.history)?;
+        // Fails only before any config loaded, when no session opens.
+        let config = session.settings.agent_config().await.ok()?;
+        Some(TitleJob::new(
+            TitleRequest {
+                config: (*config).clone(),
+                config_path: session.settings.agent_path().to_path_buf(),
+                cwd: self.workspace.clone(),
+                added_dirs: AddedDirs::default(),
+                environment: session.environment.clone(),
+                session: self.id.clone(),
+                input: crate::title::session_input(first),
+            },
+            self.file.id().to_owned(),
+        ))
     }
 
     /// Runs the agent once on `prompt`, showing what it records and

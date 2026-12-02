@@ -1044,6 +1044,46 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
     );
 }
 
+// Covers: a Claude Code session, whose agent names none, is titled from
+// its first prompt by rho's title agent, as a session of rho's is: its
+// attached clients hear `title_changed`, and a later attach reports it.
+// Owner: daemon sessions on an external runtime (titles).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_session_is_titled_from_its_first_prompt() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_titling_daemon("fixed").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut watcher, before) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "First.", &environment).await;
+    watcher
+        .read_until(|event| matches!(event, SessionEvent::TitleChanged { .. }))
+        .await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let (_, after) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+
+    let title = "Fixture session title";
+    assert_eq!(
+        (
+            before.title,
+            watcher.events.last().map(|(_, event)| event.clone()),
+            after.title,
+            state,
+        ),
+        (
+            None,
+            Some(SessionEvent::TitleChanged {
+                title: title.into()
+            }),
+            Some(title.into()),
+            JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: the runtime list says which runtimes the client's machine can
 // run a session on, with why not, and where each one's models come from,
 // found on the client's `PATH`: here one with `agy` and no Claude adapter.
