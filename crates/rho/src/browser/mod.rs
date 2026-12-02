@@ -15,6 +15,7 @@ pub(crate) mod navigation;
 mod service;
 #[cfg(feature = "browser")]
 pub(crate) mod start;
+pub(crate) mod view;
 
 #[cfg(not(feature = "browser"))]
 pub(crate) use absent::{Browsers, SessionBrowser};

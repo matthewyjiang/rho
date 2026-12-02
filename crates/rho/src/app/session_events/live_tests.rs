@@ -29,6 +29,7 @@ use crate::{
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
+    browser::view::acted_on,
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     tools::{
         mcp::exported_name::McpToolNames,
@@ -177,8 +178,9 @@ fn a_live_turn_streams_its_prompt_text_and_calls() {
 // starting still opens a complete card (titled from its proposal, or
 // generically), late progress cannot reopen a finished call, an edit shows
 // whole-file diffs and points at its first changed line, output the tool
-// marked failed closes the call failed with that output, and a failed run
-// closes only the calls still open.
+// marked failed closes the call failed with that output, a browser call's
+// result names the tab it acted on, and a failed run closes only the calls
+// still open.
 // Owner: session event live mapping
 #[test]
 fn tool_results_open_complete_cards_and_never_reopen() {
@@ -284,6 +286,33 @@ fn tool_results_open_complete_cards_and_never_reopen() {
             vec![
                 opened("call-1", "ls"),
                 updated("call-1", ToolStatus::Failed, vec![text("no such file")]),
+            ],
+        ),
+        (
+            "a browser call that acted on a tab",
+            vec![
+                proposed("call-1", "ls"),
+                started("call-1", ToolMetadata::new()),
+                finished(
+                    "call-1",
+                    ToolCompletion::Completed(
+                        ToolOutput::text("clicked")
+                            .metadata(acted_on(ToolMetadata::new(), "tab-2")),
+                    ),
+                ),
+            ],
+            vec![
+                opened("call-1", "ls"),
+                updated(
+                    "call-1",
+                    ToolStatus::Completed,
+                    vec![
+                        text("clicked"),
+                        ToolContent::Browser {
+                            tab: "tab-2".into(),
+                        },
+                    ],
+                ),
             ],
         ),
     ];

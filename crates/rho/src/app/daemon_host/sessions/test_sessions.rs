@@ -89,6 +89,24 @@ pub(super) async fn load_owned(
     )
 }
 
+/// A saved session loaded in `sessions` as [`load`] loads it, that
+/// browses through `browser`.
+#[cfg(feature = "browser")]
+pub(super) async fn load_browsing(
+    sessions: &Sessions,
+    root: &TempDir,
+    browser: crate::browser::SessionBrowser,
+) -> Arc<LoadedSession> {
+    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    insert(
+        sessions,
+        LoadedSession {
+            browser: Some(browser),
+            ..session
+        },
+    )
+}
+
 fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
     let session = Arc::new(session);
     sessions
@@ -148,6 +166,7 @@ async fn opened(
             setup: rho_protocol::SessionSetup::default(),
             owner: None,
             held_context: Default::default(),
+            browser: None,
         },
         /*auths*/ &[],
         &sessions.wakes,

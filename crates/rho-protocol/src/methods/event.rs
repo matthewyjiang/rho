@@ -549,10 +549,11 @@ pub enum ToolContent {
     Terminal {
         process: String,
     },
-    /// The browser tab the call acted on, by its id, such as `tab-2`, as
-    /// long as the session has it: a client shows it with
+    /// The browser tab a finished call acted on, opened, or switched to, by
+    /// its id, such as `tab-2`: a client shows it with
     /// [`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]
-    /// lists it. A call that failed before it reached a tab has none.
+    /// lists it. A call that failed, one about the tab list or one that
+    /// closed a tab, and a replay of a saved call, have none.
     Browser {
         tab: String,
     },

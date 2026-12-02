@@ -71,6 +71,36 @@ pub(super) enum TabsRequest {
     },
 }
 
+/// The tab a call's card links to.
+pub(super) enum CardTab {
+    /// The tab the call names.
+    Named(String),
+    /// The current tab once the call ran: the one it acted on, opened, or
+    /// switched to.
+    Current,
+    /// None, for a call about the tab list or one that closes a tab.
+    Nothing,
+}
+
+impl TabsRequest {
+    /// The tab the call's card links to.
+    pub(super) fn card_tab(&self) -> CardTab {
+        match self {
+            Self::Navigate { tab_id, .. }
+            | Self::ReadPage { tab_id, .. }
+            | Self::Find { tab_id, .. }
+            | Self::GetPageText { tab_id }
+            | Self::Screenshot { tab_id }
+            | Self::Zoom { tab_id, .. }
+            | Self::Scroll { tab_id, .. }
+            | Self::ScrollTo { tab_id, .. }
+            | Self::Act { tab_id, .. } => tab_id.clone().map_or(CardTab::Current, CardTab::Named),
+            Self::NewTab | Self::SwitchTab { .. } => CardTab::Current,
+            Self::ListTabs | Self::CloseTab { .. } => CardTab::Nothing,
+        }
+    }
+}
+
 /// A rectangle within the viewport, in viewport pixels.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Region {

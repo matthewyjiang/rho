@@ -8,12 +8,16 @@
 //! `sandbox = false`, works without restarting the daemon.
 
 use super::config::BrowserConfig;
+use super::view::{BrowserState, BrowserView};
 use super::{start, ReadConfig};
 use crate::daemon::DaemonPaths;
+use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
+use rho_browser::{CloseReason, Connection};
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use tokio::sync::watch;
 
 /// The daemon's browser service.
 pub(crate) struct Browsers {
@@ -53,11 +57,13 @@ impl Browsers {
     }
 
     /// The handle `session`'s browser tools use, when the daemon has a
-    /// browser service.
+    /// browser service. Its clones share the session's [`BrowserView`].
     pub(crate) fn session(this: Option<&Arc<Self>>, session: &SessionId) -> Option<SessionBrowser> {
         this.map(|browsers| SessionBrowser {
             browsers: Arc::clone(browsers),
             session: session.clone(),
+            view: Arc::new(watch::Sender::new(BrowserView::default())),
+            watched: Arc::default(),
         })
     }
 
@@ -114,6 +120,11 @@ impl Browsers {
 pub(crate) struct SessionBrowser {
     browsers: Arc<Browsers>,
     session: SessionId,
+    view: Arc<watch::Sender<BrowserView>>,
+    /// The context whose browser [`watch_close`] waits on, so one watcher
+    /// runs per context, and a watcher whose context was replaced stays
+    /// quiet.
+    watched: Arc<Mutex<Option<BrowserContextId>>>,
 }
 
 impl SessionBrowser {
@@ -121,6 +132,27 @@ impl SessionBrowser {
     /// not running. The browser stays open while the context is held. The
     /// error says what to tell the agent, with the fix when rho knows one.
     pub(crate) async fn context(&self) -> Result<Context, String> {
+        let before = self.view.borrow().state;
+        if before != BrowserState::Running {
+            self.show(|view| view.state = BrowserState::Starting);
+        }
+        let context = self.open_context().await;
+        match &context {
+            Ok(context) => {
+                self.show(|view| view.state = BrowserState::Running);
+                self.watch(context);
+            }
+            // Unless the browser's close was told meanwhile.
+            Err(_) => self.show(|view| {
+                if view.state == BrowserState::Starting {
+                    view.state = before;
+                }
+            }),
+        }
+        context
+    }
+
+    async fn open_context(&self) -> Result<Context, String> {
         let manager = self.browsers.manager().await?;
         let context = manager
             .context(&self.session)
@@ -136,6 +168,37 @@ impl SessionBrowser {
         Ok(context)
     }
 
+    /// The session's browser as its clients see it, from now on.
+    pub(crate) fn view(&self) -> watch::Receiver<BrowserView> {
+        self.view.subscribe()
+    }
+
+    /// Changes the session's [`BrowserView`] with `change`, telling its
+    /// clients only if it changed.
+    pub(crate) fn show(&self, change: impl FnOnce(&mut BrowserView)) {
+        self.view.send_if_modified(|view| {
+            let before = view.clone();
+            change(view);
+            *view != before
+        });
+    }
+
+    /// Starts waiting on the browser of `context`, unless a watcher waits
+    /// on it already, to tell the session's clients when it closes.
+    fn watch(&self, context: &Context) {
+        let mut watched = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
+        if watched.as_ref() == Some(context.id()) {
+            return;
+        }
+        *watched = Some(context.id().clone());
+        tokio::spawn(watch_close(
+            context.connection().clone(),
+            context.id().clone(),
+            Arc::downgrade(&self.view),
+            Arc::clone(&self.watched),
+        ));
+    }
+
     /// Closes the session's context and its tabs, such as when the session
     /// ends.
     pub(crate) async fn release(&self) {
@@ -146,6 +209,49 @@ impl SessionBrowser {
         if let Some(manager) = manager {
             manager.release(&self.session).await;
         }
+    }
+}
+
+/// Waits for the browser of `context` to close, then tells the session's
+/// clients, through `view`, whether it closed as rho asked, as when it went
+/// unused, or on its own, its tabs gone with it. Holds no context, so it
+/// never keeps the browser open, and the view weakly, so it never keeps a
+/// gone session's.
+async fn watch_close(
+    connection: Connection,
+    context: BrowserContextId,
+    view: Weak<watch::Sender<BrowserView>>,
+    watched: Arc<Mutex<Option<BrowserContextId>>>,
+) {
+    let reason = connection.wait_closed().await;
+    {
+        let mut watched = watched.lock().unwrap_or_else(PoisonError::into_inner);
+        // A later call moved the session to another context.
+        if watched.as_ref() != Some(&context) {
+            return;
+        }
+        *watched = None;
+    }
+    let state = closed_state(&reason);
+    tracing::debug!(%reason, ?state, "a session's browser closed");
+    if let Some(view) = view.upgrade() {
+        view.send_replace(BrowserView {
+            state,
+            ..BrowserView::default()
+        });
+    }
+}
+
+/// What a browser that closed for `reason` is to the session's clients.
+/// rho closes the browser by asking it, and it exits cleanly; a browser
+/// that crashed, was killed, or broke its pipe did not.
+fn closed_state(reason: &CloseReason) -> BrowserState {
+    match reason {
+        CloseReason::Exited(status) if status.success() => BrowserState::Unloaded,
+        CloseReason::Exited(_)
+        | CloseReason::PipeClosed
+        | CloseReason::Io(_)
+        | CloseReason::Malformed(_) => BrowserState::Crashed,
     }
 }
 

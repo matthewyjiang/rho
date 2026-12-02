@@ -1,11 +1,12 @@
 //! Each browser tool as an SDK tool: its input parsed before the browser
 //! starts, then one function per tool on the session's tabs.
 
-use super::inputs::{Request, TabsRequest};
+use super::inputs::{CardTab, Request, TabsRequest};
 use super::schema::Action;
-use super::tabs::{execution, Held, SessionTabs, Tabs};
+use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
 use super::{actions, reads, view};
+use crate::browser::view::acted_on;
 use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
 use rho_browser::tab::{LoadError, Step};
@@ -69,9 +70,24 @@ impl Tool for BrowserTool {
                 let target = NetworkTarget::Url(url.to_string());
                 authorize(&context, target, Action::Navigate).await?;
             }
+            let card_tab = request.card_tab();
             let mut held = self.tabs.hold().await?;
             let reply = self.run(&mut held, request, &context).await;
-            after_lost_tabs(reply, held.lost_tabs)
+            let tabs = &held.tabs;
+            let card_tab = match card_tab {
+                CardTab::Named(id) => Some(id),
+                CardTab::Current => tabs.current().map(str::to_owned),
+                CardTab::Nothing => None,
+            }
+            .filter(|id| tabs.has(id));
+            held.show_tabs().await;
+            after_lost_tabs(reply, held.lost_tabs).map(|output| match card_tab {
+                Some(tab) => {
+                    let metadata = acted_on(output.presentation().clone(), &tab);
+                    output.metadata(metadata)
+                }
+                None => output,
+            })
         })
     }
 }
@@ -227,11 +243,17 @@ async fn navigate(
     destination: &Destination,
     tab_id: Option<&str>,
 ) -> Result<Reply, ToolError> {
+    let browser = held.browser;
     let tabs = &mut held.tabs;
     let open = match (tab_id, tabs.current()) {
         (None, None) => tabs.open(&held.context).await?,
         (tab_id, _) => tabs.get(tab_id)?,
     };
+    let new_url = match destination {
+        Destination::Url(url) => Some(url.as_str()),
+        Destination::Back | Destination::Forward | Destination::Reload => None,
+    };
+    show_loading(browser, &open.id, new_url);
     let (loaded, target) = match destination {
         Destination::Url(url) => (open.load(url.as_str()).await, url.to_string()),
         Destination::Back => (open.go(Step::Back).await, "the previous page".to_owned()),

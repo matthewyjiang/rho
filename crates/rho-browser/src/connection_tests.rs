@@ -294,7 +294,8 @@ async fn a_detached_session_fails_its_calls() {
 }
 
 // Covers: when the pipe ends or carries garbage, waiting calls fail with the
-// reason, later calls fail at once, and event streams end.
+// reason, later calls fail at once, event streams end, and whoever waits
+// for the close learns the reason.
 // Owner: connection
 #[tokio::test]
 async fn a_broken_pipe_fails_waiting_and_later_calls() {
@@ -313,6 +314,8 @@ async fn a_broken_pipe_fails_waiting_and_later_calls() {
     for (frame, reason) in cases {
         let (connection, browser) = connect();
         let mut events = connection.events();
+        let waiting = connection.clone();
+        let waiter = tokio::spawn(async move { waiting.wait_closed().await });
         let script = play(browser, move |browser| {
             browser.request().unwrap();
             if !frame.is_empty() {
@@ -334,6 +337,7 @@ async fn a_broken_pipe_fails_waiting_and_later_calls() {
             Err(closed("Page.later"))
         );
         assert_eq!(within(events.recv()).await, Err(StreamEnd::Closed));
+        assert_eq!(within(waiter).await.unwrap(), reason);
         script.finished().await;
     }
 }

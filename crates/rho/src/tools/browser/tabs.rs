@@ -9,6 +9,7 @@
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
+use crate::browser::view::ViewTab;
 use crate::browser::SessionBrowser;
 use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
@@ -117,6 +118,47 @@ pub(super) struct Held<'a> {
     /// Set when the browser closed since the session's last call, taking
     /// its tabs.
     pub(super) lost_tabs: bool,
+    pub(super) browser: &'a SessionBrowser,
+}
+
+impl Held<'_> {
+    /// Tells the session's clients its tabs as they are now, with their
+    /// titles and URLs, none of them loading.
+    pub(super) async fn show_tabs(&self) {
+        let lines = self.tabs.lines().await;
+        let current = self.tabs.current().map(str::to_owned);
+        self.browser.show(|view| {
+            view.tabs = lines
+                .into_iter()
+                .map(|line| ViewTab {
+                    id: line.id,
+                    title: line.title,
+                    url: line.url,
+                    loading: false,
+                })
+                .collect();
+            view.current = current;
+        });
+    }
+}
+
+/// Tells `browser`'s clients that tab `id` is loading, `url` when it is a
+/// new one rather than the page again or a step through its history.
+pub(super) fn show_loading(browser: &SessionBrowser, id: &str, url: Option<&str>) {
+    browser.show(|view| match view.tabs.iter_mut().find(|tab| tab.id == id) {
+        Some(tab) => {
+            if let Some(url) = url {
+                url.clone_into(&mut tab.url);
+            }
+            tab.loading = true;
+        }
+        None => view.tabs.push(ViewTab {
+            id: id.to_owned(),
+            title: String::new(),
+            url: url.unwrap_or_default().to_owned(),
+            loading: true,
+        }),
+    });
 }
 
 impl SessionTabs {
@@ -142,6 +184,7 @@ impl SessionTabs {
             context,
             tabs,
             lost_tabs,
+            browser: &self.browser,
         })
     }
 
@@ -149,6 +192,10 @@ impl SessionTabs {
     pub(super) async fn release(&self) {
         self.tabs.lock().await.forget();
         self.browser.release().await;
+        self.browser.show(|view| {
+            view.tabs.clear();
+            view.current = None;
+        });
     }
 }
 
@@ -308,6 +355,11 @@ impl Tabs {
 
     pub(super) fn current(&self) -> Option<&str> {
         self.current.as_deref()
+    }
+
+    /// Whether the session has tab `id`.
+    pub(super) fn has(&self, id: &str) -> bool {
+        self.open.iter().any(|tab| tab.id == id)
     }
 
     /// The open tabs with their titles and URLs now.
