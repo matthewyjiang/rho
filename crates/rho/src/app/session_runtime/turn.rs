@@ -19,10 +19,10 @@ use super::{
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
     pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
-    PromptScope, QuestionSupport, SessionRuntime,
+    PromptScope, SessionRuntime,
 };
+use crate::config::Config;
 use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
-use crate::{app::subagent_manager::SubagentManager, config::Config};
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
 /// user sent it, which the turn saves for display. `calls` run as one host
@@ -272,18 +272,6 @@ impl SessionRuntime {
         // and is swapped by an agent rebind, so they are handed back after.
         let mut plan_approvals = self.built.tools.take_plan_permission_requests();
         let mut secret_asks = self.built.tools.take_secret_requests();
-        // Bound for this run, which stays open while the session's
-        // subagents work, and only when a person can be asked: a subagent
-        // of an unbound parent gets no questionnaire tool. A host that
-        // takes the questions itself is bound for good.
-        let mut child_questions = match (self.build.host.questions, &self.child_questions) {
-            (QuestionSupport::Available, None) => self
-                .built
-                .tools
-                .subagents()
-                .map(SubagentManager::bind_host_input),
-            (QuestionSupport::Available, Some(_)) | (QuestionSupport::Unavailable, _) => None,
-        };
         let pumped = pump(
             PumpSources {
                 cancel,
@@ -300,19 +288,11 @@ impl SessionRuntime {
                 }),
                 hooks: self.built.runtime.hooks(),
                 session: self.built.session.id(),
-                child_questions: child_questions.as_mut(),
                 diagnostics: &self.built.diagnostics,
             },
             io,
         )
         .await;
-        // Nobody listens between runs: a subagent still working asks
-        // nothing rather than queueing a question for a later turn.
-        if child_questions.take().is_some() {
-            if let Some(manager) = self.built.tools.subagents() {
-                manager.unbind_host_input();
-            }
-        }
         self.built
             .tools
             .restore_plan_permission_requests(plan_approvals);

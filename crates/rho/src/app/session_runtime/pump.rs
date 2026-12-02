@@ -1,8 +1,7 @@
 //! The event pump for one turn: SDK run events, approval requests, plan
-//! approvals, secret asks, questions for the user, the session's
-//! subagents' questions among them, and applied background results,
-//! reported to the host in arrival order as [`SessionEvent`]s, with the
-//! host's [`TurnControl`] answers routed back to whatever asked.
+//! approvals, secret asks, questions for the user, and applied background
+//! results, reported to the host in arrival order as [`SessionEvent`]s, with
+//! the host's [`TurnControl`] answers routed back to whatever asked.
 //!
 //! The pump never waits on the host. Requests stay pending until the host
 //! answers or the turn withdraws them: a cancel answers open approvals as
@@ -36,7 +35,6 @@ use super::{
     QuestionSupport,
 };
 use crate::{
-    app::subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
     diagnostics::RuntimeDiagnostics,
     display_transcript::DisplayTranscript,
     tools::{
@@ -128,9 +126,6 @@ pub(super) struct PumpSources<'a> {
     /// client finds it open.
     pub(super) hooks: HookDispatcher,
     pub(super) session: &'a SessionId,
-    /// Questions the session's subagents ask, which wait for the same
-    /// person; `None` when the session runs no subagents of its own.
-    pub(super) child_questions: Option<&'a mut mpsc::Receiver<SubagentHostInputRequest>>,
     /// The session's diagnostics, whose latest compaction counts what
     /// follows its commit.
     pub(super) diagnostics: &'a RuntimeDiagnostics,
@@ -171,7 +166,6 @@ struct Pending {
     plans: BTreeMap<PlanApprovalId, oneshot::Sender<PlanExitDecision>>,
     secrets: BTreeMap<SecretAskId, oneshot::Sender<SecretOutcome>>,
     questions: BTreeSet<HostInputId>,
-    child_questions: OpenChildQuestions,
     next_approval: u64,
     next_plan: u64,
     next_secret: u64,
@@ -191,7 +185,6 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
         mut displays,
         hooks,
         session,
-        mut child_questions,
         diagnostics,
     } = sources;
     let mut cancelled = cancel.is_cancelled();
@@ -290,31 +283,6 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 pending.approvals.insert(id, approval);
             }
 
-            asked = next_child_question(child_questions.as_deref_mut()), if events_open => {
-                let Some(asked) = asked else {
-                    child_questions = None;
-                    continue;
-                };
-                // Dropping the reply tells the subagent nobody will answer:
-                // the turn is ending.
-                if cancelled {
-                    continue;
-                }
-                let (notice, request) = pending.child_questions.open(asked);
-                io.emit(SessionEvent::Notice { text: notice });
-                io.emit(SessionEvent::QuestionAsked {
-                    id: request.id().clone(),
-                    call_id: None,
-                    request: request.clone(),
-                });
-                hooks.question_requested(session, &request);
-            }
-
-            // Its subagent stopped waiting, as one the parent stopped does.
-            id = pending.child_questions.abandoned() => {
-                io.emit(SessionEvent::QuestionWithdrawn { id });
-            }
-
             request = next_request(plan_approvals.as_deref_mut()), if events_open => {
                 let Some(request) = request else {
                     plan_approvals = None;
@@ -376,8 +344,6 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 Some(TurnControl::AnswerQuestion { id, answer }) => {
                     if pending.questions.remove(&id) {
                         events.answer(id, answer);
-                    } else if let Some(notice) = pending.child_questions.answer(&id, answer) {
-                        io.emit(SessionEvent::Notice { text: notice });
                     }
                 }
                 Some(TurnControl::HostFailed { message }) => return Err(anyhow::Error::msg(message)),
@@ -403,23 +369,10 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
     }
 }
 
-/// Stops waiting on every open question, the run's and its subagents'.
+/// Stops waiting on every open question of the run.
 fn withdraw_questions(pending: &mut Pending, io: &TurnIo) {
-    let children = pending.child_questions.drop_all();
-    for id in std::mem::take(&mut pending.questions)
-        .into_iter()
-        .chain(children)
-    {
+    for id in std::mem::take(&mut pending.questions) {
         io.emit(SessionEvent::QuestionWithdrawn { id });
-    }
-}
-
-async fn next_child_question(
-    questions: Option<&mut mpsc::Receiver<SubagentHostInputRequest>>,
-) -> Option<SubagentHostInputRequest> {
-    match questions {
-        Some(questions) => questions.recv().await,
-        None => std::future::pending().await,
     }
 }
 

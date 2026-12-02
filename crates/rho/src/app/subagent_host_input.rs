@@ -1,13 +1,14 @@
 //! Routes structured host questionnaires from delegated agents to the parent session.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use rho_sdk::{
     CancellationToken, Error, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
 };
 use tokio::sync::{mpsc, oneshot};
-
-use super::parent_bridge::ParentBridge;
 
 /// The delegated run that asks a questionnaire.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,55 +119,43 @@ impl OpenChildQuestions {
         self.0.remove(&id);
         id
     }
-
-    /// Drops every questionnaire, which tells each subagent nobody will
-    /// answer. Returns their ids.
-    pub(crate) fn drop_all(&mut self) -> impl Iterator<Item = HostInputId> {
-        std::mem::take(&mut self.0).into_keys()
-    }
 }
 
-#[derive(Clone)]
+/// Where delegated children send their questionnaires: the parent's queue
+/// once a host takes them, for the session's life; until then children
+/// ask nobody, and get no questionnaire tool. Clones share the binding.
+#[derive(Clone, Default)]
 pub(crate) struct SubagentHostInputBridge {
-    bridge: ParentBridge<SubagentHostInputRequest>,
-}
-
-impl Default for SubagentHostInputBridge {
-    fn default() -> Self {
-        Self::new()
-    }
+    parent: Arc<Mutex<Option<mpsc::Sender<SubagentHostInputRequest>>>>,
 }
 
 impl SubagentHostInputBridge {
     pub(crate) fn new() -> Self {
-        Self {
-            bridge: ParentBridge::new(HOST_INPUT_QUEUE_CAPACITY),
-        }
+        Self::default()
     }
 
-    /// Installs the parent receiver. Replaces any previous binding.
+    /// Installs a queue of its own as the parent's side, and returns it.
+    #[cfg(test)]
     pub(crate) fn bind_parent(&self) -> mpsc::Receiver<SubagentHostInputRequest> {
-        self.bridge.bind_parent()
+        let (sender, receiver) = mpsc::channel(Self::QUEUE_CAPACITY);
+        self.bind_parent_to(sender);
+        receiver
     }
 
-    /// Installs `sender` as the parent's side (see
-    /// [`ParentBridge::bind_parent_to`]).
+    /// Installs `sender` as the parent's side, for a parent that keeps one
+    /// queue across the bridges of every subagent manager it has had.
+    /// Replaces any previous binding.
     pub(crate) fn bind_parent_to(&self, sender: mpsc::Sender<SubagentHostInputRequest>) {
-        self.bridge.bind_parent_to(sender);
+        *self.parent() = Some(sender);
     }
 
     /// How many questionnaires a parent's queue holds before a child's
     /// request waits for room.
     pub(crate) const QUEUE_CAPACITY: usize = HOST_INPUT_QUEUE_CAPACITY;
 
-    /// Drops the parent binding so later child requests fail closed.
-    pub(crate) fn unbind_parent(&self) {
-        self.bridge.unbind_parent();
-    }
-
-    /// True while an interactive parent is listening.
+    /// True once a host takes the questionnaires.
     pub(crate) fn is_bound(&self) -> bool {
-        self.bridge.is_bound()
+        self.parent().is_some()
     }
 
     /// Forwards a child questionnaire to the parent and waits for its answer.
@@ -177,8 +166,8 @@ impl SubagentHostInputBridge {
         cancellation: &CancellationToken,
     ) -> Result<HostInputResponse, Error> {
         let sender = self
-            .bridge
-            .sender()
+            .parent()
+            .clone()
             .ok_or_else(|| Error::InvalidConfiguration {
                 message: "delegated agent questionnaires require an interactive parent session"
                     .into(),
@@ -204,6 +193,10 @@ impl SubagentHostInputBridge {
             })?,
             () = cancellation.cancelled() => Err(Error::Cancelled),
         }
+    }
+
+    fn parent(&self) -> MutexGuard<'_, Option<mpsc::Sender<SubagentHostInputRequest>>> {
+        self.parent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

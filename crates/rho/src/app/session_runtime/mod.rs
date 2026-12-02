@@ -219,8 +219,8 @@ pub(crate) struct SessionRuntime {
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
-    /// takes them itself (see [`Self::host_takes_child_questions`]);
-    /// `None` while each prompt takes them for its own run.
+    /// takes them (see [`Self::host_takes_child_questions`]); `None`, and
+    /// its subagents get no questionnaire, otherwise.
     child_questions: Option<
         tokio::sync::mpsc::Sender<crate::app::subagent_host_input::SubagentHostInputRequest>,
     >,
@@ -397,9 +397,12 @@ impl SessionRuntime {
 
     /// Hands the host the questions the session's subagents ask from now
     /// on, whether or not a prompt runs: a subagent outlives the prompt that
-    /// started it, and may ask long after. `None`, and nothing changes, when
-    /// nobody can be asked or the session starts no subagents. Call once.
-    // Only the daemon takes them itself.
+    /// started it, and may ask long after. A session that starts no
+    /// subagents takes them too, for those a later `/agent:` rebind may give
+    /// it: a reopened rebound session runs as the child but is capped at its
+    /// root's tools. `None`, and nothing changes, when nobody can be asked.
+    /// Call once.
+    // Only the daemon takes them.
     pub(crate) fn host_takes_child_questions(
         &mut self,
     ) -> Option<
@@ -409,7 +412,6 @@ impl SessionRuntime {
             QuestionSupport::Available => {}
             QuestionSupport::Unavailable => return None,
         }
-        self.built.tools.subagents()?;
         let (sender, receiver) = tokio::sync::mpsc::channel(
             crate::app::subagent_host_input::SubagentHostInputBridge::QUEUE_CAPACITY,
         );

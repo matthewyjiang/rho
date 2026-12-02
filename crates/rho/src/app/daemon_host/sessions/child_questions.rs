@@ -41,7 +41,7 @@ pub(super) struct ChildQuestions {
 
 impl ChildQuestions {
     /// Takes over the questions of the subagents of the session `runtime`
-    /// runs, when a person can be asked and it starts subagents.
+    /// runs, now and after any rebind, when a person can be asked.
     pub(super) fn of(runtime: &mut SessionRuntime) -> Option<Self> {
         let asked = runtime.host_takes_child_questions()?;
         Some(Self {
