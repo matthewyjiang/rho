@@ -1,4 +1,5 @@
-//! Claude Code section of `/limits`: live PTY probe and overlay updates.
+//! Claude Code section of `/limits`: live print-mode `/usage` read and
+//! overlay updates.
 //!
 //! Disk [`RateLimitState`] is the only Claude model. A successful probe writes
 //! that cache; the overlay renders it. In-flight work is a
@@ -44,16 +45,12 @@ impl ClaudeDisplay {
 }
 
 pub(super) fn claude_probe_available() -> bool {
-    // `probe_supported` is the Unix PTY capability and stays true under
-    // `cfg(test)`. cargo test must not spawn the real `claude` TUI from
-    // `/limits`; fake-child coverage goes through `read_usage_from_binary`.
+    // cargo test must not spawn the real Claude CLI from `/limits`; print
+    // output parsing is covered in `usage_probe`.
     if cfg!(test) {
         return false;
     }
-    usage_probe::probe_supported()
-        && crate::claude_runtime::executable::resolve(
-            &crate::session_environment::Ambient::ThisProcess,
-        )
+    crate::claude_runtime::executable::resolve(&crate::session_environment::Ambient::ThisProcess)
         .is_ok()
 }
 
@@ -138,7 +135,6 @@ impl App {
         }
         self.spawn_limits_fetch(LimitsSectionId::ClaudeCode, async {
             match usage_probe::fetch_usage().await {
-                #[cfg(unix)]
                 Ok(usage_probe::UsageProbeOutcome::Ready(state)) => {
                     LimitsFetchResult::ClaudeReady {
                         windows: claude_windows_from_state(&state, now_unix(), AgeNote::StaleOnly),
@@ -160,7 +156,6 @@ impl App {
     }
 }
 
-#[cfg(unix)]
 pub(super) fn apply_claude_live(app: &mut App, windows: Vec<UsageLimitWindow>) {
     if let Some(overlay) = app.limits_overlay_mut() {
         overlay.apply_live(

@@ -166,13 +166,3 @@ Resets in 3h             Resets in 2d                 Resets in 2d
         ]
     );
 }
-
-// Covers: a Fable header without %used is still a named window the probe must wait for.
-// Owner: pure unit
-#[test]
-fn named_window_keys_include_headers_without_percent() {
-    let keys = super::named_window_keys(
-        "Current session\n0%used\nCurrent week (all models)\nCurrent week (Fable)\n",
-    );
-    assert_eq!(keys, vec!["five_hour", "seven_day", "seven_day_fable"]);
-}

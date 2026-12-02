@@ -110,7 +110,7 @@ flowchart TD
    claude-agent-acp --cli --resume <session-id>
    ```
 
-   `/limits` probes Claude Code `/usage` through a PTY when you are signed in (Claude still owns the token) and falls back to last-observed windows if that probe fails.
+   `/limits` reads Claude Code `/usage` in print mode when you are signed in (Claude still owns the token) and falls back to last-observed windows if that read fails.
 
 ## Daemon sessions
 
@@ -186,11 +186,9 @@ Each delegated run is one adapter process (Node.js or Bun) driving the bundled C
 
 Per-run turns and cost (from ACP `usage_update.cost`) are stored on `result.json`, along with `runtime_model`, the concrete model the adapter reported. The adapter does not report token counts, so Claude runs have none.
 
-During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also probes the signed-in Claude TUI `/usage` panel (`claude-agent-acp --cli`) over a PTY and shows remaining percentages when the panel includes them. Rho never reads Claude's credential files. If the probe fails, `/limits` keeps last-observed windows from a prior claude-cli run.
+During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also runs `claude-agent-acp --cli -p /usage --output-format json`, which answers without a model turn and saves no session, and shows the remaining percentages it prints. Rho never reads Claude's credential files. If the read fails, `/limits` keeps last-observed windows from a prior claude-cli run.
 
-The probe forces classic rendering in its child environment so inherited fullscreen preferences or Claude's automatic renderer fallback do not change the panel layout. Your normal Claude renderer settings are unchanged.
-
-Percentages shown while Claude is still refreshing are not treated as live usage. The probe waits for refresh completion and reads the completed panel. A refresh timeout, load error, or last-known/partial-data fallback leaves the previous observations unchanged rather than stamping cached percentages as newly fetched. The probe does not retry a failed refresh automatically.
+A load error or a last-known/partial-data notice leaves the previous observations unchanged rather than stamping cached percentages as newly fetched. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
 
 When a run finishes, `result.json` may include `runtime_session_id`; for `runtime: claude-cli` the ACP session id is the Claude session id. Attach and the parent completion entry show it so you can reopen the full Claude transcript with:
 

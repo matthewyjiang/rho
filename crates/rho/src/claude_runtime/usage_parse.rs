@@ -1,4 +1,4 @@
-//! Parse Claude Code `/usage` screen text into rate-limit windows.
+//! Parse Claude Code `/usage` panel text into rate-limit windows.
 //!
 //! Claude owns the credential; this only reads the panel the TUI already
 //! shows. Window keys match stream `rate_limit_event` types so `/limits`
@@ -17,7 +17,8 @@ struct HeaderHit {
     end: usize,
 }
 
-/// Parse a reconstructed `/usage` (or `/status` Usage tab) screen.
+/// Parse `/usage` panel text: print mode's one line per window, or the TUI
+/// panel's header, bar, and reset lines.
 ///
 /// Returns `None` when no window with a used-percent could be read.
 pub(crate) fn parse_usage_screen(text: &str, now_unix: i64) -> Option<RateLimitState> {
@@ -39,33 +40,6 @@ pub(crate) fn parse_usage_screen(text: &str, now_unix: i64) -> Option<RateLimitS
     } else {
         Some(state)
     }
-}
-
-/// Window keys the screen names, even when a used% has not painted yet.
-pub(crate) fn named_window_keys(text: &str) -> Vec<String> {
-    let lines: Vec<String> = text.lines().map(strip_box_drawing).collect();
-    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    find_headers(&line_refs)
-        .into_iter()
-        .map(|hit| hit.key)
-        .collect()
-}
-
-/// True when the panel top is not on screen. An intact panel always has
-/// chrome (prompt echo, stats, tab row) above its first window header. A
-/// clip mid-window leaves an orphaned `% used` or `Resets` line up there; a
-/// clip on a window boundary leaves only blank rows or nothing at all.
-pub(crate) fn panel_top_hidden(text: &str) -> bool {
-    let lines: Vec<String> = text.lines().map(strip_box_drawing).collect();
-    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let first_header = find_headers(&line_refs)
-        .first()
-        .map_or(line_refs.len(), |hit| hit.line);
-    let above = &line_refs[..first_header];
-    above.iter().all(|line| line.is_empty())
-        || above.iter().any(|line| {
-            parse_used_percent(line).is_some() || line.to_ascii_lowercase().starts_with("resets")
-        })
 }
 
 fn find_headers(lines: &[&str]) -> Vec<HeaderHit> {

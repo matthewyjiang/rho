@@ -1,5 +1,4 @@
 use pretty_assertions::assert_eq;
-use rho_providers::credentials::MemoryCredentialStore;
 use std::{collections::BTreeMap, time::Instant};
 
 use super::*;
@@ -265,7 +264,7 @@ fn claude_section_follows_disk_state_and_probe_availability() {
     ];
     for (name, disk, probe_available, now_unix, expected) in cases {
         let overlay = build_limits_overlay(
-            &MemoryCredentialStore::default(),
+            &super::super::tests::IsolatedCredentialStore::default(),
             &BTreeMap::new(),
             &[],
             UsageLimitsCache::default(),

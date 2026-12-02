@@ -37,7 +37,6 @@ pub(super) enum LimitsFetchResult {
     ProviderReady {
         limits: crate::usage_limits::ProviderUsageLimits,
     },
-    #[cfg(unix)]
     ClaudeReady {
         windows: Vec<UsageLimitWindow>,
     },
@@ -354,7 +353,6 @@ impl App {
                     self.apply_provider_ready(kind, limits);
                 }
             }
-            #[cfg(unix)]
             LimitsFetchResult::ClaudeReady { windows } => {
                 if id == LimitsSectionId::ClaudeCode {
                     limits_claude::apply_claude_live(self, windows);
@@ -422,7 +420,7 @@ fn connected_kinds(store: &dyn CredentialStore) -> Vec<UsageProviderKind> {
 }
 
 fn empty_note() -> String {
-    "no supported providers are connected and no Claude Code limits are known yet; connect Codex with /login openai-codex, Kimi Code with /login kimi-code, SpaceXAI with /login xai-oauth, OpenCode Go with /login opencode-go, or sign in with /login claude-code"
+    "no supported providers are connected and no Claude Code limits are known yet; connect Codex with /login openai-codex, Kimi Code with /login kimi-code, SpaceXAI with /login xai-oauth, OpenCode Go with /login opencode-go, sign in with /login claude-code, or install agy 1.5.22 or later for Antigravity"
         .into()
 }
 

@@ -44,6 +44,8 @@ pub enum UsageProviderKind {
     KimiCode,
     OpenCodeGo,
     Xai,
+    /// `agy usage --json`, when `agy` is on the user's `PATH`.
+    Antigravity,
 }
 
 /// Boxed future returned by [`UsageLimitsSource::fetch`].
@@ -76,6 +78,11 @@ pub enum UsageLimitsError {
         provider: &'static str,
         detail: String,
     },
+    #[error("{provider} usage command failed: {detail}")]
+    Command {
+        provider: &'static str,
+        detail: String,
+    },
     #[error("{provider} credentials are no longer valid; run {login}")]
     Unauthorized {
         provider: &'static str,
@@ -95,6 +102,7 @@ impl UsageLimitsError {
             Self::Request { .. }
             | Self::Credentials(_)
             | Self::Refresh { .. }
+            | Self::Command { .. }
             | Self::Unauthorized { .. } => UsageFailure::Other,
         }
     }
@@ -613,7 +621,13 @@ impl UsageProvider for OpenCodeGoUsage {
 }
 
 impl UsageProviderKind {
-    pub const ALL: [Self; 4] = [Self::Codex, Self::KimiCode, Self::OpenCodeGo, Self::Xai];
+    pub const ALL: [Self; 5] = [
+        Self::Codex,
+        Self::KimiCode,
+        Self::OpenCodeGo,
+        Self::Xai,
+        Self::Antigravity,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -621,6 +635,7 @@ impl UsageProviderKind {
             Self::KimiCode => KimiUsage::PROVIDER,
             Self::OpenCodeGo => OpenCodeGoUsage::PROVIDER,
             Self::Xai => XaiUsage::PROVIDER,
+            Self::Antigravity => crate::antigravity_runtime::usage::PROVIDER,
         }
     }
 }
@@ -640,6 +655,9 @@ pub fn usage_provider_is_connected(
             OpenCodeGoUsage::configured_tokens(store).map(|tokens| tokens.is_some())
         }
         UsageProviderKind::Xai => XaiUsage::configured_tokens(store).map(|tokens| tokens.is_some()),
+        UsageProviderKind::Antigravity => {
+            Ok(crate::antigravity_runtime::usage::installed(store).is_some())
+        }
     }
 }
 
@@ -655,6 +673,9 @@ pub async fn fetch_usage_provider(
             OpenCodeGoUsageLimitsSource::new(client).fetch(store).await
         }
         UsageProviderKind::Xai => XaiUsageLimitsSource::new(client).fetch(store).await,
+        UsageProviderKind::Antigravity => {
+            crate::antigravity_runtime::usage::fetch_limits(store).await
+        }
     }
 }
 
