@@ -279,6 +279,10 @@ pub use methods::{
     MCP_CONFIG_SET,
 };
 pub use methods::{
+    McpProbeDraft, McpProbeOutcome, McpProbeParams, McpProbeResponse, McpProbeSecret,
+    McpProbeServer, MCP_PROBE,
+};
+pub use methods::{
     McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
     MCP_SECRET_DELETE, MCP_SECRET_SET,
 };

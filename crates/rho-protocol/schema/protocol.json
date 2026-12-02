@@ -5641,6 +5641,300 @@
       ],
       "type": "object"
     },
+    "McpProbeDraft": {
+      "description": "A server not saved yet.",
+      "properties": {
+        "identity": {
+          "description": "The name it will be saved under, which keys its stored secrets and\nOAuth tokens: a secret of its `env_from_secret` or\n`headers_from_secret` that `secrets` leaves out is read from the\nstore under this name. Absent for a server not named yet, whose\nsecrets must all be in `secrets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secrets": {
+          "description": "Values for secrets its `env_from_secret` or `headers_from_secret`\nnames, typed into the form and not stored yet.",
+          "items": {
+            "$ref": "#/$defs/McpProbeSecret"
+          },
+          "type": "array"
+        },
+        "value": {
+          "description": "Its table as `config.toml` would hold it under `[mcp.servers]`, as\nJSON: the `value` of a [`super::McpServerChange::Put`]."
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "McpProbeOutcome": {
+      "anyOf": [
+        {
+          "description": "It connected and listed its tools: `tools` are the names a session\nwould take, after its `tools` filter, in the order it listed them.",
+          "properties": {
+            "elapsed_ms": {
+              "description": "From the start until it listed its tools, in milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "server_name": {
+              "description": "The name and version it gave at `initialize`, when it gave them.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tools",
+            "elapsed_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was not started, because secrets it reads hold no value, in the\ndraft or in the store.",
+          "properties": {
+            "missing": {
+              "items": {
+                "$ref": "#/$defs/McpSecretSlot"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "needs_secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "missing"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It needs an OAuth login, which a probe cannot open; a session that\ncan show a person a browser logs in when it first starts it.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "type": {
+              "const": "needs_login",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its program could not be started: `error` says why, such as a\ncommand not found on the session's `PATH`.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "type": {
+              "const": "spawn_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its program closed the connection before it answered, and exited.\n`exit_code` is absent when a signal ended it.",
+          "properties": {
+            "exit_code": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stderr_tail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "exited",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Anything else: a handshake or tool list the server answered with an\nerror, an unreachable URL, a credential store that could not be\nread. `error` says why, on one line.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "stderr_tail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It did not connect and list its tools within `limit_secs`, the\nstartup budget a session's servers get.",
+          "properties": {
+            "limit_secs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stderr_tail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "timed_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "limit_secs"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a probe's start ended. Each carries what a person needs to fix it;\n`stderr_tail` is the end of what a stdio server wrote to its standard\nerror, absent for a Streamable HTTP server and when it wrote none."
+    },
+    "McpProbeParams": {
+      "description": "Params of [`MCP_PROBE`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, which the server starts in, and\nreads `env_from_env` and `headers_from_env` from, as a session that\nclient opens would start it."
+        },
+        "server": {
+          "$ref": "#/$defs/McpProbeServer"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "type": "object"
+    },
+    "McpProbeResponse": {
+      "description": "Result of [`MCP_PROBE`].",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/McpProbeOutcome"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "McpProbeSecret": {
+      "description": "The value of one secret a draft names. `Debug` leaves the value out.",
+      "properties": {
+        "name": {
+          "description": "A name in the draft's `env_from_secret` or `headers_from_secret`.",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/SecretValue",
+          "description": "Not empty: a daemon answers [`crate::ErrorCode::InvalidParams`]."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "McpProbeServer": {
+      "description": "Which server to start. The daemon reads it, so it has no `Unknown`.",
+      "oneOf": [
+        {
+          "description": "Server `identity` of `config.toml`'s `[mcp.servers]`, as saved, with\nits stored secrets.",
+          "properties": {
+            "identity": {
+              "type": "string"
+            },
+            "type": {
+              "const": "saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "identity"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/McpProbeDraft",
+          "description": "A server as a settings form holds it before saving.",
+          "properties": {
+            "type": {
+              "const": "draft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "McpSecret": {
       "description": "One secret a put writes.",
       "properties": {
@@ -16607,6 +16901,14 @@
       },
       "result": {
         "$ref": "#/$defs/McpListResponse"
+      }
+    },
+    "rho/mcp/probe": {
+      "params": {
+        "$ref": "#/$defs/McpProbeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpProbeResponse"
       }
     },
     "rho/mcp/secret/delete": {

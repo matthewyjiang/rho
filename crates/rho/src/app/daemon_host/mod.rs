@@ -38,20 +38,20 @@ use rho_protocol::{
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
     HooksListResponse, JobListResponse, JobWatch, LoginStream, McpConfigGetParams,
     McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
-    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
-    ModelListParams, ModelRefreshParams, ModelRefreshResponse, ModelWatch, PendingUpgrade,
-    ProtocolVersion, ReplaceParams, ReplaceResponse, RestartCost, RpcError, Service,
-    SessionAnswerParams, SessionAnswerResponse, SessionAttachParams, SessionAttachResponse,
-    SessionCancelParams, SessionCancelResponse, SessionConfigureParams, SessionConfigureResponse,
-    SessionDeleteParams, SessionDeleteResponse, SessionForkParams, SessionForkResponse,
-    SessionHoldParams, SessionHoldResponse, SessionListDetailedResponse, SessionListParams,
-    SessionListResponse, SessionMarkParams, SessionMarkResponse, SessionNewParams,
-    SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
-    SessionPromptSentParams, SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse,
-    SessionSearchParams, SessionSearchResponse, SessionSteerParams, SessionSteerResponse,
-    SessionSurfaceActionParams, SessionSurfaceActionResponse, SessionUnsteerParams,
-    SessionUnsteerResponse, SettingsService, Subscription, WorktreePruneParams,
-    WorktreePruneResponse, PROTOCOL_VERSION,
+    McpProbeParams, McpProbeResponse, McpSecretDeleteParams, McpSecretDeleteResponse,
+    McpSecretSetParams, McpSecretSetResponse, ModelListParams, ModelRefreshParams,
+    ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion, ReplaceParams,
+    ReplaceResponse, RestartCost, RpcError, Service, SessionAnswerParams, SessionAnswerResponse,
+    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
+    SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
+    SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
+    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
+    SessionMarkResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
+    SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSearchResponse,
+    SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
+    SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
+    Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
 };
 use rho_protocol::{
     PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
@@ -77,6 +77,7 @@ mod hooks_file;
 mod job_feed;
 mod jobs;
 mod logins;
+mod mcp_probe;
 mod mcp_secrets;
 mod models;
 mod plugins;

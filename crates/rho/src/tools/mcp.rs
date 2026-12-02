@@ -23,6 +23,8 @@ mod host;
 mod http_client;
 pub(crate) mod inflight;
 pub(crate) mod oauth;
+mod probe;
+mod probe_stores;
 pub(crate) mod progress;
 pub(crate) mod prompt_command;
 mod reload_tool;
@@ -32,6 +34,7 @@ pub(crate) mod roots;
 pub(crate) mod secret_tool;
 pub(crate) mod secrets;
 pub(crate) mod session;
+mod stdio_watch;
 mod tool;
 pub(crate) mod validate;
 
@@ -53,6 +56,7 @@ pub(crate) use validate::{
 
 pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
+pub(crate) use probe::{probe, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens};
 pub(crate) use reload_tool::McpReloadBundle;
 pub(crate) use secret_tool::McpSecretBundle;
 
@@ -98,6 +102,9 @@ pub(crate) struct McpSessionOptions {
     /// stored ([`secrets`]): this process's own store, whatever store the
     /// session's client chose.
     secrets: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// Where servers' OAuth tokens are read and saved: the session
+    /// environment's store, unless a probe of a draft keeps its writes apart.
+    oauth_tokens: Option<Arc<dyn rho_providers::credentials::CredentialStore>>,
 }
 
 impl std::fmt::Debug for McpSessionOptions {
@@ -131,6 +138,7 @@ impl McpSessionOptions {
             },
             environment,
             secrets: Arc::new(crate::credential_store::UntrackedCredentialStore),
+            oauth_tokens: None,
         }
     }
 
@@ -141,6 +149,23 @@ impl McpSessionOptions {
     ) -> Self {
         self.secrets = store;
         self
+    }
+
+    /// Read and save servers' OAuth tokens in `store` instead of the
+    /// session environment's.
+    fn with_oauth_token_store(
+        mut self,
+        store: Arc<dyn rho_providers::credentials::CredentialStore>,
+    ) -> Self {
+        self.oauth_tokens = Some(store);
+        self
+    }
+
+    /// Where servers' OAuth tokens are read and saved.
+    fn oauth_tokens(&self) -> Arc<dyn rho_providers::credentials::CredentialStore> {
+        self.oauth_tokens
+            .clone()
+            .unwrap_or_else(|| self.environment.untracked_credentials())
     }
 
     /// Declare that this run can put a server's question in front of a person.

@@ -36,6 +36,7 @@ use super::{
     progress::McpProgressRouter,
     report::McpLiveServerState,
     secrets::{self, StoredSecrets},
+    stdio_watch::McpStdio,
     tool::McpToolSlot,
     validate, McpSessionOptions,
 };
@@ -211,14 +212,30 @@ impl McpServerOffers {
     }
 }
 
+/// A stdio server's program could not be started: not found on the
+/// session's `PATH`, or refused by the operating system. Its `Display` is
+/// the outermost reason, as session reports show it.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct McpStdioStartFailed(anyhow::Error);
+
+impl McpStdioStartFailed {
+    /// The reason with each cause behind it.
+    pub(super) fn detail(&self) -> String {
+        format!("{:#}", self.0)
+    }
+}
+
 /// Establish and discover under one startup budget, with the server started in,
-/// and its headers read from, the environment of `options` (#1659). After the
-/// session exists, failures and timeouts always attempt a bounded close instead
-/// of relying on Drop alone.
+/// and its headers read from, the environment of `options` (#1659), and a
+/// stdio server's process run as `stdio` says. After the session exists,
+/// failures and timeouts always attempt a bounded close instead of relying
+/// on Drop alone.
 pub(super) async fn connect_server_bounded(
     identity: &str,
     server: &McpServerConfig,
     options: &McpSessionOptions,
+    stdio: &McpStdio,
 ) -> ConnectResult {
     let environment = &options.environment.current();
     // A server missing a stored secret would fail anyway, as a less telling
@@ -264,7 +281,7 @@ pub(super) async fn connect_server_bounded(
         options.authorization,
         environment,
         &secrets,
-        options.environment.untracked_credentials(),
+        options.oauth_tokens(),
     )
     .await
     {
@@ -298,6 +315,7 @@ pub(super) async fn connect_server_bounded(
             http_client,
             environment,
             &secrets,
+            stdio,
         ),
     )
     .await
@@ -476,6 +494,7 @@ async fn establish_session(
     http_client: McpHttpClient,
     environment: &Ambient,
     secrets: &BTreeMap<String, String>,
+    stdio: &McpStdio,
 ) -> anyhow::Result<McpSession> {
     prepare_server_filesystem(server)?;
     match &server.transport {
@@ -496,7 +515,8 @@ async fn establish_session(
                 format!("cannot read the working directory to find MCP executable `{command}`")
             })?;
             let executable = which::which_in(command, environment.path(), working_directory)
-                .with_context(|| format!("MCP executable `{command}` was not found"))?;
+                .with_context(|| format!("MCP executable `{command}` was not found"))
+                .map_err(McpStdioStartFailed)?;
             let mut command = tokio::process::Command::new(executable);
             command.args(args);
             if let Some(cwd) = cwd {
@@ -515,13 +535,36 @@ async fn establish_session(
             // Servers and anything they launch must not take over the TUI's terminal.
             #[cfg(unix)]
             rho_tools::process_session::start_new_session(command.as_std_mut());
-            // Child diagnostics must never write over the interactive terminal.
-            // MCP protocol logging and connection errors use host-owned reporting.
-            let (transport, _) = TokioChildProcess::builder(command)
-                .stderr(Stdio::null())
-                .spawn()
-                .with_context(|| format!("failed to spawn MCP server `{identity}`"))?;
-            Ok(handler.serve(transport).await?)
+            match stdio {
+                McpStdio::Unwatched => {
+                    // Child diagnostics must never write over the interactive
+                    // terminal. MCP protocol logging and connection errors use
+                    // host-owned reporting.
+                    let (transport, _) = TokioChildProcess::builder(command)
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .with_context(|| format!("failed to spawn MCP server `{identity}`"))
+                        .map_err(McpStdioStartFailed)?;
+                    Ok(handler.serve(transport).await?)
+                }
+                McpStdio::Watched(watch) => {
+                    let mut child = command
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .with_context(|| format!("failed to spawn MCP server `{identity}`"))
+                        .map_err(McpStdioStartFailed)?;
+                    let (Some(stdin), Some(stdout), Some(stderr)) =
+                        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+                    else {
+                        bail!("MCP server `{identity}` started without piped standard streams");
+                    };
+                    watch.attach(child, stderr);
+                    Ok(handler.serve((stdout, stdin)).await?)
+                }
+            }
         }
         McpTransport::StreamableHttp {
             url,

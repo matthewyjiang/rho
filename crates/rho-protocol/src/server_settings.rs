@@ -24,8 +24,9 @@ use crate::{
     },
     methods::{
         McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse,
-        McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
-        MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_SECRET_DELETE, MCP_SECRET_SET,
+        McpProbeParams, McpProbeResponse, McpSecretDeleteParams, McpSecretDeleteResponse,
+        McpSecretSetParams, McpSecretSetResponse, MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_PROBE,
+        MCP_SECRET_DELETE, MCP_SECRET_SET,
     },
     methods::{
         PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
@@ -320,6 +321,16 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<McpSecretSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(MCP_SECRET_SET)
+    }
+
+    /// Handles `rho/mcp/probe`: start one server, list its tools, and stop
+    /// it, storing nothing.
+    fn mcp_probe(
+        &self,
+        params: McpProbeParams,
+    ) -> impl Future<Output = Result<McpProbeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_PROBE)
     }
 
     /// Handles `rho/mcp/secret/delete`: delete a server's stored secret.

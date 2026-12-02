@@ -81,6 +81,11 @@ mod tools;
 #[path = "support/daemon_mcp_reload.rs"]
 mod mcp_reload;
 
+// Unix: its MCP servers are Python scripts run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_probe.rs"]
+mod mcp_probe;
+
 #[path = "support/daemon_auth.rs"]
 mod auth;
 

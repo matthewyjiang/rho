@@ -21,7 +21,7 @@ const ACCOUNT_PREFIX: &str = "mcp-secret";
 
 /// The account holding secret `name` of server `identity`. Neither may hold
 /// `:`, so no two pairs share an account.
-fn account_name(identity: &str, name: &str) -> String {
+pub(super) fn account_name(identity: &str, name: &str) -> String {
     format!("{ACCOUNT_PREFIX}:{identity}:{name}")
 }
 
