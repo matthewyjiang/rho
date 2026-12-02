@@ -313,6 +313,12 @@ fn unknown(text: &str) -> String {
     )
 }
 
+/// The legacy `keyCode` of the key whose `KeyboardEvent.key` is `key`,
+/// such as 13 for `Enter`, if this keyboard has it.
+pub(super) fn key_code(key: &str) -> Option<u32> {
+    self::key(key, Modifiers::NONE).and_then(|key| key.key_code)
+}
+
 /// The key `name` names, as pressed with `modifiers` held.
 fn key(name: &str, modifiers: Modifiers) -> Option<Key> {
     let mut chars = name.chars();

@@ -261,13 +261,14 @@ async fn navigate(
         Destination::Url(url) => Some(url.as_str()),
         Destination::Back | Destination::Forward | Destination::Reload => None,
     };
-    show_loading(browser, held.context.id(), open, new_url);
+    let loading = show_loading(browser, held.context.id(), open, new_url);
     let (loaded, target) = match destination {
         Destination::Url(url) => (open.load(url.as_str()).await, url.to_string()),
         Destination::Back => (open.go(Step::Back).await, "the previous page".to_owned()),
         Destination::Forward => (open.go(Step::Forward).await, "the next page".to_owned()),
         Destination::Reload => (open.go(Step::Reload).await, "the reloaded page".to_owned()),
     };
+    drop(loading);
     let dialogs = text::dialogs(&open.take_dialogs());
     let unconnected = match (&loaded, destination) {
         (Err(LoadError::Failed(reason)), Destination::Url(url)) if reason == UNCONNECTED => {

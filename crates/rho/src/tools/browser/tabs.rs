@@ -24,6 +24,8 @@ use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How many tabs a session may have open, a tripwire rather than a target.
@@ -60,6 +62,8 @@ pub(super) struct Tabs {
     /// moment: `Target.closeTarget` answers before the tab is gone.
     closing: Vec<TargetId>,
     current: Option<String>,
+    /// The mouse button a person driving the browser holds down.
+    pub(super) person_button: super::person::HeldButton,
     opened: usize,
     /// The tab list the model was last shown, so a call shows it again only
     /// when it changed.
@@ -76,6 +80,9 @@ pub(super) struct OpenTab {
     /// The isolated world rho's own scripts run in, and the document it
     /// belongs to.
     world: Option<(String, ExecutionContextId)>,
+    /// How many loads of the tab are under way, each held by a [`Loading`]:
+    /// the tab shows loading until the last one ends.
+    loads: Arc<AtomicUsize>,
 }
 
 /// What pages did to the session's tabs since the last look, as
@@ -120,7 +127,8 @@ pub(super) struct Held<'a> {
 
 impl Held<'_> {
     /// Tells the session's clients its tabs as they are now, with their
-    /// titles and URLs, none of them loading.
+    /// titles and URLs. A tab shown loading stays so: the load that showed
+    /// it ends it.
     pub(super) async fn show_tabs(&self) {
         let lines = self.tabs.lines().await;
         let current = self.tabs.current().map(str::to_owned);
@@ -134,9 +142,21 @@ impl Held<'_> {
                 url: line.url,
                 loading: false,
             })
-            .collect();
+            .collect::<Vec<_>>();
         self.browser.show_in(self.context.id(), |view| {
-            view.tabs = tabs;
+            let loading: Vec<String> = view
+                .tabs
+                .iter()
+                .filter(|tab| tab.loading)
+                .map(|tab| tab.id.clone())
+                .collect();
+            view.tabs = tabs
+                .into_iter()
+                .map(|tab: ViewTab| ViewTab {
+                    loading: loading.contains(&tab.id),
+                    ..tab
+                })
+                .collect();
             view.current = current;
         });
     }
@@ -144,14 +164,19 @@ impl Held<'_> {
 
 /// Tells `browser`'s clients that tab `open` of `context` is loading,
 /// `url` when it is a new one rather than the page again or a step through
-/// its history.
+/// its history, until the returned [`Loading`] drops, and any other load
+/// of the tab with it.
 pub(super) fn show_loading(
     browser: &SessionBrowser,
     context: &BrowserContextId,
     open: &OpenTab,
     url: Option<&str>,
-) {
+) -> Loading {
+    let mut counted = None;
     browser.show_in(context, |view| {
+        // Under the view's lock, as the count's drop is.
+        open.loads.fetch_add(1, Ordering::Relaxed);
+        counted = Some(Arc::clone(&open.loads));
         match view.tabs.iter_mut().find(|tab| tab.id == open.id) {
             Some(tab) => {
                 if let Some(url) = url {
@@ -168,9 +193,46 @@ pub(super) fn show_loading(
             }),
         }
     });
+    Loading {
+        browser: browser.clone(),
+        context: context.clone(),
+        tab: open.id.clone(),
+        loads: counted,
+    }
+}
+
+/// A tab shown loading, until this drops: whatever ends its load, or the
+/// call that started it being cancelled.
+pub(super) struct Loading {
+    browser: SessionBrowser,
+    context: BrowserContextId,
+    tab: String,
+    /// The tab's count of loads, which this load is one of, unless the
+    /// browser of `context` had closed when it started.
+    loads: Option<Arc<AtomicUsize>>,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        let Some(loads) = &self.loads else {
+            return;
+        };
+        self.browser.show_in(&self.context, |view| {
+            if loads.fetch_sub(1, Ordering::Relaxed) > 1 {
+                return;
+            }
+            if let Some(tab) = view.tabs.iter_mut().find(|tab| tab.id == self.tab) {
+                tab.loading = false;
+            }
+        });
+    }
 }
 
 impl SessionTabs {
+    pub(super) fn browser(&self) -> &SessionBrowser {
+        &self.browser
+    }
+
     pub(super) fn new(browser: SessionBrowser) -> Self {
         Self {
             browser,
@@ -186,17 +248,37 @@ impl SessionTabs {
         // the tabs, and an older context never replaces a newer one. A
         // person may take over while this call waits for the lock, so the
         // agent's turn is checked again once it has it.
-        let (mut tabs, takeovers) = loop {
+        let (tabs, takeovers) = loop {
             self.browser.agent_turn().await;
             let tabs = self.tabs.lock().await;
             if let Some(takeovers) = self.browser.agent_drives() {
                 break (tabs, takeovers);
             }
         };
+        self.held(tabs, Some(takeovers)).await
+    }
+
+    /// The session's context and tabs, starting the browser if it is not
+    /// running, whoever drives it.
+    pub(super) async fn hold_now(&self) -> Result<Held<'_>, ToolError> {
+        // Locked first, as in `hold`.
+        let tabs = self.tabs.lock().await;
+        self.held(tabs, /*takeovers*/ None).await
+    }
+
+    /// `tabs` with the session's context, which it gets once it holds them.
+    /// An agent's call passes the `takeovers` it saw.
+    async fn held<'a>(
+        &'a self,
+        mut tabs: tokio::sync::MutexGuard<'a, Tabs>,
+        takeovers: Option<u64>,
+    ) -> Result<Held<'a>, ToolError> {
         let context = self.browser.context().await.map_err(execution)?;
         // Recorded only once the call can tell the model, so a call that
         // could not start the browser leaves the notice to the next one.
-        let person_drove = std::mem::replace(&mut tabs.takeovers, takeovers) != takeovers;
+        let person_drove = takeovers.is_some_and(|takeovers| {
+            std::mem::replace(&mut tabs.takeovers, takeovers) != takeovers
+        });
         // A new context has none of the tabs the session had, which went
         // with the browser that closed, or with the context the session
         // released.
@@ -431,6 +513,7 @@ impl OpenTab {
             tab,
             refs: Refs::default(),
             world: None,
+            loads: Arc::default(),
         }
     }
 
@@ -466,6 +549,11 @@ impl OpenTab {
     /// Starts watching for a navigation an input sets off.
     pub(super) fn watch(&self) -> Watch {
         self.tab.watch()
+    }
+
+    /// The browser's tab.
+    pub(super) fn tab(&self) -> &Tab {
+        &self.tab
     }
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.

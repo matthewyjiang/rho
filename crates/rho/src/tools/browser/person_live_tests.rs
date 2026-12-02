@@ -1,0 +1,195 @@
+//! A person driving a real chrome-headless-shell. Set
+//! `RHO_BROWSER_EXECUTABLE` to one and run with `--include-ignored`.
+
+use super::super::tabs::SessionTabs;
+use crate::browser::config::BrowserConfig;
+use crate::browser::drive::PersonTabs;
+use crate::browser::view::{BrowserView, Driver};
+use crate::browser::Browsers;
+use pretty_assertions::assert_eq;
+use rho_browser::cdp::runtime::Evaluate;
+use rho_protocol::{
+    BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
+    BrowserMouseButton, BrowserTabAction, ConnectionId,
+};
+use rho_sdk::SessionId;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Bounds each wait on the browser; never the way the test syncs.
+const BUDGET: Duration = Duration::from_secs(10);
+
+/// A link that opens a popup across the page's top left, and a field.
+const PAGE: &str = r#"<title>drive</title>
+<a href="/popup" target="_blank" style="position:absolute;left:0;top:0;width:400px;height:200px">open</a>
+<input id="field" style="position:absolute;left:500px;top:20px;width:200px;height:30px">"#;
+
+/// Serves [`PAGE`] at every path.
+async fn serve() -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = vec![0; 4096];
+                let _ = stream.read(&mut request).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{PAGE}",
+                    PAGE.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    address
+}
+
+/// A click at `(x, y)` as a client sends one: the pointer moves there,
+/// then the button goes down and up.
+fn click(x: f64, y: f64) -> [BrowserInput; 3] {
+    let mouse = |action, button, clicks| BrowserInput::Mouse {
+        action,
+        x,
+        y,
+        button,
+        clicks,
+        modifiers: BrowserModifiers::NONE,
+    };
+    let left = Some(BrowserMouseButton::Left);
+    [
+        mouse(BrowserMouseAction::Moved, None, 0),
+        mouse(BrowserMouseAction::Pressed, left, 1),
+        mouse(BrowserMouseAction::Released, left, 1),
+    ]
+}
+
+fn key(action: BrowserKeyAction, text: Option<&str>) -> BrowserInput {
+    BrowserInput::Key {
+        action,
+        key: "h".into(),
+        code: Some("KeyH".into()),
+        text: text.map(str::to_owned),
+        modifiers: BrowserModifiers::NONE,
+    }
+}
+
+async fn until(
+    view: &mut tokio::sync::watch::Receiver<BrowserView>,
+    what: &str,
+    done: impl FnMut(&BrowserView) -> bool,
+) {
+    tokio::time::timeout(BUDGET, view.wait_for(done))
+        .await
+        .unwrap_or_else(|_| panic!("{what}"))
+        .unwrap();
+}
+
+// Covers: a person who took a session's browser over opens a tab, loads a
+// page in it, clicks and types into it, and a popup their click opens
+// joins the session's tabs, all in the tabs the agent uses; an agent's call
+// meanwhile waits, and goes on once the person's connection leaves, seeing
+// what the person typed and learning a person drove. Without it, a
+// person's driving would act on tabs the agent never sees, or under the
+// agent's hands.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let config = BrowserConfig {
+        executable: Some(executable.into()),
+        ..BrowserConfig::default()
+    };
+    let browsers = Browsers::for_daemon(
+        home.path(),
+        Box::new(move || Box::pin(std::future::ready(config.clone()))),
+    )
+    .unwrap();
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let person: Arc<dyn PersonTabs> = tabs.clone();
+    browser.drive_with(Arc::downgrade(&person));
+    let mut view = browser.view();
+    let page = format!("http://{}/", serve().await);
+    let connection = ConnectionId::new(1);
+
+    browser.control(Driver::Person, connection);
+    let opened = browser.person_tab(BrowserTabAction::New).await.unwrap();
+    browser
+        .person_navigate(
+            "tab-1".into(),
+            BrowserDestination::Url { url: page.clone() },
+        )
+        .await
+        .unwrap();
+    until(&mut view, "the page should load", |view| {
+        view.tabs
+            .first()
+            .is_some_and(|tab| tab.url == page && !tab.loading)
+    })
+    .await;
+    let typing = click(600.0, 35.0).into_iter().chain([
+        key(BrowserKeyAction::Down, Some("h")),
+        key(BrowserKeyAction::Up, None),
+        BrowserInput::Text { text: "i!".into() },
+    ]);
+    for input in typing {
+        browser.person_input("tab-1".into(), input).await.unwrap();
+    }
+    let agent = tokio::spawn({
+        let tabs = Arc::clone(&tabs);
+        async move {
+            let mut held = tabs.hold().await.unwrap();
+            let typed = held
+                .tabs
+                .get(Some("tab-1"))
+                .unwrap()
+                .call(&Evaluate {
+                    expression: "document.getElementById('field').value".into(),
+                    context_id: None,
+                    return_by_value: true,
+                    await_promise: false,
+                })
+                .await
+                .unwrap()
+                .result
+                .value;
+            (held.person_drove, typed)
+        }
+    });
+    for input in click(100.0, 100.0) {
+        browser.person_input("tab-1".into(), input).await.unwrap();
+    }
+    until(&mut view, "the popup should join the tabs", |view| {
+        view.tabs.len() == 2
+    })
+    .await;
+    let waited = !agent.is_finished();
+    browser.connection_left(connection);
+    let (person_drove, typed) = tokio::time::timeout(BUDGET, agent)
+        .await
+        .expect("the agent's call should go on")
+        .unwrap();
+
+    let ids: Vec<_> = view
+        .borrow()
+        .tabs
+        .iter()
+        .map(|tab| tab.id.clone())
+        .collect();
+    assert_eq!(
+        (opened, ids, waited, person_drove, typed, browser.driver()),
+        (
+            Some("tab-1".to_owned()),
+            vec!["tab-1".to_owned(), "tab-2".to_owned()],
+            true,
+            true,
+            Some(serde_json::json!("hi!")),
+            Driver::Agent,
+        )
+    );
+    browsers.close().await;
+}

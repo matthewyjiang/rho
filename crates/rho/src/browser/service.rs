@@ -8,6 +8,7 @@
 //! `sandbox = false`, works without restarting the daemon.
 
 use super::config::BrowserConfig;
+use super::drive::{PersonTabs, Refused};
 use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::Watches;
 use super::{start, ReadConfig};
@@ -16,9 +17,13 @@ use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::{CloseReason, Connection};
-use rho_protocol::{BrowserFrames, BrowserWatchId, BrowserWatchResponse, ConnectionId};
+use rho_protocol::{
+    BrowserDestination, BrowserFrames, BrowserInput, BrowserTabAction, BrowserWatchId,
+    BrowserWatchResponse, ConnectionId,
+};
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use tokio::sync::watch;
 
@@ -70,6 +75,8 @@ impl Browsers {
             view: Arc::new(watch::Sender::new(BrowserView::default())),
             watched: Arc::default(),
             control: Arc::default(),
+            person_tabs: Arc::default(),
+            following: Arc::default(),
         })
     }
 
@@ -144,6 +151,12 @@ pub(crate) struct SessionBrowser {
     watched: Arc<Mutex<Option<BrowserContextId>>>,
     /// Who controls the browser, kept in step with the view's driver.
     control: Arc<Mutex<Control>>,
+    /// The session's tabs, as a person drives them, once its browser tools
+    /// registered them.
+    person_tabs: Arc<Mutex<Option<Weak<dyn PersonTabs>>>>,
+    /// Whether the view follows a person's driving
+    /// ([`PersonTabs::follow`]).
+    following: Arc<AtomicBool>,
 }
 
 /// The person in control of a session's browser, and how often one took
@@ -241,6 +254,80 @@ impl SessionBrowser {
         ));
     }
 
+    /// Lets a person drive the session's tabs through `tabs`, as the
+    /// session's browser tools do once they hold them.
+    pub(crate) fn drive_with(&self, tabs: Weak<dyn PersonTabs>) {
+        *lock(&self.person_tabs) = Some(tabs);
+    }
+
+    /// The session's tabs, to drive for a person, while its browser tools
+    /// run.
+    fn person_tabs(&self) -> Option<Arc<dyn PersonTabs>> {
+        lock(&self.person_tabs).as_ref().and_then(Weak::upgrade)
+    }
+
+    /// Sends a person's `input` to tab `tab`.
+    pub(crate) async fn person_input(
+        &self,
+        tab: String,
+        input: BrowserInput,
+    ) -> Result<(), Refused> {
+        let tabs = self.driven_by_person()?;
+        tabs.input(tab, input).await?;
+        self.follow_person();
+        Ok(())
+    }
+
+    /// Starts tab `tab` loading `to` for a person.
+    pub(crate) async fn person_navigate(
+        &self,
+        tab: String,
+        to: BrowserDestination,
+    ) -> Result<(), Refused> {
+        let tabs = self.driven_by_person()?;
+        tabs.navigate(tab, to).await?;
+        self.follow_person();
+        Ok(())
+    }
+
+    /// Opens, closes or switches to a tab for a person, answering the id of
+    /// a tab it opened.
+    pub(crate) async fn person_tab(
+        &self,
+        action: BrowserTabAction,
+    ) -> Result<Option<String>, Refused> {
+        let tabs = self.driven_by_person()?;
+        let opened = tabs.tab(action).await?;
+        self.follow_person();
+        Ok(opened)
+    }
+
+    /// Closes the session's tabs and their browser context, whoever
+    /// drives.
+    pub(crate) async fn close_tabs(&self) -> Result<(), Refused> {
+        self.person_tabs().ok_or(Refused::NoTools)?.close().await;
+        Ok(())
+    }
+
+    /// The session's tabs, while a person drives them.
+    fn driven_by_person(&self) -> Result<Arc<dyn PersonTabs>, Refused> {
+        if self.driver() != Driver::Person {
+            return Err(Refused::NotDriver);
+        }
+        self.person_tabs().ok_or(Refused::NoTools)
+    }
+
+    /// Whether the session's view lists tab `id`, as it does every tab of
+    /// a running browser.
+    pub(crate) fn shows_tab(&self, id: &str) -> bool {
+        self.view.borrow().tabs.iter().any(|tab| tab.id == id)
+    }
+
+    /// Who drives the session's browser.
+    pub(crate) fn driver(&self) -> Driver {
+        self.view.borrow().driver
+    }
+
     /// Hands the browser to `driver`, for the person at `connection` when
     /// that is a person.
     pub(crate) fn control(&self, driver: Driver, connection: ConnectionId) {
@@ -253,6 +340,28 @@ impl SessionBrowser {
             Driver::Agent => control.person = None,
         }
         self.show(|view| view.driver = driver);
+        drop(control);
+        self.follow_person();
+    }
+
+    /// While a person drives, has the session's view follow what their
+    /// driving does to its tabs, unless it does already. Runs after each of
+    /// their actions too: a browser that started since has no follower.
+    fn follow_person(&self) {
+        if self.driver() != Driver::Person {
+            return;
+        }
+        let Some(tabs) = self.person_tabs() else {
+            return;
+        };
+        if self.following.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let following = Arc::clone(&self.following);
+        tokio::spawn(async move {
+            tabs.follow().await;
+            following.store(false, Ordering::Release);
+        });
     }
 
     /// Hands the browser back to the agent if the person at `connection`
@@ -274,6 +383,11 @@ impl SessionBrowser {
             .subscribe()
             .wait_for(|view| view.driver == Driver::Agent)
             .await;
+    }
+
+    /// How many times a person has taken the browser over.
+    pub(crate) fn takeovers(&self) -> u64 {
+        lock(&self.control).takeovers
     }
 
     /// How many times a person has taken the browser over, if the agent

@@ -12,6 +12,7 @@ mod actions;
 mod calls;
 mod inputs;
 mod keys;
+mod person;
 mod reads;
 mod refs;
 mod schema;
@@ -38,7 +39,9 @@ pub(crate) fn tool_names() -> impl Iterator<Item = &'static str> {
 /// bundle: `navigate`, declared, and the rest, which `tool_search` loads.
 /// The declared bundle's shutdown closes the session's browser context.
 pub(super) fn bundles(browser: SessionBrowser, max_output_bytes: usize) -> [BrowserBundle; 2] {
-    let tabs = Arc::new(SessionTabs::new(browser));
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let person: Arc<dyn crate::browser::drive::PersonTabs> = tabs.clone();
+    browser.drive_with(Arc::downgrade(&person));
     let tools = |declared: bool| -> Vec<Arc<dyn Tool>> {
         Action::ALL
             .into_iter()

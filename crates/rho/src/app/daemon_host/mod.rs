@@ -853,4 +853,36 @@ impl Service for DaemonHost {
     ) -> Result<rho_protocol::BrowserControlResponse, RpcError> {
         self.sessions.control_browser(connection, params).await
     }
+
+    #[cfg(feature = "browser")]
+    async fn browser_input(
+        &self,
+        params: rho_protocol::BrowserInputParams,
+    ) -> Result<rho_protocol::BrowserInputResponse, RpcError> {
+        self.sessions.browser_input(params).await
+    }
+
+    #[cfg(feature = "browser")]
+    async fn navigate_browser(
+        &self,
+        params: rho_protocol::BrowserNavigateParams,
+    ) -> Result<rho_protocol::BrowserNavigateResponse, RpcError> {
+        self.sessions.navigate_browser(params).await
+    }
+
+    #[cfg(feature = "browser")]
+    async fn browser_tab(
+        &self,
+        params: rho_protocol::BrowserTabParams,
+    ) -> Result<rho_protocol::BrowserTabResponse, RpcError> {
+        self.sessions.browser_tab(params).await
+    }
+
+    #[cfg(feature = "browser")]
+    async fn close_browser(
+        &self,
+        params: rho_protocol::BrowserCloseParams,
+    ) -> Result<rho_protocol::BrowserCloseResponse, RpcError> {
+        self.sessions.close_browser(params).await
+    }
 }
