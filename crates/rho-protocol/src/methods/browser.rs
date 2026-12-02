@@ -3,7 +3,9 @@
 //! take the browser over from the agent, drive it, and hand it back.
 //!
 //! The session reports its browser with [`super::SessionEvent::Browser`]
-//! and the tab a tool call acted on with [`super::ToolContent::Browser`].
+//! and the tab a tool call acted on with [`super::ToolContent::Browser`],
+//! and the element it acted on by ref with
+//! [`super::ToolContent::BrowserElement`].
 //! Frames do not travel in the session's event stream, which a client
 //! replays: [`BROWSER_WATCH`] starts a stream of [`BROWSER_FRAME`]
 //! notifications of its own, which the daemon paces by the client's
@@ -267,6 +269,64 @@ pub struct BrowserViewport {
 impl BrowserViewport {
     pub fn new(width: u32, height: u32) -> Self {
         Self { width, height }
+    }
+}
+
+/// The element a finished browser call acted on by ref, as
+/// [`super::ToolContent::BrowserElement`] carries it: where it was in the
+/// tab's viewport just before the call acted, for a client to outline it
+/// over the tab's frames.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserElement {
+    /// The tab, such as `tab-2`, which the call's
+    /// [`super::ToolContent::Browser`] names too.
+    pub tab: String,
+    /// The ref the call named, such as `ref_12`.
+    pub element: String,
+    /// The part of the element's box inside the viewport, rounded out to
+    /// whole CSS pixels.
+    pub rect: BrowserRect,
+    /// The viewport `rect` was measured in, which a watch's frames show
+    /// whole ([`BrowserWatchResponse::viewport`]).
+    pub viewport: BrowserViewport,
+}
+
+impl BrowserElement {
+    /// Builds it from each of its fields.
+    pub fn new(
+        tab: impl Into<String>,
+        element: impl Into<String>,
+        rect: BrowserRect,
+        viewport: BrowserViewport,
+    ) -> Self {
+        Self {
+            tab: tab.into(),
+            element: element.into(),
+            rect,
+            viewport,
+        }
+    }
+}
+
+/// A rectangle in CSS pixels, from the viewport's top left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl BrowserRect {
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 }
 

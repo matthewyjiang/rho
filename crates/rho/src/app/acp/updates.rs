@@ -544,7 +544,9 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                 wire::ToolContent::Session(_) => return None,
                 // ACP has no content that shows a browser tab; the call's
                 // text names it.
-                wire::ToolContent::Browser { .. } => return None,
+                wire::ToolContent::Browser { .. } | wire::ToolContent::BrowserElement(_) => {
+                    return None
+                }
                 // `Moved` marks the diffs above; `Unknown`, content a newer
                 // daemon sends, or a terminal or child a v1 host could not
                 // show.

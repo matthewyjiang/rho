@@ -171,7 +171,8 @@ async fn until(
 
 // Covers: a session's browser view follows its calls, naming the
 // browser's own tab for each of its tabs, each call's card
-// names the tab it acted on (none for list_tabs), and when the browser
+// names the tab it acted on (none for list_tabs), and a hover by ref's card
+// also where its element was, and when the browser
 // closes the view tells how: Unloaded when it went unused and rho closed
 // it, Crashed when it died on its own, its tabs gone either way. A client
 // would otherwise show tabs of a browser that is gone, or a crash as a
@@ -213,6 +214,13 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
         ModelIdentity::new("scripted", "test", "model"),
         [
             call("navigate", Action::Navigate, json!({ "url": page })),
+            call("read_page", Action::ReadPage, json!({})),
+            // The form's button, which read_page names `ref_2`.
+            call(
+                "hover",
+                Action::Hover,
+                json!({ "target": { "type": "ref", "ref": "ref_2" } }),
+            ),
             call("new_tab", Action::NewTab, json!({})),
             call("list_tabs", Action::ListTabs, json!({})),
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
@@ -228,6 +236,8 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
         .workspace(Workspace::new(home.path()).unwrap())
         .workspace_policy(policy)
         .tool(tool(Action::Navigate))
+        .tool(tool(Action::ReadPage))
+        .tool(tool(Action::Hover))
         .tool(tool(Action::NewTab))
         .tool(tool(Action::ListTabs))
         .build()
@@ -242,7 +252,8 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
             cards.push(
                 result
                     .output()
-                    .and_then(|output| shown_tab(output.presentation())),
+                    .map(|output| shown_tab(output.presentation()))
+                    .unwrap_or_default(),
             );
         }
     }
@@ -274,7 +285,7 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
     drop(context);
     browsers.close().await;
 
-    let tab = |id: &str| Some(rho_protocol::ToolContent::Browser { tab: id.into() });
+    let tab = |id: &str| vec![rho_protocol::ToolContent::Browser { tab: id.into() }];
     let gone = |state| BrowserView {
         state,
         ..BrowserView::default()
@@ -289,7 +300,23 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
             crashed
         ),
         (
-            vec![tab("tab-1"), tab("tab-2"), None],
+            vec![
+                tab("tab-1"),
+                tab("tab-1"),
+                tab("tab-1")
+                    .into_iter()
+                    .chain([rho_protocol::ToolContent::BrowserElement(
+                        rho_protocol::BrowserElement::new(
+                            "tab-1",
+                            "ref_2",
+                            rho_protocol::BrowserRect::new(0, 0, 200, 100),
+                            rho_protocol::BrowserViewport::new(1280, 800),
+                        ),
+                    )])
+                    .collect(),
+                tab("tab-2"),
+                Vec::new(),
+            ],
             vec![
                 ("tab-1".to_owned(), page.clone()),
                 ("tab-2".to_owned(), "about:blank".to_owned()),

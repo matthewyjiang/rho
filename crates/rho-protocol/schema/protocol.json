@@ -1010,6 +1010,34 @@
       ],
       "description": "Who drives a session's browser."
     },
+    "BrowserElement": {
+      "description": "The element a finished browser call acted on by ref, as\n[`super::ToolContent::BrowserElement`] carries it: where it was in the\ntab's viewport just before the call acted, for a client to outline it\nover the tab's frames.",
+      "properties": {
+        "element": {
+          "description": "The ref the call named, such as `ref_12`.",
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/BrowserRect",
+          "description": "The part of the element's box inside the viewport, rounded out to\nwhole CSS pixels."
+        },
+        "tab": {
+          "description": "The tab, such as `tab-2`, which the call's\n[`super::ToolContent::Browser`] names too.",
+          "type": "string"
+        },
+        "viewport": {
+          "$ref": "#/$defs/BrowserViewport",
+          "description": "The viewport `rect` was measured in, which a watch's frames show\nwhole ([`BrowserWatchResponse::viewport`])."
+        }
+      },
+      "required": [
+        "tab",
+        "element",
+        "rect",
+        "viewport"
+      ],
+      "type": "object"
+    },
     "BrowserFrameAckParams": {
       "description": "Params of [`BROWSER_FRAME_ACK`].",
       "properties": {
@@ -1314,6 +1342,38 @@
     },
     "BrowserNavigateResponse": {
       "description": "Result of [`BROWSER_NAVIGATE`]: answered once the page starts loading,\nwhich the next [`super::SessionEvent::Browser`] shows.",
+      "type": "object"
+    },
+    "BrowserRect": {
+      "description": "A rectangle in CSS pixels, from the viewport's top left corner.",
+      "properties": {
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "x": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
       "type": "object"
     },
     "BrowserState": {
@@ -16266,6 +16326,20 @@
           "required": [
             "type",
             "tab"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/BrowserElement",
+          "description": "The element a finished click or hover by ref acted on, and where it\nwas in the tab's viewport just before: a client outlines it over the\ntab's frames. It follows the call's [`Self::Browser`]. A call by\ncoordinate, one that failed, any other browser call, and a replay of\na saved call, have none.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold BrowserElement into ToolContent::Browser as an optional `element` field.\n\n`Browser` is a struct variant, so a new field on it is a major\nchange; until then the element comes as its own item.",
+          "properties": {
+            "type": {
+              "const": "browser_element",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
