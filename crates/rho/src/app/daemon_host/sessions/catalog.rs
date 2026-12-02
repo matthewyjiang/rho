@@ -20,8 +20,8 @@ use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 
 use rho_protocol::{
     self as wire, DetachReason, ErrorCode, RpcError, SessionDeleteParams, SessionDeleteResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionRenameParams,
-    SessionRenameResponse,
+    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionOwnedParams,
+    SessionRenameParams, SessionRenameResponse,
 };
 use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
@@ -92,6 +92,43 @@ impl Sessions {
             page.sessions.into_iter().map(summary_to_wire).collect(),
             page.next_cursor,
         ))
+    }
+
+    /// One page of the saved sessions session `params.session` owns, newest
+    /// first: its subagents', workflow nodes' and forks', which
+    /// [`Self::list`] leaves out.
+    pub(in crate::app::daemon_host) async fn list_owned(
+        &self,
+        params: SessionOwnedParams,
+    ) -> Result<SessionListResponse, RpcError> {
+        let owner = parse_session(&params.session)?;
+        let limit = page_size(params.limit)?;
+        let cursor = params.cursor;
+        let listed = {
+            let owner = owner.clone();
+            store_blocking("list the sessions a session owns", move || {
+                Ok(catalog::owned(owner.as_str(), cursor.as_deref(), limit))
+            })
+            .await?
+        };
+        let page = listed
+            .map_err(|error| match error {
+                CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => {
+                    invalid(error.to_string())
+                }
+                CatalogError::Store(error) => {
+                    store_failed("list the sessions a session owns", &error)
+                }
+            })?
+            .ok_or_else(|| not_found(&owner))?;
+        Ok(SessionListResponse {
+            sessions: page
+                .sessions
+                .into_iter()
+                .map(|summary| summary_to_wire(summary).summary)
+                .collect(),
+            next_cursor: page.next_cursor,
+        })
     }
 
     /// Saves a session's title, then tells the clients attached to it, if

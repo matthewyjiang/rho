@@ -13,16 +13,16 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
-        SessionNew, SessionPrompt, SessionPromptAnswered,
+        SessionNew, SessionOwned, SessionPrompt, SessionPromptAnswered,
     },
-    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client,
+    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildRole, Client,
     ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock,
     Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode,
     IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind, JobListParams,
     JobState, JobSummary, Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq,
     SessionActivity, SessionAnswerParams, SessionAttachParams, SessionAttachResponse,
     SessionCancelParams, SessionDetachParams, SessionDetachedParams, SessionEvent,
-    SessionEventParams, SessionHoldParams, SessionId, SessionNewParams, SessionPromptAnswer,
+    SessionEventParams, SessionHoldParams, SessionId, SessionNewParams, SessionOwnedParams, SessionPromptAnswer,
     SessionPromptParams, SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus,
     TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
@@ -1033,8 +1033,9 @@ enum Ending {
 }
 
 // Covers: a subagent a daemon session starts runs in the daemon and is
-// listed as a child job of the session's job, in the session's workspace,
-// completed once it finished, with the session it saved its reply in.
+// listed as a child job of the session's job, delegated, in the session's
+// workspace, completed once it finished, with the session it saved its
+// reply in, which the session's owned sessions list.
 // Owner: daemon subagent jobs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_subagent_is_a_child_job_of_its_session() {
@@ -1054,22 +1055,34 @@ async fn a_subagent_is_a_child_job_of_its_session() {
         job.parent.as_ref() == Some(&parent.id)
     })
     .await;
+    let owned = client
+        .request::<SessionOwned>(&SessionOwnedParams::new(session.clone()))
+        .await
+        .expect("the session's owned sessions list")
+        .sessions
+        .into_iter()
+        .map(|summary| summary.session)
+        .collect::<Vec<_>>();
     assert_eq!(
         (
-            parent.state,
+            (parent.state, parent.child),
             child.kind,
             child.state,
+            child.child.map(|child| child.role),
             child.workspace,
             child.error,
             child.queue,
+            owned,
         ),
         (
-            JobState::Completed,
+            (JobState::Completed, None),
             JobKind::Subagent,
             JobState::Completed,
+            Some(ChildRole::Delegated),
             sandbox.workspace.clone(),
             None,
             None,
+            child.session.clone().into_iter().collect::<Vec<_>>(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1909,7 +1922,8 @@ fn delegated(events: &[(Seq, SessionEvent)]) -> Option<SubagentRef> {
 // Covers: a workflow run a daemon session starts is driven in the daemon in
 // the session's workspace, not the daemon's directory, and is listed as a
 // child job of the session's job, completed once the run succeeded; each of
-// its agent nodes is a subagent job whose parent is the workflow job.
+// its agent nodes is a subagent job whose parent is the workflow job, a
+// workflow node; the run's drive is nobody's child.
 // Owner: daemon workflow jobs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workflow_run_is_a_child_job_of_its_session() {
@@ -1940,6 +1954,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     assert_eq!(
         (
             (parent.state, workflow.kind, workflow.state, workflow.error),
+            (workflow.child, node.child.map(|child| child.role)),
             (node.kind, node.state, node.error),
             (workflow.workspace, node.workspace),
         ),
@@ -1950,6 +1965,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
                 JobState::Completed,
                 None
             ),
+            (None, Some(ChildRole::WorkflowNode)),
             (JobKind::Subagent, JobState::Completed, None),
             (sandbox.workspace.clone(), sandbox.workspace.clone()),
         ),

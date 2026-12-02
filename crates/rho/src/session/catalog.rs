@@ -1,11 +1,12 @@
 //! The catalog of saved sessions a person can resume, paged newest first:
 //! the one query behind ACP's `session/list` and the daemon's
 //! `rho/session/list` (#1670, #1667). Callers list a page with [`list`] and
-//! map its summaries to their own wire.
+//! map its summaries to their own wire. [`owned`] pages the sessions one
+//! session owns, which those lists leave out, the same way.
 
-use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
+use std::{borrow::Cow, cmp::Ordering, collections::HashSet, num::NonZeroUsize, path::Path};
 
-use super::{session_root, Session, SessionListing, SessionSummary};
+use super::{index, session_root, Session, SessionListing, SessionSummary, SessionTarget};
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
 /// import walks every page, and each page reads the whole session index
@@ -55,6 +56,56 @@ pub(crate) fn list(
     list_in_root(&root, cwd, cursor, limit)
 }
 
+/// The page of at most `limit` of the sessions session `owner` owns after
+/// `cursor`, newest first: its subagents', its workflow nodes' and its
+/// forks', whose files deleting it deletes, but not theirs; `None` when
+/// nothing is saved as `owner`. Blocking, as [`list`] is.
+pub(crate) fn owned(
+    owner: &str,
+    cursor: Option<&str>,
+    limit: NonZeroUsize,
+) -> Result<Option<CatalogPage>, CatalogError> {
+    let root = session_root().map_err(CatalogError::Store)?;
+    owned_in_root(&root, owner, cursor, limit)
+}
+
+fn owned_in_root(
+    root: &Path,
+    owner: &str,
+    cursor: Option<&str>,
+    limit: NonZeroUsize,
+) -> Result<Option<CatalogPage>, CatalogError> {
+    let after = parse_cursor(cursor)?;
+    let Some(cwd) =
+        super::persistence::SessionStore::workspace_of(root, owner).map_err(CatalogError::Store)?
+    else {
+        return Ok(None);
+    };
+    let children: HashSet<SessionTarget> =
+        index::child_sessions(root, &SessionTarget::new(owner, cwd))
+            .map_err(CatalogError::Store)?
+            .into_iter()
+            .collect();
+    let mut summaries =
+        Session::list_all_in_root(root, SessionListing::Everything).map_err(CatalogError::Store)?;
+    summaries.retain(|summary| {
+        children.contains(&SessionTarget::new(
+            summary.id.as_str(),
+            summary.cwd.as_path(),
+        ))
+    });
+    Ok(Some(page(summaries, after.as_ref(), limit)))
+}
+
+/// The place `cursor`, a page's `next_cursor`, names.
+fn parse_cursor(cursor: Option<&str>) -> Result<Option<Cursor<'static>>, CatalogError> {
+    cursor
+        .map(|cursor| {
+            Cursor::parse(cursor).ok_or_else(|| CatalogError::UnknownCursor(cursor.into()))
+        })
+        .transpose()
+}
+
 fn list_in_root(
     root: &Path,
     cwd: Option<&Path>,
@@ -64,11 +115,7 @@ fn list_in_root(
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
-    let after = cursor
-        .map(|cursor| {
-            Cursor::parse(cursor).ok_or_else(|| CatalogError::UnknownCursor(cursor.into()))
-        })
-        .transpose()?;
+    let after = parse_cursor(cursor)?;
     Ok(page(saved_in_root(root, cwd)?, after.as_ref(), limit))
 }
 

@@ -33,6 +33,9 @@ pub const SESSION_LIST_DETAILED: &str = "rho/session/list_detailed";
 /// daemon from before this method answers
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_SEARCH: &str = "rho/session/search";
+/// List the sessions one saved session owns, which [`SESSION_LIST`] leaves
+/// out, newest first, a page at a time: see [`SessionOwnedParams`].
+pub const SESSION_OWNED: &str = "rho/session/owned";
 /// Set a saved session's title.
 pub const SESSION_RENAME: &str = "rho/session/rename";
 /// Delete a saved session, with its subagents' and forks' sessions. Sessions it started through session control stay.
@@ -56,6 +59,37 @@ pub struct SessionListParams {
     /// daemon's limit, 1000, which the error refusing a larger one names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<NonZeroU32>,
+}
+
+/// Params of [`SESSION_OWNED`]: the sessions `session` owns, whose files
+/// deleting it deletes: its subagents', its workflow nodes' and its forks',
+/// in any workspace, but not theirs, nor the sessions it started through
+/// session control, which [`SESSION_LIST`] lists. A client lists a parent's
+/// children with it once their jobs are no longer listed. The answer is a
+/// [`SessionListResponse`], paged as [`SESSION_LIST`]'s; a `session`
+/// nothing is saved under is [`crate::ErrorCode::SessionNotFound`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionOwnedParams {
+    pub session: SessionId,
+    /// The [`SessionListResponse::next_cursor`] of the page before; absent
+    /// for the first page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The most sessions the page holds, as for [`SESSION_LIST`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<NonZeroU32>,
+}
+
+impl SessionOwnedParams {
+    /// The first page of the sessions `session` owns, of the default size.
+    pub fn new(session: SessionId) -> Self {
+        Self {
+            session,
+            cursor: None,
+            limit: None,
+        }
+    }
 }
 
 /// Result of [`SESSION_LIST`]. Following `next_cursor` never lists a session

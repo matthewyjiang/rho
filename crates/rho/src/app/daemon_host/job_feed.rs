@@ -13,6 +13,7 @@
 //! gone stale shows at the next one.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -21,7 +22,7 @@ use rho_protocol::{JobListResponse, JobWatch};
 use tokio::sync::watch;
 
 use super::{
-    jobs::{self, JobRegistry, JobSubject},
+    jobs::{self, JobId, JobRegistry, JobSubject},
     sessions::{worktree_stale, Sessions},
     wire,
 };
@@ -42,6 +43,10 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
     // A drive marks its run finished before its job ends, so a job read
     // first that has ended is already in the tracker read second.
     let records = registry.list();
+    let subjects: HashMap<JobId, JobSubject> = records
+        .iter()
+        .map(|record| (record.id.clone(), record.subject.clone()))
+        .collect();
     let undelivered = sessions.undelivered_workflow_runs();
     let in_use = sessions.worktrees_in_use(&records);
     let now = jobs::unix_now();
@@ -63,7 +68,11 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
                     JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
                 };
                 let worktree_stale = worktree_stale(&record, &in_use, now);
-                wire::job_summary(record, queue, &undelivered, live, worktree_stale)
+                let parent = record
+                    .parent
+                    .as_ref()
+                    .and_then(|parent| subjects.get(parent));
+                wire::job_summary(record, parent, queue, &undelivered, live, worktree_stale)
             })
             .collect(),
     }

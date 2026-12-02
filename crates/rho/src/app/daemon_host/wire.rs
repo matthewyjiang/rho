@@ -96,9 +96,11 @@ pub(super) fn state_event(moved: &Moved) -> wire::SessionEvent {
 /// capacity, if it does. `undelivered` names the workflow runs whose result
 /// a session has yet to be given, and `live` is what the daemon follows of
 /// the job, if it streams the job's session. `worktree_stale` is whether
-/// its worktree is stale (see `sessions::worktree_stale`).
+/// its worktree is stale (see `sessions::worktree_stale`). `parent` is what
+/// the job's parent runs, when the daemon still knows that job.
 pub(super) fn job_summary(
     record: JobRecord,
+    parent_subject: Option<&JobSubject>,
     queue: Option<QueuePlace>,
     undelivered: &HashSet<String>,
     live: Option<wire::JobLive>,
@@ -123,6 +125,7 @@ pub(super) fn job_summary(
         keeping: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
+    let child = child_role(&subject, parent.as_ref(), parent_subject).map(wire::ChildInfo::new);
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {
@@ -160,6 +163,30 @@ pub(super) fn job_summary(
         live,
         worktree,
         worktree_stale,
+        child,
+    }
+}
+
+/// What a job running `subject` is to its parent, job `parent`, which runs
+/// `parent_subject` when the daemon still knows it: `None` for a job a
+/// client started, and for a workflow run's drive. A subagent run whose
+/// parent the daemon no longer knows is taken for a session's.
+fn child_role(
+    subject: &JobSubject,
+    parent: Option<&JobId>,
+    parent_subject: Option<&JobSubject>,
+) -> Option<wire::ChildRole> {
+    parent?;
+    match (subject, parent_subject) {
+        (JobSubject::Session { .. }, _) => Some(wire::ChildRole::Started),
+        (JobSubject::Subagent { .. }, Some(JobSubject::Workflow { .. })) => {
+            Some(wire::ChildRole::WorkflowNode)
+        }
+        (
+            JobSubject::Subagent { .. },
+            Some(JobSubject::Session { .. } | JobSubject::Subagent { .. }) | None,
+        ) => Some(wire::ChildRole::Delegated),
+        (JobSubject::Workflow { .. }, _) => None,
     }
 }
 

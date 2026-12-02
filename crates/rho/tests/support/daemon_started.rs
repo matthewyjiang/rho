@@ -8,7 +8,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionConfigure, SessionNew},
-    Budget, Client, JobListParams, JobState, JobSummary, PermissionMode, QueuePlace,
+    Budget, ChildRole, Client, JobListParams, JobState, JobSummary, PermissionMode, QueuePlace,
     SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent, SessionId,
     SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, StartedSessionDefaults,
 };
@@ -124,11 +124,31 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
         })
     };
     assert_eq!(
-        queued.map(|job| (job.parent, job.state, job.queue)),
+        queued.map(|job| (
+            job.parent,
+            job.child.map(|child| child.role),
+            job.state,
+            job.queue
+        )),
         [
-            (Some(parent_job.clone()), JobState::Running, None),
-            (Some(parent_job.clone()), JobState::Queued, place(1)),
-            (Some(parent_job.clone()), JobState::Queued, place(2)),
+            (
+                Some(parent_job.clone()),
+                Some(ChildRole::Started),
+                JobState::Running,
+                None
+            ),
+            (
+                Some(parent_job.clone()),
+                Some(ChildRole::Started),
+                JobState::Queued,
+                place(1)
+            ),
+            (
+                Some(parent_job.clone()),
+                Some(ChildRole::Started),
+                JobState::Queued,
+                place(2)
+            ),
         ],
         "log:\n{}",
         sandbox.isolated.daemon_log()

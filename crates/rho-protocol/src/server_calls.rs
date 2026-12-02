@@ -35,7 +35,8 @@ use crate::{
         SessionListDetailed, SessionListParams, SessionMarkMethod, SessionMarkParams, SessionMcp,
         SessionMcpCatalogParams, SessionMcpCatalogRead, SessionMcpComplete,
         SessionMcpCompleteParams, SessionMcpParams, SessionMcpReload, SessionMcpReloadParams,
-        SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionProcesses,
+        SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionOwned,
+        SessionOwnedParams, SessionProcesses,
         SessionProcessesParams, SessionPrompt, SessionPromptAnswered, SessionPromptParams,
         SessionPromptSent, SessionPromptSentParams, SessionPullRequestLink,
         SessionPullRequestLinkParams, SessionPullRequestList, SessionPullRequestListParams,
@@ -53,7 +54,7 @@ use crate::{
         SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
         SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
         SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK,
+        SESSION_OWNED, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK,
         SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
         SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
         SESSION_UNSTEER, WORKTREE_PRUNE,
@@ -111,6 +112,7 @@ pub(crate) enum ServiceCall {
     ReloadSessionHooks(SessionHooksReloadParams),
     ListSessions(SessionListParams),
     ListSessionsDetailed(SessionListParams),
+    ListOwnedSessions(SessionOwnedParams),
     SearchSessions(SessionSearchParams),
     RenameSession(SessionRenameParams),
     MarkSession(SessionMarkParams),
@@ -234,6 +236,7 @@ impl ServiceCall {
             SESSION_LIST_DETAILED => {
                 decode_params::<SessionListDetailed>(params).map(Self::ListSessionsDetailed)
             }
+            SESSION_OWNED => decode_params::<SessionOwned>(params).map(Self::ListOwnedSessions),
             SESSION_SEARCH => decode_params::<SessionSearch>(params).map(Self::SearchSessions),
             SESSION_RENAME => decode_params::<SessionRename>(params).map(Self::RenameSession),
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
@@ -322,6 +325,9 @@ impl ServiceCall {
             | Self::ForkSession(_)
             | Self::ListSessions(_)
             | Self::ListSessionsDetailed(_)
+            // Names the session whose children it lists, which it reads
+            // from the store, not from the session's events.
+            | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
             | Self::DeleteSession(_)
             | Self::ListSessionBackground
@@ -477,6 +483,9 @@ impl ServiceCall {
             }
             Self::ListSessionsDetailed(params) => {
                 encode_result::<SessionListDetailed>(&service.list_sessions_detailed(params).await?)
+            }
+            Self::ListOwnedSessions(params) => {
+                encode_result::<SessionOwned>(&service.list_owned_sessions(params).await?)
             }
             Self::SearchSessions(params) => {
                 encode_result::<SessionSearch>(&service.search_sessions(params).await?)
