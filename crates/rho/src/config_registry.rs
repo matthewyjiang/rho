@@ -121,7 +121,7 @@ const PERCENT: IntegerSpec = IntegerSpec {
 };
 
 static MODEL: Setting<Config, ModelSetting> = Setting {
-    key: "model",
+    key: rho_protocol::methods::CONVERSATION_MODEL,
     meta: meta(
         "models",
         None,
@@ -643,8 +643,8 @@ static XAI_IMAGE_GENERATION: Setting<Config, bool> = Setting {
     meta: meta(
         "tools",
         None,
-        "SpaceXAI image generation",
-        "Attach SpaceXAI hosted image generation on xAI create turns.",
+        "SpaceXSI image generation",
+        "Attach SpaceXSI hosted image generation on xAI create turns.",
         Apply::NextSession,
     ),
     spec: (),

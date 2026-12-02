@@ -25,7 +25,7 @@ fn assert_claude_code_absent_from_login_groups(harness: &mut PtyHarness) -> Resu
             "claude code belongs under Anthropic methods, not top-level login groups:\n{screen}"
         );
     }
-    // Clear the filter before the SpaceXAI step.
+    // Clear the filter before the SpaceXSI step.
     for _ in 0.."claude".len() {
         harness.inject_key(&Key::Backspace)?;
     }

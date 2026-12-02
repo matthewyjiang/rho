@@ -27,8 +27,9 @@ pub(crate) enum Route {
     /// The protocol accepted the handshake from `client` and answers it in
     /// place, once the service heard of it.
     Hello { response: Value, client: ClientInfo },
-    /// The service answers it, in its own task.
-    Call(ServiceCall),
+    /// The service answers it, in its own task. Boxed for
+    /// `clippy::large_enum_variant`: a call can carry a session's setup.
+    Call(Box<ServiceCall>),
     /// A request the service answers in its own task, after which the
     /// connection keeps sending: an attach or observe, a login, a watched
     /// read, a job list, or a browser watch.
@@ -111,7 +112,7 @@ impl Connection {
                         let params = decode_params::<SessionAttach>(params)?;
                         declared.permit_setup(&params.setup)?;
                         Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
-                            params,
+                            Box::new(params),
                         ))))
                     }
                     SESSION_OBSERVE => decode_params::<SessionObserve>(params).map(|params| {
@@ -142,7 +143,7 @@ impl Connection {
                             }
                             _ => {}
                         }
-                        Ok(Route::Call(call))
+                        Ok(Route::Call(Box::new(call)))
                     }
                 }
             }

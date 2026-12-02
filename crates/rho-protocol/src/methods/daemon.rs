@@ -222,6 +222,11 @@ pub enum DaemonFeature {
     /// asked. An earlier daemon ignores both fields and answers every job
     /// once, so a client polls it instead.
     JobChanges,
+    /// It opens a new session on its [`super::SessionSetup::model`]. An
+    /// earlier daemon ignores the field and opens the session on the
+    /// conversation model, so a client sends the model as a
+    /// [`super::SessionChange::Model`] with `setup` after the open instead.
+    SetupModels,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -58,7 +58,8 @@ pub(crate) async fn serve<Svc: Service>(
 
 /// A request that subscribes the connection to a session's events.
 pub(crate) enum AttachRequest {
-    Attach(SessionAttachParams),
+    /// Boxed for `clippy::large_enum_variant`: it carries a setup.
+    Attach(Box<SessionAttachParams>),
     Observe(SessionObserveParams),
 }
 
@@ -71,9 +72,10 @@ async fn attach<Svc: Service>(
     forwarders: &Arc<Forwarders>,
 ) {
     let (session, attached) = match request {
-        AttachRequest::Attach(params) => {
-            (params.session.clone(), service.attach_session(params).await)
-        }
+        AttachRequest::Attach(params) => (
+            params.session.clone(),
+            service.attach_session(*params).await,
+        ),
         AttachRequest::Observe(params) => (
             params.session.clone(),
             service.observe_session(params).await,

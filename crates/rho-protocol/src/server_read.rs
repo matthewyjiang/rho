@@ -93,7 +93,7 @@ where
                     Ok(Route::Call(call)) => {
                         let in_order = call.in_order();
                         let answered = answer(
-                            call,
+                            *call,
                             this,
                             Responder::new(id, outbox),
                             Arc::clone(&service),

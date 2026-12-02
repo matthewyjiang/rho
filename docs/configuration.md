@@ -100,7 +100,7 @@ cycle_permission_mode = "alt+m"
 | Project and global instructions | [AGENTS.md](#project-and-global-instructions), `/init`, and `/remember [global] <text>` |
 | Model-scoped system instructions | [Model prompts](/configuration/model-prompts) |
 | Web search | [Web search](/configuration/web-search) |
-| SpaceXAI image generation | [SpaceXAI](/providers/xai#notes) |
+| SpaceXSI image generation | [SpaceXSI](/providers/xai#notes) |
 | Edit tool | [Edit tool](#edit-tool) |
 | MCP servers | `[mcp.servers]`. Inspect with `/mcp` or `rho mcp list`. See [Model Context Protocol](/integrations/mcp) |
 | OpenAPI sources | `[openapi.<source>]`. See [OpenAPI](/integrations/openapi) |
@@ -121,7 +121,7 @@ cycle_permission_mode = "alt+m"
 | Models | Default model, reasoning, and fast mode for new sessions |
 | Agent | Permission mode, Auto classifier, advisor, delegation, concurrent agents, questionnaire timeout, workspace rewind, cache warming |
 | Context | Auto compaction and max output bytes |
-| Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXAI image generation |
+| Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 

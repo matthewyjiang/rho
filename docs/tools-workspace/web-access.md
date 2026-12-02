@@ -105,19 +105,19 @@ space for ordinary use.
 
 ## Provider-hosted X Search
 
-When the active model provider is SpaceXAI, Rho attaches SpaceXAI's hosted `x_search`
+When the active model provider is SpaceXSI, Rho attaches SpaceXSI's hosted `x_search`
 tool on every model turn. That tool searches X (x.com) posts, users, and threads
 server-side. It is separate from client `web_search`:
 
 - Not part of the agent tool allowlist
 - Still present when client tools are restricted or empty, while the session
-  uses SpaceXAI
-- Added on the next turn after a switch to SpaceXAI, removed when the session leaves
-  SpaceXAI
+  uses SpaceXSI
+- Added on the next turn after a switch to SpaceXSI, removed when the session leaves
+  SpaceXSI
 - Activity streams as typed `HostedToolActivity` events with `name: "x_search"`
 
-SpaceXAI sessions can also attach hosted `image_generation` (default on; see
-`[xai] image_generation`). Details: [SpaceXAI provider](/providers/xai).
+SpaceXSI sessions can also attach hosted `image_generation` (default on; see
+`[xai] image_generation`). Details: [SpaceXSI provider](/providers/xai).
 
 ## Related tools
 

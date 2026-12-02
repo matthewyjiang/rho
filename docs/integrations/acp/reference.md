@@ -123,7 +123,7 @@ Rho advertises one authentication method per auth profile the daemon lists. Wher
 
 | Auth profile | Host advertises `elicitation.url` | Otherwise |
 | --- | --- | --- |
-| OAuth (Codex, GitHub Copilot, SpaceXAI, Kimi, Meta, OpenRouter) | Agent method, run by `authenticate` | Terminal method, if the host advertises `auth.terminal` |
+| OAuth (Codex, GitHub Copilot, SpaceXSI, Kimi, Meta, OpenRouter) | Agent method, run by `authenticate` | Terminal method, if the host advertises `auth.terminal` |
 | API key | Terminal method, if the host advertises `auth.terminal` | Same |
 
 API keys never travel over ACP, since hosts log their messages, so they are entered only in a terminal. A host that can run neither kind gets no methods, and so does every host when the daemon cannot be reached.

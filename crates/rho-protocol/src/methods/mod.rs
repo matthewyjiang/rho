@@ -55,6 +55,7 @@
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
+//! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
 //! | [`AUTH_LOGOUT`] | [`AuthLogoutParams`] | [`AuthLogoutResponse`] |
@@ -148,6 +149,7 @@ mod options;
 mod outcome;
 mod plugins;
 mod process;
+mod providers;
 mod pull_request;
 mod pull_request_detail;
 mod runtime;
@@ -189,6 +191,7 @@ pub use options::*;
 pub use outcome::*;
 pub use plugins::*;
 pub use process::*;
+pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_detail::*;
 pub use runtime::*;
@@ -456,6 +459,7 @@ protocol! {
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
+        ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
         AuthLogout = AUTH_LOGOUT: AuthLogoutParams => AuthLogoutResponse,

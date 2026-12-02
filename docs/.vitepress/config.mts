@@ -85,7 +85,7 @@ const providerItems: DefaultTheme.SidebarItem[] = [
   { text: 'TypeSafe', link: '/providers/typesafe' },
   { text: 'OpenCode Go', link: '/providers/opencode-go' },
   { text: 'OpenCode Zen', link: '/providers/opencode-zen' },
-  { text: 'SpaceXAI', link: '/providers/xai' },
+  { text: 'SpaceXSI', link: '/providers/xai' },
 ]
 
 const appSidebar: DefaultTheme.SidebarItem[] = [

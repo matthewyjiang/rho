@@ -700,6 +700,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(RUNTIME_LIST)
     }
 
+    /// Answers `rho/provider/list`: the providers a setup screen offers,
+    /// popular first, each with how to sign in to it.
+    fn list_providers(
+        &self,
+        params: ProviderListParams,
+    ) -> impl Future<Output = Result<ProviderListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(PROVIDER_LIST)
+    }
+
     /// Handles `rho/auth/key`: check the key with its provider and save it.
     /// The params hold a secret: never log them, nor an error that may
     /// quote the key.

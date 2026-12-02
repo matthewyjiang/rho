@@ -198,7 +198,8 @@ enum Purpose<'a> {
     /// request's `setup` and the daemon's `services`.
     Run {
         sign_in: SignIn,
-        setup: SessionSetup,
+        /// Boxed: a setup is several times the size of the rest.
+        setup: Box<SessionSetup>,
         services: RunServices<'a>,
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
@@ -298,7 +299,7 @@ pub(super) async fn open_session(
         setup,
         Purpose::Run {
             sign_in,
-            setup: with.setup.clone(),
+            setup: Box::new(with.setup.clone()),
             services,
             opener,
         },
@@ -428,7 +429,7 @@ async fn open_runtime(
             opener,
         } => (
             SessionUse::Run(sign_in),
-            setup,
+            *setup,
             Some(services),
             Some(opener),
         ),

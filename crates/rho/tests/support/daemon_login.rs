@@ -40,10 +40,10 @@ const AUTH: &str = "xai-oauth";
 const FIXTURE_CODE: &str = "FIXTURE-CODE";
 /// The access token the fixture's approval saves.
 const FIXTURE_TOKEN: &str = "automation-test-login-token";
-/// Where the credential store keeps the SpaceXAI tokens.
+/// Where the credential store keeps the SpaceXSI tokens.
 const TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 
-/// `rho` with the login fixture on and no SpaceXAI credential in its
+/// `rho` with the login fixture on and no SpaceXSI credential in its
 /// environment, so only a saved login signs it in.
 fn rho(sandbox: &Sandbox) -> Command {
     let mut command = sandbox.rho("fixed");
@@ -177,7 +177,7 @@ async fn approve(url: &str) {
     stream.read_to_end(&mut response).await.unwrap();
 }
 
-/// The access token saved for SpaceXAI in the sandbox's file store.
+/// The access token saved for SpaceXSI in the sandbox's file store.
 fn saved_token(sandbox: &Sandbox) -> Option<String> {
     let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
     let tokens = store.get_secret(TOKENS_ACCOUNT).unwrap()?;
@@ -328,7 +328,7 @@ async fn a_login_moves_a_session_that_named_no_auth_to_it() {
         approve(&next_prompt(&mut notifications, &login).await.url).await;
         next_finished(&mut notifications).await;
         // Earlier updates, such as the session's MCP tools loading, offer no
-        // SpaceXAI model yet.
+        // SpaceXSI model yet.
         let signed_in = loop {
             let options = next_options(&mut events, &session).await;
             if !models_gained(&attached.options, &options).0.is_empty() {
