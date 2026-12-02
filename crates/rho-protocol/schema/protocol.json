@@ -1,5 +1,48 @@
 {
   "$defs": {
+    "AgentNotForSessions": {
+      "description": "The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the\nagent a session would run as, whose definition names another runtime\nthan rho's. Open the session with [`super::SessionNewQuery::runtime`]\nset to `runtime` instead, which runs that runtime's built-in agent.",
+      "properties": {
+        "agent": {
+          "description": "The agent, by id.",
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime",
+          "description": "The runtime its definition names."
+        }
+      },
+      "required": [
+        "agent",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "AgentRuntime": {
+      "anyOf": [
+        {
+          "const": "rho",
+          "description": "Rho's own loop, on any model the session's auth reaches.",
+          "type": "string"
+        },
+        {
+          "const": "claude-cli",
+          "description": "Claude Code, through the `claude-agent-acp` adapter.",
+          "type": "string"
+        },
+        {
+          "const": "antigravity",
+          "description": "Antigravity, through `agy acp`.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What runs a session's turns. On the wire it is the `runtime:` an agent\ndefinition names. Protocol minors may add values."
+    },
     "AnswerStop": {
       "anyOf": [
         {
@@ -3497,7 +3540,7 @@
       "description": "Why the daemon dropped an attachment."
     },
     "DetailedSessionSummary": {
-      "description": "One session, as [`SESSION_LIST_DETAILED`] reports it: its\n[`SessionSummary`]'s fields, then the agent it runs as, the session that\nstarted it, and its mark. Goes at the next major with\n[`SESSION_LIST_DETAILED`].\n\nOn the wire it is a [`SessionSummary`] with three more optional fields,\nso folding them into it changes no row a client reads.",
+      "description": "One session, as [`SESSION_LIST_DETAILED`] reports it: its\n[`SessionSummary`]'s fields, then the agent it runs as, the session that\nstarted it, its mark, and what runs it. Goes at the next major with\n[`SESSION_LIST_DETAILED`].\n\nOn the wire it is a [`SessionSummary`] with four more optional fields,\nso folding them into it changes no row a client reads.",
       "properties": {
         "added_dirs": {
           "description": "The directories the session added beside its workspace, as last\nsaved, those since removed left out.",
@@ -3516,6 +3559,17 @@
         "cwd": {
           "description": "The workspace the session was saved in, which an attach reopens it\nin.",
           "type": "string"
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the session's turns, for a sidebar's runtime chip: rho's\nown loop, or an agent of another runtime. Absent from a daemon that\npredates it, whose sessions all run on rho's own loop."
         },
         "first_user_message": {
           "description": "The session's first user message on one line, cut to 80 characters,\nwhich an untitled session is labelled with.",
@@ -3660,6 +3714,23 @@
         }
       ],
       "description": "What a diff row represents, which decides its sign and color."
+    },
+    "EngineUnsupported": {
+      "description": "The `data` of a [`crate::ErrorCode::EngineUnsupported`] error: the\ncapability the request needs, which the session's runtime lacks. The\nerror's message is why, as [`SessionCapabilityStatus::unavailable`]\nsays it.",
+      "properties": {
+        "capability": {
+          "$ref": "#/$defs/SessionCapability"
+        },
+        "engine": {
+          "$ref": "#/$defs/AgentRuntime",
+          "description": "What runs the session."
+        }
+      },
+      "required": [
+        "capability",
+        "engine"
+      ],
+      "type": "object"
     },
     "EnvironmentOverride": {
       "description": "The `data` of a [`crate::ErrorCode::EnvironmentOverride`] error.",
@@ -9861,6 +9932,128 @@
       ],
       "description": "What became of a [`RewoundFile`], tagged by `kind`."
     },
+    "RuntimeInfo": {
+      "description": "One runtime a session may run on. A client labels it by `runtime`.",
+      "properties": {
+        "models": {
+          "$ref": "#/$defs/RuntimeModels",
+          "description": "The models a session on it may run."
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        },
+        "unavailable": {
+          "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason may\nstill open, and fails its first turn instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "runtime",
+        "models"
+      ],
+      "type": "object"
+    },
+    "RuntimeListParams": {
+      "description": "Params of [`RUNTIME_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose `PATH` the daemon looks for\neach runtime's program on, as a session that client opens runs it."
+        }
+      },
+      "required": [
+        "environment"
+      ],
+      "type": "object"
+    },
+    "RuntimeListResponse": {
+      "description": "Result of [`RUNTIME_LIST`].",
+      "properties": {
+        "runtimes": {
+          "description": "Every runtime the daemon knows, rho's own loop first, whether or not\nthis machine can run it.",
+          "items": {
+            "$ref": "#/$defs/RuntimeInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "RuntimeModels": {
+      "anyOf": [
+        {
+          "description": "Rho's own: the models [`super::MODEL_LIST`] lists, which follow the\nclient's credentials. A session opens on the config's `model`.",
+          "properties": {
+            "source": {
+              "const": "model_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A list that ships with rho, `default` first. The runtime may also\ntake models the list does not carry.",
+          "properties": {
+            "default": {
+              "$ref": "#/$defs/ModelRef",
+              "description": "The one a new session opens on."
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/ModelChoice"
+              },
+              "type": "array"
+            },
+            "source": {
+              "const": "static",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "models",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The daemon does not know them before a session on the runtime runs,\nwhich then opens on the runtime's own default.",
+          "properties": {
+            "source": {
+              "const": "unlisted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The models a session on one runtime may run, as far as the daemon knows\nthem before such a session runs, tagged by `source`. A session opens on\nits runtime's default; a client that chose another sends it as a setup\n[`super::SessionChange::Model`] once the session opened, which a session\non another runtime than rho's takes only while its\n[`SessionCapability::SwitchModel`] is available. Protocol minors may add\nsources."
+    },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
       "properties": {
@@ -10590,6 +10783,115 @@
     },
     "SessionCancelResponse": {
       "description": "Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been\nasked to stop. The turn saves what it did and ends\n[`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when\nthe daemon is stopping; one already past its\n[`SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].\nA cancel that arrives before a prompted turn begins still cancels it,\nand that prompt answers [`crate::ErrorCode::TurnEnded`].",
+      "type": "object"
+    },
+    "SessionCapability": {
+      "anyOf": [
+        {
+          "const": "rewind",
+          "description": "Read the conversation's tree ([`super::SESSION_TREE`]) and rewind\nthe workspace to a checkpoint ([`super::SESSION_REWIND_PREVIEW`],\n[`super::SESSION_REWIND`], [`super::SessionChange::RewindWorkspace`]).",
+          "type": "string"
+        },
+        {
+          "const": "fork",
+          "description": "Continue the conversation from an earlier message\n([`super::SessionChange::SelectNode`]).",
+          "type": "string"
+        },
+        {
+          "const": "side_chat",
+          "description": "Open a side chat beside the session ([`super::SESSION_FORK`]).",
+          "type": "string"
+        },
+        {
+          "const": "compact",
+          "description": "Run rho's `/compact`, and switch back after it\n([`super::SessionChange::ModelAfterCompaction`]).",
+          "type": "string"
+        },
+        {
+          "const": "switch_model",
+          "description": "Switch to another model of the session's own runtime\n([`super::SessionChange::Model`]).",
+          "type": "string"
+        },
+        {
+          "const": "model_settings",
+          "description": "Change the model's reasoning or fast mode, or read the model lists\nagain ([`super::SessionChange::Reasoning`],\n[`super::SessionChange::FastMode`],\n[`super::SessionChange::ModelCatalog`]).",
+          "type": "string"
+        },
+        {
+          "const": "permission_mode",
+          "description": "Switch the permission mode ([`super::SessionChange::PermissionMode`]).",
+          "type": "string"
+        },
+        {
+          "const": "add_directory",
+          "description": "Let the session's tools reach another directory\n([`super::SessionChange::AddDirectory`]).",
+          "type": "string"
+        },
+        {
+          "const": "add_context",
+          "description": "Add context without a turn ([`super::SessionChange::Context`]).",
+          "type": "string"
+        },
+        {
+          "const": "delegation",
+          "description": "Start rho's subagents and sessions, and choose what the sessions it\nstarts open with ([`super::SessionChange::AgentCatalog`],\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`]).",
+          "type": "string"
+        },
+        {
+          "const": "mcp_reload",
+          "description": "Reload its MCP servers ([`super::SESSION_MCP_RELOAD`]).",
+          "type": "string"
+        },
+        {
+          "const": "hooks",
+          "description": "Run rho's hooks, and reload them ([`super::SESSION_HOOKS_RELOAD`]).",
+          "type": "string"
+        },
+        {
+          "const": "context_reports",
+          "description": "Report on its context, compaction, and provider requests\n([`super::SESSION_INSPECT`], [`super::SESSION_REPORT`]).",
+          "type": "string"
+        },
+        {
+          "const": "attachments",
+          "description": "Take images in a prompt ([`super::SESSION_PROMPT`]).",
+          "type": "string"
+        },
+        {
+          "const": "steer",
+          "description": "Take input while a turn runs ([`super::SESSION_STEER`],\n[`super::SESSION_UNSTEER`]).",
+          "type": "string"
+        },
+        {
+          "const": "switch_runtime",
+          "description": "Switch to a model of another runtime ([`super::SessionChange::Model`]\nnaming one), which no session can: its runtime is fixed once it\nopens. A client offers another runtime's models for a new session\ninstead.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Something a session may do that the runtime running it may not.\n[`super::SessionEvent::Engine`] lists each for a loaded session, and a\nrequest for one it lacks is [`crate::ErrorCode::EngineUnsupported`].\nProtocol minors may add values."
+    },
+    "SessionCapabilityStatus": {
+      "description": "Whether a loaded session can do one [`SessionCapability`] now.",
+      "properties": {
+        "capability": {
+          "$ref": "#/$defs/SessionCapability"
+        },
+        "unavailable": {
+          "description": "Why the session cannot, for a person, such as `Claude Code keeps\nthis conversation, so rho can't rewind it`. Absent when it can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "capability"
+      ],
       "type": "object"
     },
     "SessionChange": {
@@ -11706,6 +12008,30 @@
           "type": "object"
         },
         {
+          "description": "What runs the session's turns, `engine`, and whether it can do each\n[`super::SessionCapability`] the daemon knows, every one listed, each\nit cannot with why. A client greys out what the session cannot do,\nwith that reason, rather than infer it from the engine; a request for\none is [`crate::ErrorCode::EngineUnsupported`]. Every reset replay of\na loaded session sends it right after [`Self::StartedSessionDefaults`];\nit never changes while the session is loaded. A daemon that predates it sends none,\nand runs every session on rho's own loop, which can do everything.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report the engine and capabilities in SessionOptions::engine and SessionOptions::capabilities and remove SessionEvent::Engine.\n\n`SessionOptions` is not `#[non_exhaustive]`, so a field is a major\nchange; until then a reset replay carries them as this event.",
+          "properties": {
+            "capabilities": {
+              "items": {
+                "$ref": "#/$defs/SessionCapabilityStatus"
+              },
+              "type": "array"
+            },
+            "engine": {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            "type": {
+              "const": "engine",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "engine",
+            "capabilities"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The session's pull requests changed: one was linked, unlinked,\nwatched, or read with a change. All of them, replacing what\n[`super::SESSION_PULL_REQUEST_LIST`] or the last of these gave. Sent\nonly once they differ from what this stream last sent, so a quiet\nread sends nothing; a client showing a pull request whose summary\nmoved reissues [`super::SESSION_PULL_REQUEST_SHOW`] for its detail.",
           "properties": {
             "pull_requests": {
@@ -12799,11 +13125,11 @@
       ],
       "description": "A server's startup outcome in a session."
     },
-    "SessionNewParams": {
-      "description": "Params of [`SESSION_NEW`].",
+    "SessionNewQuery": {
+      "description": "What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_NEW`]'s params as this type.",
       "properties": {
         "agent": {
-          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]. A session reopened\nlater runs as the agent it was saved as.",
+          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]: open\non another runtime with [`SessionNewQuery::runtime`]. A session\nreopened later runs as the agent it was saved as.",
           "type": [
             "string",
             "null"
@@ -12838,6 +13164,17 @@
             }
           ],
           "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode and on the model a\nperson chose for the sessions the nearest session a person or\nsession control opened starts: `parent` itself, or the session whose\nturn runs the subagent or workflow node writing it\n([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`])."
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent `params` names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name: `params.agent` must then be absent or name that\nagent, as it must not for `rho`, else\n[`crate::ErrorCode::InvalidParams`]. Absent, the agent `params`\nnames runs on its own runtime. An agent of the user's whose runtime\nis not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
         },
         "setup": {
           "$ref": "#/$defs/SessionSetup",
@@ -16021,6 +16358,11 @@
           "type": "string"
         },
         {
+          "const": "conversation_not_restored",
+          "description": "The agent of another runtime that runs the session could not bring\nback its conversation, which it keeps itself: it could not resume\nits own session (`session/resume`), as when its copy was cleaned up\nor is on another machine. The turn's prompt never reached the agent.\nA later turn tries to resume again, which fails the same way unless\nthe agent's copy comes back, so a client offers to start a new\nsession on the same runtime and workspace; the transcript stays to\nread.",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "Anything else.",
           "type": "string"
@@ -16637,6 +16979,18 @@
     "-32032": {
       "name": "NotDriver"
     },
+    "-32033": {
+      "data": {
+        "$ref": "#/$defs/EngineUnsupported"
+      },
+      "name": "EngineUnsupported"
+    },
+    "-32034": {
+      "data": {
+        "$ref": "#/$defs/AgentNotForSessions"
+      },
+      "name": "AgentNotForSessions"
+    },
     "-32600": {
       "name": "InvalidRequest"
     },
@@ -16990,6 +17344,14 @@
         "$ref": "#/$defs/PluginsUpdateResponse"
       }
     },
+    "rho/runtime/list": {
+      "params": {
+        "$ref": "#/$defs/RuntimeListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeListResponse"
+      }
+    },
     "rho/session/answer": {
       "params": {
         "$ref": "#/$defs/SessionAnswerParams"
@@ -17176,7 +17538,7 @@
     },
     "rho/session/new": {
       "params": {
-        "$ref": "#/$defs/SessionNewParams"
+        "$ref": "#/$defs/SessionNewQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionNewResponse"

@@ -159,8 +159,11 @@ pub struct SessionNewParams {
     /// The agent the session runs as, by id, one of the workspace's as
     /// `rho --agent` finds them; absent, the default agent. One the
     /// workspace does not define, or that cannot run as a session's own
-    /// agent, is [`crate::ErrorCode::SessionOpenFailed`]. A session reopened
-    /// later runs as the agent it was saved as.
+    /// agent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose
+    /// definition names another runtime than rho's, except that runtime's
+    /// built-in agent, is [`crate::ErrorCode::AgentNotForSessions`]: open
+    /// on another runtime with [`SessionNewQuery::runtime`]. A session
+    /// reopened later runs as the agent it was saved as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The client's choices for the session.
@@ -212,6 +215,51 @@ pub struct SessionNewParams {
     /// [`super::JobSummary::worktree`] name it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
+}
+
+/// What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and
+/// what that struct cannot take in a protocol minor. A client that sends
+/// only [`SessionNewParams`] opens a session on the runtime its `agent`
+/// names, rho's own loop by default; one that sends this type asks with
+/// [`super::SessionNewQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+///
+/// `SessionNewParams` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_NEW`]'s params as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionNewQuery {
+    #[serde(flatten)]
+    pub params: SessionNewParams,
+    /// What runs the session's turns ([`super::RUNTIME_LIST`] lists them).
+    /// `rho` runs the agent `params` names on rho's own loop. Another
+    /// runtime runs the session as its built-in agent, whose id is the
+    /// runtime's name: `params.agent` must then be absent or name that
+    /// agent, as it must not for `rho`, else
+    /// [`crate::ErrorCode::InvalidParams`]. Absent, the agent `params`
+    /// names runs on its own runtime. An agent of the user's whose runtime
+    /// is not rho never runs a session:
+    /// [`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does
+    /// not know is [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<super::AgentRuntime>,
+}
+
+impl SessionNewQuery {
+    /// `params` on `runtime`, `None` for the runtime `params.agent` names.
+    pub fn new(params: SessionNewParams, runtime: Option<super::AgentRuntime>) -> Self {
+        Self { params, runtime }
+    }
+}
+
+impl From<SessionNewParams> for SessionNewQuery {
+    fn from(params: SessionNewParams) -> Self {
+        Self::new(params, /*runtime*/ None)
+    }
 }
 
 /// Result of [`SESSION_NEW`]: the session is loaded and its job is

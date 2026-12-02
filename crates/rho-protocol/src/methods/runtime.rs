@@ -1,0 +1,251 @@
+//! The runtimes a daemon session may run on ([`RUNTIME_LIST`]), and what a
+//! session's runtime cannot do: the [`SessionCapability`]s a client greys
+//! out, each with why, and the errors that refuse them.
+//!
+//! A session runs on rho's own loop, or on an agent of another runtime
+//! (Claude Code, Antigravity) over ACP, which keeps its own conversation.
+//! Such a session runs as that runtime's built-in agent, which the daemon
+//! picks from [`super::SessionNewQuery::runtime`]: an agent definition of
+//! a user's whose runtime is not rho runs only through the `agent` tool.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{ClientEnvironment, ModelChoice, ModelRef};
+
+/// List the runtimes this daemon may run a session on, each with why it
+/// cannot when this machine cannot run it, and the models a session on it
+/// may run, as far as the daemon knows them without one: what a model
+/// picker grouped by runtime shows. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`], and runs sessions on rho's own
+/// loop alone.
+pub const RUNTIME_LIST: &str = "rho/runtime/list";
+
+/// What runs a session's turns. On the wire it is the `runtime:` an agent
+/// definition names. Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum AgentRuntime {
+    /// Rho's own loop, on any model the session's auth reaches.
+    Rho,
+    /// Claude Code, through the `claude-agent-acp` adapter.
+    ClaudeCli,
+    /// Antigravity, through `agy acp`.
+    Antigravity,
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`RUNTIME_LIST`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeListParams {
+    /// The asking client's environment, whose `PATH` the daemon looks for
+    /// each runtime's program on, as a session that client opens runs it.
+    pub environment: ClientEnvironment,
+}
+
+impl RuntimeListParams {
+    /// Builds it from each of its fields.
+    pub fn new(environment: ClientEnvironment) -> Self {
+        Self { environment }
+    }
+}
+
+/// Result of [`RUNTIME_LIST`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeListResponse {
+    /// Every runtime the daemon knows, rho's own loop first, whether or not
+    /// this machine can run it.
+    pub runtimes: Vec<RuntimeInfo>,
+}
+
+impl RuntimeListResponse {
+    /// Builds it from each of its fields.
+    pub fn new(runtimes: Vec<RuntimeInfo>) -> Self {
+        Self { runtimes }
+    }
+}
+
+/// One runtime a session may run on. A client labels it by `runtime`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInfo {
+    pub runtime: AgentRuntime,
+    /// Why this machine cannot run a session on it now, for a person, such
+    /// as a program that is not installed on the client's `PATH`. Absent
+    /// when it can. A [`super::SESSION_NEW`] on a runtime with a reason may
+    /// still open, and fails its first turn instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+    /// The models a session on it may run.
+    pub models: RuntimeModels,
+}
+
+impl RuntimeInfo {
+    /// Builds it from each of its fields.
+    pub fn new(runtime: AgentRuntime, unavailable: Option<String>, models: RuntimeModels) -> Self {
+        Self {
+            runtime,
+            unavailable,
+            models,
+        }
+    }
+}
+
+/// The models a session on one runtime may run, as far as the daemon knows
+/// them before such a session runs, tagged by `source`. A session opens on
+/// its runtime's default; a client that chose another sends it as a setup
+/// [`super::SessionChange::Model`] once the session opened, which a session
+/// on another runtime than rho's takes only while its
+/// [`SessionCapability::SwitchModel`] is available. Protocol minors may add
+/// sources.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "source", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RuntimeModels {
+    /// Rho's own: the models [`super::MODEL_LIST`] lists, which follow the
+    /// client's credentials. A session opens on the config's `model`.
+    ModelList,
+    /// A list that ships with rho, `default` first. The runtime may also
+    /// take models the list does not carry.
+    Static {
+        models: Vec<ModelChoice>,
+        /// The one a new session opens on.
+        default: ModelRef,
+    },
+    /// The daemon does not know them before a session on the runtime runs,
+    /// which then opens on the runtime's own default.
+    Unlisted,
+    /// A source a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Something a session may do that the runtime running it may not.
+/// [`super::SessionEvent::Engine`] lists each for a loaded session, and a
+/// request for one it lacks is [`crate::ErrorCode::EngineUnsupported`].
+/// Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionCapability {
+    /// Read the conversation's tree ([`super::SESSION_TREE`]) and rewind
+    /// the workspace to a checkpoint ([`super::SESSION_REWIND_PREVIEW`],
+    /// [`super::SESSION_REWIND`], [`super::SessionChange::RewindWorkspace`]).
+    Rewind,
+    /// Continue the conversation from an earlier message
+    /// ([`super::SessionChange::SelectNode`]).
+    Fork,
+    /// Open a side chat beside the session ([`super::SESSION_FORK`]).
+    SideChat,
+    /// Run rho's `/compact`, and switch back after it
+    /// ([`super::SessionChange::ModelAfterCompaction`]).
+    Compact,
+    /// Switch to another model of the session's own runtime
+    /// ([`super::SessionChange::Model`]).
+    SwitchModel,
+    /// Change the model's reasoning or fast mode, or read the model lists
+    /// again ([`super::SessionChange::Reasoning`],
+    /// [`super::SessionChange::FastMode`],
+    /// [`super::SessionChange::ModelCatalog`]).
+    ModelSettings,
+    /// Switch the permission mode ([`super::SessionChange::PermissionMode`]).
+    PermissionMode,
+    /// Let the session's tools reach another directory
+    /// ([`super::SessionChange::AddDirectory`]).
+    AddDirectory,
+    /// Add context without a turn ([`super::SessionChange::Context`]).
+    AddContext,
+    /// Start rho's subagents and sessions, and choose what the sessions it
+    /// starts open with ([`super::SessionChange::AgentCatalog`],
+    /// [`super::SessionChange::StartedSessionPermissionMode`],
+    /// [`super::SessionChange::StartedSessionModel`]).
+    Delegation,
+    /// Reload its MCP servers ([`super::SESSION_MCP_RELOAD`]).
+    McpReload,
+    /// Run rho's hooks, and reload them ([`super::SESSION_HOOKS_RELOAD`]).
+    Hooks,
+    /// Report on its context, compaction, and provider requests
+    /// ([`super::SESSION_INSPECT`], [`super::SESSION_REPORT`]).
+    ContextReports,
+    /// Take images in a prompt ([`super::SESSION_PROMPT`]).
+    Attachments,
+    /// Take input while a turn runs ([`super::SESSION_STEER`],
+    /// [`super::SESSION_UNSTEER`]).
+    Steer,
+    /// Switch to a model of another runtime ([`super::SessionChange::Model`]
+    /// naming one), which no session can: its runtime is fixed once it
+    /// opens. A client offers another runtime's models for a new session
+    /// instead.
+    SwitchRuntime,
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Whether a loaded session can do one [`SessionCapability`] now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionCapabilityStatus {
+    pub capability: SessionCapability,
+    /// Why the session cannot, for a person, such as `Claude Code keeps
+    /// this conversation, so rho can't rewind it`. Absent when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl SessionCapabilityStatus {
+    /// Builds it from each of its fields.
+    pub fn new(capability: SessionCapability, unavailable: Option<String>) -> Self {
+        Self {
+            capability,
+            unavailable,
+        }
+    }
+}
+
+/// The `data` of a [`crate::ErrorCode::EngineUnsupported`] error: the
+/// capability the request needs, which the session's runtime lacks. The
+/// error's message is why, as [`SessionCapabilityStatus::unavailable`]
+/// says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct EngineUnsupported {
+    pub capability: SessionCapability,
+    /// What runs the session.
+    pub engine: AgentRuntime,
+}
+
+impl EngineUnsupported {
+    /// Builds it from each of its fields.
+    pub fn new(capability: SessionCapability, engine: AgentRuntime) -> Self {
+        Self { capability, engine }
+    }
+}
+
+/// The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the
+/// agent a session would run as, whose definition names another runtime
+/// than rho's. Open the session with [`super::SessionNewQuery::runtime`]
+/// set to `runtime` instead, which runs that runtime's built-in agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct AgentNotForSessions {
+    /// The agent, by id.
+    pub agent: String,
+    /// The runtime its definition names.
+    pub runtime: AgentRuntime,
+}
+
+impl AgentNotForSessions {
+    /// Builds it from each of its fields.
+    pub fn new(agent: String, runtime: AgentRuntime) -> Self {
+        Self { agent, runtime }
+    }
+}

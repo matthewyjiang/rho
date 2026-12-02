@@ -223,6 +223,19 @@ error_codes! {
         /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
         /// the browser over first with `rho/browser/control`.
         NotDriver = -32032,
+        /// What runs the session cannot do what the request asks, such as a
+        /// rewind of a session Claude Code runs, which keeps its own
+        /// conversation. Nothing was done. `data` is a
+        /// [`crate::EngineUnsupported`] naming the capability, which
+        /// [`crate::SessionEvent::Engine`] lists as unavailable with the
+        /// reason the message gives.
+        EngineUnsupported = -32033 => crate::EngineUnsupported,
+        /// The agent a new or reopened session would run as is defined on
+        /// another runtime than rho's, which runs a session only as its
+        /// built-in agent: open the session with
+        /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
+        /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
+        AgentNotForSessions = -32034 => crate::AgentNotForSessions,
     }
 }
 

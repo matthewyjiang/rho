@@ -22,7 +22,7 @@ Use `runtime: antigravity` when you want a Gemini-backed Antigravity child while
 - Give the child a closed tool allow list that agy itself enforces, and run it as a read-and-plan child (Plan) or a worker (Bypass)
 - Steer a running child with follow-up messages, delivered as its next turn
 
-Antigravity agents run through the `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of their own, which resumes the agy session each turn. The interactive root and `rho run` root cannot bind `runtime: antigravity`.
+Antigravity agents run through the `agent` tool. A [daemon session](/daemon#external-agent-sessions) on Antigravity, which resumes the agy session each turn, runs as rho's built-in `antigravity` agent instead; that id is reserved. The interactive root and `rho run` root cannot bind `runtime: antigravity`.
 
 ## How to use it
 

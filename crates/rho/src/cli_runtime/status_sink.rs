@@ -178,6 +178,12 @@ impl StatusSink {
         }
     }
 
+    /// Records that the agent could not resume the session the run
+    /// continues, which the run's failure then carries.
+    pub(crate) fn conversation_not_restored(&mut self) {
+        self.inner.status.failure = Some(crate::subagent::RunFailure::ConversationNotRestored);
+    }
+
     pub(crate) async fn fail(&mut self, error: impl Into<String>) {
         let error = error.into();
         self.tell_end(&AttachmentEvent::Failed(error.clone()), /*reply*/ None);

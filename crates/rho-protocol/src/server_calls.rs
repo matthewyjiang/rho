@@ -6,6 +6,9 @@
 use serde_json::Value;
 
 use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
+use crate::methods::{
+    RuntimeList, RuntimeListParams, SessionNewQueried, SessionNewQuery, RUNTIME_LIST,
+};
 use crate::methods::{SessionMcpAnswered, SessionMcpReloadAnswered};
 use crate::methods::{
     SessionRewind, SessionRewindParams, SessionRewindPreview, SessionRewindPreviewParams,
@@ -32,9 +35,9 @@ use crate::{
         SessionListDetailed, SessionListParams, SessionMarkMethod, SessionMarkParams, SessionMcp,
         SessionMcpCatalogParams, SessionMcpCatalogRead, SessionMcpComplete,
         SessionMcpCompleteParams, SessionMcpParams, SessionMcpReload, SessionMcpReloadParams,
-        SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionNewParams,
-        SessionProcesses, SessionProcessesParams, SessionPrompt, SessionPromptAnswered,
-        SessionPromptParams, SessionPromptSent, SessionPromptSentParams, SessionPullRequestLink,
+        SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionProcesses,
+        SessionProcessesParams, SessionPrompt, SessionPromptAnswered, SessionPromptParams,
+        SessionPromptSent, SessionPromptSentParams, SessionPullRequestLink,
         SessionPullRequestLinkParams, SessionPullRequestList, SessionPullRequestListParams,
         SessionPullRequestShow, SessionPullRequestShowParams, SessionPullRequestUnlink,
         SessionPullRequestUnlinkParams, SessionRename, SessionRenameParams, SessionReportParams,
@@ -74,7 +77,7 @@ pub(crate) enum ServiceCall {
     Stop,
     Restart,
     Replace(ReplaceParams),
-    NewSession(SessionNewParams),
+    NewSession(SessionNewQuery),
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptParams),
     PromptSent(SessionPromptSentParams),
@@ -113,6 +116,7 @@ pub(crate) enum ServiceCall {
     MarkSession(SessionMarkParams),
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
+    ListRuntimes(RuntimeListParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
@@ -159,7 +163,7 @@ impl ServiceCall {
                 decode_params::<Restart>(params).map(|RestartParams {}| Self::Restart)
             }
             DAEMON_REPLACE => decode_params::<Replace>(params).map(Self::Replace),
-            SESSION_NEW => decode_params::<SessionNew>(params).map(Self::NewSession),
+            SESSION_NEW => decode_params::<SessionNewQueried>(params).map(Self::NewSession),
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
             SESSION_PROMPT => decode_params::<SessionPrompt>(params).map(Self::PromptSession),
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
@@ -235,6 +239,7 @@ impl ServiceCall {
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
+            RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
@@ -322,6 +327,7 @@ impl ServiceCall {
             | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
+            | Self::ListRuntimes(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -370,8 +376,8 @@ impl ServiceCall {
                 encode_result::<Restart>(&RestartResponse {})
             }
             Self::Replace(params) => encode_result::<Replace>(&service.replace(params).await?),
-            Self::NewSession(params) => {
-                encode_result::<SessionNew>(&service.new_session(params).await?)
+            Self::NewSession(query) => {
+                encode_result::<SessionNew>(&service.new_session_query(query).await?)
             }
             Self::ForkSession(params) => {
                 encode_result::<SessionFork>(&service.fork_session(params).await?)
@@ -486,6 +492,9 @@ impl ServiceCall {
             }
             Self::PruneWorktrees(params) => {
                 encode_result::<WorktreePrune>(&service.prune_worktrees(params).await?)
+            }
+            Self::ListRuntimes(params) => {
+                encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
             }
             Self::SaveAuthKey(params) => {
                 encode_result::<AuthKey>(&service.save_auth_key(params).await?)

@@ -36,6 +36,16 @@ pub(crate) const CLAUDE_MODEL_ALIASES: &[ClaudeModelAlias] = &[
     },
 ];
 
+/// Claude Code's models as rho offers them, each with its detail: the
+/// CLI's own default (`None`), then each alias.
+pub(crate) fn offered_models() -> impl Iterator<Item = (Option<&'static str>, &'static str)> {
+    std::iter::once((None, CLAUDE_DEFAULT_MODEL_DETAIL)).chain(
+        CLAUDE_MODEL_ALIASES
+            .iter()
+            .map(|alias| (Some(alias.name), alias.detail)),
+    )
+}
+
 /// Whether `model` is one of the offered aliases.
 ///
 /// Used to decide whether a configured model already has a row, not to

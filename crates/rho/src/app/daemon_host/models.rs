@@ -25,8 +25,7 @@ use super::{
 use crate::{
     app::{model_refresh, session_options::model_choices},
     claude_runtime::models::{
-        CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE, CLAUDE_DEFAULT_MODEL_DETAIL,
-        CLAUDE_MODEL_ALIASES,
+        offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
     },
     config::Config,
     credential_store::AppCredentialStore,
@@ -97,18 +96,16 @@ async fn list(credentials: Arc<dyn CredentialStore>) -> Result<ModelList, RpcErr
 /// Claude Code's models as a model setting offers them: its own default,
 /// then each alias, labelled as the TUI's pickers label them.
 fn claude_cli_models() -> Vec<ClaudeCliModel> {
-    let label = |model: &str| provider::model_reference(CLAUDE_CODE_SOURCE_LABEL, model);
-    std::iter::once(ClaudeCliModel {
-        model: None,
-        label: label(CLAUDE_DEFAULT_MODEL_BADGE),
-        detail: CLAUDE_DEFAULT_MODEL_DETAIL.to_owned(),
-    })
-    .chain(CLAUDE_MODEL_ALIASES.iter().map(|alias| ClaudeCliModel {
-        model: Some(alias.name.to_owned()),
-        label: label(alias.name),
-        detail: alias.detail.to_owned(),
-    }))
-    .collect()
+    offered_models()
+        .map(|(model, detail)| ClaudeCliModel {
+            model: model.map(str::to_owned),
+            label: provider::model_reference(
+                CLAUDE_CODE_SOURCE_LABEL,
+                model.unwrap_or(CLAUDE_DEFAULT_MODEL_BADGE),
+            ),
+            detail: detail.to_owned(),
+        })
+        .collect()
 }
 
 /// Answers `rho/model/refresh`: fetches the lists `params` asks for with

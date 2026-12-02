@@ -11,6 +11,7 @@ use crate::display::{
     NotificationSubject, NotificationTone, NotificationUrgency, NotificationVisibility,
     ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
 };
+use crate::methods::{AgentRuntime, RuntimeModels, SessionCapability};
 use crate::methods::{
     AnswerStop, Applies, ApprovalSource, Ask, AuthKind, AuthStatus, BackgroundItem,
     BackgroundStatus, BranchLookup, Budget, CardTone, CommandAudience, CommandKind,
@@ -82,7 +83,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 132] = [
+    let cases: [(&str, bool); 135] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -191,6 +192,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Resolution", reads_as(unseen(), Resolution::Unknown)),
         ("AnswerStop", reads_as(unseen(), AnswerStop::Unknown)),
         ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
+        ("AgentRuntime", reads_as(unseen(), AgentRuntime::Unknown)),
+        (
+            "RuntimeModels",
+            reads_as(
+                json!({ "source": "from_a_newer_daemon", "models": [] }),
+                RuntimeModels::Unknown,
+            ),
+        ),
+        (
+            "SessionCapability",
+            reads_as(unseen(), SessionCapability::Unknown),
+        ),
         ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
         ("Selection", reads_as(unseen(), Selection::Unknown)),
         (

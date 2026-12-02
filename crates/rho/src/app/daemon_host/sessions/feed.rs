@@ -24,8 +24,10 @@
 //! no saved row holds it. It keeps what the sessions this one starts open
 //! with, as the last [`wire::SessionEvent::StartedSessionDefaults`] said
 //! it, which every reset replays next, and which `rho/session/new` reads
-//! while this session's turn holds its runtime. It keeps the session's
-//! pull requests, as the last
+//! while this session's turn holds its runtime. It keeps what runs the
+//! session and what that can do, as the last
+//! [`wire::SessionEvent::Engine`] said it, which every reset replays next.
+//! It keeps the session's pull requests, as the last
 //! [`wire::SessionEvent::PullRequests`] sent them, so it sends them again
 //! only when they change (see `pull_requests`).
 //!
@@ -131,6 +133,9 @@ struct FeedState {
     /// (see [`Feed::seed_started_session_defaults`]), then the last
     /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
     started_session_defaults: wire::StartedSessionDefaults,
+    /// What runs the session, whose [`wire::SessionEvent::Engine`] every
+    /// reset replays. `None` for a feed never told, as a subagent run's.
+    engine: Option<crate::agent::AgentRuntime>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -272,6 +277,7 @@ impl Feed {
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                engine: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
@@ -513,6 +519,12 @@ impl Feed {
         self.state().started_session_defaults = defaults;
     }
 
+    /// Starts the feed knowing what runs the session, `engine`, which
+    /// never changes while it is loaded.
+    pub(super) fn seed_engine(&self, engine: crate::agent::AgentRuntime) {
+        self.state().engine = Some(engine);
+    }
+
     /// The session's title, if it has one.
     pub(super) fn title(&self) -> Option<String> {
         self.state().title.clone()
@@ -704,9 +716,10 @@ impl FeedState {
             .collect()
     }
 
-    /// The agent, what the sessions this one starts open with, the
-    /// transcript, and the usage as of its last save at seq 0 but the last
-    /// event, which carries the point the turn in progress began after, then
+    /// The agent, what the sessions this one starts open with, what runs
+    /// the session and what it can do, if the feed knows, the transcript,
+    /// and the usage as of its last save at seq 0 but the last event, which
+    /// carries the point the turn in progress began after, then
     /// the turn's buffered events. No saved row holds the agent, that choice,
     /// or usage, so without them a client that resets would not know the
     /// agent or the choice, and would show no context or spend until the
@@ -722,8 +735,10 @@ impl FeedState {
         });
         let started =
             wire::SessionEvent::StartedSessionDefaults(self.started_session_defaults.clone());
+        let engine = self.engine.map(super::capabilities::engine_event);
         let usage = self.saved_usage.map(usage_event);
         let saved = 2
+            + usize::from(engine.is_some())
             + self.transcript.len()
             + usize::from(evicted.is_some())
             + usize::from(usage.is_some());
@@ -732,6 +747,7 @@ impl FeedState {
         let len = saved + tail.len();
         let events = [agent, started]
             .into_iter()
+            .chain(engine)
             .map(FeedEvent::from)
             .chain(self.transcript.events())
             .chain(evicted.map(FeedEvent::from))

@@ -21,6 +21,30 @@ pub(super) fn session_from_wire(
     rho_sdk::SessionId::from_string(id.as_str())
 }
 
+impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
+    fn from(runtime: crate::agent::AgentRuntime) -> Self {
+        match runtime {
+            crate::agent::AgentRuntime::Rho => Self::Rho,
+            crate::agent::AgentRuntime::ClaudeCli => Self::ClaudeCli,
+            crate::agent::AgentRuntime::Antigravity => Self::Antigravity,
+        }
+    }
+}
+
+/// A runtime this daemon knows; a wire value it does not is the error.
+impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
+    type Error = wire::AgentRuntime;
+
+    fn try_from(runtime: wire::AgentRuntime) -> Result<Self, Self::Error> {
+        match runtime {
+            wire::AgentRuntime::Rho => Ok(Self::Rho),
+            wire::AgentRuntime::ClaudeCli => Ok(Self::ClaudeCli),
+            wire::AgentRuntime::Antigravity => Ok(Self::Antigravity),
+            unknown => Err(unknown),
+        }
+    }
+}
+
 impl From<&JobId> for wire::JobId {
     fn from(id: &JobId) -> Self {
         Self::new(id.as_str())

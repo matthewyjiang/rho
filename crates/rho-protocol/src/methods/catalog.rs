@@ -21,7 +21,7 @@ pub const SESSION_LIST: &str = "rho/session/list";
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold agent, parent and mark into SessionSummary and remove rho/session/list_detailed.
+/// NEXT_MAJOR(rho-protocol): fold agent, parent, mark and engine into SessionSummary and remove rho/session/list_detailed.
 ///
 /// [`SessionSummary`] is not `#[non_exhaustive]`, so a field is a major
 /// change; until then this method sends its rows with those fields beside
@@ -120,10 +120,10 @@ impl SessionListDetailedResponse {
 
 /// One session, as [`SESSION_LIST_DETAILED`] reports it: its
 /// [`SessionSummary`]'s fields, then the agent it runs as, the session that
-/// started it, and its mark. Goes at the next major with
+/// started it, its mark, and what runs it. Goes at the next major with
 /// [`SESSION_LIST_DETAILED`].
 ///
-/// On the wire it is a [`SessionSummary`] with three more optional fields,
+/// On the wire it is a [`SessionSummary`] with four more optional fields,
 /// so folding them into it changes no row a client reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -151,10 +151,16 @@ pub struct DetailedSessionSummary {
     /// absent while it has no mark, and from a daemon that keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<SessionMark>,
+    /// What runs the session's turns, for a sidebar's runtime chip: rho's
+    /// own loop, or an agent of another runtime. Absent from a daemon that
+    /// predates it, whose sessions all run on rho's own loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
 }
 
 impl DetailedSessionSummary {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but [`Self::engine`], which
+    /// [`Self::on_engine`] sets.
     pub fn new(
         summary: SessionSummary,
         agent: Option<String>,
@@ -166,6 +172,16 @@ impl DetailedSessionSummary {
             agent,
             parent,
             mark,
+            engine: None,
+        }
+    }
+
+    /// It, run by `engine`.
+    #[must_use]
+    pub fn on_engine(self, engine: super::AgentRuntime) -> Self {
+        Self {
+            engine: Some(engine),
+            ..self
         }
     }
 }

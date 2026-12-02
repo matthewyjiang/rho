@@ -284,6 +284,41 @@ pub enum AgentRuntime {
 }
 
 impl AgentRuntime {
+    /// Every runtime, rho's first.
+    pub const ALL: [Self; 3] = [Self::Rho, Self::ClaudeCli, Self::Antigravity];
+
+    /// The built-in agent a daemon session on this runtime runs as, whose
+    /// id is the runtime's name: `None` for rho, whose sessions run as any
+    /// agent of rho's runtime. Only these agents run a session on another
+    /// runtime; a user's agent on one runs only through the `agent` tool.
+    /// The ids are reserved from every tier, so no file stands in for them.
+    pub fn session_agent(self) -> Option<&'static str> {
+        match self {
+            Self::Rho => None,
+            Self::ClaudeCli | Self::Antigravity => Some(self.as_str()),
+        }
+    }
+
+    /// The provider an agent on this runtime names its models under, in
+    /// its run identity and its session's options; `None` for rho, whose
+    /// models name their own. Rho's own providers never take these names.
+    pub fn model_provider(self) -> Option<&'static str> {
+        match self {
+            Self::Rho => None,
+            Self::ClaudeCli => Some(crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL),
+            Self::Antigravity => Some(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME),
+        }
+    }
+
+    /// The runtime's name for people.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Rho => "Rho",
+            Self::ClaudeCli => "Claude Code",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Rho => "rho",

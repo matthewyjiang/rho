@@ -162,6 +162,22 @@ pub struct RunStatus {
     /// files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<rho_protocol::SessionWorktree>,
+    /// What failed, when an [`RunState::Error`] run knows it beyond its
+    /// `error` text. Absent for other failures and on older result files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RunFailure>,
+}
+
+/// A failure of a run's that its reader acts on, beyond showing its error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFailure {
+    /// The external agent could not resume the session the run continues
+    /// (`session/resume`), so its conversation is not there to continue.
+    ConversationNotRestored,
+    /// One a newer rho wrote.
+    #[serde(other)]
+    Other,
 }
 
 impl RunStatus {

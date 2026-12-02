@@ -9,9 +9,9 @@
 //! may yet, the prompt starts nothing and answers as the first one does.
 
 use rho_protocol::{
-    ErrorCode, IdempotencyKey, ProjectTrustMismatch, PromptAuthor, RpcError, SessionPromptAnswer,
-    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionSetup, TurnId,
+    ContentBlock, ErrorCode, IdempotencyKey, ProjectTrustMismatch, PromptAuthor, RpcError,
+    SessionCapability, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
+    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -141,9 +141,17 @@ impl Sessions {
             &params.environment,
             SessionSetup::default(),
         )?;
+        // Refused before a turn starts, rather than failing it.
+        let attaches = params
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Image { .. }));
         let (sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(&params.session, &with, |session, turn| {
+                    if attaches {
+                        session.require(SessionCapability::Attachments)?;
+                    }
                     let limit = params.timeout_ms.map(TurnLimit::starting_now);
                     let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
                     if matches!(entered, Entered::Started(_)) {

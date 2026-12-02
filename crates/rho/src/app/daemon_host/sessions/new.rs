@@ -28,11 +28,14 @@
 //! nothing is saved under, as any new session does.
 
 use anyhow::Context as _;
-use rho_protocol::{self as wire, ErrorCode, RpcError, SessionNewParams, SessionNewResponse};
+use rho_protocol::{
+    self as wire, ErrorCode, RpcError, SessionNewParams, SessionNewQuery, SessionNewResponse,
+};
 use rho_sdk::SessionId;
 
 use super::{
-    configure::set_up_started_session,
+    configure::{set_up_started_agent_session, set_up_started_session},
+    engine::Engine,
     grant,
     open::{config_for_new, open_session, OpenWith, Opening, Workspace},
     options, reopen,
@@ -43,6 +46,36 @@ use crate::{
     app::{daemon_host::wire::session_to_wire, session_runtime::StartedSessions},
     session::{Session as StoredSession, SessionTarget},
 };
+
+/// The agent a new session on `runtime` runs as, given the `agent` its
+/// client named: on rho's loop that agent, which may not be another
+/// runtime's session agent; on another runtime its session agent, which
+/// `agent` may name. No `runtime` leaves `agent` to say.
+fn runtime_agent(
+    runtime: Option<wire::AgentRuntime>,
+    agent: Option<String>,
+) -> Result<Option<String>, RpcError> {
+    let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
+    let Some(runtime) = runtime else {
+        return Ok(agent);
+    };
+    let runtime = crate::agent::AgentRuntime::try_from(runtime).map_err(|_| {
+        invalid("the session's runtime is one this daemon does not know".to_owned())
+    })?;
+    let named = agent
+        .as_deref()
+        .and_then(crate::agent::session_agent_runtime);
+    match (runtime.session_agent(), agent, named) {
+        (None, Some(agent), Some(named)) => Err(invalid(format!(
+            "agent '{agent}' runs only sessions on {named}"
+        ))),
+        (None, agent, _) => Ok(agent),
+        (Some(session_agent), Some(agent), _) if agent != session_agent => Err(invalid(format!(
+            "a session on {runtime} runs as its built-in agent '{session_agent}', not '{agent}'"
+        ))),
+        (Some(session_agent), _, _) => Ok(Some(session_agent.to_owned())),
+    }
+}
 
 /// The session whose choice applies to the sessions a parent starts, as
 /// [`Sessions::choosing_session`] finds it.
@@ -58,22 +91,28 @@ struct Choosing {
 
 impl Sessions {
     /// Opens a new session in `cwd`, or in a worktree added for it, as
-    /// `agent`, with the client's `setup`, and registers the job of its
-    /// turns.
+    /// `agent` on `runtime`, with the client's `setup`, and registers the
+    /// job of its turns.
     pub(in crate::app::daemon_host) async fn open_new(
         &self,
-        params: SessionNewParams,
+        query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
-        let SessionNewParams {
-            cwd,
-            environment,
-            agent,
-            setup,
-            parent,
-            grant,
-            worktree,
-        } = params;
+        let SessionNewQuery {
+            params:
+                SessionNewParams {
+                    cwd,
+                    environment,
+                    agent,
+                    setup,
+                    parent,
+                    grant,
+                    worktree,
+                },
+            runtime,
+            ..
+        } = query;
         self.refuse_when_stopping()?;
+        let agent = runtime_agent(runtime, agent)?;
         let workspace = Workspace::parse("cwd", &cwd)?;
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
@@ -131,22 +170,11 @@ impl Sessions {
         // the config's.
         let set_up = match &choosing {
             Some(choosing) => match self.chosen_by(choosing).await {
-                Ok(chosen) => match opened.engine.as_rho_mut() {
-                    Some(runtime) => {
-                        set_up_started_session(runtime, &opened.config, &choosing.id, chosen)
-                            .await
+                Ok(chosen) => match &mut opened.engine {
+                    Engine::Rho(runtime) => {
+                        set_up_started_session(runtime, &opened.config, &choosing.id, chosen).await
                     }
-                    // Its agent runs its own model, in the mode the config
-                    // set as it bound: a mode chosen for it, which may be
-                    // stricter, fails the open rather than go unapplied.
-                    None if chosen.permission_mode.is_some() => Err(RpcError::new(
-                        ErrorCode::SessionOpenFailed,
-                        format!(
-                            "could not open the session in the permission mode chosen for the sessions {} starts: its agent, of another runtime, runs in the mode the config sets",
-                            choosing.id
-                        ),
-                    )),
-                    None => Ok(()),
+                    Engine::Acp(turns) => set_up_started_agent_session(turns, &choosing.id, chosen),
                 },
                 Err(error) => Err(error),
             },

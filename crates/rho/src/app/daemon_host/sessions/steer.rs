@@ -8,8 +8,8 @@
 //! loads a session: one that is not loaded has no turn to steer.
 
 use rho_protocol::{
-    ErrorCode, RpcError, SessionSteerParams, SessionSteerResponse, SessionUnsteerParams,
-    SessionUnsteerResponse, UnsteerOutcome,
+    ErrorCode, RpcError, SessionCapability, SessionSteerParams, SessionSteerResponse,
+    SessionUnsteerParams, SessionUnsteerResponse, UnsteerOutcome,
 };
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
@@ -28,6 +28,7 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Err(not_steerable());
         };
+        session.require(SessionCapability::Steer)?;
         let input = UserInput::text(params.text);
         let receipt = session
             .handle
@@ -51,6 +52,7 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Err(not_steerable());
         };
+        session.require(SessionCapability::Steer)?;
         let id = SteeringId::from_string(params.id.as_str())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "not a steer id"))?;
         let retraction = session

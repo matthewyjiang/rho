@@ -207,6 +207,8 @@ impl Updates {
             | SessionEvent::Agent { .. }
             // Nor for what the sessions it starts open with.
             | SessionEvent::StartedSessionDefaults(_)
+            // Nor for what runs the session and what that can do.
+            | SessionEvent::Engine { .. }
             // Nor for a session's pull requests.
             | SessionEvent::PullRequests { .. }
             // Nor for how a person marked the session.

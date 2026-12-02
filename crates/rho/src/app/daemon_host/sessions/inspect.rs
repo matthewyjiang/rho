@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    ErrorCode, RpcError, SessionId, SessionInspectParams, SessionInspectResponse, SessionReport,
-    SessionReportData, SessionReportParams, SessionReportResponse,
+    ErrorCode, RpcError, SessionCapability, SessionId, SessionInspectParams,
+    SessionInspectResponse, SessionReport, SessionReportData, SessionReportParams,
+    SessionReportResponse,
 };
 
-use super::{engine::agent_runs_it, LoadedSession, Sessions};
+use super::{LoadedSession, Sessions};
 use crate::app::{
     compaction_report::{session_compaction_report, CompactionReport},
     context_report::ContextReport,
@@ -48,14 +49,15 @@ impl Sessions {
         session_id: &SessionId,
         report: SessionReport,
     ) -> Result<ReadReport, RpcError> {
-        let session = self.between_turns(session_id).await?;
+        let session = self
+            .between_turns(session_id, SessionCapability::ContextReports)
+            .await?;
         let runtime = session.engine.lock().await;
         // `None` once the daemon's stop or the idle unload took it.
         let runtime = runtime
             .as_ref()
             .ok_or_else(not_loaded)?
-            .as_rho()
-            .ok_or_else(|| agent_runs_it("context and reports"))?;
+            .rho_for(SessionCapability::ContextReports)?;
         let (shown, typed) = match report {
             SessionReport::Context => {
                 let report = runtime.context_report();
@@ -100,18 +102,21 @@ impl Sessions {
     }
 
     /// The loaded session `session_id` names, for a request that reads or
-    /// changes it between its turns: refused while a turn or another job
-    /// holds it. Its runtime is `None` once the daemon's stop or the idle
-    /// unload took it.
+    /// changes it between its turns and needs `capability`: refused, typed,
+    /// when what runs the session cannot do it, then while a turn or
+    /// another job holds it. Its runtime is `None` once the daemon's stop or
+    /// the idle unload took it.
     pub(super) async fn between_turns(
         &self,
         session_id: &SessionId,
+        capability: SessionCapability,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         self.refuse_when_stopping()?;
         let session = self
             .loaded_session(session_id)
             .await?
             .ok_or_else(not_loaded)?;
+        session.require(capability)?;
         // A turn changes what these requests read or change, and the client
         // asked now: refused, not queued behind the turn. A change or an
         // options refresh holds the runtime only briefly, so those are

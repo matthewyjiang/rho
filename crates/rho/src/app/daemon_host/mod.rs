@@ -46,12 +46,12 @@ use rho_protocol::{
     SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
     SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
     SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-    SessionMarkResponse, SessionNewParams, SessionNewResponse, SessionObserveParams,
-    SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSearchResponse,
-    SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
-    Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
+    SessionMarkResponse, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
+    SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse, SessionRenameParams,
+    SessionRenameResponse, SessionSearchParams, SessionSearchResponse, SessionSteerParams,
+    SessionSteerResponse, SessionSurfaceActionParams, SessionSurfaceActionResponse,
+    SessionUnsteerParams, SessionUnsteerResponse, SettingsService, Subscription,
+    WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
 };
 use rho_protocol::{
     PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
@@ -81,6 +81,7 @@ mod mcp_probe;
 mod mcp_secrets;
 mod models;
 mod plugins;
+mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
@@ -452,8 +453,18 @@ impl Service for DaemonHost {
         Ok(ReplaceResponse::default())
     }
 
-    async fn new_session(&self, params: SessionNewParams) -> Result<SessionNewResponse, RpcError> {
-        self.sessions.open_new(params).await
+    async fn new_session_query(
+        &self,
+        query: rho_protocol::SessionNewQuery,
+    ) -> Result<SessionNewResponse, RpcError> {
+        self.sessions.open_new(query).await
+    }
+
+    async fn list_runtimes(
+        &self,
+        params: rho_protocol::RuntimeListParams,
+    ) -> Result<rho_protocol::RuntimeListResponse, RpcError> {
+        runtimes::list(params)
     }
 
     async fn fork_session(

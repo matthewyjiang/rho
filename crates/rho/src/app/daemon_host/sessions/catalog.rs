@@ -521,7 +521,11 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
+    // Only a runtime's own session agent runs a session on it, under an id
+    // no definition of a user's takes.
+    let engine = crate::agent::session_engine(agent.as_deref());
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
+        .on_engine(engine.into())
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {
