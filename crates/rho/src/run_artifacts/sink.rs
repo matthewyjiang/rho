@@ -315,6 +315,7 @@ impl RunArtifactSink {
             | AttachmentEvent::ToolStarted { .. }
             | AttachmentEvent::ToolFinished { .. }
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }

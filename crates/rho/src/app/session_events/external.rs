@@ -22,6 +22,7 @@ use super::{
 use crate::{
     cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
+    presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
     run_artifacts::AttachmentEvent,
 };
 
@@ -118,6 +119,19 @@ impl ExternalEvents {
                 })]
             }
             AttachmentEvent::Notice(text) => vec![WireEvent::Notice { text: text.clone() }],
+            // The session's plan, and the card that shows it among the
+            // run's calls, as a Rho session's todo shows both.
+            AttachmentEvent::Plan(entries) => {
+                let card = AttachmentEvent::ToolStarted {
+                    key: Some(EXTERNAL_PLAN_KEY.to_owned()),
+                    card: plan_card(entries),
+                };
+                let mut events = vec![WireEvent::Plan {
+                    entries: entries.clone(),
+                }];
+                events.extend(self.wire_events(&card));
+                events
+            }
             AttachmentEvent::ContextUsage(usage) => usage
                 .tokens
                 .map(|used_tokens| WireEvent::Usage {

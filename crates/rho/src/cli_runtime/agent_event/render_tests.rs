@@ -3,7 +3,7 @@ use agent_client_protocol::v1::schema::{
     ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use pretty_assertions::assert_eq;
-use rho_protocol::display::{ToolBody, ToolFact};
+use rho_protocol::display::{ToolBody, ToolCard, ToolFact, ToolFamily, ToolHeader};
 
 use super::*;
 
@@ -49,17 +49,31 @@ fn session_updates_render_as_artifacts() {
             text: "denied".into(),
         }])
         .with_body(ToolBody::Lines(vec!["denied".into()]));
-    let plan = Plan::new(vec![PlanEntry::new(
-        "inspect",
-        PlanEntryPriority::Medium,
-        PlanEntryStatus::InProgress,
-    )]);
-    let plan_card = ToolCard::new(
-        ToolCardStatus::Running,
-        ToolFamily::Form,
-        ToolHeader::call("Plan", /*primary*/ None),
-    )
-    .with_body(ToolBody::Lines(vec!["◐ inspect".into()]));
+    let step = |content: &str, status| PlanEntry::new(content, PlanEntryPriority::Medium, status);
+    let recorded_step = |content: &str, status| rho_protocol::PlanEntry {
+        content: content.into(),
+        status,
+    };
+    let plan = Plan::new(vec![
+        step("read", PlanEntryStatus::Completed),
+        step("inspect", PlanEntryStatus::InProgress),
+        step("fix", PlanEntryStatus::Pending),
+    ]);
+    let recorded_plan = AttachmentEvent::Plan(vec![
+        recorded_step("read", rho_protocol::PlanStatus::Completed),
+        recorded_step("inspect", rho_protocol::PlanStatus::InProgress),
+        recorded_step("fix", rho_protocol::PlanStatus::Pending),
+    ]);
+    let long_plan = Plan::new(
+        (0..=MAX_TOOL_BODY_LINES)
+            .map(|index| step(&format!("step {index}"), PlanEntryStatus::Pending))
+            .collect(),
+    );
+    let recorded_long_plan = AttachmentEvent::Plan(
+        (0..MAX_TOOL_BODY_LINES)
+            .map(|index| recorded_step(&format!("step {index}"), rho_protocol::PlanStatus::Pending))
+            .collect(),
+    );
     let cases = vec![
         Case {
             name: "assistant chunks accumulate without replay",
@@ -173,18 +187,25 @@ fn session_updates_render_as_artifacts() {
             result: "",
         },
         Case {
-            name: "plan snapshots share one live card",
+            name: "each plan snapshot records the whole plan",
             updates: vec![SessionUpdate::Plan(plan.clone()), SessionUpdate::Plan(plan)],
             expected: vec![
-                first_step(AttachmentEvent::ToolStarted {
-                    key: Some("acp-plan".into()),
-                    card: plan_card.clone(),
-                }),
-                vec![attachment(AttachmentEvent::ToolUpdated {
-                    key: Some("acp-plan".into()),
-                    card: plan_card,
-                })],
+                first_step(recorded_plan.clone()),
+                vec![attachment(recorded_plan)],
             ],
+            result: "",
+        },
+        Case {
+            name: "a plan past the journal's bound records its first steps and says so",
+            updates: vec![SessionUpdate::Plan(long_plan)],
+            expected: vec![vec![
+                attachment(AttachmentEvent::StepStarted),
+                attachment(AttachmentEvent::Notice(format!(
+                    "acp: the agent's plan has 51 steps; recorded the first 50 \
+                     ({MAX_TOOL_BODY_LINES} at most, {MAX_TOOL_PAYLOAD_CHARS} characters in all)"
+                ))),
+                attachment(recorded_long_plan),
+            ]],
             result: "",
         },
         Case {

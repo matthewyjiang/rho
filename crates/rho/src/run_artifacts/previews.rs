@@ -79,6 +79,7 @@ impl PreviewReader {
             | AttachmentEvent::ReasoningDelta(_)
             | AttachmentEvent::ToolPreview { .. }
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }

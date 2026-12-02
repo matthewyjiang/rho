@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     display::{
-        NotificationDelivery, Presentation, ToolCard, ToolCardStatus, ToolFamily, ToolHeader,
+        NotificationDelivery, Presentation, ToolCard, ToolCardStatus, ToolFact, ToolFamily,
+        ToolHeader,
     },
-    CardTone, ContentBlock, MessageId, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate,
-    ToolStatus,
+    CardTone, ContentBlock, MessageId, PlanEntry, PlanStatus, SessionEvent as WireEvent,
+    ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::model::ContextUsage;
 
@@ -78,7 +79,8 @@ fn call(id: &str, status: ToolStatus, title: Option<&str>, display: Presentation
 // prompt as a user message, its text and reasoning as messages split at
 // tool calls and parent messages, its calls by their keys (a numbered id
 // for one without) with the cards Rho draws, a parent's message as its
-// card, and its context use; what only its status tells shows nothing.
+// card, the agent's plan as the session's plan and as a card among its
+// calls, and its context use; what only its status tells shows nothing.
 #[test]
 fn an_external_runs_record_shows_as_its_sessions_events() {
     let finished = Presentation::Card(card(ToolCardStatus::Ok));
@@ -103,6 +105,16 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
             presentation: finished.clone(),
         },
         text("All pass."),
+        AttachmentEvent::Plan(vec![
+            PlanEntry {
+                content: "Test".into(),
+                status: PlanStatus::Completed,
+            },
+            PlanEntry {
+                content: "Lint".into(),
+                status: PlanStatus::InProgress,
+            },
+        ]),
         AttachmentEvent::Message(Box::new(message.clone())),
         text("Linting."),
         AttachmentEvent::ToolFinished {
@@ -114,6 +126,20 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
     ];
 
     let shown = mapped(recorded);
+    let plan_card = |status: ToolCardStatus| {
+        Presentation::Card(
+            ToolCard::new(status, ToolFamily::Form, ToolHeader::call("Plan", None)).with_facts(
+                vec![
+                    ToolFact::Text {
+                        text: "✓ Test".into(),
+                    },
+                    ToolFact::Text {
+                        text: "▸ Lint".into(),
+                    },
+                ],
+            ),
+        )
+    };
 
     let chunk = |id: &str, text: &str| WireEvent::AgentMessageChunk {
         message: MessageId::new(id),
@@ -143,6 +169,24 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
             ),
             call("run-1", ToolStatus::Completed, None, finished.clone()),
             chunk("m3", "All pass."),
+            WireEvent::Plan {
+                entries: vec![
+                    PlanEntry {
+                        content: "Test".into(),
+                        status: PlanStatus::Completed,
+                    },
+                    PlanEntry {
+                        content: "Lint".into(),
+                        status: PlanStatus::InProgress,
+                    },
+                ],
+            },
+            call(
+                "acp-plan",
+                ToolStatus::InProgress,
+                Some("Plan"),
+                plan_card(ToolCardStatus::Running),
+            ),
             shown_card(Some(Box::new(message))),
             chunk("m4", "Linting."),
             call("unnamed-call-1", ToolStatus::Completed, None, finished),
@@ -151,6 +195,14 @@ fn an_external_runs_record_shows_as_its_sessions_events() {
                 window_tokens: Some(200_000),
                 cost_usd_micros: None,
             },
+            // The run's end closes the plan's card, which the agent never
+            // finishes.
+            call(
+                "acp-plan",
+                ToolStatus::Completed,
+                None,
+                plan_card(ToolCardStatus::Ok),
+            ),
         ]
     );
 }

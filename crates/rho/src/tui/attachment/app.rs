@@ -17,6 +17,7 @@ use rho_protocol::display::ToolCard;
 use rho_sdk::model::ContextUsage;
 
 use crate::{
+    presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus},
 };
@@ -296,6 +297,10 @@ impl AttachmentApp {
                 self.finish_pending_tool(key, presentation);
             }
             AttachmentEvent::Notice(notice) => self.transcript.push(Entry::Notice(notice)),
+            AttachmentEvent::Plan(entries) => {
+                let key = Some(EXTERNAL_PLAN_KEY.to_owned());
+                self.upsert_pending_tool(key, plan_card(&entries));
+            }
             AttachmentEvent::ContextUsage(usage) => self.context_usage = Some(usage),
             AttachmentEvent::Usage(usage) => {
                 self.run_usage.apply_snapshot(usage, |snapshot| snapshot);
