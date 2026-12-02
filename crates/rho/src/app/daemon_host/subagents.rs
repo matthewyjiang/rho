@@ -18,7 +18,7 @@
 //! its status writes them to a stream clients observe by the run's session
 //! (see `sessions::child_feeds`), with the job's states and how the run
 //! ended. A run on the Rho runtime writes that session; one on Claude Code
-//! or Antigravity keeps its runtime's own and is followed under it.
+//! or Antigravity keeps its runtime's own and is recorded under it.
 //!
 //! A workflow run's job is `running` while the session drives the run, then
 //! takes how the drive ended. A drive the daemon's stop cuts short ends
@@ -221,15 +221,11 @@ impl ChildObserver for ChildJobs {
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds
         // its stream.
-        let followed = session.zip(events).map(|(session, events)| {
-            let owner = self
-                .jobs
-                .runs_under(&self.parent)
-                .map(|under| under.session);
-            Followed {
-                events: Some(events),
-                stream: self.feeds.list(session, owner, workspace, &record.state),
-            }
+        let followed = session.zip(events).map(|(session, events)| Followed {
+            events: Some(events),
+            stream: self
+                .feeds
+                .list(session.id().clone(), workspace, &record.state),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");
@@ -334,7 +330,7 @@ impl Followed {
 /// How the turn of a run that ended as `end`, with status `run`, ended, as
 /// its clients are told; `None` for one the daemon's stop interrupted,
 /// whose job state says so.
-fn outcome(end: &TurnEnd, run: &RunStatus) -> Option<TurnOutcome> {
+pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Option<TurnOutcome> {
     match end {
         // A run's status keeps its answer, not why the model stopped.
         TurnEnd::Completed => Some(TurnOutcome::Answered {
@@ -466,21 +462,32 @@ fn workflow_end(ended: Option<WorkflowEnd>, stopping: bool) -> TurnEnd {
 /// `None` when it is there already. A run stopped while the daemon is
 /// `stopping` was interrupted, not cancelled.
 fn next_event(state: &JobState, run: &RunStatus, stopping: bool) -> Option<JobEvent> {
-    let end = match run.state {
-        RunState::Queued => return None,
+    match run.state {
+        RunState::Queued => None,
         RunState::Starting | RunState::Running => {
-            return (*state == JobState::Queued).then_some(JobEvent::Admitted);
+            (*state == JobState::Queued).then_some(JobEvent::Admitted)
         }
-        RunState::Ok => TurnEnd::Completed,
-        RunState::Error => TurnEnd::Failed(
+        RunState::Ok | RunState::Error | RunState::Stopped => run_end(run, stopping)
+            .filter(|_| state.in_progress())
+            .map(JobEvent::TurnEnded),
+    }
+}
+
+/// How a run whose status is `run` ended; `None` while it has yet to. A
+/// run stopped while the daemon is `stopping` was interrupted, not
+/// cancelled.
+pub(in crate::app::daemon_host) fn run_end(run: &RunStatus, stopping: bool) -> Option<TurnEnd> {
+    match run.state {
+        RunState::Queued | RunState::Starting | RunState::Running => None,
+        RunState::Ok => Some(TurnEnd::Completed),
+        RunState::Error => Some(TurnEnd::Failed(
             run.error
                 .clone()
                 .unwrap_or_else(|| "the subagent run failed".into()),
-        ),
-        RunState::Stopped if stopping => TurnEnd::Interrupted,
-        RunState::Stopped => TurnEnd::Cancelled,
-    };
-    state.in_progress().then_some(JobEvent::TurnEnded(end))
+        )),
+        RunState::Stopped if stopping => Some(TurnEnd::Interrupted),
+        RunState::Stopped => Some(TurnEnd::Cancelled),
+    }
 }
 
 fn lock(queues: &Queues) -> MutexGuard<'_, HashMap<JobId, QueueWatch>> {

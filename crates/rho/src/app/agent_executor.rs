@@ -21,7 +21,7 @@ use super::{
         NoticePostError, NoticePoster, SteeringSlot, SubagentNotice, SubagentNoticeBridge,
         ValidatedMessage,
     },
-    subagent_pool::{ChildEventSender, ExternalRunFeed, RunSession},
+    subagent_pool::{ChildEventSender, ExternalRun, RunSession},
     title_agent::{generate_title, TitleRequest},
 };
 
@@ -213,7 +213,7 @@ impl AgentRunHandle {
     }
 
     /// The session the run shows its events under: the one a Rho child
-    /// saves, or the one a run on an external runtime is followed under;
+    /// saves, or the one a run on an external runtime is recorded under;
     /// `None` for an external run nobody follows.
     pub(crate) fn session(&self) -> Option<&RunSession> {
         self.session.as_ref()
@@ -492,7 +492,7 @@ impl AgentExecutor {
                 (None, session)
             }
             // The launch's session is a Rho child's; a run on these runtimes
-            // is followed under a fresh one. `bind_frozen` above already
+            // is recorded under a fresh one. `bind_frozen` above already
             // refused a retired runtime.
             crate::workflow::AgentRuntime::ClaudeCli
             | crate::workflow::AgentRuntime::Antigravity
@@ -561,12 +561,25 @@ impl AgentExecutor {
         let queued = self.concurrency.join(capacity_class);
         let queue = queued.watch();
         // A Rho child writes the session it was given; a run on another
-        // runtime keeps its runtime's own, and shows its events under the
-        // given one to a host that follows it.
-        let child_session = match (bound.rho_config(), &events) {
-            (Some(_), _) => Some(RunSession::Saved(session.id().clone())),
-            (None, Some(_)) => Some(RunSession::Followed(session.id().clone())),
-            (None, None) => None,
+        // runtime keeps its runtime's own, and is recorded under the given
+        // one for a host that follows it.
+        let (child_session, events, external) = match (bound.rho_config(), events) {
+            (Some(_), events) => (Some(RunSession::Rho(session.id().clone())), events, None),
+            (None, Some(events)) => {
+                let external = ExternalRun {
+                    events,
+                    session: session.id().clone(),
+                    cwd: cwd.clone(),
+                    provenance: role.provenance(),
+                    run: run_id.clone(),
+                    status: output_file.clone(),
+                    prompt: prompt.clone(),
+                    persistence,
+                };
+                let child_session = RunSession::External(session.id().clone());
+                (Some(child_session), None, Some(external))
+            }
+            (None, None) => (None, None, None),
         };
         // The run's title counts toward the session it works for, as the
         // run's own usage does; a run nobody delegated keeps it.
@@ -659,8 +672,8 @@ impl AgentExecutor {
             }) {
                 Launch::ClaudeCli(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer =
-                        ExternalRunFeed::of(events, &session.identity, session.permission_mode);
+                    session.overrides.observer = external
+                        .map(|run| run.observer(&session.identity, session.permission_mode));
                     session.parent_messages = parent_rx;
                     session.persistence = persistence;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
@@ -671,8 +684,8 @@ impl AgentExecutor {
                 }
                 Launch::Antigravity(mut session) => {
                     append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer =
-                        ExternalRunFeed::of(events, &session.identity, session.permission_mode);
+                    session.overrides.observer = external
+                        .map(|run| run.observer(&session.identity, session.permission_mode));
                     session.parent_messages = parent_rx;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
                     if let Some(frozen) = frozen_cli {
@@ -785,7 +798,7 @@ struct BoundLaunchRequest {
     frozen_cli: Option<FrozenCliLaunch>,
     hook_host_labels: rho_sdk::hooks::HookHostLabels,
     /// The session a Rho runtime child runs in, and another runtime's run
-    /// is followed under.
+    /// is recorded under.
     session: ChildSession,
     title: RunTitle,
     /// Where the child sends its session's events.

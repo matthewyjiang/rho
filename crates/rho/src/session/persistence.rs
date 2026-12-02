@@ -21,8 +21,8 @@ use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
 use super::tree::{MessageKey, NodeId, ProjectedMessage, RestoredNode, SessionNode};
 use super::{
-    index, Session, SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary,
-    SessionTarget,
+    index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
+    SessionSummary, SessionTarget,
 };
 
 pub(crate) use super::id_match::NoSessionFound;
@@ -282,6 +282,10 @@ pub(super) enum SessionEntry {
         /// recorded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_by: Option<String>,
+        /// What runs the session's turns; `None` for Rho's own loop, and in
+        /// a file written before engines were recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<SessionEngine>,
     },
     Node {
         #[serde(flatten)]
@@ -411,6 +415,7 @@ impl Session {
         created_at: u64,
         agent: Option<(&str, &str)>,
         provenance: SessionProvenance,
+        engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
         self.append_entry(&SessionEntry::Session {
             version: SESSION_VERSION,
@@ -424,6 +429,7 @@ impl Session {
             origin: Some(provenance.origin),
             parent_session: provenance.parent.clone(),
             started_by: provenance.started_by.clone(),
+            engine: engine.cloned(),
         })?;
         let _ = index::record_created(self, created_at, agent.map(|(id, _)| id), provenance);
         Ok(())
@@ -691,6 +697,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
         origin: None,
         parent_session: None,
         started_by: None,
+        engine: None,
     };
     let mut entries = vec![header];
     if !prompts.is_empty() {

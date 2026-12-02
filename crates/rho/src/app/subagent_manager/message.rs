@@ -74,9 +74,9 @@ impl SubagentManager {
         };
         // What can never change first, so the model is not sent to read a
         // result only to be refused for a reason that held all along.
-        // A run on another runtime is followed under a session too, which
+        // A run on another runtime is recorded under a session too, which
         // holds no conversation Rho can continue.
-        let Some(RunSession::Saved(session)) = entry.handle.session().cloned() else {
+        let Some(RunSession::Rho(session)) = entry.handle.session().cloned() else {
             return Err(cannot(
                 "only a Rho-runtime run keeps a session to continue; start a new run instead",
             ));

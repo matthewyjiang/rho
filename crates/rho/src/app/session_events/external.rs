@@ -1,10 +1,12 @@
 //! The session a run on an external agent runtime (Claude Code,
-//! Antigravity) is followed under: the wire events of what the run records
+//! Antigravity) is recorded under: the wire events of what the run records
 //! ([`AttachmentEvent`]), so clients observe it as they observe a Rho
-//! child's session, and the options that session shows.
+//! child's session, live or replayed from the run's attach journal, and the
+//! options that session shows.
 //!
-//! The run keeps its runtime's own conversation; Rho saves no session file
-//! of it. How the run ended comes from its status, as a Rho child's does.
+//! The run keeps its runtime's own conversation; the session's file holds
+//! only its prompt and reply (see [`crate::session::SessionEngine::Acp`]).
+//! How the run ended comes from its status, as a Rho child's does.
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
@@ -20,13 +22,18 @@ use super::{
 use crate::{
     cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
-    permission::PermissionMode,
-    run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    run_artifacts::AttachmentEvent,
 };
 
 /// The model an external run shows when its agent pins none: the runtime
 /// chooses, and reports which only as the run goes.
 const RUNTIME_DEFAULT_MODEL: &str = "default";
+
+/// The model an external run whose agent pins `model`, if any, runs on, as
+/// its session shows it.
+pub(crate) fn runtime_model(model: Option<&str>) -> &str {
+    model.unwrap_or(RUNTIME_DEFAULT_MODEL)
+}
 
 /// Maps one external run's recorded events, in order, to its session's.
 #[derive(Default)]
@@ -135,6 +142,13 @@ impl ExternalEvents {
         }
     }
 
+    /// Closes the calls still open as interrupted, for a run whose journal
+    /// ends without its end, as when the daemon running it died: none once
+    /// the run's end closed them.
+    pub(crate) fn cut_short(&mut self) -> Vec<WireEvent> {
+        self.close_open(ToolCardStatus::Interrupted)
+    }
+
     /// Keeps call `id` open with `card`, while the card shows it running.
     /// Past as many open calls as the run's renderer keeps in flight, which
     /// announces its own overflow, a call is shown but not kept open: the
@@ -172,19 +186,17 @@ impl ExternalEvents {
     }
 }
 
-/// The options the session of an external run, bound as `identity` in
-/// `mode`, shows: the model and mode it was bound with, which nobody
-/// changes while it runs.
+/// The options the session of an external run shows: the `provider`,
+/// `model` (if its agent pins one) and `mode` it was bound with, which
+/// nobody changes while it runs.
 pub(crate) fn external_options(
-    identity: &RunArtifactIdentity,
-    mode: PermissionMode,
+    provider: &str,
+    model: Option<&str>,
+    mode: rho_protocol::PermissionMode,
 ) -> SessionOptions {
-    let model = identity
-        .model
-        .clone()
-        .unwrap_or_else(|| RUNTIME_DEFAULT_MODEL.to_owned());
+    let model = runtime_model(model).to_owned();
     let current = ModelRef {
-        provider: identity.provider.clone(),
+        provider: provider.to_owned(),
         model: model.clone(),
     };
     SessionOptions {
@@ -195,13 +207,13 @@ pub(crate) fn external_options(
             }],
             current,
             // The runtime signs in itself; its sign-in is its provider's.
-            auth: identity.provider.clone(),
+            auth: provider.to_owned(),
         },
         reasoning: None,
         fast_mode: None,
         permission_mode: PermissionModeOptions {
-            current: mode.into(),
-            available: vec![mode.into()],
+            current: mode,
+            available: vec![mode],
         },
         commands: Vec::new(),
         added_dirs: Vec::new(),

@@ -10,7 +10,9 @@
 //! ended, and shut down again; the client is then detached as
 //! [`DetachReason::NotLoaded`]. A reopen would start the session's servers
 //! with the reader's environment, at the reader's nesting depth rather
-//! than the session's own.
+//! than the session's own. A saved session another engine ran, a subagent
+//! run on an external agent runtime, replays what the run showed instead
+//! (see `engine_replay`).
 
 use rho_protocol::{
     Cursor, DetachReason, RpcError, SessionAttachResponse, SessionObserveParams, Subscription,
@@ -19,10 +21,11 @@ use rho_sdk::SessionId;
 
 use super::{
     attach_response,
+    engine_replay::{self, saved_engine},
     open::open_to_read,
     opening_feed,
     options::available_auths,
-    reopen::{parse_session, saved_to_read},
+    reopen::{parse_session, saved_to_read, saved_workspace},
     worktree::{Restore, Restored},
     writing, Sessions,
 };
@@ -82,6 +85,12 @@ impl Sessions {
             SessionJob::Last(record) => Some(*record),
             SessionJob::New => None,
         };
+        // Read from what its run left, with no worktree to restore.
+        let workspace = saved_workspace(id).await?;
+        if let Some(engine) = saved_engine(workspace.clone(), id).await? {
+            let run = self.jobs.last_writer(id);
+            return engine_replay::read(id, &workspace, engine, after, run.as_ref()).await;
+        }
         let restored = match &mut last {
             Some(record) => self.restore_worktree(record, Restore::Reading).await?,
             None => Restored::Nothing,

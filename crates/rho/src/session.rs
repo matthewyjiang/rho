@@ -20,6 +20,7 @@ mod append_cursor;
 pub(crate) mod catalog;
 mod delete;
 mod display_rows;
+mod engine;
 mod id_match;
 mod index;
 mod layout;
@@ -68,6 +69,7 @@ pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
 pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
+pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
@@ -901,7 +903,7 @@ impl Session {
         let created_at = unix_timestamp_secs();
         let path = store.create_path(&id, created_at)?;
         let session = Self::from_parts(session_root, cwd, id.clone(), path)?;
-        session.append_session_metadata(id, created_at, agent, provenance)?;
+        session.append_session_metadata(id, created_at, agent, provenance, /*engine*/ None)?;
         Ok(session)
     }
 

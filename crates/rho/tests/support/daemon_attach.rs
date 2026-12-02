@@ -539,16 +539,31 @@ async fn attach_follows_a_subagent_run() {
 }
 
 // Covers: a subagent run on an external agent runtime (a scripted
-// Antigravity here) is followed under a session of its own: its job names
-// the session, and once the run ended, `rho attach` by the job's id
-// replays what the run showed, its prompt, its tool call and its answer,
-// which only the daemon kept, and exits 0.
-// Owner: rho attach CLI (process contract) over a followed external run.
+// Antigravity here) is recorded under a session of its own: its job names
+// the session, and once the run ended, `rho attach` by the job's id, to a
+// daemon started since, replays what the run showed, its prompt, its tool
+// call and its answer, from the run's attach journal its session's file
+// names, and exits 0.
+// Owner: rho attach CLI (process contract) over an ended external run.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn attach_replays_an_ended_external_subagent_run() {
+async fn attach_replays_an_ended_external_subagent_run_after_a_restart() {
     let sandbox = Sandbox::new();
-    let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+    let ExternalRun {
+        mut daemon,
+        client,
+        run,
+        ..
+    } = delegate_to_fake_antigravity(&sandbox).await;
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    sandbox.start_daemon("tool-call").await;
 
     let (status, lines) = Attach::spawn(
         &sandbox,

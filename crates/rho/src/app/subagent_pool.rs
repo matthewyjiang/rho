@@ -8,7 +8,11 @@
 //! workflow run so it can list the run as a child job of its session's
 //! (#1658).
 
+mod external_run_file;
+
 use std::{path::PathBuf, sync::Arc};
+
+use external_run_file::ExternalRunFile;
 
 use rho_protocol::{SessionEvent as WireEvent, SessionOptions};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -22,6 +26,7 @@ use crate::{
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    session::{SessionPersistence, SessionProvenance},
     subagent::RunStatus,
     workflow::RunId,
 };
@@ -116,7 +121,7 @@ pub(crate) trait ChildObserver: Send + Sync {
 
 /// What a child run tells the observer that follows it (#1668): a Rho
 /// child's session, or the one a run on an external agent runtime is
-/// followed under ([`ExternalRunFeed`]).
+/// recorded under ([`ExternalRun`]).
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
     /// whose id is `agent`. Sent once, before any [`Self::Session`].
@@ -135,45 +140,118 @@ pub(crate) type ChildEventSender = UnboundedSender<ChildEvent>;
 /// The observer's end of a [`ChildEventSender`].
 pub(crate) type ChildEvents = UnboundedReceiver<ChildEvent>;
 
+/// A run on an external agent runtime that a host follows: where it sends
+/// its session's events, and where it records that session.
+pub(crate) struct ExternalRun {
+    pub(crate) events: ChildEventSender,
+    /// The session the run is recorded under.
+    pub(crate) session: rho_sdk::SessionId,
+    /// The workspace the run works in.
+    pub(crate) cwd: PathBuf,
+    pub(crate) provenance: SessionProvenance,
+    /// The run's id.
+    pub(crate) run: String,
+    /// The run's status file, beside which it keeps its attach journal.
+    pub(crate) status: PathBuf,
+    pub(crate) prompt: String,
+    /// Whether the run's session is saved: not when its parent's is not.
+    pub(crate) persistence: SessionPersistence,
+}
+
+impl ExternalRun {
+    /// What hears the run of the agent bound as `identity`, in permission
+    /// mode `mode`: it tells the host the run's session's events, and
+    /// records that session in a file, created now, which gets the run's
+    /// prompt and reply once it ends, beside the run's attach journal.
+    pub(crate) fn observer(
+        self,
+        identity: &RunArtifactIdentity,
+        mode: PermissionMode,
+    ) -> Box<dyn RunObserver> {
+        let created = match self.persistence {
+            SessionPersistence::Saved => Some(ExternalRunFile::create(&self, identity, mode)),
+            SessionPersistence::Ephemeral => None,
+        };
+        let (file, pending) = match created.transpose() {
+            Ok(file) => (file, None),
+            // The run goes on; its session shows only while it runs.
+            Err(error) => {
+                tracing::warn!(
+                    session = %self.session,
+                    run = %self.run,
+                    error = format!("{error:#}"),
+                    "could not create an external run's session file"
+                );
+                let notice = "could not save this run's session: it shows only while it runs";
+                (None, Some(AttachmentEvent::Notice(notice.into())))
+            }
+        };
+        let mut feed = ExternalRunFeed::new(self.events, identity, mode, file);
+        feed.pending = pending;
+        Box::new(feed)
+    }
+}
+
 /// Tells a run's observer what a run on an external agent runtime records,
-/// as the events of the session it is followed under: opens that session
+/// as the events of the session it is recorded under: opens that session
 /// with the run's first recorded event, its prompt, once the run has
 /// capacity and starts.
-pub(crate) struct ExternalRunFeed {
+struct ExternalRunFeed {
     events: ChildEventSender,
     /// The session's opening, until it is sent.
     opening: Option<ChildEvent>,
+    /// What the host is told once the session opens, besides what the run
+    /// records.
+    pending: Option<AttachmentEvent>,
     mapped: ExternalEvents,
+    /// The session's file, until the run ends.
+    file: Option<ExternalRunFile>,
 }
 
 impl ExternalRunFeed {
-    /// What follows a run of the agent bound as `identity`, in permission
-    /// mode `mode`, for an observer that hears its events on `events`;
-    /// `None` when nobody follows the run.
-    pub(crate) fn of(
-        events: Option<ChildEventSender>,
+    /// Follows a run of the agent bound as `identity`, in permission mode
+    /// `mode`, telling the host on `events`, and saving to `file`, if any.
+    fn new(
+        events: ChildEventSender,
         identity: &RunArtifactIdentity,
         mode: PermissionMode,
-    ) -> Option<Box<dyn RunObserver>> {
-        let events = events?;
-        Some(Box::new(Self {
+        file: Option<ExternalRunFile>,
+    ) -> Self {
+        Self {
             events,
             opening: Some(ChildEvent::Opened {
-                options: Box::new(external_options(identity, mode)),
+                options: Box::new(external_options(
+                    &identity.provider,
+                    identity.model.as_deref(),
+                    mode.into(),
+                )),
                 agent: identity.agent_id.clone(),
             }),
+            pending: None,
             mapped: ExternalEvents::default(),
-        }))
+            file,
+        }
     }
 }
 
 impl RunObserver for ExternalRunFeed {
     fn recorded(&mut self, event: &AttachmentEvent) {
         let opening = self.opening.take();
-        let events = self.mapped.map(event).into_iter().map(ChildEvent::Session);
+        let pending = opening.as_ref().and_then(|_| self.pending.take());
+        let mapped = &mut self.mapped;
+        let events = std::iter::once(event)
+            .chain(pending.as_ref())
+            .flat_map(|event| mapped.map(event))
+            .map(ChildEvent::Session);
         for event in opening.into_iter().chain(events) {
             // The observer went away: nobody follows the run any more.
             let _ = self.events.send(event);
+        }
+    }
+
+    fn ended(&mut self, reply: Option<&str>) {
+        if let Some(file) = self.file.take() {
+            file.finish(reply);
         }
     }
 }
@@ -204,22 +282,23 @@ pub(crate) struct StartedSubagent {
     pub(crate) events: Option<ChildEvents>,
 }
 
-/// The session a child run shows its events under, and whether Rho saves
-/// it: where the run's events are once it ends.
+/// The session a child run shows its events under, and what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunSession {
-    /// The session a Rho child writes and saves.
-    Saved(rho_sdk::SessionId),
-    /// The session a run on an external agent runtime is followed under.
-    /// The runtime keeps its own conversation; Rho saves none, so the run's
-    /// events are only what its observer kept of them.
-    Followed(rho_sdk::SessionId),
+    /// The session a Rho child writes: its conversation, which a follow-up
+    /// continues.
+    Rho(rho_sdk::SessionId),
+    /// The session a run on an external agent runtime is recorded under.
+    /// The runtime keeps its own conversation; the session's file holds the
+    /// run's prompt and reply, and the run's attach journal what it showed
+    /// (see [`crate::session::SessionEngine::Acp`]).
+    External(rho_sdk::SessionId),
 }
 
 impl RunSession {
     pub(crate) fn id(&self) -> &rho_sdk::SessionId {
         match self {
-            Self::Saved(id) | Self::Followed(id) => id,
+            Self::Rho(id) | Self::External(id) => id,
         }
     }
 }
