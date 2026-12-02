@@ -61,11 +61,14 @@ async fn prompt(client: &Client, session: &SessionId, text: &str, environment: &
 }
 
 /// The ACP methods the scripted agent heard, in order, with the session
-/// each `session/resume` named.
+/// each `session/resume` named. A last line without its newline is one the
+/// agent is still writing, and is left out: the agent appends each line in
+/// one write, so every line before it is whole.
 fn heard(journal: &Path) -> Vec<String> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
-        .lines()
+        .split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n'))
         .filter_map(|line| {
             let entry: serde_json::Value = serde_json::from_str(line).unwrap();
             let request = entry.get("request")?;
