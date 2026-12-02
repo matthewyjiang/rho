@@ -14,8 +14,8 @@ use agent_client_protocol::{
     Error as AcpError,
 };
 use rho_protocol::{
-    ChildThreads, ContentBlock, McpServer, SecretMap, SessionListResponse, SessionPart,
-    SessionSetup, SessionSummary,
+    ChildThreads, ContentBlock, McpServer, SecretMap, SessionListDetailedResponse,
+    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
 };
 
 use super::{
@@ -244,6 +244,30 @@ fn by_name<'a>(server: &str, listed: impl Iterator<Item = (&'a str, &'a str)>) -
 pub(super) fn session_list(page: SessionListResponse) -> ListSessionsResponse {
     ListSessionsResponse::new(page.sessions.into_iter().map(session_info).collect())
         .next_cursor(page.next_cursor)
+}
+
+/// ACP v2's `session/list` of `page`, which lists no child sessions: a
+/// session another session started is left out while its parent is on the
+/// same page, as a resume of the parent announces it. One whose parent is
+/// not, as when the parent was deleted, is listed, since nothing else would
+/// show it.
+pub(super) fn root_session_list(page: SessionListDetailedResponse) -> ListSessionsResponse {
+    let listed: BTreeSet<rho_protocol::SessionId> = page
+        .sessions
+        .iter()
+        .map(|row| row.summary.session.clone())
+        .collect();
+    let rows = page
+        .sessions
+        .into_iter()
+        .filter(|row| {
+            row.parent
+                .as_ref()
+                .is_none_or(|parent| !listed.contains(parent))
+        })
+        .map(|row| session_info(row.summary))
+        .collect();
+    ListSessionsResponse::new(rows).next_cursor(page.next_cursor)
 }
 
 /// `summary` labelled with its title, else its first user message, with its

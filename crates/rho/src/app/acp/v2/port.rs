@@ -14,9 +14,12 @@ use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as
 use rho_protocol::{BackgroundWork, SubagentRef};
 
 use super::{
-    background, bridge, elicitation, requests,
+    background, bridge,
+    child_kind::ChildKind,
+    elicitation, requests,
     subagents::{child_id, ChildReplay, Subagents},
-    terminals, updates,
+    terminals,
+    updates::{self, Linked},
 };
 use crate::app::acp::{AcpClientPort, BackgroundChanged, Foreground, TurnEnd};
 
@@ -70,7 +73,8 @@ impl V2Port {
     }
 
     /// Sends a v2-only update, such as a `state_update`. A `subagent_update`
-    /// announces its child as `session_id`'s.
+    /// announces its child as `session_id`'s subagent: the background
+    /// list's, as [`Subagents::announce`] announces every other child.
     pub(super) fn send_update(
         &self,
         session_id: &v2::SessionId,
@@ -79,7 +83,7 @@ impl V2Port {
         if let (v2::SessionUpdate::SubagentUpdate(child), Some(subagents)) =
             (&update, &self.subagents)
         {
-            subagents.announced(session_id, &child.session_id);
+            subagents.announced(session_id, &child.session_id, ChildKind::Subagent);
         }
         self.cx
             .send_notification(v2::UpdateSessionNotification::new(
@@ -124,21 +128,35 @@ impl V2Port {
     fn send_converted(
         &self,
         notification: v2::UpdateSessionNotification,
-        linked: &[SubagentRef],
+        linked: &[Linked],
     ) -> Result<(), AcpError> {
         let parent = &notification.session_id;
         for child in linked {
-            let id = child_id(&child.run, child.session.as_ref());
+            let id = child.id();
             let known = self
                 .subagents
                 .as_ref()
                 .is_some_and(|subagents| subagents.is_child_of(&parent.0, &id));
-            if !known {
-                let announced = v2::SubagentUpdate::new(id.clone());
-                self.send_update(parent, v2::SessionUpdate::SubagentUpdate(announced))?;
+            match (known, &self.subagents, child.kind()) {
+                (true, _, _) => {}
+                // A session the call only named that this parent did not
+                // start is no child of it.
+                (false, _, None) => continue,
+                (false, Some(subagents), Some(kind)) => {
+                    let announced = v2::SessionId::new(id.clone());
+                    subagents.announce(&self.cx, parent, &announced, kind, None);
+                }
+                // A relay's port records no children. A session a child
+                // starts belongs to the session whose turn runs that child,
+                // whose resume announces it.
+                (false, None, Some(ChildKind::Started)) => continue,
+                (false, None, Some(ChildKind::Subagent)) => {
+                    let update = v2::SubagentUpdate::new(v2::SessionId::new(id.clone()));
+                    self.send_update(parent, v2::SessionUpdate::SubagentUpdate(update))?;
+                }
             }
             if let (Some(subagents), Some(session), None) =
-                (&self.subagents, &child.session, &self.replayed)
+                (&self.subagents, child.session(), &self.replayed)
             {
                 subagents.linked(&self.cx, parent, id, session.clone());
             }

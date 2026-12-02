@@ -11,7 +11,10 @@ use rho_protocol::{self as wire, SessionEvent};
 use serde_json::json;
 
 use super::{notification, options_changed, Delivery, Updates};
-use crate::app::acp::{host_features::HostFeatures, options};
+use crate::app::acp::{
+    host_features::{HostFeatures, Turns},
+    options,
+};
 
 fn features(compaction: bool, notices: bool) -> HostFeatures {
     HostFeatures {
@@ -427,6 +430,53 @@ fn tool_calls_open_a_card_then_patch_it() {
             ),
         ]
     );
+}
+
+// Covers: a `sessions` call's link to the session it started or named
+// reaches an ACP v2 host as marked content saying which, so its port can
+// announce or follow the child again; a v1 host, which has no child
+// sessions, gets nothing.
+// Owner: ACP session update mapping
+#[test]
+fn a_sessions_call_links_its_session_only_on_v2() {
+    let v1 = HostFeatures::default();
+    let v2 = HostFeatures {
+        turns: Turns::Any,
+        ..HostFeatures::default()
+    };
+    let session = wire::SessionId::new("peer");
+    let started = wire::SessionRef::new(session.clone()).called(wire::SessionCall::Started);
+    let named = wire::SessionRef::new(session).called(wire::SessionCall::Named);
+    let marked = |call: &str| {
+        ToolCallContent::Content(
+            agent_client_protocol::v1::schema::Content::new(ContentBlock::from("")).meta(
+                serde_json::Map::from_iter([(
+                    "rho/session".to_owned(),
+                    json!({"session": "peer", "call": call}),
+                )]),
+            ),
+        )
+    };
+    let cases = [
+        ("v2, started", v2, started.clone(), vec![marked("started")]),
+        ("v1, started", v1, started, vec![]),
+        ("v2, named", v2, named.clone(), vec![marked("named")]),
+        ("v1, named", v1, named, vec![]),
+    ];
+    for (label, features, reference, expected) in cases {
+        let call = wire::ToolCallUpdate {
+            content: Some(vec![wire::ToolContent::Session(reference)]),
+            ..tool_update("c1")
+        };
+        let content = match updates(features)
+            .map(&SessionEvent::tool_call(call))
+            .as_slice()
+        {
+            [SessionUpdate::ToolCall(call)] => call.content.clone(),
+            other => panic!("{label}: {other:?}"),
+        };
+        assert_eq!(content, expected, "{label}");
+    }
 }
 
 fn session_options(mode: wire::PermissionMode, fast: bool) -> wire::SessionOptions {

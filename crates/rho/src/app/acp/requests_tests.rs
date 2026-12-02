@@ -7,12 +7,12 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ChildThreads, ContentBlock, McpServer, SessionId, SessionListResponse, SessionPart,
-    SessionSetup, SessionSummary,
+    ChildThreads, ContentBlock, DetailedSessionSummary, McpServer, SessionId,
+    SessionListDetailedResponse, SessionListResponse, SessionPart, SessionSetup, SessionSummary,
 };
 use serde_json::json;
 
-use super::{prompt_content, session_list, Launch, LaunchHost};
+use super::{prompt_content, root_session_list, session_list, Launch, LaunchHost};
 use crate::app::{
     acp::host_features::{FormDialect, Forms, HostFeatures},
     prompt_content::fence_context,
@@ -204,5 +204,47 @@ fn listed_sessions_carry_label_time_and_cursor() {
             ],
             "nextCursor": "page-2",
         })
+    );
+}
+
+// Covers: ACP v2's list leaves out a session another session started while
+// the parent is on the same page, as the parent's resume announces it as a
+// child, and keeps one whose parent is not, which nothing else would show;
+// the next page's cursor is kept.
+// Owner: ACP v2 session list
+#[test]
+fn v2_list_leaves_out_children_of_listed_sessions() {
+    let row = |id: &str, parent: Option<&str>| {
+        let summary = SessionSummary {
+            session: SessionId::new(id),
+            cwd: "/work".into(),
+            added_dirs: Vec::new(),
+            title: Some(id.to_owned()),
+            first_user_message: None,
+            last_user_message: None,
+            updated_at: 0,
+        };
+        DetailedSessionSummary::new(summary, None, parent.map(SessionId::new), None)
+    };
+    let listed = root_session_list(SessionListDetailedResponse::new(
+        vec![
+            row("parent", None),
+            row("child", Some("parent")),
+            row("orphan", Some("deleted")),
+        ],
+        Some("page-2".into()),
+    ));
+    let ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|session| session.session_id.0.to_string())
+        .collect();
+
+    assert_eq!(
+        (ids, listed.next_cursor),
+        (
+            vec!["parent".to_owned(), "orphan".to_owned()],
+            Some("page-2".to_owned())
+        )
     );
 }

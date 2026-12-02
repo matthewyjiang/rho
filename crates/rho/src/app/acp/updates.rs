@@ -537,10 +537,17 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                             .meta(markers::subagent(child)),
                     )
                 }
-                // A peer session a `sessions` call named: ACP v2's `session`
-                // content may only name a session the host already knows,
-                // through its own setup or a child's announcement, and a
-                // peer session is neither. The call's text names it.
+                // A session a `sessions` call started is a child of this
+                // one, which ACP v2 announces and maps this to a `session`
+                // content item naming (`v2::updates`); one it named is
+                // followed again if it is such a child. v1 has no such
+                // content: the call's text names the session.
+                wire::ToolContent::Session(reference) if features.child_sessions() => {
+                    ToolCallContent::Content(
+                        agent_client_protocol::v1::schema::Content::new(ContentBlock::from(""))
+                            .meta(markers::session(reference)),
+                    )
+                }
                 wire::ToolContent::Session(_) => return None,
                 // ACP has no content that shows a browser tab; the call's
                 // text names it.

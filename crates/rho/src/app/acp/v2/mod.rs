@@ -15,6 +15,8 @@
 //! leaves it running.
 
 mod background;
+mod child_jobs;
+mod child_kind;
 mod elicitation;
 mod errors;
 mod git_patch;
@@ -160,7 +162,7 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
                             cx: V2ConnectionTo<Client>| {
                     let agent = Arc::clone(&agent);
                     spawn_response(&cx, responder, async move {
-                        let response = agent.list_sessions(&bridge(&request)?).await?;
+                        let response = agent.list_root_sessions(&bridge(&request)?).await?;
                         bridge(&response)
                     })
                 }
