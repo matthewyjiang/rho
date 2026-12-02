@@ -3,11 +3,11 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, listed, served_capabilities, SurfaceSupport,
-    CLAUDE_MCP_DESCRIPTION_LIMIT, SERVED,
+    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities, Reach,
+    SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT, SERVED,
 };
 use crate::{
-    agent::{AgentCapabilities, ToolCapability},
+    agent::{AgentCapabilities, AntigravityTool, ToolCapability},
     app::{
         peer_sessions::PeerInbox,
         pull_requests::{PullRequests, ScriptedForge},
@@ -35,58 +35,98 @@ fn every_served() -> AgentCapabilities {
     )
 }
 
-// Covers: a Claude definition's `tools:` bound what rho serves its agent:
-// a bare `Bash` brings the tools that run commands or start agents and
-// sessions, a bare `WebFetch` the one that reads stored web content, and
-// both together the web fetch that also reads GitHub signed in; a scoped
-// `Bash(git *)` brings none of them; clients that show no questions get
-// no questionnaire, and clients that draw no surfaces no `ui`; the rest
-// are served either way.
+/// The reach of a Claude definition with `tools`.
+fn claude(tools: &[&str]) -> Vec<Reach> {
+    let tools: Vec<String> = tools.iter().map(|tool| (*tool).to_owned()).collect();
+    claude_reach(&tools)
+}
+
+// Covers: a definition's `tools:` bound what rho serves its agent: a bare
+// `Bash`, or agy's `run_command`, brings the tools that run commands or
+// start agents and sessions, a bare `WebFetch`, or agy's `search_web`, the
+// one that reads stored web content, and both together the web fetch that
+// also reads GitHub signed in; a scoped `Bash(git *)`, or agy's file tools
+// alone, bring none of them; clients that show no questions get no
+// questionnaire, and clients that draw no surfaces no `ui`; the rest are
+// served either way.
 // Owner: daemon sessions on an external runtime (served tools' grant).
 #[test]
 fn a_definitions_tools_bound_what_its_agent_is_served() {
+    use AntigravityTool::{EditFile, ReadFile, RunCommand, SearchWeb};
     use ToolCapability::*;
 
     let available = every_served();
     let always = [Questionnaire, Ui, Rho, Skill, PullRequests];
     let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
     let shown = (QuestionSupport::Available, SurfaceSupport::Available);
-    let cases: [(&[&str], _, Vec<ToolCapability>); 7] = [
+    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 11] = [
         (
-            &["Bash", "WebFetch"],
+            "Bash WebFetch",
+            claude(&["Bash", "WebFetch"]),
             shown,
             [&always[..], &commands, &[GetSearchContent, FetchContent]].concat(),
         ),
         (
-            &["Read", "Bash", "Edit"],
+            "Read Bash Edit",
+            claude(&["Read", "Bash", "Edit"]),
             shown,
             [&always[..], &commands].concat(),
         ),
-        (&["Bash(git *)"], shown, always.to_vec()),
         (
-            &["WebFetch"],
+            "Bash(git *)",
+            claude(&["Bash(git *)"]),
+            shown,
+            always.to_vec(),
+        ),
+        (
+            "WebFetch",
+            claude(&["WebFetch"]),
             shown,
             [&always[..], &[GetSearchContent]].concat(),
         ),
-        (&["Read"], shown, always.to_vec()),
+        ("Read", claude(&["Read"]), shown, always.to_vec()),
         (
-            &["Read"],
+            "Read, no questions",
+            claude(&["Read"]),
             (QuestionSupport::Unavailable, SurfaceSupport::Available),
             vec![Ui, Rho, Skill, PullRequests],
         ),
         (
-            &["Read"],
+            "Read, no surfaces",
+            claude(&["Read"]),
             (QuestionSupport::Available, SurfaceSupport::Unavailable),
             vec![Questionnaire, Rho, Skill, PullRequests],
         ),
+        (
+            "agy run_command search_web",
+            antigravity_reach(&[ReadFile, RunCommand, SearchWeb]),
+            shown,
+            [&always[..], &commands, &[GetSearchContent, FetchContent]].concat(),
+        ),
+        (
+            "agy run_command",
+            antigravity_reach(&[RunCommand]),
+            shown,
+            [&always[..], &commands].concat(),
+        ),
+        (
+            "agy search_web",
+            antigravity_reach(&[SearchWeb]),
+            shown,
+            [&always[..], &[GetSearchContent]].concat(),
+        ),
+        (
+            "agy read_file edit_file",
+            antigravity_reach(&[ReadFile, EditFile]),
+            shown,
+            always.to_vec(),
+        ),
     ];
-    for (tools, (questions, surfaces), expected) in cases {
-        let tools: Vec<String> = tools.iter().map(|tool| (*tool).to_owned()).collect();
-
+    for (case, reach, (questions, surfaces), expected) in cases {
         assert_eq!(
-            served_capabilities(&available, questions, surfaces, &tools),
+            served_capabilities(&available, questions, surfaces, &reach),
             AgentCapabilities::new(expected.into_iter().collect()),
-            "{tools:?} {questions:?} {surfaces:?}"
+            "{case}"
         );
     }
 }
@@ -101,7 +141,7 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
         &every_served(),
         QuestionSupport::Available,
         SurfaceSupport::Available,
-        &["Bash".to_owned(), "WebFetch".to_owned()],
+        &[Reach::Commands, Reach::WebReads],
     );
     let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));
     let tracker = WorkflowRunTracker::new();
@@ -140,7 +180,9 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
 // description Claude Code keeps whole, so none reaches the agent cut short,
 // whether or not the daemon wakes the session (each says how results reach
 // the agent, which differs): `ui`'s Express notation, some 15,000
-// characters, goes in the agent's instructions instead.
+// characters, goes in the agent's instructions instead. agy kept a 20,000
+// character description whole (`ANTIGRAVITY_MCP_DESCRIPTION_KEPT`), so
+// what fits Claude Code fits agy too.
 // Owner: daemon sessions on an external runtime (served tools' listing).
 #[test]
 fn every_served_tool_fits_the_description_claude_code_keeps() {

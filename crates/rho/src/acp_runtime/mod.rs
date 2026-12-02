@@ -18,7 +18,9 @@ mod steering;
 mod transport;
 mod turn;
 
-pub(crate) use policy::{AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice};
+pub(crate) use policy::{
+    AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, SessionConfigChoice,
+};
 pub(crate) use session::AcpSessionRequest;
 
 /// Run one delegated ACP process through the shared artifact boundary.

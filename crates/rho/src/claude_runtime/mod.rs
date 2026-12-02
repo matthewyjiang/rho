@@ -31,6 +31,7 @@ pub(crate) mod fence;
 pub(crate) mod models;
 pub(crate) mod one_shot;
 mod policy;
+pub(crate) use policy::MCP_TOOL_NAMING;
 pub(crate) mod rate_limit;
 pub(crate) mod rate_limit_display;
 pub(crate) mod session;

@@ -385,6 +385,10 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
     /// Internal supervised workflow planner worker. Not a public command.
     #[command(name = "__workflow_planner_worker", hide = true)]
     WorkflowPlannerWorker,
+    /// Internal relay between an agent's MCP client and the tools a daemon
+    /// session serves it for one turn. Not a public command.
+    #[command(name = "__session-tools", hide = true)]
+    SessionTools(SessionToolsArgs),
     /// Debug-only scripted ACP agent on stdio for offline external-runtime
     /// E2E tests. Refuses to run outside `RHO_TUI_TEST_MODE=matrix`.
     #[cfg(debug_assertions)]
@@ -404,6 +408,15 @@ pub struct AcpArgs {
     /// Hosts append this option to the configured agent invocation.
     #[arg(long, value_name = "AUTH")]
     pub login: Option<String>,
+}
+
+/// Inputs for the internal session tools relay
+/// (`acp_runtime::agent_tools::bridge`).
+#[derive(clap::Args, Clone, Debug)]
+pub struct SessionToolsArgs {
+    /// Where the turn's tools listen.
+    #[arg(value_name = "ENDPOINT")]
+    pub endpoint: std::ffi::OsString,
 }
 
 /// Inputs for the debug-only scripted ACP agent.

@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    served::{ServedCalls, ServedState},
+    served::{OpenCards, ServedCalls, ServedState},
     tool_cards::{content_notice, finished_card, started_card, StartedTool},
     AgentEvent, ServedCard,
 };
@@ -53,6 +53,8 @@ pub(crate) struct EventRenderer {
     /// The agent's calls of the tools the run serves it, which the served
     /// calls draw instead.
     served: ServedCalls,
+    /// The served calls' own cards not yet ended.
+    open_cards: OpenCards,
     cwd: PathBuf,
     step_started: bool,
     result_text: String,
@@ -69,6 +71,7 @@ impl EventRenderer {
         Self {
             active_tools: HashMap::new(),
             served: ServedCalls::default(),
+            open_cards: OpenCards::default(),
             cwd,
             step_started: false,
             result_text: String::new(),
@@ -90,9 +93,22 @@ impl EventRenderer {
     }
 
     /// What the run's end shows: the calls of served tools still held,
-    /// as interrupted, since no served call will draw them now.
+    /// and the served calls' cards still open, as interrupted. The run's
+    /// end stops every served call, and none draws after it: a call the
+    /// stdio bridge parked past the agent's end of its call draws its end
+    /// only once the run stopped rendering.
     pub(crate) fn run_ended(&mut self) -> Vec<StreamEffect> {
-        self.release_held()
+        let mut effects = self.release_held();
+        let mut cut_off = Vec::new();
+        for (id, mut card) in self.open_cards.take() {
+            card.status = ToolCardStatus::Interrupted;
+            cut_off.push(StreamEffect::Attachment(AttachmentEvent::ToolFinished {
+                key: Some(id.to_string()),
+                presentation: card.into(),
+            }));
+        }
+        effects.extend(self.with_step_started(cut_off));
+        effects
     }
 
     pub(crate) fn render(&mut self, event: AgentEvent) -> Vec<StreamEffect> {
@@ -123,6 +139,7 @@ impl EventRenderer {
             }
             AgentEvent::Notice(message) => notice(message),
             AgentEvent::ServedToolCall(call) => self.render_served_call(*call),
+            AgentEvent::ServedHidden(call) => self.render_hidden(call),
             AgentEvent::Served { call, card } => self.render_served(call, card),
         }
     }
@@ -132,7 +149,10 @@ impl EventRenderer {
     /// already ended shows as the agent's, unless the served call drew it.
     fn render_served_call(&mut self, call: ToolCall) -> Vec<StreamEffect> {
         let id = call.tool_call_id.clone();
-        let drawn = matches!(self.served.state(&id), Some(ServedState::Drawn));
+        let drawn = matches!(
+            self.served.state(&id),
+            Some(ServedState::Drawn | ServedState::AgentEnded)
+        );
         let (tool, notices) = started_card(&call, &self.cwd);
         match tool.card.status {
             ToolCardStatus::Running if drawn => {
@@ -154,7 +174,7 @@ impl EventRenderer {
             ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted if drawn => {
                 // The agent ended its card: the served call's stands.
                 self.result_segment_closed = true;
-                self.served.forget(&id);
+                self.agent_ended(&id);
                 self.with_step_started(notices.into_iter().flat_map(notice).collect())
             }
             ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted => {
@@ -168,6 +188,30 @@ impl EventRenderer {
             // `Unknown`, which no ACP status maps to.
             _ => self.render_update(SessionUpdate::ToolCall(call)),
         }
+    }
+
+    /// Served call `call` shows on another call's card: the agent's card
+    /// for it shows nothing, from its announcement to its end. One shown
+    /// already, as the agent's past the budget, stays.
+    fn render_hidden(&mut self, call: ToolCallId) -> Vec<StreamEffect> {
+        let mut effects = Vec::new();
+        match self.served.state(&call) {
+            // Its card shows as the agent's already, closed.
+            Some(ServedState::Released) => {
+                self.served.forget(&call);
+            }
+            Some(ServedState::Held(_) | ServedState::Drawn) => {
+                self.served.set(call, ServedState::Drawn);
+            }
+            // Its served card stands until its end.
+            Some(ServedState::AgentEnded) => {}
+            None => {
+                if !self.active_tools.contains_key(&call) && self.has_tool_capacity(&mut effects) {
+                    self.served.set(call, ServedState::Drawn);
+                }
+            }
+        }
+        effects
     }
 
     /// Served call `call` drew `card`, on the agent's call's card: the
@@ -187,6 +231,12 @@ impl EventRenderer {
             Some(ServedState::Held(_) | ServedState::Drawn) => {
                 self.served.set(call.clone(), ServedState::Drawn);
             }
+            Some(ServedState::AgentEnded) => {
+                if matches!(card, ServedCard::Finished { .. }) {
+                    // The served call's last card: its slot is free.
+                    self.served.forget(&call);
+                }
+            }
             None => {
                 // Shown as the agent's past the budget: the slot it took
                 // is the served call's now.
@@ -200,6 +250,7 @@ impl EventRenderer {
         let (event, content) = match card {
             ServedCard::Started(card) => {
                 self.result_segment_closed = true;
+                self.open_cards.drew(&call, &card);
                 let event = AttachmentEvent::ToolStarted {
                     key: Some(key.clone()),
                     card,
@@ -207,6 +258,7 @@ impl EventRenderer {
                 (event, Vec::new())
             }
             ServedCard::Updated { card, content } => {
+                self.open_cards.drew(&call, &card);
                 let event = AttachmentEvent::ToolUpdated {
                     key: Some(key.clone()),
                     card,
@@ -217,6 +269,7 @@ impl EventRenderer {
                 presentation,
                 content,
             } => {
+                self.open_cards.ended(&call);
                 let event = AttachmentEvent::ToolFinished {
                     key: Some(key.clone()),
                     presentation,
@@ -232,6 +285,17 @@ impl EventRenderer {
             }));
         }
         self.with_step_started(effects)
+    }
+
+    /// The agent ended its card of drawn call `id`: forgotten, unless the
+    /// served call's own card is still open, as for a call the stdio
+    /// bridge parked, whose later cards then still update and end it.
+    fn agent_ended(&mut self, id: &ToolCallId) {
+        if self.open_cards.is_open(id) {
+            self.served.set(id.clone(), ServedState::AgentEnded);
+        } else {
+            self.served.forget(id);
+        }
     }
 
     /// Shows the calls of served tools still held as the agent's cards,
@@ -323,10 +387,11 @@ impl EventRenderer {
         match self.served.state(&key) {
             Some(ServedState::Drawn) => {
                 if ends {
-                    self.served.forget(&key);
+                    self.agent_ended(&key);
                 }
                 return Vec::new();
             }
+            Some(ServedState::AgentEnded) => return Vec::new(),
             Some(ServedState::Held(_)) if !ends => {
                 let notices = self
                     .served

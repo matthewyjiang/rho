@@ -1,15 +1,16 @@
 //! Tools a run serves its agent as one MCP server, [`SERVER_NAME`], carried
 //! over the ACP connection itself (MCP-over-ACP, an agent that advertises
-//! `mcpCapabilities.acp`).
+//! `mcpCapabilities.acp`), or over a stdio bridge to an agent that takes no
+//! server there ([`bridge`]).
 //!
 //! The run declares the server on `session/new` and on `session/resume`,
 //! as an `acp` transport with an id of its own, since each run is a new
 //! agent process. The agent then sends each MCP request to Rho as an
-//! `mcp/message` request on the connection the driver already owns, so no
-//! listener, socket or token exists: only the agent this run started can
-//! call, and only while the run lasts. Recorded against claude-agent-acp
-//! 0.114.0 (Claude Code 2.1.333), which bridges the server to Claude Code
-//! and sends, in MCP 2026-07-28 with no `initialize`:
+//! `mcp/message` request on the connection the driver already owns, so
+//! that transport needs no listener, socket or token: only the agent this
+//! run started can call, and only while the run lasts. Recorded against
+//! claude-agent-acp 0.114.0 (Claude Code 2.1.333), which bridges the server
+//! to Claude Code and sends, in MCP 2026-07-28 with no `initialize`:
 //! - `server/discover` and `tools/list`, without a session, while
 //!   `session/new` is still unanswered;
 //! - `tools/call`, naming the session and the agent's tool call
@@ -20,6 +21,11 @@
 //! server (`SessionBuilder::with_mcp_server`), not a resumed one, and its
 //! session handler is crate-private. Once the SDK attaches a server on
 //! resume, this binding can go.
+//!
+//! An agent that takes no MCP server over its connection (agy, Antigravity's
+//! ACP server 1.5.21, advertises no `mcpCapabilities`) is declared a stdio
+//! server instead, whose command relays to the run's private endpoint, a
+//! connection to which must first present the run's token ([`bridge`]).
 //!
 //! What a tool does, and whether it may, is the [`AgentTools`] owner's: the
 //! binding only checks the envelope. Each call draws its own card in the
@@ -32,7 +38,7 @@ use agent_client_protocol::{
     mcp_server::MCP_SERVER_UNAVAILABLE,
     v1::schema::{
         McpError, McpServer, McpServerAcp, McpServerAcpId, MessageMcpRequest, MessageMcpResponse,
-        SessionId, ToolCallId,
+        SessionId, SessionUpdate, ToolCallId,
     },
     v1::ConnectionTo,
     Agent, Error, Protocol, Responder, UntypedMessage,
@@ -48,9 +54,47 @@ use tokio::sync::mpsc;
 
 use crate::cli_runtime::agent_event::{AgentEvent, ServedCard};
 
+mod announced;
+pub(crate) mod bridge;
+mod parked;
+
 /// The name the agent knows the server by, which it prefixes the tools'
-/// names with: Claude Code calls them `mcp__rho__<tool>`.
+/// names with ([`McpToolNaming`]).
 pub(crate) const SERVER_NAME: &str = "rho";
+
+/// How an agent's runtime names the tools of [`SERVER_NAME`]: `mcp`, the
+/// server's name and the tool's, joined by its separator, as Claude Code's
+/// `mcp__rho__<tool>`. Each runtime's policy owns its own.
+///
+/// A separator that server and tool names may themselves hold, as agy's
+/// `_`, makes a name ambiguous: a server `rho_watch`'s tool `pull_request`
+/// reads back as rho's `watch_pull_request`. Reading a name back is sound
+/// only where the agent sees no server but rho's, as each runtime ensures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct McpToolNaming {
+    separator: &'static str,
+}
+
+impl McpToolNaming {
+    /// The naming that joins its parts with `separator`.
+    pub(crate) const fn separated_by(separator: &'static str) -> Self {
+        Self { separator }
+    }
+
+    /// What the agent calls the server's tool `tool`.
+    pub(crate) fn name_of(self, tool: &str) -> String {
+        let separator = self.separator;
+        format!("mcp{separator}{SERVER_NAME}{separator}{tool}")
+    }
+
+    /// The server's tool the agent's `name` names, if it names one.
+    pub(crate) fn tool_of(self, name: &str) -> Option<&str> {
+        name.strip_prefix("mcp")?
+            .strip_prefix(self.separator)?
+            .strip_prefix(SERVER_NAME)?
+            .strip_prefix(self.separator)
+    }
+}
 
 /// The ACP method that carries an MCP request to a server the client
 /// declared.
@@ -123,16 +167,67 @@ impl CallCards {
     }
 }
 
-/// One run's server on its agent's connection.
-pub(super) struct Served {
+/// What both of a run's transports call the tools through.
+#[derive(Clone)]
+struct ToolCalls {
     tools: Arc<dyn AgentTools>,
-    server_id: McpServerAcpId,
-    /// The agent's session, once set up: a call must name it.
-    session: OnceLock<SessionId>,
     /// Fires as the run ends, for every call still running.
-    calls_over: RunCancellation,
+    over: RunCancellation,
     /// What the run renders: where calls draw their cards.
     events: mpsc::UnboundedSender<AgentEvent>,
+}
+
+impl ToolCalls {
+    /// The cards drawn under the agent's tool call `key`.
+    fn cards(&self, key: ToolCallId) -> CallCards {
+        CallCards {
+            key,
+            events: self.events.clone(),
+        }
+    }
+
+    /// The agent's tool call `key` draws no card: it shows on another
+    /// call's ([`AgentEvent::ServedHidden`]).
+    fn hide(&self, key: ToolCallId) {
+        // The run ended: nobody follows it any more.
+        let _ = self.events.send(AgentEvent::ServedHidden(key));
+    }
+
+    /// Starts a call of tool `name` with `arguments`, whose card is drawn
+    /// under `key`, one of the run's own when the agent named none; `Err`,
+    /// MCP's unknown tool message, for a tool the run does not serve.
+    fn start(
+        &self,
+        name: String,
+        arguments: Map<String, Value>,
+        key: Option<ToolCallId>,
+    ) -> Result<BoxFuture<'static, CallToolResult>, String> {
+        if !self.tools.serves(&name) {
+            return Err(format!("Unknown tool: {name}"));
+        }
+        let key = key.unwrap_or_else(|| {
+            ToolCallId::new(format!("rho-call-{}", uuid::Uuid::new_v4().simple()))
+        });
+        Ok(self.tools.call(AgentToolCall {
+            name,
+            arguments,
+            cancellation: self.over.clone(),
+            cards: self.cards(key),
+        }))
+    }
+}
+
+/// One run's server, on its agent's connection or, for an agent that
+/// takes none there, over the stdio bridge.
+pub(super) struct Served {
+    calls: ToolCalls,
+    server_id: McpServerAcpId,
+    /// The agent's session, once set up: a call over the connection must
+    /// name it.
+    session: OnceLock<SessionId>,
+    /// The stdio bridge, once the run opened one in place of serving over
+    /// the connection.
+    bridge: OnceLock<bridge::Bridge>,
 }
 
 /// Ends a run's calls when dropped, however the run ends: returning,
@@ -154,19 +249,38 @@ impl Served {
     ) -> (Arc<Self>, EndsCalls) {
         let calls_over = RunCancellation::new();
         let served = Self {
-            tools,
+            calls: ToolCalls {
+                tools,
+                over: calls_over.clone(),
+                events,
+            },
             // A run's own id: no other run's agent can address it.
             server_id: McpServerAcpId::new(format!("rho-{}", uuid::Uuid::new_v4().simple())),
             session: OnceLock::new(),
-            calls_over: calls_over.clone(),
-            events,
+            bridge: OnceLock::new(),
         };
         (Arc::new(served), EndsCalls(calls_over))
     }
 
+    /// Serves the tools over the stdio bridge rather than the connection,
+    /// for an agent that takes no MCP server there. Its endpoint lasts as
+    /// long as the run's calls do. `Err` says why no bridge could open.
+    pub(super) fn open_bridge(&self) -> Result<(), String> {
+        let bridge = bridge::Bridge::open(self.calls.clone())?;
+        let first = self.bridge.set(bridge);
+        debug_assert!(
+            first.is_ok(),
+            "a run opens one bridge, before it declares the server"
+        );
+        Ok(())
+    }
+
     /// The `mcpServers` entry the session's setup request declares.
     pub(super) fn declaration(&self) -> McpServer {
-        McpServer::Acp(McpServerAcp::new(SERVER_NAME, self.server_id.clone()))
+        match self.bridge.get() {
+            Some(bridge) => McpServer::Stdio(bridge.declaration()),
+            None => McpServer::Acp(McpServerAcp::new(SERVER_NAME, self.server_id.clone())),
+        }
     }
 
     /// The agent's session is set up as `session`.
@@ -174,9 +288,20 @@ impl Served {
         let _ = self.session.set(session);
     }
 
-    /// Whether the server serves a tool called `name`.
+    /// Whether the server serves a tool called `name`: the bridge's
+    /// [`bridge::AWAIT_TOOL`] too.
     pub(super) fn serves(&self, name: &str) -> bool {
-        self.tools.serves(name)
+        self.calls.tools.serves(name) || self.bridge.get().is_some_and(|bridge| bridge.serves(name))
+    }
+
+    /// The agent's `update`, `tool` being the served tool it announces a
+    /// call of, if any. The bridge's MCP calls, which name no tool call,
+    /// draw their cards under these announcements (see [`announced`]);
+    /// over the connection, each call names its own.
+    pub(super) fn heard(&self, update: &SessionUpdate, tool: Option<&str>) {
+        if let Some(bridge) = self.bridge.get() {
+            bridge.heard(update, tool);
+        }
     }
 
     /// The answer to one `mcp/message` request. An `Err` is the binding's
@@ -236,10 +361,9 @@ impl Served {
         let result = match method.as_str() {
             "server/discover" => to_value(DiscoverResult::from_server_info(
                 vec![PROTOCOL_VERSION],
-                ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-                    .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION"))),
+                server_config(),
             )),
-            "tools/list" => to_value(ListToolsResult::with_all_items(self.tools.list())),
+            "tools/list" => to_value(ListToolsResult::with_all_items(self.calls.tools.list())),
             "tools/call" => {
                 let params: CallToolRequestParams = match serde_json::from_value(params) {
                     Ok(params) => params,
@@ -247,23 +371,15 @@ impl Served {
                         return mcp_error(ErrorCode::INVALID_PARAMS, source.to_string(), None)
                     }
                 };
-                if !self.serves(&params.name) {
-                    let message = format!("Unknown tool: {}", params.name);
-                    return mcp_error(ErrorCode::INVALID_PARAMS, message, None);
+                let started = self.calls.start(
+                    params.name.into_owned(),
+                    params.arguments.unwrap_or_default(),
+                    tool_call_id,
+                );
+                match started {
+                    Ok(call) => to_value(call.await),
+                    Err(message) => return mcp_error(ErrorCode::INVALID_PARAMS, message, None),
                 }
-                let key = tool_call_id.unwrap_or_else(|| {
-                    ToolCallId::new(format!("rho-call-{}", uuid::Uuid::new_v4().simple()))
-                });
-                let call = AgentToolCall {
-                    name: params.name.into_owned(),
-                    arguments: params.arguments.unwrap_or_default(),
-                    cancellation: self.calls_over.clone(),
-                    cards: CallCards {
-                        key,
-                        events: self.events.clone(),
-                    },
-                };
-                to_value(self.tools.call(call).await)
             }
             other => {
                 let message = format!("Method not found: {other}");
@@ -272,6 +388,13 @@ impl Served {
         };
         MessageMcpResponse::success(result)
     }
+}
+
+/// What the server says of itself, on both transports: it serves tools,
+/// and is rho's [`SERVER_NAME`], at this version.
+fn server_config() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION")))
 }
 
 /// Answers one [`MCP_MESSAGE`] request, with or without a session, off the

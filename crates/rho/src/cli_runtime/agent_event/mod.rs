@@ -31,6 +31,10 @@ pub(crate) enum AgentEvent {
     /// A served call drew `card`, on the card of the agent's tool call
     /// `call`.
     Served { call: ToolCallId, card: ServedCard },
+    /// The agent's tool call `call` of a served tool draws no card: it
+    /// shows on another call's, as an `await` of the stdio bridge waits on
+    /// a call that drew its own.
+    ServedHidden(ToolCallId),
 }
 
 /// What one served call draws, as a Rho session draws its call of the same

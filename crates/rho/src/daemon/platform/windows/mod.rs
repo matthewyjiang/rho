@@ -10,6 +10,7 @@
 mod account;
 mod endpoint;
 mod files;
+mod local;
 mod memory;
 mod pipe;
 mod process;
@@ -27,6 +28,7 @@ pub(crate) use files::{
     FileIdentity, REPLACEABLE_WHILE_RUNNING,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
+pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};

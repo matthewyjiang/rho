@@ -74,15 +74,10 @@ impl ProbeError {
 }
 
 impl Executable {
-    /// This process's binary. The path is `argv[0]` when it names one, as a
-    /// service manager's `ExecStart` or a re-execution does, so a symlink an
-    /// installer switches stays the path watched; otherwise the binary the
-    /// OS reports.
+    /// The binary at [`started_path`], with the file it names now and the
+    /// file the process runs, to tell a replacement from either.
     pub(crate) fn of_this_process() -> io::Result<Self> {
-        let path = match std::env::args_os().next().map(PathBuf::from) {
-            Some(path) if path.components().count() > 1 => std::path::absolute(path)?,
-            _ => std::env::current_exe()?,
-        };
+        let path = started_path()?;
         let started = identity(&path);
         Ok(Self {
             running: platform::running_identity().or(started),
@@ -110,6 +105,18 @@ impl Executable {
     /// the rho version it prints.
     pub(crate) async fn probe(&self) -> Result<String, ProbeError> {
         probe_version(&self.path).await
+    }
+}
+
+/// The path this process was started from, as [`Executable`] watches it:
+/// `argv[0]` when it names one, made absolute, as a service manager's
+/// `ExecStart` or a re-execution does, so a symlink an installer switches
+/// stays the path; otherwise the binary the OS reports, which on Linux
+/// reads `/…/rho (deleted)` once an upgrade replaced it.
+pub(crate) fn started_path() -> io::Result<PathBuf> {
+    match std::env::args_os().next().map(PathBuf::from) {
+        Some(path) if path.components().count() > 1 => std::path::absolute(path),
+        _ => std::env::current_exe(),
     }
 }
 

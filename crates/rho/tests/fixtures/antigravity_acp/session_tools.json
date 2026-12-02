@@ -1,0 +1,218 @@
+{
+  "modes": [
+    "default",
+    "accept-edits",
+    "plan"
+  ],
+  "config_options": [
+    {
+      "id": "model",
+      "name": "Model",
+      "type": "select",
+      "currentValue": "gemini-4-argon",
+      "options": [
+        {
+          "value": "gemini-4-argon",
+          "name": "Gemini 4 Argon"
+        },
+        {
+          "value": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash"
+        }
+      ]
+    },
+    {
+      "id": "thought_level",
+      "name": "Thinking Level",
+      "type": "select",
+      "currentValue": "medium",
+      "options": [
+        {
+          "value": "low",
+          "name": "Low"
+        },
+        {
+          "value": "medium",
+          "name": "Medium"
+        },
+        {
+          "value": "high",
+          "name": "High"
+        }
+      ]
+    }
+  ],
+  "stdio_mcp": {
+    "how": "spawn",
+    "setup": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {
+          "_meta": {
+            "io.modelcontextprotocol/clientCapabilities": {
+              "elicitation": {
+                "form": {},
+                "url": {}
+              },
+              "roots": {
+                "listChanged": true
+              }
+            },
+            "io.modelcontextprotocol/clientInfo": {
+              "name": "antigravity-client",
+              "version": "v1.0.0"
+            },
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {
+          "_meta": {
+            "io.modelcontextprotocol/clientCapabilities": {
+              "elicitation": {
+                "form": {},
+                "url": {}
+              },
+              "roots": {
+                "listChanged": true
+              }
+            },
+            "io.modelcontextprotocol/clientInfo": {
+              "name": "antigravity-client",
+              "version": "v1.0.0"
+            },
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "notifications/roots/list_changed",
+        "params": {}
+      }
+    ]
+  },
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_rho_ask",
+          "name": "mcp_rho_questionnaire",
+          "title": "Run mcp_rho_questionnaire",
+          "kind": "other",
+          "status": "in_progress",
+          "rawInput": {
+            "questions": [
+              {
+                "id": "color",
+                "question": "Which color?",
+                "type": "choice",
+                "choices": [
+                  "Red",
+                  "Blue"
+                ]
+              }
+            ],
+            "toolSummary": "Ask which color"
+          }
+        }
+      },
+      {
+        "step": "permission",
+        "call": {
+          "toolCallId": "call_rho_ask",
+          "name": "mcp_rho_questionnaire",
+          "title": "Run mcp_rho_questionnaire",
+          "kind": "other",
+          "status": "pending"
+        },
+        "options": [
+          {
+            "optionId": "allow",
+            "name": "Allow",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "deny",
+            "name": "Deny",
+            "kind": "reject_once"
+          }
+        ]
+      },
+      {
+        "step": "stdio_mcp",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": {
+            "_meta": {
+              "io.modelcontextprotocol/clientCapabilities": {
+                "elicitation": {
+                  "form": {},
+                  "url": {}
+                },
+                "roots": {
+                  "listChanged": true
+                }
+              },
+              "io.modelcontextprotocol/clientInfo": {
+                "name": "antigravity-client",
+                "version": "v1.0.0"
+              },
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "antigravity.google/conversation_id": "scripted-session",
+              "progressToken": "scripted-session:3"
+            },
+            "name": "questionnaire",
+            "arguments": {
+              "questions": [
+                {
+                  "id": "color",
+                  "question": "Which color?",
+                  "type": "choice",
+                  "choices": [
+                    "Red",
+                    "Blue"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_rho_ask",
+          "name": "mcp_rho_questionnaire",
+          "kind": "other",
+          "status": "completed"
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-antigravity-tools-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

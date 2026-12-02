@@ -5,6 +5,7 @@ mod account;
 mod endpoint;
 mod files;
 mod handoff;
+mod local;
 mod memory;
 mod process;
 mod service;
@@ -22,6 +23,7 @@ pub(crate) use files::{
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
+pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};

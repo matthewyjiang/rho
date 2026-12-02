@@ -17,10 +17,19 @@
 //!
 //! The renderer counts these calls against its budget of tool calls in
 //! flight ([`super::render::MAX_ACTIVE_TOOLS`]).
+//!
+//! A served call's own card stays open from its start to its end, which
+//! may come after the agent ended its call, as for a call the stdio bridge
+//! parked ([`OpenCards`]); the call stays tracked, in its slot of the
+//! budget, until then ([`ServedState::AgentEnded`]), so its later cards
+//! update and end the card it drew. The run's end stops every call still
+//! running, but such a call draws its end only once the run stopped
+//! rendering, so the run's end closes the cards still open, interrupted.
 
 use std::collections::HashMap;
 
 use agent_client_protocol::v1::schema::ToolCallId;
+use rho_protocol::display::ToolCard;
 
 use super::tool_cards::StartedTool;
 
@@ -32,6 +41,10 @@ pub(super) enum ServedState {
     Held(StartedTool),
     /// Drawn by a served call, until the agent ends its own card.
     Drawn,
+    /// Drawn, and ended by the agent while the served call's own card is
+    /// still open, as for a call the stdio bridge parked: tracked, in its
+    /// slot of the budget, until the served call's last card.
+    AgentEnded,
     /// Ended by the agent before a served call drew it, its card shown as
     /// the agent's: the served call's cards are dropped until its last.
     Released,
@@ -59,7 +72,9 @@ impl ServedCalls {
     pub(super) fn held_mut(&mut self, id: &ToolCallId) -> Option<&mut StartedTool> {
         match self.calls.get_mut(id) {
             Some(ServedState::Held(tool)) => Some(tool),
-            Some(ServedState::Drawn | ServedState::Released) | None => None,
+            Some(ServedState::Drawn | ServedState::AgentEnded | ServedState::Released) | None => {
+                None
+            }
         }
     }
 
@@ -110,5 +125,37 @@ impl ServedCalls {
         held.into_iter()
             .filter_map(|id| self.release(&id).map(|tool| (id, tool)))
             .collect()
+    }
+}
+
+/// The served calls' own cards drawn and not yet ended, with the card each
+/// last showed. An entry lasts only while its call runs, so these are
+/// bounded by the calls running in the run, parked ones included.
+#[derive(Debug, Default)]
+pub(super) struct OpenCards {
+    cards: HashMap<ToolCallId, ToolCard>,
+}
+
+impl OpenCards {
+    /// Call `id`'s card shows `card`, still running.
+    pub(super) fn drew(&mut self, id: &ToolCallId, card: &ToolCard) {
+        self.cards.insert(id.clone(), card.clone());
+    }
+
+    /// Whether call `id`'s card is drawn and not yet ended.
+    pub(super) fn is_open(&self, id: &ToolCallId) -> bool {
+        self.cards.contains_key(id)
+    }
+
+    /// Call `id`'s card ended.
+    pub(super) fn ended(&mut self, id: &ToolCallId) {
+        self.cards.remove(id);
+    }
+
+    /// The cards still open, in id order, which no call will end now.
+    pub(super) fn take(&mut self) -> Vec<(ToolCallId, ToolCard)> {
+        let mut open: Vec<_> = std::mem::take(&mut self.cards).into_iter().collect();
+        open.sort_by(|(left, _), (right, _)| left.0.cmp(&right.0));
+        open
     }
 }

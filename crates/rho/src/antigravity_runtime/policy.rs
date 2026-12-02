@@ -3,18 +3,27 @@
 //! The fence is per run (see `fence`): the run's agy agent with the kept
 //! tools, the agy session mode, and one-shot permission answers. The model is
 //! a session config option, not argv.
+//!
+//! A run that serves the agent rho's tools (a daemon session's) lists rho's
+//! MCP server in its agent, over the stdio bridge
+//! (`acp_runtime::agent_tools::bridge`). agy asks permission before each
+//! MCP call, kind `other`, in both its modes: the driver approves an ask for
+//! one of rho's tools ([`AcpAgentPolicy::agent_tool`]), since rho's own
+//! policy decides the call as it runs, in the session's mode.
 
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
     AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
+    ToolKind,
 };
 use serde_json::{json, Value};
 
 use crate::{
     acp_runtime::{
-        permission::PermissionDecision, AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer,
-        SessionConfigChoice,
+        agent_tools::{McpToolNaming, SERVER_NAME},
+        permission::PermissionDecision,
+        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, SessionConfigChoice,
     },
     agent::{AntigravityTool, PromptPolicy},
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
@@ -28,6 +37,9 @@ use super::{
     ANTIGRAVITY_LABEL,
 };
 
+/// How agy 1.5.21 names an MCP server's tools: `mcp_rho_<tool>`.
+pub(crate) const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("_");
+
 /// Bound Antigravity run policy. `prepare` must run before the session
 /// starts: it gates the mode, fixes the fence, and writes the run's agent.
 pub(crate) struct AntigravityAcpPolicy {
@@ -40,8 +52,28 @@ pub(crate) struct AntigravityAcpPolicy {
     /// `session/resume`, so a resumed session takes the current text.
     /// Recorded against agy 1.5.16 (ACP server 1.5.21).
     system_prompt: PromptPolicy,
+    /// Whether the run serves its agent rho's tools, whose server its
+    /// agent file then lists.
+    rho_tools: RhoTools,
     /// Set by `prepare`; permission requests before it fail closed.
     prepared: Option<Prepared>,
+}
+
+/// Whether a run serves its agent rho's tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RhoTools {
+    Unserved,
+    Served,
+}
+
+impl RhoTools {
+    /// The MCP servers the run's agent file lists.
+    fn mcp_servers(self) -> &'static [&'static str] {
+        match self {
+            Self::Unserved => &[],
+            Self::Served => &[SERVER_NAME],
+        }
+    }
 }
 
 struct Prepared {
@@ -63,7 +95,17 @@ impl AntigravityAcpPolicy {
             permission_mode,
             cwd,
             system_prompt,
+            rho_tools: RhoTools::Unserved,
             prepared: None,
+        }
+    }
+
+    /// The policy, for a run that serves its agent rho's tools: its agent
+    /// sees rho's MCP server.
+    pub(crate) fn serving_rho_tools(self) -> Self {
+        Self {
+            rho_tools: RhoTools::Served,
+            ..self
         }
     }
 }
@@ -103,9 +145,10 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         // binding closed, and fails through the terminal artifact.
         let fence = AntigravityFence::new(self.permission_mode, &self.tools)
             .map_err(|error| error.to_string())?;
-        let agent = agent_file::write(run_dir, fence.tools()).map_err(|error| {
-            format!("antigravity: could not write the run's agy agent: {error}")
-        })?;
+        let agent = agent_file::write(run_dir, fence.tools(), self.rho_tools.mcp_servers())
+            .map_err(|error| {
+                format!("antigravity: could not write the run's agy agent: {error}")
+            })?;
         self.prepared = Some(Prepared { fence, agent });
         Ok(())
     }
@@ -159,6 +202,20 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .map_or(PermissionDecision::Reject, |prepared| {
                 prepared.fence.decide(request)
             })
+    }
+
+    /// agy 1.5.21 names an MCP tool's call as [`MCP_TOOL_NAMING`] says,
+    /// kind `other`, in its `tool_call`, its updates and its permission
+    /// ask, and puts no tool name in `_meta`. Its `_` is ambiguous: a
+    /// server `rho_watch`'s tool `pull_request` would read as rho's
+    /// `watch_pull_request`. That is safe only because the run's agent file
+    /// lists no server but `rho` ([`RhoTools::mcp_servers`]), so every MCP
+    /// call agy makes is to the run's.
+    fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
+        if call.kind != Some(ToolKind::Other) {
+            return None;
+        }
+        MCP_TOOL_NAMING.tool_of(call.name?)
     }
 
     /// agy 1.5.0 sends no extension requests that Rho can answer.
