@@ -68,6 +68,19 @@ fn push_delegation_guidance(text: &mut String, completions: &str) {
     text.push('\n');
 }
 
+/// Appends when to hand work to a subagent (`agent`) rather than a session
+/// (`sessions`), for a session that has both. What else a subagent is
+/// depends on the backend behind `agent` (rho's own or a host's), so its
+/// tool description says it. The nesting limit is the one the `sessions`
+/// tool enforces (`tools/sessions/control.rs`), which `rho mcp serve
+/// --max-depth` does not change.
+fn push_agent_or_session_guidance(text: &mut String) {
+    let max_depth = crate::app::session_control::Limits::default().max_depth;
+    text.push_str(&format!(
+        "\nAgent or session: an `agent` run works for this conversation alone, and its result is delivered back to you; its tool description says how it runs. A session you start with `sessions`, through a running rho daemon, runs on its own while you carry on, and that tool says how you hear of its turns. On rho's own loop, its approvals that need a person wait for one. It is kept: listed, open to more prompts, saved across daemon restarts, and, with its own `sessions` tool, able to start sessions, at most {max_depth} levels below a session a person opened. Both can work in a new git worktree where their tool offers `worktree`. Use an agent for a self-contained task whose result this turn needs; use a session for work that should outlive this turn, run in another workspace, or be handed to a person.\n"
+    ));
+}
+
 /// Label for the absolute session cwd line injected into the base system prompt.
 const CWD_PROMPT_LABEL: &str = "Your current working directory: ";
 
@@ -230,8 +243,17 @@ Top-level `tool_search` loads its returned tools, including MCP tools, for direc
 "#,
         );
     }
-    if tools.iter().any(|tool| tool.name == "agent") {
+    let agent_available = tools.iter().any(|tool| tool.name == "agent");
+    let sessions_available = tools
+        .iter()
+        .any(|tool| tool.name == crate::session::search::TOOL_NAME);
+    if agent_available {
         push_delegation_guidance(&mut text, DELIVERED_COMPLETIONS);
+    }
+    // Only where there is a choice: a session without `agent` is told not to
+    // hand work to other sessions (`append_subagents_disabled_instruction`).
+    if agent_available && sessions_available {
+        push_agent_or_session_guidance(&mut text);
     }
     // The three hidden pull request tools are named here rather than in
     // the hidden-tool announcement, beside the instructions they belong to.
@@ -247,10 +269,7 @@ When you open or push to a pull request and need its checks or its review, call 
 "#,
         );
     }
-    if tools
-        .iter()
-        .any(|tool| tool.name == crate::session::search::TOOL_NAME)
-    {
+    if sessions_available {
         text.push_str(
             r#"
 Compaction summarizes older turns, so earlier details can drop out of context. When you need something from earlier in this conversation that is no longer visible, such as an exact error, command, decision, path, or note, search for it with the `sessions` tool using `scope: "current"`, then read a match's `anchor` with the returned `session` and the same `scope: "current"`, instead of guessing or redoing the work. Elided tool-result stubs carry a `recall_id` for `action: "recall"`.
