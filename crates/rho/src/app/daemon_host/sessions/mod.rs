@@ -468,12 +468,16 @@ impl LoadedSession {
     /// Applies `event` to the session's job and tells attached clients the
     /// state it left the job in.
     fn record(&self, event: JobEvent) {
-        match self.jobs.record(&self.job, event) {
-            Ok(moved) => self.feed.publish([state_event(&moved)]),
-            Err(error) => {
-                tracing::warn!(job = %self.job, %error, "could not record a turn's progress");
-            }
-        }
+        self.feed.publish_change(|| {
+            let moved = self
+                .jobs
+                .record(&self.job, event)
+                .inspect_err(|error| {
+                    tracing::warn!(job = %self.job, %error, "could not record a turn's progress");
+                })
+                .ok();
+            ((), moved.map(|moved| state_event(&moved)))
+        });
     }
 
     /// Records that turn `turn` ended as `end`, keeping `outcome` on the job
@@ -490,15 +494,21 @@ impl LoadedSession {
         let ended = outcome
             .clone()
             .map(|outcome| rho_protocol::SessionEvent::TurnEnded { turn, outcome });
-        match self.jobs.end_turn(&self.job, end, outcome) {
-            Ok(moved) => self
-                .feed
-                .publish(ended.into_iter().chain([state_event(&moved)])),
-            Err(error) => {
-                tracing::warn!(job = %self.job, %error, "could not record a turn's end");
-                self.feed.publish(ended);
-            }
-        }
+        self.feed.publish_change(|| {
+            let moved = self
+                .jobs
+                .end_turn(&self.job, end, outcome)
+                .inspect_err(|error| {
+                    tracing::warn!(job = %self.job, %error, "could not record a turn's end");
+                })
+                .ok();
+            (
+                (),
+                ended
+                    .into_iter()
+                    .chain(moved.map(|moved| state_event(&moved))),
+            )
+        });
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
         if let Some((owed, end)) = told {

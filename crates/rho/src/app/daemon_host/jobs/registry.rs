@@ -28,9 +28,13 @@ use crate::{
 /// even when two changes race.
 //
 // Holding a std lock across the fsync blocks one runtime worker and any
-// `job/list` or `status` caller for the write. Measured on ext4 (NVMe): a
-// record-sized write, fsync, rename and directory fsync took 0.64 ms median
-// and 1.9 ms max over 300 runs, so this stays until a profile says otherwise.
+// `job/list` or `status` caller for the write, and, for a session's turn
+// progress, which records under the session's feed lock (see
+// `Feed::publish_change`), that session's attaches and pushes. Measured on
+// ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
+// 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
+// profile says otherwise. The lock is a leaf: nothing under it takes
+// another lock or runs a caller's code, so callers may hold theirs.
 pub(in crate::app::daemon_host) struct JobRegistry {
     store: JobStore,
     jobs: Mutex<BTreeMap<JobId, JobRecord>>,
