@@ -141,7 +141,7 @@ impl BrowserTool {
                 )))
             }
             TabsRequest::ListTabs => {
-                let opened = text::opened(&tabs.take_in(&held.context).await);
+                let opened = text::page_tabs(&tabs.take_in(&held.context).await);
                 let lines = tabs.lines().await;
                 tabs.note_shown(&lines);
                 let list = text::tab_list(&lines, tabs.current());
@@ -295,7 +295,7 @@ async fn acted(
 /// look, and the tab list, as seen from tab `id`, when the model has not
 /// seen it as it is now.
 async fn with_tab_context(tabs: &mut Tabs, context: &Context, id: &str, text: &mut String) {
-    if let Some(opened) = text::opened(&tabs.take_in(context).await) {
+    if let Some(opened) = text::page_tabs(&tabs.take_in(context).await) {
         text.push_str("\n\n");
         text.push_str(&opened);
     }

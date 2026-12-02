@@ -2,7 +2,7 @@
 //! capped, and tab lists in the words of Anthropic's browser toolset, which
 //! current models know.
 
-use super::tabs::{Opened, TAB_LIMIT};
+use super::tabs::{PageTabs, TAB_LIMIT};
 use rho_browser::cdp::page::DialogKind;
 use rho_browser::tab::Dialogs;
 use url::Url;
@@ -139,9 +139,14 @@ pub(super) fn tab_list(tabs: &[TabLine], current: Option<&str>) -> String {
     text
 }
 
-/// What became of the tabs pages opened, if they opened any.
-pub(super) fn opened(opened: &Opened) -> Option<String> {
+/// What pages did to the session's tabs, if they did anything.
+pub(super) fn page_tabs(opened: &PageTabs) -> Option<String> {
     let mut lines = Vec::new();
+    match opened.gone.as_slice() {
+        [] => {}
+        [id] => lines.push(format!("The page in tab {id} closed it.")),
+        ids => lines.push(format!("The pages in tabs {} closed them.", ids.join(", "))),
+    }
     match opened.taken.as_slice() {
         [] => {}
         [id] => lines.push(format!(
@@ -152,7 +157,7 @@ pub(super) fn opened(opened: &Opened) -> Option<String> {
             ids.join(", ")
         )),
     }
-    let closed = match opened.closed {
+    let closed = match opened.refused {
         0 => None,
         1 => Some("another tab, which was".to_owned()),
         count => Some(format!("{count} more tabs, which were")),

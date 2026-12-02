@@ -82,13 +82,18 @@ pub(super) struct OpenTab {
     world: Option<(String, ExecutionContextId)>,
 }
 
-/// The tabs pages opened that [`Tabs::take_in`] found.
+/// What pages did to the session's tabs since the last look, as
+/// [`Tabs::take_in`] found it.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Opened {
-    /// The ids of those the session took in.
+pub(super) struct PageTabs {
+    /// The ids of the tabs pages opened that the session took in.
     pub(super) taken: Vec<String>,
-    /// How many it closed, having no room for them.
-    pub(super) closed: usize,
+    /// How many tabs pages opened the session closed, having no room for
+    /// them.
+    pub(super) refused: usize,
+    /// The ids of the session's tabs that closed themselves, as a popup
+    /// does with `window.close()`, which the session forgot.
+    pub(super) gone: Vec<String>,
 }
 
 /// The pages among `listed` in `context` that are not `tracked`: tabs
@@ -209,16 +214,30 @@ impl Tabs {
     /// Takes in the tabs pages in `context` opened since the last look, such
     /// as by a link with `target="_blank"`, a middle click or
     /// `window.open`, while the session has room for them, and closes the
-    /// rest. The current tab stays current.
-    pub(super) async fn take_in(&mut self, context: &Context) -> Opened {
-        let mut opened = Opened::default();
+    /// rest. Forgets the session's tabs that closed themselves; the last
+    /// tab opened becomes current if the current one did. Otherwise the
+    /// current tab stays current.
+    pub(super) async fn take_in(&mut self, context: &Context) -> PageTabs {
+        let mut found = PageTabs::default();
         // Nothing to take in is all a failed look can tell.
         let Ok(targets) = answer(context.connection().call(&GetTargets {})).await else {
-            return opened;
+            return found;
         };
         let listed = targets.target_infos;
-        self.closing
-            .retain(|closing| listed.iter().any(|target| target.target_id == *closing));
+        let is_listed = |id: &TargetId| listed.iter().any(|target| target.target_id == *id);
+        self.closing.retain(|closing| is_listed(closing));
+        let (kept, gone) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|open| is_listed(open.tab.page().target_id()));
+        self.open = kept;
+        found.gone = gone.into_iter().map(|open: OpenTab| open.id).collect();
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|current| found.gone.contains(current))
+        {
+            self.current = self.open.last().map(|tab| tab.id.clone());
+        }
         let tracked: Vec<&TargetId> = self
             .open
             .iter()
@@ -230,24 +249,36 @@ impl Tabs {
             .collect();
         for target in new {
             if self.open.len() >= TAB_LIMIT {
-                // A tab the page closed itself is closed all the same.
-                let _ = answer(context.connection().call(&CloseTarget {
-                    target_id: target.clone(),
-                }))
-                .await;
-                self.closing.push(target);
-                opened.closed += 1;
+                self.close_target(context, target).await;
+                found.refused += 1;
                 continue;
             }
-            // A tab the page closed before it could be taken in is gone.
-            if let Ok(tab) = answer(Tab::adopt(context.connection(), &target, VIEWPORT)).await {
-                self.opened += 1;
-                let id = format!("tab-{}", self.opened);
-                self.open.push(OpenTab::new(id.clone(), tab));
-                opened.taken.push(id);
+            match answer(Tab::adopt(context.connection(), &target, VIEWPORT)).await {
+                Ok(tab) => {
+                    self.opened += 1;
+                    let id = format!("tab-{}", self.opened);
+                    self.open.push(OpenTab::new(id.clone(), tab));
+                    found.taken.push(id);
+                }
+                // Closed, so that a tab the session could not take in stays
+                // neither open outside the limit nor tried again on every
+                // look. One the page closed before it could be taken in is
+                // gone already.
+                Err(_) => self.close_target(context, target).await,
             }
         }
-        opened
+        found
+    }
+
+    /// Closes a tab the session does not track, remembering it until the
+    /// browser stops listing it.
+    async fn close_target(&mut self, context: &Context, target: TargetId) {
+        // A tab the page closed itself is closed all the same.
+        let _ = answer(context.connection().call(&CloseTarget {
+            target_id: target.clone(),
+        }))
+        .await;
+        self.closing.push(target);
     }
 
     /// Makes tab `id` current.

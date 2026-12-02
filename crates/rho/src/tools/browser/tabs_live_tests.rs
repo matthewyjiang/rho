@@ -43,6 +43,47 @@ async fn serve() -> std::net::SocketAddr {
     address
 }
 
+/// A daemon's browsers, with a session on them, and the URL of
+/// [`OPENERS`]. The browsers' home lives as long as the directory.
+async fn started() -> (
+    tempfile::TempDir,
+    std::sync::Arc<Browsers>,
+    SessionTabs,
+    String,
+) {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let config = BrowserConfig {
+        executable: Some(executable.into()),
+        ..BrowserConfig::default()
+    };
+    let browsers = Browsers::for_daemon(
+        home.path(),
+        Box::new(move || Box::pin(std::future::ready(config.clone()))),
+    )
+    .unwrap();
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let session = SessionTabs::new(browser);
+    let start = format!("http://{}/", serve().await);
+    (home, browsers, session, start)
+}
+
+/// Waits for the browser to report a tab destroyed, returning its target
+/// id.
+async fn destroyed(events: &mut rho_browser::EventStream) -> String {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.method == "Target.targetDestroyed" {
+                return event.params["targetId"].as_str().unwrap().to_owned();
+            }
+        }
+    })
+    .await
+    .expect("the tab should close")
+}
+
 /// Clicks the current tab at `(100, y)` with `pointer`.
 async fn click(tabs: &mut Tabs, pointer: Pointer, y: u32) {
     let act = Act::Point {
@@ -61,21 +102,7 @@ async fn click(tabs: &mut Tabs, pointer: Pointer, y: u32) {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn tabs_pages_open_are_taken_in_up_to_the_limit() {
-    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
-        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
-    let home = tempfile::tempdir().unwrap();
-    let config = BrowserConfig {
-        executable: Some(executable.into()),
-        ..BrowserConfig::default()
-    };
-    let browsers = Browsers::for_daemon(
-        home.path(),
-        Box::new(move || Box::pin(std::future::ready(config.clone()))),
-    )
-    .unwrap();
-    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
-    let session = SessionTabs::new(browser);
-    let start = format!("http://{}/", serve().await);
+    let (_home, browsers, session, start) = started().await;
     let mut held = session.hold().await.unwrap();
     let context = &held.context;
     let tabs = &mut held.tabs;
@@ -118,25 +145,16 @@ async fn tabs_pages_open_are_taken_in_up_to_the_limit() {
     // At once, while the browser may still list the tab it is closing: in
     // one of two runs it did. Gone or still going, it is not reported again.
     seen.push(tabs.take_in(context).await);
-    let destroyed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.method == "Target.targetDestroyed" {
-                return event.params["targetId"].as_str().unwrap().to_owned();
-            }
-        }
-    })
-    .await
-    .expect("the tab over the limit should close");
+    let destroyed = destroyed(&mut events).await;
     let known = tabs
         .open
         .iter()
         .any(|open| open.tab.page().target_id().to_string() == destroyed);
     let kept = tabs.open.len();
 
-    let taken = |id: &str| Opened {
+    let taken = |id: &str| PageTabs {
         taken: vec![id.to_owned()],
-        closed: 0,
+        ..PageTabs::default()
     };
     assert_eq!(
         (seen, urls, current, kept, known),
@@ -145,12 +163,12 @@ async fn tabs_pages_open_are_taken_in_up_to_the_limit() {
                 taken("tab-2"),
                 taken("tab-3"),
                 taken("tab-4"),
-                Opened::default(),
-                Opened {
-                    taken: Vec::new(),
-                    closed: 1
+                PageTabs::default(),
+                PageTabs {
+                    refused: 1,
+                    ..PageTabs::default()
                 },
-                Opened::default(),
+                PageTabs::default(),
             ],
             vec![
                 start.clone(),
@@ -161,6 +179,68 @@ async fn tabs_pages_open_are_taken_in_up_to_the_limit() {
             Some("tab-1".to_owned()),
             TAB_LIMIT,
             false,
+        )
+    );
+    drop(held);
+    browsers.close().await;
+}
+
+// Covers: a tab that closes itself, as a popup does with window.close() at
+// the end of a sign-in, is forgotten and reported, frees its place under
+// TAB_LIMIT, and hands current to the last tab opened if it was current.
+// Owner: session tabs, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn tabs_that_close_themselves_are_forgotten() {
+    let (_home, browsers, session, start) = started().await;
+    let mut held = session.hold().await.unwrap();
+    let context = &held.context;
+    let tabs = &mut held.tabs;
+    tabs.open(context).await.unwrap();
+    tabs.get(None).unwrap().load(&start).await.unwrap();
+    click(tabs, Pointer::Left, 120).await;
+    let taken = tabs.take_in(context).await;
+    tabs.switch("tab-2").unwrap();
+    let connection = context.connection();
+    let mut events = connection.events();
+    connection
+        .call_raw(
+            "Target.setDiscoverTargets",
+            serde_json::json!({ "discover": true }),
+        )
+        .await
+        .unwrap();
+
+    // A window a script opened may close itself.
+    let popup = tabs.get(Some("tab-2")).unwrap();
+    popup
+        .tab
+        .page()
+        .call(&Evaluate {
+            expression: "window.close()".into(),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+        })
+        .await
+        .unwrap();
+    let closed = destroyed(&mut events).await;
+    let popup_target = popup.tab.page().target_id().to_string();
+    let gone = tabs.take_in(context).await;
+    let ids: Vec<_> = tabs.open.iter().map(|open| open.id.clone()).collect();
+    let current = tabs.current().map(str::to_owned);
+
+    assert_eq!(
+        (taken.taken, closed == popup_target, gone, ids, current),
+        (
+            vec!["tab-2".to_owned()],
+            true,
+            PageTabs {
+                gone: vec!["tab-2".to_owned()],
+                ..PageTabs::default()
+            },
+            vec!["tab-1".to_owned()],
+            Some("tab-1".to_owned()),
         )
     );
     drop(held);

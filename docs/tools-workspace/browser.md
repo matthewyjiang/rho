@@ -42,7 +42,9 @@ without one.
 A tab a page opens, such as from a link with `target="_blank"`, a middle
 click or `window.open`, becomes one of the session's tabs. The reply to the
 call that opened it, or the next `list_tabs`, names it, and the current tab
-stays current until the agent switches.
+stays current until the agent switches. A tab that closes itself, as a
+sign-in popup does when it finishes, leaves the session's tabs the same way,
+and frees its place; if it was current, the last tab opened becomes current.
 
 ## Reading a page
 
