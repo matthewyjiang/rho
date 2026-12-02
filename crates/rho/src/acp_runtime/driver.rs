@@ -1,6 +1,7 @@
 //! Foreground ACP driver. All terminal writes remain in session::settle.
 
 use super::{
+    agent_tools::{self, AgentTools, Served},
     asks::{self, Asker, PendingAsk},
     elicitation::AgentForm,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
@@ -115,10 +116,13 @@ pub(super) struct DriverContext<'a> {
     pub(super) person: Option<&'a Person>,
 }
 
+/// Runs one agent process's session to its end. `tools`, when set, are
+/// served to the agent over the connection ([`agent_tools`]).
 pub(super) async fn run<P: AcpAgentPolicy>(
     transport: impl ConnectTo<Client> + 'static,
     policy: P,
     context: DriverContext<'_>,
+    tools: Option<Arc<dyn AgentTools>>,
 ) -> Result<DriverOutcome, String> {
     let DriverContext {
         prompt,
@@ -131,6 +135,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
     } = context;
     let attendance = Attendance::of(person);
+    // The guard ends the server's calls however the run ends.
+    let (served, _ends_calls) = tools.map(Served::new).unzip();
+    let mcp = served.clone();
     // Reborrow so a post-connection cancel outcome can still render.
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let policy = Arc::new(Mutex::new(policy));
@@ -139,7 +146,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let extension_tx = events_tx.clone();
     let outcome = Client.v1()
         .name("rho")
-        .on_receive_request(async move |request: UntypedMessage, responder, _cx| {
+        .on_receive_request(async move |request: UntypedMessage, responder, cx| {
+            if request.method == agent_tools::MCP_MESSAGE {
+                agent_tools::answer(mcp.as_ref(), request, responder, &cx)?;
+                return Ok(Handled::Yes);
+            }
             // Static handlers run BEFORE ActiveSession's dynamic handler.
             // Decline all session-scoped requests so permissions and scoped
             // extensions arrive through read_update, never this catch-all.
@@ -157,6 +168,17 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 result = handshake::initialize(&cx, &policy, attendance) => result?,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
+            // Declared only to an agent that can call it; one that cannot is
+            // told nothing of it, and the run says so.
+            let served = match (served.as_deref(), features.mcp_over_acp) {
+                (Some(served), true) => Some(served),
+                (Some(_), false) => {
+                    render(renderer, sink, AgentEvent::Notice("acp: the agent takes no MCP server over its connection (mcpCapabilities.acp), so it gets none of rho's tools".into()));
+                    None
+                }
+                (None, _) => None,
+            };
+            let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have
             // no deadline.
             let (session, response) = match resume {
@@ -166,7 +188,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                         setup = bounded(
                             "session/new",
-                            cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta))
+                            cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
                                 .block_task()
                                 .start_session(),
                         ) => setup?,
@@ -182,7 +204,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                         setup = bounded(
                             "session/resume",
-                            cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta))
+                            cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
                                 .block_task()
                                 .start_session(),
                         ) => setup?,
@@ -190,6 +212,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     (session, SetUpBy::Resume(response))
                 }
             };
+            if let Some(served) = served {
+                served.set_up(session.session_id().clone());
+            }
             tokio::select! {
                 biased;
                 // Before its prompt: the agent's session never got the
@@ -200,7 +225,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person }, &events_tx, &mut events_rx).await
         }).await;
     match outcome {
         Ok(outcome) => Ok(outcome),
@@ -296,6 +321,7 @@ async fn turns<P: AcpAgentPolicy>(
     mut session: ActiveSession<'_, Agent>,
     policy: &Mutex<P>,
     features: AgentFeatures,
+    served: Option<&Served>,
     context: DriverContext<'_>,
     events_tx: &mpsc::UnboundedSender<AgentEvent>,
     events_rx: &mut mpsc::UnboundedReceiver<AgentEvent>,
@@ -362,7 +388,7 @@ async fn turns<P: AcpAgentPolicy>(
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
                     let asking = Asker { person, cancellation, cancelled_by_us };
-                    asks.extend(dispatch_update(dispatch.into_raw(), policy, renderer, sink, &mut tracking, asking, events_tx).await?);
+                    asks.extend(dispatch_update(dispatch.into_raw(), Deciders { policy, served }, renderer, sink, &mut tracking, asking, events_tx).await?);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
                             let request = steering::request(session.session_id(), &frame_parent_message(&text))?;
@@ -488,17 +514,39 @@ fn is_turn_content(update: &SessionUpdate) -> bool {
     }
 }
 
+/// Who decides the agent's permission asks: the tools' owner, as each call
+/// runs, for a tool the run serves; the policy for the rest.
+struct Deciders<'p, P> {
+    policy: &'p Mutex<P>,
+    served: Option<&'p Served>,
+}
+
+impl<P: AcpAgentPolicy> Deciders<'_, P> {
+    fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
+        // The tools are asked outside the policy's lock.
+        let named = self.policy.lock().expect("ACP policy").agent_tool(request);
+        if named.is_some_and(|name| self.served.is_some_and(|served| served.serves(name))) {
+            return PermissionDecision::AllowOnce;
+        }
+        self.policy
+            .lock()
+            .expect("ACP policy")
+            .decide_permission(request)
+    }
+}
+
 /// Handles one session message, and returns what it asked the person,
 /// which the turn waits on alongside its updates.
 async fn dispatch_update<'a, P: AcpAgentPolicy>(
     dispatch: Dispatch,
-    policy: &Mutex<P>,
+    deciders: Deciders<'_, P>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
     tracking: &mut UpdateTracking,
     asker: Asker<'a>,
     events: &mpsc::UnboundedSender<AgentEvent>,
 ) -> Result<Option<PendingAsk<'a>>, Error> {
+    let Deciders { policy, .. } = deciders;
     let cancelled_by_us = asker.cancelled_by_us;
     // At most one request per message; the closures below share it.
     let pending = Mutex::new(None);
@@ -529,10 +577,7 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let decision = policy
-                .lock()
-                .expect("ACP policy")
-                .decide_permission(&request);
+            let decision = deciders.decide(&request);
             let outcome = match (decision, asker.attended()) {
                 _ if cancelled_by_us => RequestPermissionOutcome::Cancelled,
                 (PermissionDecision::AskPerson(asking), Some(attended)) => {

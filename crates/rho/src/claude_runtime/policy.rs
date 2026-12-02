@@ -16,8 +16,8 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     acp_runtime::{
-        permission::PermissionDecision, person::Attendance, AcpAgentPolicy, AcpSpawnPlan,
-        ExtensionAnswer,
+        agent_tools::SERVER_NAME, permission::PermissionDecision, person::Attendance,
+        AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer,
     },
     agent::PromptPolicy,
     cli_runtime::{
@@ -41,6 +41,15 @@ const RATE_LIMIT_META: &str = "_claude/rateLimit";
 const MODEL_META: &str = "_claude/model";
 /// The adapter's highest-priority session model source.
 const MODEL_ENV: &str = "ANTHROPIC_MODEL";
+/// How long Claude Code waits on one MCP tool call, in milliseconds.
+const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
+/// No limit, as Rho's own tool calls have none: a question waits on a
+/// person. Receipt: Claude Code 2.1.333 failed a call to a server Rho
+/// served over ACP at 60 s by default ("The operation timed out"), and
+/// with this value a 65 s and a 90 s call both returned. It is the
+/// largest JavaScript timer delay (2^31 - 1 ms, about 24.8 days); a larger
+/// one fires at once.
+const MCP_TOOL_TIMEOUT_MS: &str = "2147483647";
 
 /// What one Claude session is asked to be.
 #[derive(Clone, Debug)]
@@ -193,6 +202,7 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .model
             .iter()
             .map(|model| (MODEL_ENV.into(), model.into()))
+            .chain([(MCP_TOOL_TIMEOUT_ENV.into(), MCP_TOOL_TIMEOUT_MS.into())])
             .collect();
         Ok(AcpSpawnPlan {
             argv: Vec::new(),
@@ -235,6 +245,23 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
         self.fence()
             .map_or(PermissionDecision::Reject, |fence| fence.decide(request))
+    }
+
+    /// claude-agent-acp names the tool an ask is for in
+    /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool:
+    /// `mcp__<server>__<tool>`. `strictMcpConfig` keeps every server but
+    /// the run's own out, so one named for Rho's server is Rho's.
+    fn agent_tool<'a>(&self, request: &'a RequestPermissionRequest) -> Option<&'a str> {
+        request
+            .tool_call
+            .meta
+            .as_ref()?
+            .get("claudeCode")?
+            .get("toolName")?
+            .as_str()?
+            .strip_prefix("mcp__")?
+            .strip_prefix(SERVER_NAME)?
+            .strip_prefix("__")
     }
 
     fn leave_plan(&mut self, to: PermissionMode) -> bool {

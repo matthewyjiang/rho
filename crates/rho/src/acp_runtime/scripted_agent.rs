@@ -7,12 +7,13 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthenticateRequest, AuthenticateResponse, CancelNotification,
-        InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
-        PermissionOption, PromptRequest, PromptResponse, RequestPermissionRequest,
-        ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities, SessionConfigOption,
-        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
-        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
-        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
+        InitializeRequest, InitializeResponse, McpCapabilities, NewSessionRequest,
+        NewSessionResponse, PermissionOption, PromptRequest, PromptResponse,
+        RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
+        SessionConfigOption, SessionMode, SessionModeState, SessionNotification,
+        SessionResumeCapabilities, SessionUpdate, SetSessionConfigOptionRequest,
+        SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
+        ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -65,6 +66,15 @@ pub(crate) struct Script {
     /// of `turns`, in a process that resumed its session.
     #[serde(default)]
     pub(crate) resumed_turns: Option<Vec<Vec<Step>>>,
+    /// Advertise `mcpCapabilities.acp`: take MCP servers carried over the
+    /// connection, as claude-agent-acp does.
+    #[serde(default)]
+    pub(crate) mcp_over_acp: bool,
+    /// `mcp/message` envelopes sent, in order, before `session/new` is
+    /// answered, as claude-agent-acp discovers and lists a server while it
+    /// sets the session up; `"$server"` as in [`Step::Mcp`].
+    #[serde(default)]
+    pub(crate) setup_mcp: Vec<Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,6 +91,13 @@ pub(crate) enum Step {
     Extension {
         method: String,
         params: Value,
+    },
+    /// An `mcp/message` request, as the agent's MCP client sends one to a
+    /// server the client declared over ACP: `envelope` is its params, with
+    /// `"$server"` standing for the id of the `acp` server the session's
+    /// setup declared and `"$session"` for the session's id.
+    Mcp {
+        envelope: Value,
     },
     Stop {
         reason: StopReason,
@@ -132,6 +149,31 @@ impl Record {
     fn push_reply(&mut self, reply: Value) {
         self.write_journal(&json!({"reply": reply}));
         self.replies.push(reply);
+    }
+
+    /// Each session setup request's method and the `mcpServers` it
+    /// declared, in order.
+    pub(crate) fn declared_servers(&self) -> Vec<(String, Vec<Value>)> {
+        self.requests
+            .iter()
+            .filter_map(|request| {
+                let method = request["method"].as_str()?;
+                matches!(method, "session/new" | "session/resume").then(|| {
+                    let servers = request["params"]["mcpServers"].as_array();
+                    (method.to_owned(), servers.cloned().unwrap_or_default())
+                })
+            })
+            .collect()
+    }
+
+    /// The id of the `acp` MCP server the last session setup declared.
+    fn declared_server(&self) -> String {
+        let (_, servers) = self.declared_servers().pop().unwrap_or_default();
+        servers
+            .iter()
+            .find(|server| server["type"] == "acp")
+            .and_then(|server| server["serverId"].as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
 
     fn write_journal(&mut self, entry: &Value) {
@@ -197,6 +239,7 @@ impl ScriptedAgent {
         let authenticate_record = Arc::clone(&record);
         let new_record = Arc::clone(&record);
         let new_error = script.new_session_error;
+        let setup_mcp = script.setup_mcp;
         let modes = script.modes;
         let mode_record = Arc::clone(&record);
         let mode_error = script.set_mode_error;
@@ -229,6 +272,7 @@ impl ScriptedAgent {
         let prompt_turn_live = Arc::clone(&turn_live);
         let steer_record = Arc::clone(&record);
         let advertise_steering = script.steering;
+        let mcp_over_acp = script.mcp_over_acp;
         let steer_reply = match script.steer_error {
             Some(message) => Err(message),
             None => Ok(script
@@ -246,10 +290,13 @@ impl ScriptedAgent {
                         None => responder.respond(
                             InitializeResponse::new(ProtocolVersion::V1)
                                 .agent_capabilities(
-                                    AgentCapabilities::new().session_capabilities(
-                                        SessionCapabilities::new()
-                                            .resume(resumes.then(SessionResumeCapabilities::new)),
-                                    ),
+                                    AgentCapabilities::new()
+                                        .session_capabilities(
+                                            SessionCapabilities::new().resume(
+                                                resumes.then(SessionResumeCapabilities::new),
+                                            ),
+                                        )
+                                        .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp)),
                                 )
                                 .meta(
                                     advertise_steering
@@ -272,25 +319,30 @@ impl ScriptedAgent {
                 agent_client_protocol::on_receive_request!(),
             )
             .on_receive_request(
-                async move |request: NewSessionRequest, responder, _cx| {
+                async move |request: NewSessionRequest, responder, cx| {
                     record_request(&new_record, "session/new", &request);
-                    match &new_error {
-                        Some(message) => responder.respond_with_error(fake_error(message)),
-                        None => responder.respond(
-                            NewSessionResponse::new("scripted-session")
-                                .modes(SessionModeState::new(
-                                    "agent",
-                                    modes
-                                        .iter()
-                                        .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
-                                        .collect(),
-                                ))
-                                .config_options(
-                                    (!new_config_options.is_empty())
-                                        .then(|| new_config_options.clone()),
-                                ),
-                        ),
+                    if let Some(message) = &new_error {
+                        return responder.respond_with_error(fake_error(message));
                     }
+                    let response = NewSessionResponse::new("scripted-session")
+                        .modes(SessionModeState::new(
+                            "agent",
+                            modes
+                                .iter()
+                                .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
+                                .collect(),
+                        ))
+                        .config_options(
+                            (!new_config_options.is_empty()).then(|| new_config_options.clone()),
+                        );
+                    // Off the dispatch loop, which must stay free to take
+                    // Rho's answers.
+                    let (record, setup_mcp) = (Arc::clone(&new_record), setup_mcp.clone());
+                    let connection = cx.clone();
+                    cx.spawn(async move {
+                        send_mcp(&connection, &record, setup_mcp, "scripted-session").await?;
+                        responder.respond(response)
+                    })
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -412,6 +464,51 @@ impl ScriptedAgent {
     }
 }
 
+/// Sends `envelopes` as `mcp/message` requests to the server the last
+/// session setup declared, in order, recording each reply.
+async fn send_mcp(
+    cx: &ConnectionTo<Client>,
+    record: &Mutex<Record>,
+    envelopes: Vec<Value>,
+    session: &str,
+) -> Result<(), agent_client_protocol::Error> {
+    for envelope in envelopes {
+        let server = record.lock().expect("script record").declared_server();
+        let envelope = substitute(envelope, &server, session);
+        let response = cx
+            .send_request(UntypedMessage::new("mcp/message", envelope)?)
+            .block_task()
+            .await;
+        let reply = match response {
+            Ok(result) => json!({"method": "mcp/message", "result": result}),
+            Err(error) => json!({"method": "mcp/message", "error": error}),
+        };
+        record.lock().expect("script record").push_reply(reply);
+    }
+    Ok(())
+}
+
+/// `value` with each `"$server"` and `"$session"` string replaced.
+fn substitute(value: Value, server: &str, session: &str) -> Value {
+    match value {
+        Value::String(text) if text == "$server" => Value::String(server.to_owned()),
+        Value::String(text) if text == "$session" => Value::String(session.to_owned()),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| substitute(item, server, session))
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, item)| (key, substitute(item, server, session)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize) {
     record
         .lock()
@@ -483,6 +580,10 @@ async fn play_turn(
                     Err(error) => json!({"method": method, "error": error}),
                 };
                 record.lock().expect("script record").push_reply(reply);
+            }
+            Step::Mcp { envelope } => {
+                let session = request.session_id.to_string();
+                send_mcp(&cx, &record, vec![envelope], &session).await?;
             }
             Step::Stop { reason } => {
                 turn_live.store(false, Ordering::SeqCst);

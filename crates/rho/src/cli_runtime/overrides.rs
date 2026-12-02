@@ -27,6 +27,9 @@ pub(crate) struct CliSessionOverrides {
     /// attends, which then advertises forms and puts asks its policy
     /// leaves to a person to them ([`crate::acp_runtime::person`]).
     pub(crate) person: Option<crate::acp_runtime::person::Person>,
+    /// Rho's tools the run serves its ACP agent, when its host offers
+    /// them ([`crate::acp_runtime::agent_tools`]).
+    pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,
 }
 
 pub(crate) type BeforeSpawn =
