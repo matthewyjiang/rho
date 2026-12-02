@@ -289,13 +289,22 @@ impl Sessions {
             ..TurnRecord::starting(digest.clone())
         };
         let id = record.id.clone();
-        let (budget, grant) = match self
-            .jobs
-            .start_turn(&session.job, record, with.grant.clone())
-        {
-            // Told under the turn lock, which the last turn's end is told
-            // under too, so the feed never says `running` before the last
-            // turn's end, nor a turn's end after the next turn began.
+        // A turn the daemon starts to deliver finished work has yet to take
+        // it, so clients hear how that work ended before they hear the turn
+        // begin.
+        session.report_background();
+        // Told under the turn lock, which the last turn's end is told under
+        // too, so the feed never says `running` before the last turn's end,
+        // nor a turn's end after the next turn began; and with the job's
+        // move, so a client that saw it in the job list attaches to it.
+        let started = session.feed.publish_change(|| {
+            let started = self
+                .jobs
+                .start_turn(&session.job, record, with.grant.clone());
+            let told = started.as_ref().ok().map(|(moved, _)| state_event(moved));
+            (started, told)
+        });
+        let (budget, grant) = match started {
             Ok((moved, grant)) => {
                 // This turn takes the place of the one that would continue
                 // a turn the restart interrupted (see `restart_resume`).
@@ -308,11 +317,6 @@ impl Sessions {
                 // Only the prompt that started it says whether it owes a
                 // session a notice (see `peer_wake`).
                 session.peer_wake.forget();
-                // A turn the daemon starts to deliver finished work has yet
-                // to take it, so clients hear how that work ended before
-                // they hear the turn begin.
-                session.report_background();
-                session.feed.publish([state_event(&moved)]);
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {

@@ -296,10 +296,28 @@ impl Feed {
     /// Sends `events` to every attached client, in order, timed now, and
     /// buffers them.
     pub(super) fn publish<E: Into<FeedEvent>>(&self, events: impl IntoIterator<Item = E>) {
+        self.publish_change(|| ((), events));
+    }
+
+    /// Runs `change` holding the feed's lock and [`Self::publish`]es the
+    /// events it returns with its result: a client attaching meanwhile
+    /// waits, then sees those events. So a client that read the change
+    /// elsewhere first, as the job list tells a job's state, never attaches
+    /// to a feed that has yet to tell it. `change` must not touch this feed,
+    /// whose lock is not reentrant, and takes its own locks after the
+    /// feed's: the job registry's, which takes no other, holds it through
+    /// the record's write.
+    pub(super) fn publish_change<T, E, I>(&self, change: impl FnOnce() -> (T, I)) -> T
+    where
+        E: Into<FeedEvent>,
+        I: IntoIterator<Item = E>,
+    {
         let mut state = self.state();
+        let (result, events) = change();
         for event in events {
             state.push(event);
         }
+        result
     }
 
     /// Tells attached clients the session's options are now `options`,
