@@ -299,9 +299,9 @@ impl Sessions {
 }
 
 /// Applies `change` to `turns`, an agent's session, for its next turn on:
-/// its permission mode, or an Antigravity agent's model. Anything else is
-/// the agent's own. Answers with the session's options, which its clients
-/// are told.
+/// its permission mode, or its model, of its agent's provider. Anything
+/// else is the agent's own. Answers with the session's options, which its
+/// clients are told.
 fn agent_change(
     session: &LoadedSession,
     turns: &mut AcpTurns,
@@ -309,12 +309,12 @@ fn agent_change(
 ) -> Result<wire::SessionOptions, RpcError> {
     let changed = match change {
         Change::PermissionMode(mode) => turns.set_permission_mode(mode),
-        Change::Model { model, .. } if model.provider == turns.options().model.current.provider => {
+        Change::Model { model, .. } if model.provider == turns.provider() => {
             turns.set_model(model.model)
         }
         Change::Model { model, .. } => Err(anyhow::anyhow!(
             "its agent runs on {}, not {}",
-            turns.options().model.current.provider,
+            turns.provider(),
             model.provider
         )),
         Change::Reasoning(_)

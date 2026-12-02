@@ -4,13 +4,13 @@
 
 use super::{
     permission::{Asking, PermissionDecision},
-    person::{Person, PersonAnswer, PersonAsk},
+    person::{Heard, Person, PersonAnswer, PersonAsk},
     scripted_agent::{Record, Script, ScriptedAgent, Step},
     session::run_on_channel,
     test_support::*,
     AcpSessionRequest,
 };
-use crate::subagent::RunState;
+use crate::{permission::PermissionMode, subagent::RunState};
 use agent_client_protocol::{
     v1::schema::{
         ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind, SessionUpdate,
@@ -23,20 +23,34 @@ use rho_sdk::{HostInputResponse, HostInputSource};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-/// What the person heard, in order: each ask's kind and what it shows.
-type Heard = Arc<Mutex<Vec<(String, String)>>>;
+/// What the person heard, in order: each ask's kind and what it shows, and
+/// the mode the agent left plan mode for.
+type Noted = Arc<Mutex<Vec<(String, String)>>>;
 
 /// A person who approves every plan and tool call and picks `Blue` for
-/// each form's `question_0`, noting what each ask showed.
-fn approving_person() -> (Person, Heard) {
-    let (person, mut asks) = Person::channel();
-    let heard = Heard::default();
-    let noted = Arc::clone(&heard);
+/// each form's `question_0`, noting what they heard.
+fn approving_person() -> (Person, Noted) {
+    let (person, mut heard) = Person::channel();
+    let noted = Noted::default();
+    let noting = Arc::clone(&noted);
     tokio::spawn(async move {
-        while let Some(asked) = asks.recv().await {
+        while let Some(heard) = heard.recv().await {
+            let asked = match heard {
+                Heard::Asked(asked) => asked,
+                Heard::LeftPlan(mode) => {
+                    let left = ("left".to_owned(), mode.as_str().to_owned());
+                    noting.lock().unwrap().push(left);
+                    continue;
+                }
+            };
             let (note, answer) = match asked.ask {
-                PersonAsk::Tool { title, .. } => (("tool", title), PersonAnswer::Allow),
-                PersonAsk::PlanExit { plan, .. } => (("plan", plan), PersonAnswer::Allow),
+                PersonAsk::Tool { title, .. } => {
+                    (("tool", title.unwrap_or_default()), PersonAnswer::Allow)
+                }
+                PersonAsk::PlanExit { plan, to, .. } => (
+                    ("plan", format!("{plan} -> {}", to.as_str())),
+                    PersonAnswer::Allow,
+                ),
                 PersonAsk::Form { request, .. } => {
                     let questions = request
                         .questions()
@@ -50,14 +64,14 @@ fn approving_person() -> (Person, Heard) {
                     (("form", questions), PersonAnswer::Form(Ok(answers)))
                 }
             };
-            noted
+            noting
                 .lock()
                 .unwrap()
                 .push((note.0.to_owned(), note.1.to_owned()));
             let _ = asked.reply.send(answer);
         }
     });
-    (person, heard)
+    (person, noted)
 }
 
 /// What the agent heard: its requests and its replies to Rho's answers.
@@ -87,6 +101,17 @@ async fn exercise(request: AcpSessionRequest, policy: TestPolicy, script: Script
 /// Claude's `ExitPlanMode` ask: approving it (`allow_once`) moves Claude
 /// to `default`.
 fn plan_exit() -> Vec<Step> {
+    plan_exit_offering(vec![
+        PermissionOption::new(
+            "exit-plan-default",
+            "Yes, manually approve edits",
+            PermissionOptionKind::AllowOnce,
+        ),
+        PermissionOption::new("plan-no", "No", PermissionOptionKind::RejectOnce),
+    ])
+}
+
+fn plan_exit_offering(options: Vec<PermissionOption>) -> Vec<Step> {
     vec![
         Step::Update {
             update: Box::new(SessionUpdate::ToolCall(
@@ -100,14 +125,7 @@ fn plan_exit() -> Vec<Step> {
                     .kind(ToolKind::SwitchMode)
                     .raw_input(json!({"plan": "ship it"})),
             )),
-            options: vec![
-                PermissionOption::new(
-                    "exit-plan-default",
-                    "Yes, manually approve edits",
-                    PermissionOptionKind::AllowOnce,
-                ),
-                PermissionOption::new("plan-no", "No", PermissionOptionKind::RejectOnce),
-            ],
+            options,
         },
     ]
 }
@@ -168,11 +186,12 @@ fn capabilities(record: &AgentHeard) -> Value {
 }
 
 // Covers: in a run a person attends, `initialize` advertises forms; a plan
-// exit the policy leaves to the person reaches them with its plan, and
-// their approval selects the agent's `allow_once` and moves the policy to
-// the mode the agent then switches to, so the switch keeps the run; a form
-// reaches them as questions, and their answer goes back as the form's
-// content. Owner: ACP driver (asks put to a person).
+// exit the policy leaves to the person reaches them with its plan and the
+// mode it leads to, and their approval selects the agent's `allow_once`,
+// moves the policy to the mode the agent then switches to, so the switch
+// keeps the run, and tells the person the agent left; a form reaches them
+// as questions, and their answer goes back as the form's content.
+// Owner: ACP driver (asks put to a person).
 #[tokio::test]
 async fn an_attended_run_puts_plan_exits_and_forms_to_the_person() {
     let dir = tempfile::tempdir().unwrap();
@@ -180,7 +199,9 @@ async fn an_attended_run_puts_plan_exits_and_forms_to_the_person() {
     let mut request = request(dir.path(), None);
     request.overrides.person = Some(person);
     let mut policy = TestPolicy::new(dir.path());
-    policy.decision = PermissionDecision::AskPerson(Asking::PlanExit);
+    policy.decision = PermissionDecision::AskPerson(Asking::PlanExit {
+        to: PermissionMode::Supervised,
+    });
     policy.mode = Some("plan".into());
     policy.plan_exit_to = Some("default".into());
     let mut turn = plan_exit();
@@ -211,7 +232,8 @@ async fn an_attended_run_puts_plan_exits_and_forms_to_the_person() {
             RunState::Ok,
             json!({"form": {}}),
             vec![
-                ("plan".to_owned(), "ship it".to_owned()),
+                ("plan".to_owned(), "ship it -> supervised".to_owned()),
+                ("left".to_owned(), "supervised".to_owned()),
                 ("form".to_owned(), "question_0,question_0_custom".to_owned()),
             ],
             vec![
@@ -251,6 +273,46 @@ async fn an_unattended_run_fails_a_persons_asks_closed() {
                 }}),
                 json!({"method": "elicitation/create", "result": {"action": "cancel"}}),
             ],
+        )
+    );
+}
+
+// Covers: a plan the person approves that the agent offers no `allow_once`
+// for is rejected, and the person is not told the agent left plan mode.
+// Owner: ACP driver (asks put to a person).
+#[tokio::test]
+async fn an_approved_plan_the_agent_cannot_take_keeps_the_run_in_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let (person, heard) = approving_person();
+    let mut request = request(dir.path(), None);
+    request.overrides.person = Some(person);
+    let mut policy = TestPolicy::new(dir.path());
+    policy.decision = PermissionDecision::AskPerson(Asking::PlanExit {
+        to: PermissionMode::Supervised,
+    });
+    policy.mode = Some("plan".into());
+    policy.plan_exit_to = Some("default".into());
+    let mut turn = plan_exit_offering(vec![PermissionOption::new(
+        "plan-no",
+        "No",
+        PermissionOptionKind::RejectOnce,
+    )]);
+    turn.extend(end("done"));
+    let script = Script {
+        modes: vec!["plan".into(), "default".into()],
+        turns: vec![turn],
+        ..Script::default()
+    };
+
+    let record = exercise(request, policy, script).await;
+
+    assert_eq!(
+        (heard.lock().unwrap().clone(), record.replies),
+        (
+            vec![("plan".to_owned(), "ship it -> supervised".to_owned())],
+            vec![json!({"method": "session/request_permission", "result": {
+                "outcome": {"outcome": "selected", "optionId": "plan-no"}
+            }})],
         )
     );
 }

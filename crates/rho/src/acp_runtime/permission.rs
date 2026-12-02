@@ -4,6 +4,8 @@ use agent_client_protocol::v1::schema::{
     PermissionOption, PermissionOptionKind, RequestPermissionOutcome, SelectedPermissionOutcome,
 };
 
+use crate::permission::PermissionMode;
+
 /// What an agent policy decided for one `session/request_permission`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PermissionDecision {
@@ -22,8 +24,9 @@ pub(crate) enum Asking {
     /// A tool call.
     Tool,
     /// Leaving plan mode: the agent's `allow_once` approves its plan and
-    /// moves it to the mode [`super::AcpAgentPolicy::leave_plan`] names.
-    PlanExit,
+    /// moves it to `to`, which [`super::AcpAgentPolicy::leave_plan`] then
+    /// fences.
+    PlanExit { to: PermissionMode },
 }
 
 pub(crate) fn choose_option(

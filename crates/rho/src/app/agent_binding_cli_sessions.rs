@@ -107,11 +107,13 @@ impl BoundAgent {
 }
 
 /// A bound agent on an external runtime (Claude Code, Antigravity), which
-/// runs its turns itself over ACP. Only [`BoundAgent::into_external`] makes
-/// one, so it never holds a Rho agent.
+/// runs its turns itself over ACP, and whether a person attends its runs.
+/// Only [`BoundAgent::into_external`] makes one, so it never holds a Rho
+/// agent.
 #[derive(Clone)]
 pub(crate) struct ExternalAgent {
     agent: BoundAgent,
+    attendance: Attendance,
 }
 
 /// One run of an [`ExternalAgent`]: its runtime's session request.
@@ -121,13 +123,17 @@ pub(in crate::app) enum ExternalLaunch {
 }
 
 impl BoundAgent {
-    /// This agent as one on an external runtime, or itself back when Rho's
-    /// own loop runs it.
+    /// This agent as one on an external runtime, whose runs nobody attends
+    /// until [`ExternalAgent::attended_as`] says otherwise, or itself back
+    /// when Rho's own loop runs it.
     pub(crate) fn into_external(self) -> Result<ExternalAgent, BoundAgent> {
         match &self.runtime {
             BoundRuntime::Rho { .. } => Err(self),
             BoundRuntime::ClaudeCli { .. } | BoundRuntime::Antigravity { .. } => {
-                Ok(ExternalAgent { agent: self })
+                Ok(ExternalAgent {
+                    agent: self,
+                    attendance: Attendance::Unattended,
+                })
             }
         }
     }
@@ -136,6 +142,15 @@ impl BoundAgent {
 impl ExternalAgent {
     pub(crate) fn agent(&self) -> &BoundAgent {
         &self.agent
+    }
+
+    /// The agent, whose runs `attendance` describes.
+    pub(crate) fn attended_as(self, attendance: Attendance) -> Self {
+        Self { attendance, ..self }
+    }
+
+    pub(crate) fn attendance(&self) -> Attendance {
+        self.attendance
     }
 
     /// The permission mode the agent's runs take: the one it was bound in,
@@ -152,55 +167,57 @@ impl ExternalAgent {
         }
     }
 
-    /// Runs the agent's later runs in `mode`, which runs `attendance`
-    /// describes take; one its runtime's fence refuses is refused, and the
-    /// mode stays as it was.
-    pub(crate) fn set_permission_mode(
-        &mut self,
-        mode: PermissionMode,
-        attendance: Attendance,
-    ) -> anyhow::Result<()> {
-        match &mut self.agent.runtime {
+    /// Whether the agent's runtime fences a run in `mode`, as the agent's
+    /// runs are attended; why not when it refuses.
+    pub(crate) fn admits(&self, mode: PermissionMode) -> anyhow::Result<()> {
+        match &self.agent.runtime {
             BoundRuntime::ClaudeCli {
-                permission_mode,
                 tools,
                 inherit_claude_config,
                 ..
             } => {
-                ClaudeFence::new(mode, tools, *inherit_claude_config, attendance)?;
-                *permission_mode = mode;
+                ClaudeFence::new(mode, tools, *inherit_claude_config, self.attendance)?;
             }
-            BoundRuntime::Antigravity {
-                permission_mode,
-                tools,
-                ..
-            } => {
+            BoundRuntime::Antigravity { tools, .. } => {
                 AntigravityFence::new(mode, tools)?;
-                *permission_mode = mode;
             }
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
         Ok(())
     }
 
-    /// The permission modes [`Self::set_permission_mode`] takes.
-    pub(crate) fn permission_modes(&self, attendance: Attendance) -> Vec<PermissionMode> {
+    /// Runs the agent's later runs in `mode`; one its runtime's fence
+    /// refuses is refused, and the mode stays as it was.
+    pub(crate) fn set_permission_mode(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
+        self.admits(mode)?;
+        match &mut self.agent.runtime {
+            BoundRuntime::ClaudeCli {
+                permission_mode, ..
+            }
+            | BoundRuntime::Antigravity {
+                permission_mode, ..
+            } => *permission_mode = mode,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
+        Ok(())
+    }
+
+    /// The permission modes [`Self::admits`].
+    pub(crate) fn permission_modes(&self) -> Vec<PermissionMode> {
         PermissionMode::ALL
             .into_iter()
-            .filter(|&mode| self.clone().set_permission_mode(mode, attendance).is_ok())
+            .filter(|&mode| self.admits(mode).is_ok())
             .collect()
     }
 
-    /// Runs the agent's later runs on `model`, for a runtime that takes a
-    /// model per run (Antigravity's `model` option); `false` for one whose
-    /// model the agent's definition alone sets (Claude Code).
-    pub(crate) fn set_model(&mut self, model: String) -> bool {
+    /// Runs the agent's later runs on `model`: each run is a process of its
+    /// own, which takes its model as it starts (Claude Code's
+    /// `ANTHROPIC_MODEL`, Antigravity's `model` option). The agent refuses
+    /// a model it does not offer as that run starts.
+    pub(crate) fn set_model(&mut self, model: String) {
         match &mut self.agent.runtime {
-            BoundRuntime::Antigravity { model: pinned, .. } => {
-                *pinned = Some(model);
-                true
-            }
-            BoundRuntime::ClaudeCli { .. } => false,
+            BoundRuntime::ClaudeCli { model: pinned, .. }
+            | BoundRuntime::Antigravity { model: pinned, .. } => *pinned = Some(model),
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
     }

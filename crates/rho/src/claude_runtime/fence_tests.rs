@@ -163,10 +163,11 @@ fn rho_permission_modes_map_to_the_claude_fence() {
 
 // Covers: in a run a person attends, no declared tool runs unasked, but in
 // Auto; Supervised opens in Claude's `default` mode with no settings and
-// puts every ask to the person; Plan
-// puts only a plan exit to them, and an approved plan moves the fence to
-// Supervised's answers in the `default` mode; Bypass asks the person; Auto
-// keeps rejecting. Owner: Claude fence (who answers Claude's asks).
+// puts every ask to the person; Plan loads no settings either, adds
+// `ExitPlanMode`, and puts only a plan exit to them, leading to
+// Supervised, whose answers an approved plan moves the fence to in the
+// `default` mode; Bypass asks the person; Auto keeps rejecting.
+// Owner: Claude fence (who answers Claude's asks).
 #[test]
 fn attended_runs_put_asks_to_the_person_by_mode() {
     use agent_client_protocol::v1::schema::{ToolCallUpdate, ToolCallUpdateFields};
@@ -181,20 +182,19 @@ fn attended_runs_put_asks_to_the_person_by_mode() {
         )
     };
     let write = request(ToolKind::Edit, serde_json::json!({"file_path": "a.rs"}));
-    let plan_exit = request(ToolKind::SwitchMode, serde_json::json!({"plan": "do it"}));
+    // As claude-agent-acp 0.114.0 sent it, with no plan in its input.
+    let plan_exit = request(ToolKind::SwitchMode, serde_json::json!({}));
     let ask = |mode| {
         let mut fence = ClaudeFence::new(mode, &tools(&["Read"]), false, Attendance::Attended)
             .expect("the mode binds attended");
-        let asked = (fence.decide(&write), fence.decide(&plan_exit));
-        let declared_run_unasked = fence.allows_declared_tools();
-        let left = fence.leave_plan();
-        (
+        let opened = (
             shape(&fence),
-            declared_run_unasked,
-            asked,
-            left,
-            fence.decide(&write),
-        )
+            fence.allows_declared_tools(),
+            fence.added_tools(),
+        );
+        let asked = (fence.decide(&write), fence.decide(&plan_exit));
+        let left = fence.leave_plan();
+        (opened, asked, left, shape(&fence), fence.decide(&write))
     };
     let person = PermissionDecision::AskPerson(Asking::Tool);
     let reject = PermissionDecision::Reject;
@@ -206,22 +206,39 @@ fn attended_runs_put_asks_to_the_person_by_mode() {
             ask(PermissionMode::Auto),
         ],
         [
-            (("default", &[][..]), false, (person, person), false, person),
             (
-                ("default", &["project"][..]),
-                false,
-                (reject, PermissionDecision::AskPerson(Asking::PlanExit)),
-                true,
-                person
-            ),
-            (
-                ("bypassPermissions", &["project"][..]),
-                false,
+                (("default", &[][..]), false, &[][..]),
                 (person, person),
                 false,
+                ("default", &[][..]),
                 person
             ),
-            (("default", &[][..]), true, (reject, reject), false, reject),
+            (
+                (("plan", &[][..]), false, &["ExitPlanMode"][..]),
+                (
+                    reject,
+                    PermissionDecision::AskPerson(Asking::PlanExit {
+                        to: PermissionMode::Supervised
+                    })
+                ),
+                true,
+                ("default", &[][..]),
+                person
+            ),
+            (
+                (("bypassPermissions", &["project"][..]), false, &[][..]),
+                (person, person),
+                false,
+                ("bypassPermissions", &["project"][..]),
+                person
+            ),
+            (
+                (("default", &[][..]), true, &[][..]),
+                (reject, reject),
+                false,
+                ("default", &[][..]),
+                reject
+            ),
         ]
     );
 }

@@ -99,10 +99,7 @@ pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result
         },
         permission_mode,
         inherit_claude_config,
-        match overrides.person {
-            Some(_) => Attendance::Attended,
-            None => Attendance::Unattended,
-        },
+        Attendance::of(overrides.person.as_ref()),
         cwd.clone(),
         rate_limit_state_path,
     );

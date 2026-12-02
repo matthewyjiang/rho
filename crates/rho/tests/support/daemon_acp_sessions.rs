@@ -461,7 +461,8 @@ fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     std::fs::write(
         &adapter,
         format!(
-            "#!/bin/sh\nif [ \"${{1-}}\" = \"--cli\" ]; then printf '%s\\n' '{{\"loggedIn\":true}}'; exit 0; fi\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            "#!/bin/sh\nif [ \"${{1-}}\" = \"--cli\" ]; then printf '%s\\n' '{{\"loggedIn\":true}}'; exit 0; fi\nprintf '%s\\n' \"${{ANTHROPIC_MODEL-}}\" >> '{}'\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            bin.join(CLAUDE_MODELS).display(),
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_claude_journal(sandbox).display(),
@@ -478,6 +479,10 @@ fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
         .collect()
 }
 
+/// The file in the fake Claude's folder where each of its processes notes
+/// the model it was started on (`ANTHROPIC_MODEL`), a line each.
+const CLAUDE_MODELS: &str = "models";
+
 /// Where the scripted Claude of [`fake_claude_playing`] appends what it
 /// heard and answered, as JSON lines.
 fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
@@ -488,19 +493,27 @@ fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
         .join("fake-claude-bin/journal.jsonl")
 }
 
-/// What the scripted agent's journal shows of `method`: each request's
-/// `params` at `field`, or, with `field` empty, each reply's result.
-fn journaled(journal: &Path, method: &str, field: &str) -> Vec<serde_json::Value> {
+/// What [`journaled`] reads of each entry for a method.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    /// The request's `params` at this field.
+    Param(&'a str),
+    /// The result the agent's reply carried.
+    Reply,
+}
+
+/// What the scripted agent's journal shows of `method`, as `part` says.
+fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| {
             let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-            match (field.is_empty(), entry.get("request"), entry.get("reply")) {
-                (false, Some(request), _) if request["method"] == method => {
+            match (part, entry.get("request"), entry.get("reply")) {
+                (Part::Param(field), Some(request), _) if request["method"] == method => {
                     Some(request["params"][field].clone())
                 }
-                (true, _, Some(reply)) if reply["method"] == method => {
+                (Part::Reply, _, Some(reply)) if reply["method"] == method => {
                     Some(reply["result"].clone())
                 }
                 _ => None,
@@ -589,10 +602,10 @@ async fn a_person_answers_what_an_agents_session_asks() {
             questions,
             [first, again, in_plan],
             planned,
-            journaled(&journal, "session/set_mode", "modeId"),
-            journaled(&journal, "session/request_permission", ""),
-            journaled(&journal, "elicitation/create", ""),
-            journaled(&journal, "initialize", "clientCapabilities")
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/request_permission", Part::Reply),
+            journaled(&journal, "elicitation/create", Part::Reply),
+            journaled(&journal, "initialize", Part::Param("clientCapabilities"))
                 .into_iter()
                 .map(|capabilities| capabilities["elicitation"].clone())
                 .collect::<Vec<_>>(),
@@ -633,7 +646,9 @@ async fn a_person_answers_what_an_agents_session_asks() {
 
 // Covers: an Antigravity session takes a permission mode and a model a
 // person sets from its next turn on, as `session/set_mode` and the `model`
-// option, and keeps both after a daemon restart reopens it.
+// option, and keeps both after a daemon restart reopens it, even once the
+// config's mode is one the agent refuses (Supervised): the open checks the
+// mode the session keeps, not the config's.
 // Owner: daemon sessions on an external runtime (settings).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agents_session_keeps_the_mode_and_model_a_person_sets() {
@@ -668,19 +683,74 @@ async fn an_agents_session_keeps_the_mode_and_model_a_person_sets() {
     drop(client);
     daemon.kill().unwrap();
     daemon.wait().unwrap();
+    sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
     prompt(&client, &session, "Still there?", &environment).await;
-    settled_job(&sandbox, &client, &session).await;
+    let reopened = settled_job(&sandbox, &client, &session).await.state;
     let journal = fake_antigravity_journal(&sandbox);
 
     assert_eq!(
         (
-            journaled(&journal, "session/set_mode", "modeId"),
-            journaled(&journal, "session/set_config_option", "value"),
+            reopened,
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
         ),
         (
+            JobState::Completed,
             vec![serde_json::json!("plan"); 2],
             vec![serde_json::json!("gemini-3.8-flash"); 2],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Claude Code session runs its next turn on a model a person
+// picks, which its agent's process for that turn starts on, and shows it.
+// Owner: daemon sessions on an external runtime (settings).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_session_of(&sandbox, &client, "claude-asker", environment.clone()).await;
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    let shown = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::Model {
+                model: ModelRef {
+                    provider: "claude-code".into(),
+                    model: "claude-next".into(),
+                },
+                auth: None,
+                setup: false,
+            },
+        })
+        .await
+        .expect("the agent takes the model")
+        .options
+        .model
+        .current
+        .model;
+    prompt(&client, &session, "Second.", &environment).await;
+    let second = settled_job(&sandbox, &client, &session).await.state;
+    let models =
+        std::fs::read_to_string(fake_claude_journal(&sandbox).with_file_name(CLAUDE_MODELS))
+            .unwrap_or_default();
+
+    assert_eq!(
+        (
+            [first, second],
+            shown.as_str(),
+            models.lines().collect::<Vec<_>>()
+        ),
+        (
+            [JobState::Completed; 2],
+            "claude-next",
+            vec!["", "claude-next"]
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

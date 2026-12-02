@@ -56,10 +56,11 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
         Vec::new()
     }
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
-    /// The person approved the plan of a [`Asking::PlanExit`] ask: the
-    /// policy now fences the mode the agent moves to, which
-    /// [`Self::session_mode`] then names. `false` keeps the policy as it
-    /// was, for a policy that never asks to leave plan mode.
+    /// The person approved the plan of a [`Asking::PlanExit`] ask, and the
+    /// agent is about to hear so: the policy now fences the mode the ask
+    /// named, which [`Self::session_mode`] then names. `false` keeps the
+    /// policy as it was, for a policy that never asks to leave plan mode,
+    /// and the agent hears a rejection instead.
     ///
     /// [`Asking::PlanExit`]: super::permission::Asking::PlanExit
     fn leave_plan(&mut self) -> bool {

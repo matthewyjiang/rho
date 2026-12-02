@@ -7,7 +7,8 @@
 //! The agent is only ever answered `allow_once`, so nothing it would keep
 //! (Claude writes `allow_always` into its settings) outlives the session.
 //! An approval for the session is kept here instead, by the tool call's
-//! title, for the session's later turns while the daemon has it loaded.
+//! title, for the session's later turns while the daemon has it loaded; a
+//! tool call the agent gave no title is asked about every time.
 
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
@@ -21,16 +22,14 @@ use crate::{
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SessionEvent, TurnControl,
     },
-    permission::PermissionMode,
 };
 
 /// The tool calls a person allowed for the session, by title.
 #[derive(Default)]
 pub(super) struct AllowedForSession(HashSet<String>);
 
-/// The mode an approved plan carries out: Claude's `allow_once` answer to
-/// `ExitPlanMode` moves it to `default`, which asks before each tool.
-const PLAN_TARGET: PermissionMode = PermissionMode::Supervised;
+/// What an approval shows of a tool call the agent gave no title.
+const UNTITLED: &str = "a tool call";
 
 /// One turn's asks: what is open, and the answers on their way back.
 pub(super) struct TurnAsks {
@@ -41,8 +40,6 @@ pub(super) struct TurnAsks {
     open: Vec<(Key, Waiter)>,
     approvals: u64,
     plans: u64,
-    /// The mode a plan the person approved this turn moved the agent to.
-    pub(super) left_plan_for: Option<PermissionMode>,
 }
 
 /// An open ask, by the id its request carries.
@@ -55,7 +52,8 @@ enum Key {
 
 struct Waiter {
     reply: oneshot::Sender<PersonAnswer>,
-    /// The title an approval for the session keeps.
+    /// The title an approval for the session keeps: none for an ask that
+    /// is not a titled tool call's.
     title: Option<String>,
 }
 
@@ -69,7 +67,6 @@ impl TurnAsks {
             open: Vec::new(),
             approvals: 0,
             plans: 0,
-            left_plan_for: None,
         }
     }
 
@@ -89,7 +86,9 @@ impl TurnAsks {
         let Asked { ask, reply } = asked;
         let now = SystemTime::now();
         match ask {
-            PersonAsk::Tool { title, .. } if allowed.0.contains(&title) => {
+            PersonAsk::Tool {
+                title: Some(title), ..
+            } if allowed.0.contains(&title) => {
                 let _ = reply.send(PersonAnswer::Allow);
             }
             PersonAsk::Tool { tool_call, title } => {
@@ -100,7 +99,7 @@ impl TurnAsks {
                         runtime: self.runtime.clone(),
                     },
                     operation: wire::Operation::AgentTool {
-                        title: title.clone(),
+                        title: title.clone().unwrap_or_else(|| UNTITLED.to_owned()),
                     },
                     reason: "the agent asks before this tool call".to_owned(),
                 };
@@ -114,10 +113,13 @@ impl TurnAsks {
                         now,
                     );
                 });
-                let title = Some(title);
                 self.open.push((Key::Approval(id), Waiter { reply, title }));
             }
-            PersonAsk::PlanExit { tool_call, plan } => {
+            PersonAsk::PlanExit {
+                tool_call,
+                plan,
+                to,
+            } => {
                 let id = PlanApprovalId::nth(self.plans);
                 self.plans += 1;
                 let Ok(call_id) = ToolCallId::from_string(tool_call) else {
@@ -128,7 +130,7 @@ impl TurnAsks {
                 let request = PlanApprovalRequest {
                     call_id,
                     plan,
-                    targets: vec![PLAN_TARGET],
+                    targets: vec![to],
                 };
                 self.note(
                     session,
@@ -172,12 +174,10 @@ impl TurnAsks {
                 };
                 (Key::Approval(id), answer, keep)
             }
+            // The plan's one target: the agent tells whether it left.
             TurnControl::AnswerPlan { id, answer } => {
                 let answer = match answer.approved() {
-                    Some(mode) => {
-                        self.left_plan_for = Some(mode);
-                        PersonAnswer::Allow
-                    }
+                    Some(_) => PersonAnswer::Allow,
                     None => PersonAnswer::Deny,
                 };
                 (Key::Plan(id), answer, false)

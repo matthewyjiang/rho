@@ -26,3 +26,7 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   companion, as claude-agent-acp 0.114.0 sends it), then replies
   `rho-claude-asks-first`. Each process that resumes the session asks to run
   `touch go` again and replies `rho-claude-asks-resumed`.
+- `session_replies.json`: that session's agent replying
+  `rho-claude-replies-first` in its first process and
+  `rho-claude-replies-resumed` in each process that resumes it, asking
+  nothing.

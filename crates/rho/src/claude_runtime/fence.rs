@@ -7,21 +7,22 @@
 //! `_meta.claudeCode.options` on `session/new` plus `session/set_mode` (see
 //! `policy`):
 //!
-//! | Rho mode | Claude mode | settings loaded | permission answers, unattended | attended |
-//! |---|---|---|---|---|
-//! | Plan | `plan` | inherited or project | reject | the person approves a plan exit (`ExitPlanMode`), else reject |
-//! | Bypass | `bypassPermissions` | inherited or project | reject (bypass-immune asks only) | the person |
-//! | Auto, Allow edits | `default` | none | reject | reject |
-//! | Supervised | `default` | none | refused | the person |
+//! | Rho mode | Claude mode | settings loaded, unattended | attended | permission answers, unattended | attended |
+//! |---|---|---|---|---|---|
+//! | Plan | `plan` | inherited or project | none | reject | the person approves a plan exit (`ExitPlanMode`), else reject |
+//! | Bypass | `bypassPermissions` | inherited or project | inherited or project | reject (bypass-immune asks only) | the person |
+//! | Auto, Allow edits | `default` | none | none | reject | reject |
+//! | Supervised | `default` | refused | none | refused | the person |
 //!
 //! Unattended, the declared tools run without asking (`allowedTools`);
 //! where a person answers, none do, so Claude asks before each tool outside
-//! its own read-only set.
+//! its own read-only set. Attended Plan adds `ExitPlanMode` to the declared
+//! tools, so Claude can put its plan to the person.
 //!
 //! A plan the person approves moves the run to Supervised: Claude's
-//! `allow_once` answer to `ExitPlanMode` switches it to `default`. The rest
-//! of that turn keeps the settings it loaded in plan mode; later turns load
-//! none.
+//! `allow_once` answer to `ExitPlanMode` switches it to `default`. Attended
+//! Plan loads no settings, so no rule approves a tool after the switch
+//! either.
 //!
 //! Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
 //! tools and `allowedTools` entries without asking and asks Rho for anything
@@ -43,6 +44,9 @@ use crate::{
     },
     permission::PermissionMode,
 };
+
+/// Claude's tool that asks to leave plan mode with a plan.
+const PLAN_EXIT_TOOL: &str = "ExitPlanMode";
 
 /// Nested Claude agents stay off: Rho owns delegation.
 pub(crate) const DISALLOWED_NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
@@ -121,20 +125,27 @@ impl ClaudeFence {
         } else {
             SettingSources::Project
         };
-        let (plan, bypass) = match attendance {
-            Attendance::Attended => (Answers::PlanExitOnly, Answers::Person),
-            Attendance::Unattended => (Answers::Reject, Answers::Reject),
-        };
         match (mode, attendance) {
-            (PermissionMode::Plan, _) => Ok(Self {
+            // Claude puts its plan to the person, and after they approve it
+            // carries it out in `default`, where no settings rule may
+            // approve a tool before the person sees it.
+            (PermissionMode::Plan, Attendance::Attended) => Ok(Self {
+                mode: ClaudeMode::Plan,
+                settings: SettingSources::None,
+                answers: Answers::PlanExitOnly,
+            }),
+            (PermissionMode::Plan, Attendance::Unattended) => Ok(Self {
                 mode: ClaudeMode::Plan,
                 settings: configured,
-                answers: plan,
+                answers: Answers::Reject,
             }),
             (PermissionMode::Bypass, _) => Ok(Self {
                 mode: ClaudeMode::BypassPermissions,
                 settings: configured,
-                answers: bypass,
+                answers: match attendance {
+                    Attendance::Attended => Answers::Person,
+                    Attendance::Unattended => Answers::Reject,
+                },
             }),
             (PermissionMode::Auto | PermissionMode::AllowEdits, _) => {
                 if preserves_bound_set(mode, tools, inherit_claude_config) {
@@ -175,30 +186,36 @@ impl ClaudeFence {
         }
     }
 
+    /// Claude tools the run takes besides the declared ones: `ExitPlanMode`
+    /// where the person approves plans.
+    pub(crate) fn added_tools(&self) -> &'static [&'static str] {
+        match self.answers {
+            Answers::PlanExitOnly => &[PLAN_EXIT_TOOL],
+            Answers::Reject | Answers::Person => &[],
+        }
+    }
+
     /// Answers one permission request Claude sends.
     pub(crate) fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
         match self.answers {
             Answers::Reject => PermissionDecision::Reject,
             Answers::Person => PermissionDecision::AskPerson(Asking::Tool),
             Answers::PlanExitOnly if is_plan_exit(request) => {
-                PermissionDecision::AskPerson(Asking::PlanExit)
+                PermissionDecision::AskPerson(Asking::PlanExit {
+                    to: PermissionMode::Supervised,
+                })
             }
             Answers::PlanExitOnly => PermissionDecision::Reject,
         }
     }
 
     /// The person approved a plan: the fence is Supervised's from here on,
-    /// as Claude's switch to `default` is. `false` for a fence that does
-    /// not ask about plans.
+    /// as Claude's switch to `default` is, the mode [`Self::decide`] named.
+    /// `false` for a fence that does not ask about plans.
     pub(crate) fn leave_plan(&mut self) -> bool {
         match self.answers {
             Answers::PlanExitOnly => {
-                // Settings stay as the session loaded them: they travel
-                // with `session/new`, which this run already sent.
-                *self = Self {
-                    settings: self.settings,
-                    ..Self::supervised()
-                };
+                *self = Self::supervised();
                 true
             }
             Answers::Reject | Answers::Person => false,
@@ -282,15 +299,12 @@ fn tool_capability_kind(base: &str) -> Option<CapabilityKind> {
     })
 }
 
-/// Claude's `ExitPlanMode`: a mode switch that carries the plan it asks to
-/// carry out.
+/// Claude's `ExitPlanMode`: in plan mode, the one tool of the mode switch
+/// kind Claude asks about. Its input may be empty: claude-agent-acp
+/// 0.114.0 sent `rawInput: {}` when the plan was only in Claude's
+/// messages, so the kind alone tells it.
 fn is_plan_exit(request: &RequestPermissionRequest) -> bool {
-    let fields = &request.tool_call.fields;
-    fields.kind == Some(ToolKind::SwitchMode)
-        && fields
-            .raw_input
-            .as_ref()
-            .is_some_and(|input| input.get("plan").is_some())
+    request.tool_call.fields.kind == Some(ToolKind::SwitchMode)
 }
 
 /// Built-in base names for the `tools` allowlist (a specifier such as

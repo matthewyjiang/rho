@@ -9,6 +9,8 @@
 use rho_sdk::{HostInputRefusal, HostInputRequest, HostInputResponse};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::permission::PermissionMode;
+
 /// Whether a person attends a run, decided when its session opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attendance {
@@ -18,13 +20,31 @@ pub(crate) enum Attendance {
     Unattended,
 }
 
+impl Attendance {
+    /// A run's attendance: attended when it has a person to ask.
+    pub(crate) fn of(person: Option<&Person>) -> Self {
+        match person {
+            Some(_) => Self::Attended,
+            None => Self::Unattended,
+        }
+    }
+}
+
 /// What an agent asks the person.
 #[derive(Debug)]
 pub(crate) enum PersonAsk {
-    /// May the agent run its tool call `tool_call`, which it titles `title`?
-    Tool { tool_call: String, title: String },
-    /// May the agent leave plan mode to carry out `plan`?
-    PlanExit { tool_call: String, plan: String },
+    /// May the agent run its tool call `tool_call`, which it titles `title`
+    /// when it gave one?
+    Tool {
+        tool_call: String,
+        title: Option<String>,
+    },
+    /// May the agent leave plan mode to carry out `plan` in mode `to`?
+    PlanExit {
+        tool_call: String,
+        plan: String,
+        to: PermissionMode,
+    },
     /// The agent's form, as Rho's questions, asked by tool call `tool_call`
     /// when one did.
     Form {
@@ -44,6 +64,15 @@ pub(crate) enum PersonAnswer {
     Form(Result<HostInputResponse, HostInputRefusal>),
 }
 
+/// What the person hears of a run.
+pub(crate) enum Heard {
+    /// An ask, which waits for their answer.
+    Asked(Asked),
+    /// The agent left plan mode for this mode, as the person approved: the
+    /// run's later asks, and its later runs, are that mode's.
+    LeftPlan(PermissionMode),
+}
+
 /// One ask on its way to the person, with where the answer goes.
 pub(crate) struct Asked {
     pub(crate) ask: PersonAsk,
@@ -53,14 +82,20 @@ pub(crate) struct Asked {
 /// The line to the person who attends a run.
 #[derive(Clone)]
 pub(crate) struct Person {
-    asks: mpsc::UnboundedSender<Asked>,
+    heard: mpsc::UnboundedSender<Heard>,
 }
 
 impl Person {
-    /// A person who hears each ask on the receiver.
-    pub(crate) fn channel() -> (Self, mpsc::UnboundedReceiver<Asked>) {
-        let (asks, heard) = mpsc::unbounded_channel();
-        (Self { asks }, heard)
+    /// A person who hears the run on the receiver.
+    pub(crate) fn channel() -> (Self, mpsc::UnboundedReceiver<Heard>) {
+        let (heard, receiver) = mpsc::unbounded_channel();
+        (Self { heard }, receiver)
+    }
+
+    /// Tells the person the agent left plan mode for `mode`.
+    pub(crate) fn left_plan(&self, mode: PermissionMode) {
+        // A person's side that went away hears nothing more.
+        let _ = self.heard.send(Heard::LeftPlan(mode));
     }
 
     /// Asks `ask`. `None` once nobody will answer: the person's side went
@@ -70,7 +105,7 @@ impl Person {
         ask: PersonAsk,
     ) -> impl std::future::Future<Output = Option<PersonAnswer>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
-        let sent = self.asks.send(Asked { ask, reply }).is_ok();
+        let sent = self.heard.send(Heard::Asked(Asked { ask, reply })).is_ok();
         async move {
             match sent {
                 true => answer.await.ok(),

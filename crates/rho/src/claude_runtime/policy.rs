@@ -118,7 +118,9 @@ impl ClaudeAcpPolicy {
     fn meta(&self, fence: &ClaudeFence) -> Meta {
         let shape = &self.shape;
         let mut options = Map::new();
-        options.insert("tools".into(), json!(fence::tool_base_names(&shape.tools)));
+        let mut tools = fence::tool_base_names(&shape.tools);
+        tools.extend(fence.added_tools().iter().map(|&tool| tool.to_owned()));
+        options.insert("tools".into(), json!(tools));
         let allowed = match fence.allows_declared_tools() {
             true => fence::allowed_tool_entries(&shape.tools),
             false => Vec::new(),
