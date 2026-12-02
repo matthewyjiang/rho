@@ -20,7 +20,7 @@ use tokio::sync::watch;
 
 use super::{
     auth::{client_credentials, config_and_auths},
-    sessions::Sessions,
+    sessions::{session_environment, Sessions},
 };
 use crate::{
     app::{model_refresh, session_options::model_choices},
@@ -110,7 +110,8 @@ fn claude_cli_models() -> Vec<ClaudeCliModel> {
 
 /// Answers `rho/model/refresh`: fetches the lists `params` asks for with
 /// its client's credentials, then every session's options and every model
-/// list follow.
+/// list follow. A full refresh also asks agy, when the client's machine has
+/// it, for the models `rho/runtime/list` offers on Antigravity.
 pub(super) async fn refresh(
     params: ModelRefreshParams,
     sessions: &Sessions,
@@ -147,7 +148,14 @@ pub(super) async fn refresh(
                 catalog: None,
             }
         }
-        None => model_refresh::refresh_all(credentials.as_ref(), &config, &auths).await,
+        None => {
+            let ambient = session_environment(&environment)?;
+            let (response, ()) = tokio::join!(
+                model_refresh::refresh_all(credentials.as_ref(), &config, &auths),
+                super::runtimes::refresh_models(&ambient),
+            );
+            response
+        }
     };
     sessions.models_changed().await;
     Ok(response)

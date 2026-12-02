@@ -9,7 +9,7 @@
 
 use super::{
     driver::CANCEL_DRAIN_BUDGET,
-    handshake::{self, bounded, error},
+    handshake::{self, error},
     permission::choose_option,
     person::Attendance,
     policy::AcpAgentPolicy,
@@ -130,12 +130,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
             let SessionSetup { mut session, response, .. } = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                setup = bounded(
-                    "session/new",
-                    cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(meta))
-                        .block_task()
-                        .start_session(),
-                ) => setup?,
+                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy) => setup?,
             };
             tokio::select! {
                 biased;

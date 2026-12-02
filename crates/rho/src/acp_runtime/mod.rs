@@ -5,6 +5,7 @@
 
 pub(crate) mod agent_tools;
 mod asks;
+pub(crate) mod config_probe;
 mod driver;
 mod elicitation;
 mod handshake;

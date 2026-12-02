@@ -11,7 +11,7 @@ use crate::{
     session_environment::Ambient,
 };
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigId,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigId, SessionConfigOption,
     SessionConfigValueId, SessionModeId, SessionUpdate,
 };
 use serde_json::Value;
@@ -55,6 +55,14 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         Vec::new()
     }
+    /// The select options a new session of the agent offered, before Rho
+    /// set any: what it would run on unasked. Not called for a resumed
+    /// session, whose options are what an earlier run left them at. Called
+    /// with the policy's lock held. The one place besides `prepare` a
+    /// policy may do I/O, to keep a cache of its runtime's own, such as the
+    /// models it offers; failing to is the policy's to log, never the
+    /// run's.
+    fn config_seen(&self, _options: &[SessionConfigOption]) {}
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
     /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
     /// name the server lists, that `request` asks to run, read the way this

@@ -5,12 +5,12 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AuthenticateRequest, ClientCapabilities, ElicitationCapabilities,
-        ElicitationFormCapabilities, Implementation, InitializeRequest, NewSessionResponse,
-        ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionConfigSelectOptions,
-        SessionConfigValueId, SessionModeId, SessionModeState, SessionUpdate,
-        SetSessionConfigOptionRequest, SetSessionModeRequest,
+        ElicitationFormCapabilities, Implementation, InitializeRequest, NewSessionRequest,
+        NewSessionResponse, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
+        SessionConfigSelectOptions, SessionConfigValueId, SessionModeId, SessionModeState,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
     },
-    v1::{ActiveSession, ConnectionTo},
+    v1::{ActiveSession, ConnectionTo, SessionSetup},
     Agent, Error,
 };
 use std::{future::Future, sync::Mutex, time::Duration};
@@ -92,6 +92,24 @@ impl<'a> From<&'a ResumeSessionResponse> for SetUp<'a> {
             config_options: response.config_options.as_ref(),
         }
     }
+}
+
+/// Open a new session with `request`, within the step budget, and show the
+/// policy the select options it offered ([`AcpAgentPolicy::config_seen`])
+/// before anything sets one. Every `session/new` goes through here.
+pub(super) async fn new_session<P: AcpAgentPolicy>(
+    cx: &ConnectionTo<Agent>,
+    request: NewSessionRequest,
+    policy: &Mutex<P>,
+) -> Result<SessionSetup<'static, Agent, NewSessionResponse>, Error> {
+    let setup = bounded(
+        "session/new",
+        cx.build_session_from(request).block_task().start_session(),
+    )
+    .await?;
+    let offered = setup.response.config_options.as_deref().unwrap_or_default();
+    policy.lock().expect("ACP policy").config_seen(offered);
+    Ok(setup)
 }
 
 pub(super) async fn initialize<P: AcpAgentPolicy>(

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionModeId,
+    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
 };
 use serde_json::Value;
 
@@ -21,10 +21,12 @@ use crate::{
     permission::PermissionMode,
 };
 
-use super::{agent_file, executable, fence::AntigravityFence, ANTIGRAVITY_LABEL};
-
-/// agy's model select option id.
-const MODEL_CONFIG_ID: &str = "model";
+use super::{
+    agent_file, executable,
+    fence::AntigravityFence,
+    models::{self, MODEL_CONFIG_ID},
+    ANTIGRAVITY_LABEL,
+};
 
 /// Bound Antigravity run policy. `prepare` must run before the session
 /// starts: it gates the mode, fixes the fence, and writes the run's agent.
@@ -120,6 +122,11 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
                 value: model.clone().into(),
             })
             .collect()
+    }
+
+    /// Keeps the models agy offered, for `rho/runtime/list`.
+    fn config_seen(&self, options: &[SessionConfigOption]) {
+        models::record(options);
     }
 
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
