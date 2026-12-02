@@ -293,14 +293,14 @@ pub(crate) async fn explain(host: &str, port: u16) -> String {
     let unexplained = "the browser could not connect to it, or to a page it redirected to";
     match route(&destination, &Matcher::from_system()).await {
         Ok(Route::Refused(reason)) => format!("{unexplained}; asked again, rho finds {reason}"),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            format!("{unexplained}; asked again, {host} does not resolve")
-        }
+        // Said as the lookup or proxy check said it: a failed lookup may be
+        // a name that does not exist or a resolver that did not answer.
+        Err(error) => format!("{unexplained}; asked again, {error}"),
         Ok(Route::ThroughAt { upstream, .. } | Route::ThroughNamed { upstream, .. }) => format!(
             "the proxy at {} did not connect to it, or to a page it redirected to",
             upstream.address()
         ),
-        Ok(Route::Direct(_)) | Err(_) => unexplained.to_owned(),
+        Ok(Route::Direct(_)) => unexplained.to_owned(),
     }
 }
 
