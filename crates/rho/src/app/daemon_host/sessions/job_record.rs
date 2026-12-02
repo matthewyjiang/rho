@@ -1,7 +1,7 @@
 //! How a session's turns are recorded in the job registry once it is added.
 
 use super::{stopping, writing};
-use crate::app::daemon_host::jobs::{JobRecord, JobRegistry, RegisterError, SessionJob};
+use crate::app::daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob};
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
@@ -21,12 +21,22 @@ impl SessionJobRecord {
         }
     }
 
-    /// Records the job in `jobs` as the one of `session`'s turns, refusing
-    /// it when the registry no longer agrees, as when another job began
-    /// writing the session while it reopened (#1661).
-    pub(super) fn claim(self, jobs: &JobRegistry, session: &SessionId) -> Result<(), RpcError> {
+    /// Records the job in `jobs` as the one of `session`'s turns, which
+    /// run as `agent`, refusing it when the registry no longer agrees, as
+    /// when another job began writing the session while it reopened
+    /// (#1661).
+    pub(super) fn claim(
+        self,
+        jobs: &JobRegistry,
+        session: &SessionId,
+        agent: JobAgent,
+    ) -> Result<(), RpcError> {
         match (self, jobs.session_job(session)) {
             (Self::Register(record), SessionJob::New) => {
+                let record = JobRecord {
+                    agent: Some(agent),
+                    ..record
+                };
                 jobs.register(record).map_err(|error| match error {
                     // Stopping, or restarting for an upgrade.
                     RegisterError::Closed => stopping(),
@@ -41,6 +51,7 @@ impl SessionJobRecord {
                 // carries, held to the job's limit, so its record says the
                 // same.
                 jobs.set_grant(&record.id, record.grant);
+                jobs.set_agent(&record.id, agent);
                 Ok(())
             }
             (_, SessionJob::Busy(job)) => Err(writing(&job, session)),

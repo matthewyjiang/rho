@@ -35,7 +35,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::{oneshot, watch};
 
 use super::{
-    jobs::{JobEvent, JobId, JobRecord, JobRegistry, JobState, RegisterError, TurnEnd},
+    jobs::{JobAgent, JobEvent, JobId, JobRecord, JobRegistry, JobState, RegisterError, TurnEnd},
     sessions::{ChildFeeds, ChildStream},
 };
 use crate::{
@@ -210,14 +210,20 @@ impl ChildObserver for ChildJobs {
         } = run;
         let workspace = listed_workspace(workspace);
         // Set before the run was handed over, as the executor's first status.
-        let worktree = status.borrow().worktree.clone();
-        let record = JobRecord::new_subagent(
-            self.parent.clone(),
-            workspace.clone(),
-            session.as_ref().map(|session| session.id().clone()),
-            run_id.clone(),
-            worktree,
-        );
+        let (worktree, agent) = {
+            let status = status.borrow();
+            (status.worktree.clone(), run_agent(&status))
+        };
+        let record = JobRecord {
+            agent,
+            ..JobRecord::new_subagent(
+                self.parent.clone(),
+                workspace.clone(),
+                session.as_ref().map(|session| session.id().clone()),
+                run_id.clone(),
+                worktree,
+            )
+        };
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds
         // its stream.
@@ -493,6 +499,20 @@ pub(in crate::app::daemon_host) fn run_end(run: &RunStatus, stopping: bool) -> O
 fn lock(queues: &Queues) -> MutexGuard<'_, HashMap<JobId, QueueWatch>> {
     // Entries are only inserted and removed whole.
     queues.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The agent a run's `status` says it runs as, and what runs it. The
+/// executor's first status always names both; a retired runtime reads as
+/// unknown.
+fn run_agent(status: &crate::subagent::RunStatus) -> Option<JobAgent> {
+    let engine = match status.runtime? {
+        crate::subagent::RecordedRuntime::Known(runtime) => runtime.into(),
+        crate::subagent::RecordedRuntime::Retired(_) => rho_protocol::AgentRuntime::Unknown,
+    };
+    Some(JobAgent {
+        id: status.agent_id.clone()?,
+        engine,
+    })
 }
 
 #[cfg(test)]

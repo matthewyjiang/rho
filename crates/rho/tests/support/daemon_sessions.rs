@@ -15,12 +15,12 @@ use rho_protocol::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
         SessionNew, SessionOwned, SessionPrompt, SessionPromptAnswered,
     },
-    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildRole, Client,
-    ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock,
-    Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode,
-    IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind, JobListParams,
-    JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay, Resolution,
-    RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
+    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildInfo,
+    ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
+    ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason,
+    ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind,
+    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay,
+    Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
     SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
     SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
     SessionOwnedParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
@@ -1075,7 +1075,7 @@ async fn a_subagent_is_a_child_job_of_its_session() {
             (parent.state, parent.child),
             child.kind,
             child.state,
-            child.child.map(|child| child.role),
+            child.child.clone(),
             child.workspace,
             child.error,
             child.queue,
@@ -1085,7 +1085,7 @@ async fn a_subagent_is_a_child_job_of_its_session() {
             (JobState::Completed, None),
             JobKind::Subagent,
             JobState::Completed,
-            Some(ChildRole::Delegated),
+            Some(ChildInfo::new(ChildRole::Delegated).running_as("explorer", AgentRuntime::Rho)),
             sandbox.workspace.clone(),
             None,
             None,
@@ -1792,6 +1792,27 @@ async fn an_unsaved_sessions_external_runs_save_no_session() {
     );
 }
 
+// Covers: a subagent on another runtime is listed as its session's
+// delegated child, naming the agent it runs as and the runtime that runs
+// it, so a client shows its runtime without opening it.
+// Owner: daemon subagent jobs.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_external_run_is_a_child_job_on_its_runtime() {
+    let sandbox = Sandbox::new();
+    let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+
+    assert_eq!(
+        run.child,
+        Some(
+            ChildInfo::new(ChildRole::Delegated)
+                .running_as("antigravity-worker", AgentRuntime::Antigravity)
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: deleting a session deletes its external subagents' sessions with
 // it: observing such a run's session then fails, as reading a deleted
 // session's does.
@@ -1969,7 +1990,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
             (parent.state, workflow.kind, workflow.state, workflow.error),
             (
                 workflow.child,
-                node.child.map(|child| child.role),
+                node.child.clone(),
                 owned_sessions(&client, &session).await,
             ),
             (node.kind, node.state, node.error),
@@ -1982,7 +2003,14 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
                 JobState::Completed,
                 None
             ),
-            (None, Some(ChildRole::WorkflowNode), Vec::new()),
+            (
+                None,
+                Some(
+                    ChildInfo::new(ChildRole::WorkflowNode)
+                        .running_as("fixture", AgentRuntime::Rho)
+                ),
+                Vec::new(),
+            ),
             (JobKind::Subagent, JobState::Completed, None),
             (sandbox.workspace.clone(), sandbox.workspace.clone()),
         ),

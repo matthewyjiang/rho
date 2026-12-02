@@ -221,16 +221,43 @@ pub struct JobSummary {
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]
-/// says: one description for every child, whatever its [`JobKind`].
+/// says: one description for every child, whatever its [`JobKind`], with
+/// what a row for it shows without opening it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ChildInfo {
     pub role: ChildRole,
+    /// The agent the child runs as, by id, as
+    /// [`super::SessionNewParams::agent`] takes it: a subagent's as its run
+    /// started, a started session's as it last opened or an `/agent:`
+    /// rebind moved it. Absent when the daemon does not know it, as for a
+    /// job an earlier daemon recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the child's turns, known whenever [`Self::agent`] is: rho's
+    /// own loop, or an agent of another runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
 }
 
 impl ChildInfo {
+    /// A child of `role` whose agent is not known.
     pub fn new(role: ChildRole) -> Self {
-        Self { role }
+        Self {
+            role,
+            agent: None,
+            engine: None,
+        }
+    }
+
+    /// The child, running as `agent` on `engine`: the two are known
+    /// together.
+    pub fn running_as(self, agent: impl Into<String>, engine: super::AgentRuntime) -> Self {
+        Self {
+            agent: Some(agent.into()),
+            engine: Some(engine),
+            ..self
+        }
     }
 }
 

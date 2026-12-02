@@ -122,10 +122,17 @@ pub(super) fn job_summary(
         worktree,
         worktree_removed_at: _,
         resume_after_restart: _,
+        agent,
         keeping: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
-    let child = child_role(&subject, parent_job).map(wire::ChildInfo::new);
+    let child = child_role(&subject, parent_job).map(|role| {
+        let child = wire::ChildInfo::new(role);
+        match agent {
+            Some(agent) => child.running_as(agent.id, agent.engine),
+            None => child,
+        }
+    });
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {

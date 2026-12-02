@@ -632,6 +632,7 @@ impl Sessions {
         opened: OpenedSession,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
+        let agent = opened.engine.job_agent();
         // A session new to the daemon leaves nothing saved if it is refused;
         // a reopened one keeps its file.
         let fresh = match &job {
@@ -657,7 +658,7 @@ impl Sessions {
             let mut loaded = self.loaded();
             match self
                 .refuse_when_stopping()
-                .and_then(|()| job.claim(&self.jobs, &session))
+                .and_then(|()| job.claim(&self.jobs, &session, agent))
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);

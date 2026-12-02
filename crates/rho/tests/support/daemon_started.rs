@@ -8,9 +8,10 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionConfigure, SessionNew},
-    Budget, ChildRole, Client, JobListParams, JobState, JobSummary, PermissionMode, QueuePlace,
-    SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent, SessionId,
-    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, StartedSessionDefaults,
+    AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
+    PermissionMode, QueuePlace, SessionCancelParams, SessionChange, SessionConfigureParams,
+    SessionEvent, SessionId, SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup,
+    StartedSessionDefaults,
 };
 
 use super::sessions::{settled_job, Follower, Sandbox};
@@ -123,29 +124,22 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
             position,
         })
     };
+    // A session opened with no agent named runs as the default agent.
+    let started =
+        || Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho));
     assert_eq!(
-        queued.map(|job| (
-            job.parent,
-            job.child.map(|child| child.role),
-            job.state,
-            job.queue
-        )),
+        queued.map(|job| (job.parent, job.child, job.state, job.queue)),
         [
+            (Some(parent_job.clone()), started(), JobState::Running, None),
             (
                 Some(parent_job.clone()),
-                Some(ChildRole::Started),
-                JobState::Running,
-                None
-            ),
-            (
-                Some(parent_job.clone()),
-                Some(ChildRole::Started),
+                started(),
                 JobState::Queued,
                 place(1)
             ),
             (
                 Some(parent_job.clone()),
-                Some(ChildRole::Started),
+                started(),
                 JobState::Queued,
                 place(2)
             ),
@@ -393,6 +387,33 @@ async fn a_cleared_choice_stays_cleared_once_the_session_reopens() {
             )),
             PermissionMode::Bypass,
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a started session a person rebinds with `/agent:` lists as a
+// child running as the agent it was rebound to, still once the daemon
+// unloaded it, rather than as the agent it opened as.
+// Owner: daemon session jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
+    let sandbox = Sandbox::new();
+    let client = sandbox
+        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
+        .await;
+    let parent = sandbox.new_session(&client).await;
+    let child = start_child(&sandbox, &client, &parent).await;
+    sandbox
+        .prompt_text(&client, &child, "/agent:explorer summarize the notes")
+        .await
+        .unwrap();
+    settled_job(&sandbox, &client, &child).await;
+    sandbox.wait_unloaded(&child, /*times*/ 1).await;
+
+    assert_eq!(
+        job_of(&client, &child).await.child,
+        Some(ChildInfo::new(ChildRole::Started).running_as("explorer", AgentRuntime::Rho)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

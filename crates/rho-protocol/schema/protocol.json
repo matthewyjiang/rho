@@ -1646,8 +1646,26 @@
       "description": "How a [`SessionEvent::Card`] reads, so a client can color it or show a\ncard that reports an error as failed."
     },
     "ChildInfo": {
-      "description": "What a job is to the job that started it, as [`JobSummary::child`]\nsays: one description for every child, whatever its [`JobKind`].",
+      "description": "What a job is to the job that started it, as [`JobSummary::child`]\nsays: one description for every child, whatever its [`JobKind`], with\nwhat a row for it shows without opening it.",
       "properties": {
+        "agent": {
+          "description": "The agent the child runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: a subagent's as its run\nstarted, a started session's as it last opened or an `/agent:`\nrebind moved it. Absent when the daemon does not know it, as for a\njob an earlier daemon recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What runs the child's turns, known whenever [`Self::agent`] is: rho's\nown loop, or an agent of another runtime."
+        },
         "role": {
           "$ref": "#/$defs/ChildRole"
         }

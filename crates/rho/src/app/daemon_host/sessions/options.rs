@@ -9,6 +9,7 @@ use rho_protocol as wire;
 
 use super::engine::Engine;
 use super::{turn::DAEMON_COMMANDS, LoadedSession, Sessions};
+use crate::app::daemon_host::jobs::JobAgent;
 pub(super) use crate::app::session_options::available_auths;
 use crate::{
     app::{
@@ -39,8 +40,17 @@ impl LoadedSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             crate::app::session_mcp::SessionMcp::of(runtime);
         self.background.refresh(runtime);
-        // Before the options, so a client knows whose they are.
+        // Before the options, so a client knows whose they are; the job's
+        // record keeps it for a list that names the agent once the session
+        // unloads.
         self.feed.update_agent(runtime.agent_id().as_str());
+        self.jobs.set_agent(
+            &self.job,
+            JobAgent {
+                id: runtime.agent_id().as_str().to_owned(),
+                engine: rho_protocol::AgentRuntime::Rho,
+            },
+        );
         self.feed
             .update_started_session_defaults(started_session_defaults(
                 runtime.started_session_defaults(),
