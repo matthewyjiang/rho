@@ -10,7 +10,7 @@ use crate::methods::*;
 use crate::{
     server::Service,
     server_codec::{decode_params, encode_result},
-    ErrorCode, RpcError,
+    ConnectionId, ErrorCode, RpcError,
 };
 
 /// A `rho/browser/*` request, other than a watch, whose params decoded.
@@ -74,8 +74,12 @@ impl BrowserCall {
         }
     }
 
-    /// Runs the call, returning its answer.
-    pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
+    /// Runs the call, which connection `from` sent, returning its answer.
+    pub(crate) async fn run<Svc: Service>(
+        self,
+        service: &Svc,
+        from: ConnectionId,
+    ) -> Result<Value, RpcError> {
         match self {
             Self::FrameAck(params) => {
                 encode_result::<BrowserFrameAck>(&service.ack_browser_frame(params).await?)
@@ -93,7 +97,7 @@ impl BrowserCall {
                 encode_result::<BrowserTabMethod>(&service.browser_tab(params).await?)
             }
             Self::Control(params) => {
-                encode_result::<BrowserControl>(&service.control_browser(params).await?)
+                encode_result::<BrowserControl>(&service.control_browser_from(from, params).await?)
             }
             Self::Close(params) => {
                 encode_result::<BrowserClose>(&service.close_browser(params).await?)

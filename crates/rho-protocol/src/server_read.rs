@@ -16,8 +16,8 @@ use crate::{
     server_codec::encode_result,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
-    server_streams, DaemonInfo, ErrorCode, FrameError, Message, MessageReader, Request, Response,
-    RpcError,
+    server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
+    Request, Response, RpcError,
 };
 
 /// Why a connection stopped reading, when the framing did not break.
@@ -46,8 +46,10 @@ where
 {
     let mut shutdown = std::pin::pin!(shutdown);
     let mut connection = Connection::AwaitingHello;
-    // Tells the service its client left, however this stops reading.
-    let mut accepted = None;
+    let this = ConnectionId::next();
+    // Tells the service its client left, however this stops reading, once
+    // the ordered lane, which holds it too, has answered its calls.
+    let mut accepted: Option<Arc<Accepted<Svc>>> = None;
     let mut lane = Lane::default();
     loop {
         // `read_line` is not cancel-safe, so only branches that end the
@@ -82,7 +84,7 @@ where
                     Ok(Route::Hello { response, client }) => {
                         service.hello(&client);
                         // A connection's hello is accepted once.
-                        let _ = accepted.insert(Accepted(Arc::clone(&service)));
+                        let _ = accepted.insert(Arc::new(Accepted(Arc::clone(&service), this)));
                         Response {
                             id: Some(id),
                             outcome: Ok(response),
@@ -92,12 +94,13 @@ where
                         let in_order = call.in_order();
                         let answered = answer(
                             call,
+                            this,
                             Responder::new(id, outbox),
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
                         if in_order {
-                            lane.push(Box::pin(answered), calls);
+                            lane.push(Box::pin(answered), calls, accepted.clone());
                         } else {
                             calls.spawn(answered);
                         }
@@ -139,15 +142,17 @@ where
     }
 }
 
-/// Runs `call` and sends its answer through `responder`.
+/// Runs `call`, which connection `from` sent, and sends its answer through
+/// `responder`.
 async fn answer<Svc: Service>(
     call: ServiceCall,
+    from: ConnectionId,
     responder: Responder,
     service: Arc<Svc>,
     forwarders: Arc<Forwarders>,
 ) {
     let session = call.session().cloned();
-    let answer = call.run(&*service).await;
+    let answer = call.run(&*service, from).await;
     // What the session published before answering, such as a refused
     // turn's end, comes first.
     if let Some(session) = session {
@@ -169,10 +174,20 @@ struct Lane {
 }
 
 impl Lane {
-    fn push(&mut self, call: Queued, calls: &mut JoinSet<()>) {
+    /// Queues `call`. The lane holds `accepted` until it ends, so the
+    /// service hears the connection leave only after its last ordered
+    /// call, such as a browser takeover the client sent just before it
+    /// closed, has run.
+    fn push<Svc: Service + 'static>(
+        &mut self,
+        call: Queued,
+        calls: &mut JoinSet<()>,
+        accepted: Option<Arc<Accepted<Svc>>>,
+    ) {
         let queue = self.queue.get_or_insert_with(|| {
             let (queue, mut queued) = mpsc::unbounded_channel::<Queued>();
             calls.spawn(async move {
+                let _accepted = accepted;
                 while let Some(call) = queued.recv().await {
                     call.await;
                 }
@@ -185,11 +200,11 @@ impl Lane {
 }
 
 /// A connection whose hello the service heard, which hears that it left
-/// once this drops.
-struct Accepted<Svc: Service>(Arc<Svc>);
+/// once this drops: once the reader stopped and the ordered lane ended.
+struct Accepted<Svc: Service>(Arc<Svc>, ConnectionId);
 
 impl<Svc: Service> Drop for Accepted<Svc> {
     fn drop(&mut self) {
-        self.0.left();
+        self.0.left_connection(self.1);
     }
 }

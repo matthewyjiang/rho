@@ -134,6 +134,7 @@ pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use root_methods::*;
 pub use server::Service;
+pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_settings::SettingsService;
 pub use subscription::{

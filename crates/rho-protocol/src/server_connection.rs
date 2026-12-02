@@ -2,7 +2,14 @@
 //! side until the peer leaves or the daemon shuts down, then the calls
 //! already read finish and the connection closes within [`CLOSE_GRACE`].
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -16,6 +23,26 @@ use crate::{
     server_read::{read_requests, Stopped},
     DaemonInfo, FrameError, MessageReader, MessageWriter, Service,
 };
+
+/// One connection [`serve_connection`] serves, distinct from every other
+/// in the process, so a service can tell which connection a call came from
+/// and know when that connection leaves ([`Service::left_connection`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConnectionId(u64);
+
+impl ConnectionId {
+    /// A connection numbered `id`, for a service's own tests: only
+    /// [`serve_connection`] numbers the connections it serves.
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The next connection's id.
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// How long a closing connection waits for its peer to take each message
 /// before it gives up on the rest, so a client that stopped reading, such as
