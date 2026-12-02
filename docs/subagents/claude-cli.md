@@ -188,7 +188,7 @@ Per-run turns and cost (from ACP `usage_update.cost`) are stored on `result.json
 
 During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also runs `claude-agent-acp --cli -p /usage --output-format json`, which answers without a model turn and saves no session, and shows the remaining percentages it prints. Rho never reads Claude's credential files. If the read fails, `/limits` keeps last-observed windows from a prior claude-cli run.
 
-A load error or a last-known/partial-data notice leaves the previous observations unchanged rather than stamping cached percentages as newly fetched. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
+When Anthropic's usage endpoint fails or throttles, Claude prints its last fetched numbers in the same format as fresh ones, so `/limits` cannot tell them apart and shows them as live. A read that prints no numbers leaves the previous observations in place. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
 
 When a run finishes, `result.json` may include `runtime_session_id`; for `runtime: claude-cli` the ACP session id is the Claude session id. Attach and the parent completion entry show it so you can reopen the full Claude transcript with:
 

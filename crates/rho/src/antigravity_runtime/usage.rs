@@ -6,12 +6,11 @@
 
 use std::time::Duration;
 
-use rho_providers::credentials::CredentialStore;
 use serde::Deserialize;
 
-use super::executable::AGY_PROGRAM;
 use crate::{
     cli_runtime::{run_bounded_probe, CliExecutable},
+    session_environment::Ambient,
     usage_limits::{ProviderUsageLimits, UsageLimitWindow, UsageLimitsError},
 };
 
@@ -23,50 +22,50 @@ const USAGE_BUDGET: Duration = Duration::from_secs(10);
 
 const USAGE_ARGS: &[&str] = &["usage", "--json"];
 
-/// `agy` on the `PATH` of the user `store` serves. Sign-in is agy's own, so
-/// an installed agy is what makes the section show.
-pub(crate) fn installed(store: &dyn CredentialStore) -> Option<CliExecutable> {
-    let path = store.environment_variable("PATH")?;
-    CliExecutable::resolve_in(AGY_PROGRAM, Some(path.as_ref()))
+/// `agy` on this process's `PATH`, which `/limits` also runs it in. Sign-in
+/// is agy's own, so an installed agy is what makes the section show.
+pub(crate) fn installed() -> Option<CliExecutable> {
+    // cargo test must not run the real agy from `/limits`; `fetch` is
+    // covered with a fake binary.
+    if cfg!(test) {
+        return None;
+    }
+    super::executable::resolve(&Ambient::ThisProcess).ok()
 }
 
 /// The section's windows, or `None` without an installed agy.
-pub(crate) async fn fetch_limits(
-    store: &dyn CredentialStore,
-) -> Result<Option<ProviderUsageLimits>, UsageLimitsError> {
-    let Some(agy) = installed(store) else {
+pub(crate) async fn fetch_limits() -> Result<Option<ProviderUsageLimits>, UsageLimitsError> {
+    let Some(agy) = installed() else {
         return Ok(None);
     };
-    let windows = fetch(&agy)
-        .await
-        .map_err(|detail| UsageLimitsError::Command {
-            provider: PROVIDER,
-            detail,
-        })?;
     Ok(Some(ProviderUsageLimits {
         provider: PROVIDER.into(),
-        windows,
+        windows: fetch(&agy).await?,
     }))
 }
 
 /// Runs `agy usage --json` and returns its buckets as `/limits` rows.
-pub(crate) async fn fetch(agy: &CliExecutable) -> Result<Vec<UsageLimitWindow>, String> {
+async fn fetch(agy: &CliExecutable) -> Result<Vec<UsageLimitWindow>, UsageLimitsError> {
+    let failed = |detail: String| UsageLimitsError::Command {
+        provider: PROVIDER,
+        detail,
+    };
     let output = run_bounded_probe(agy, USAGE_ARGS, USAGE_BUDGET)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| failed(error.to_string()))?;
     if !output.status.success() {
-        return Err(format!(
+        return Err(failed(format!(
             "`agy usage` exited with {}: {}",
             output.status,
             output.stderr_lossy_trimmed()
-        ));
+        )));
     }
-    parse(&output.stdout)
+    parse(&output.stdout).map_err(failed)
 }
 
 /// `agy usage --json` stdout → rows: each group's 5-hour bucket, then its
 /// weekly one, in agy's group order.
-pub(crate) fn parse(stdout: &[u8]) -> Result<Vec<UsageLimitWindow>, String> {
+fn parse(stdout: &[u8]) -> Result<Vec<UsageLimitWindow>, String> {
     let report: UsageReport = serde_json::from_slice(stdout)
         .map_err(|error| format!("could not read `agy usage --json`: {error}"))?;
     if report.status != "SUCCESS" {
@@ -76,10 +75,10 @@ pub(crate) fn parse(stdout: &[u8]) -> Result<Vec<UsageLimitWindow>, String> {
     for group in report.command.data.groups {
         let group_label = group_label(&group.name);
         let mut buckets = group.buckets;
-        buckets.sort_by_key(|bucket| window_rank(&bucket.window));
+        buckets.sort_by(|a, b| a.window.cmp(&b.window));
         windows.extend(buckets.into_iter().map(|bucket| UsageLimitWindow {
-            label: format!("{group_label} {}", window_label(&bucket.window)),
-            remaining_percent: Some(bucket.remaining_fraction * 100.0),
+            label: format!("{group_label} {}", bucket.window.label()),
+            remaining_percent: Some((bucket.remaining_fraction * 100.0).clamp(0.0, 100.0)),
             resets_at_unix: reset_unix(&bucket.reset_time),
             note: None,
         }));
@@ -95,19 +94,33 @@ fn group_label(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-fn window_label(window: &str) -> &str {
-    match window {
-        "5h" => "5-hour",
-        other => other,
+/// A bucket's `window`. Declaration order is row order: 5-hour before
+/// weekly, as the other `/limits` sections show them.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(from = "String")]
+enum BucketWindow {
+    FiveHour,
+    Weekly,
+    Other(String),
+}
+
+impl From<String> for BucketWindow {
+    fn from(window: String) -> Self {
+        match window.as_str() {
+            "5h" => Self::FiveHour,
+            "weekly" => Self::Weekly,
+            _ => Self::Other(window),
+        }
     }
 }
 
-/// 5-hour before weekly, as the other `/limits` sections order them.
-fn window_rank(window: &str) -> u8 {
-    match window {
-        "5h" => 0,
-        "weekly" => 1,
-        _ => 2,
+impl BucketWindow {
+    fn label(&self) -> &str {
+        match self {
+            Self::FiveHour => "5-hour",
+            Self::Weekly => "Weekly",
+            Self::Other(window) => window,
+        }
     }
 }
 
@@ -143,7 +156,7 @@ struct UsageGroup {
 
 #[derive(Deserialize)]
 struct UsageBucket {
-    window: String,
+    window: BucketWindow,
     remaining_fraction: f64,
     reset_time: String,
 }

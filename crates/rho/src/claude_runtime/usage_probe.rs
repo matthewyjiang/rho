@@ -13,15 +13,14 @@ use thiserror::Error;
 
 use super::auth::{self, ClaudeAuthError};
 use super::rate_limit::{self, RateLimitState};
-use super::{executable, usage_parse::parse_usage_screen};
+use super::{executable, usage_parse::parse_usage_text};
 use crate::{
     cli_runtime::run_bounded_probe, session_environment::Ambient, usage_limits::UsageFailure,
 };
 
 /// Reuse a successful read briefly so reopening `/limits` in quick
-/// succession does not hit Anthropic's usage endpoint, which throttles (see
-/// [`RATE_LIMITED_MARKER`]). A read costs about 1 s, so a short window keeps
-/// the numbers current.
+/// succession does not hit Anthropic's usage endpoint, which throttles. A
+/// read costs about 1 s, so a short window keeps the numbers current.
 pub(crate) const LIVE_TTL: Duration = Duration::from_secs(60);
 
 /// Spawn to exit: about 1 s measured. The PTY probe this replaced saw a slow
@@ -45,31 +44,12 @@ const PRINT_ARGS: &[&str] = &[
 /// The `local_command` print mode reports when `/usage` ran locally.
 const USAGE_LOCAL_COMMAND: &str = "usage";
 
-/// Claude can print percentages after a failed refresh. None of those
-/// windows are live results.
-const REFRESH_FAILURE_MARKERS: &[&str] = &[
-    "failed to load usage",
-    "showing last-known usage",
-    "could not refresh usage",
-    "partial usage data",
-    "per-model breakdown unavailable",
-    "usage endpoint is rate limited",
-];
-
-/// Every throttle notice Claude prints ("Usage endpoint is rate limited.",
-/// "(rate limited — try again in a moment)") carries this phrase. It only
-/// picks the reason for text the failure markers already rejected; it is
-/// not a failure gate on its own.
-const RATE_LIMITED_MARKER: &str = "rate limited";
-
 #[derive(Debug, Error)]
 pub(crate) enum UsageProbeError {
     #[error("claude code: could not run /usage: {0}")]
     Run(String),
     #[error("claude code: /usage did not run as a local command: {0}")]
     NotLocal(String),
-    #[error("claude code: /usage refresh failed: {text}")]
-    RefreshFailed { reason: UsageFailure, text: String },
     #[error("claude code: /usage output was not readable: {0}")]
     Unparseable(String),
     #[error("claude code: auth preflight failed: {0}")]
@@ -77,11 +57,10 @@ pub(crate) enum UsageProbeError {
 }
 
 impl UsageProbeError {
-    /// Only a throttled `/usage` refresh is a rate limit; every other error
-    /// (spawn, timeout, auth) reads as a plain failure.
+    /// Print mode never says a read was throttled (see [`parse_print_output`]),
+    /// so every error is a plain failure.
     pub(crate) fn failure(&self) -> UsageFailure {
         match self {
-            Self::RefreshFailed { reason, .. } => *reason,
             Self::Run(_) | Self::NotLocal(_) | Self::Unparseable(_) | Self::Auth(_) => {
                 UsageFailure::Other
             }
@@ -99,17 +78,14 @@ pub(crate) enum UsageProbeOutcome {
 
 /// Auth preflight, then one print-mode `/usage` read.
 pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> {
-    match auth::query().await {
-        Ok(status) if status.logged_in => {}
-        Ok(_) => return Ok(UsageProbeOutcome::Unavailable),
-        Err(ClaudeAuthError::BinaryMissing) => return Ok(UsageProbeOutcome::Unavailable),
-        Err(error) => return Err(error.into()),
-    }
     let adapter = match executable::resolve(&Ambient::ThisProcess) {
         Ok(adapter) => adapter,
         Err(ClaudeAuthError::BinaryMissing) => return Ok(UsageProbeOutcome::Unavailable),
         Err(error) => return Err(error.into()),
     };
+    if !auth::query_executable(&adapter).await?.logged_in {
+        return Ok(UsageProbeOutcome::Unavailable);
+    }
     let output = run_bounded_probe(&adapter, PRINT_ARGS, PRINT_BUDGET)
         .await
         .map_err(|error| UsageProbeError::Run(error.to_string()))?;
@@ -138,30 +114,23 @@ struct PrintResult {
     result: String,
 }
 
-/// Print-mode JSON → windows. Rejects a model answer, a failed or partial
-/// refresh, and text without a used percent.
+/// Print-mode JSON → windows. Rejects a model answer, a failed command, and
+/// text without a used percent.
+///
+/// Known gap: when the usage endpoint fails or throttles, Claude (2.1.333)
+/// prints its last fetched numbers in the same format as fresh ones, so such
+/// a read counts as live. Without any numbers it prints only the plan line,
+/// which reads as [`UsageProbeError::Unparseable`].
 fn parse_print_output(stdout: &[u8], now_unix: i64) -> Result<RateLimitState, UsageProbeError> {
     let print: PrintResult = serde_json::from_slice(stdout)
         .map_err(|error| UsageProbeError::Unparseable(error.to_string()))?;
-    if print.is_error || print.local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
+    if print.local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
         return Err(UsageProbeError::NotLocal(print.result));
     }
-    let lower = print.result.to_ascii_lowercase();
-    if REFRESH_FAILURE_MARKERS
-        .iter()
-        .any(|marker| lower.contains(marker))
-    {
-        let reason = if lower.contains(RATE_LIMITED_MARKER) {
-            UsageFailure::RateLimited
-        } else {
-            UsageFailure::Other
-        };
-        return Err(UsageProbeError::RefreshFailed {
-            reason,
-            text: print.result,
-        });
+    if print.is_error {
+        return Err(UsageProbeError::Run(print.result));
     }
-    parse_usage_screen(&print.result, now_unix).ok_or(UsageProbeError::Unparseable(print.result))
+    parse_usage_text(&print.result, now_unix).ok_or(UsageProbeError::Unparseable(print.result))
 }
 
 /// Merge into the disk cache; a cache failure still returns the read.

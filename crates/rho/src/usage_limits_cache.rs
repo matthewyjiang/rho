@@ -1,4 +1,4 @@
-//! Last-successful OAuth usage windows for `/limits`.
+//! Last-successful provider usage windows for `/limits` (OAuth endpoints and `agy usage`).
 //!
 //! This is a stale-while-revalidate snapshot: the overlay may show it
 //! immediately, then replace rows as live fetches complete. Errors are never

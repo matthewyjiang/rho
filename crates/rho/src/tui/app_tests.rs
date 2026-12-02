@@ -25,30 +25,6 @@ mod shell_composer_tests;
 #[path = "tests/usage_tests.rs"]
 mod usage_tests;
 
-/// Memory store that answers no environment variable, so a test never sees
-/// the developer's provider keys or `PATH` (an installed `agy` would make
-/// `/limits` spawn it).
-#[derive(Debug, Default)]
-pub(super) struct IsolatedCredentialStore(MemoryCredentialStore);
-
-impl CredentialStore for IsolatedCredentialStore {
-    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
-        self.0.get_secret(account)
-    }
-
-    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
-        self.0.set_secret(account, secret)
-    }
-
-    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
-        self.0.delete_secret(account)
-    }
-
-    fn environment_variable(&self, _name: &str) -> Option<String> {
-        None
-    }
-}
-
 #[derive(Debug)]
 struct FailingCredentialStore;
 
@@ -129,7 +105,7 @@ fn line_text(line: &Line<'_>) -> String {
 }
 
 pub(super) fn test_app() -> App {
-    let store = Arc::new(IsolatedCredentialStore::default());
+    let store = Arc::new(MemoryCredentialStore::default());
     save_provider_api_key(store.as_ref(), "openai", "sk-test").unwrap();
     App::new_with_credentials(
         test_bootstrap(),

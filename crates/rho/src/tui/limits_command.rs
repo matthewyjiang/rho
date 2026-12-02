@@ -306,9 +306,12 @@ impl App {
                 match fetch_usage_provider(kind, store.as_ref(), client).await {
                     Ok(Some(limits)) => LimitsFetchResult::ProviderReady { limits },
                     Ok(None) => LimitsFetchResult::Unavailable,
-                    Err(error) => LimitsFetchResult::Failed {
-                        reason: error.failure(),
-                    },
+                    Err(error) => {
+                        tracing::warn!(provider = kind.label(), error = %error, "usage fetch failed");
+                        LimitsFetchResult::Failed {
+                            reason: error.failure(),
+                        }
+                    }
                 }
             });
             let live_fetched_at = match self.usage_limits_live.get(&kind) {

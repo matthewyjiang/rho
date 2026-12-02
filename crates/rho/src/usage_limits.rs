@@ -656,7 +656,7 @@ pub fn usage_provider_is_connected(
         }
         UsageProviderKind::Xai => XaiUsage::configured_tokens(store).map(|tokens| tokens.is_some()),
         UsageProviderKind::Antigravity => {
-            Ok(crate::antigravity_runtime::usage::installed(store).is_some())
+            Ok(crate::antigravity_runtime::usage::installed().is_some())
         }
     }
 }
@@ -673,9 +673,7 @@ pub async fn fetch_usage_provider(
             OpenCodeGoUsageLimitsSource::new(client).fetch(store).await
         }
         UsageProviderKind::Xai => XaiUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::Antigravity => {
-            crate::antigravity_runtime::usage::fetch_limits(store).await
-        }
+        UsageProviderKind::Antigravity => crate::antigravity_runtime::usage::fetch_limits().await,
     }
 }
 

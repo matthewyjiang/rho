@@ -1,169 +1,34 @@
-//! Parse Claude Code `/usage` panel text into rate-limit windows.
+//! Parse Claude Code print-mode `/usage` text into rate-limit windows.
 //!
-//! Claude owns the credential; this only reads the panel the TUI already
-//! shows. Window keys match stream `rate_limit_event` types so `/limits`
-//! can merge a live probe with last-observed cache.
+//! Claude owns the credential; this only reads the text `claude -p /usage`
+//! prints, one line per window:
+//! `Current week (all models): 76% used · resets Dec 5, 10am (America/New_York)`.
+//! Window keys match stream `rate_limit_event` types so `/limits` can merge a
+//! live read with last-observed cache.
 
 use super::{rate_limit::RateLimitState, window_kind::WindowKind};
 use crate::cli_runtime::stream_effect::RateLimitInfo;
 
-/// Look-ahead after a header for `% used` / `Resets`.
-const HEADER_SCAN_LINES: usize = 6;
-
-struct HeaderHit {
-    key: String,
-    line: usize,
-    start: usize,
-    end: usize,
-}
-
-/// Parse `/usage` panel text: print mode's one line per window, or the TUI
-/// panel's header, bar, and reset lines.
-///
-/// Returns `None` when no window with a used-percent could be read.
-pub(crate) fn parse_usage_screen(text: &str, now_unix: i64) -> Option<RateLimitState> {
-    let lines: Vec<String> = text.lines().map(strip_box_drawing).collect();
-    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let hits = find_headers(&line_refs);
+/// Parse print-mode `/usage` text. Returns `None` when no window with a used
+/// percent could be read.
+pub(crate) fn parse_usage_text(text: &str, now_unix: i64) -> Option<RateLimitState> {
     let mut state = RateLimitState::default();
-    for (index, hit) in hits.iter().enumerate() {
-        let columns = hits
-            .iter()
-            .any(|other| other.line == hit.line && other.start != hit.start);
-        let region = region_text(&line_refs, hit, hits.get(index + 1), columns);
-        if let Some(info) = parse_window_block(&hit.key, &region, now_unix) {
+    for line in text.lines() {
+        if let Some(info) = parse_window_line(line, now_unix) {
             state.merge_window(super::rate_limit::RateLimitObservation::capture(info));
         }
     }
-    if state.is_empty() {
-        None
-    } else {
-        Some(state)
-    }
+    (!state.is_empty()).then_some(state)
 }
 
-fn find_headers(lines: &[&str]) -> Vec<HeaderHit> {
-    let mut hits = Vec::new();
-    for (line, text) in lines.iter().enumerate() {
-        let lower = text.to_ascii_lowercase();
-        push_ascii_hit(
-            &mut hits,
-            line,
-            &lower,
-            "current session",
-            WindowKind::FiveHour.key(),
-        );
-        push_ascii_hit(
-            &mut hits,
-            line,
-            &lower,
-            "extra usage",
-            WindowKind::ExtraUsage.key(),
-        );
-        hits.extend(week_hits(line, &lower));
-    }
-    hits.sort_by_key(|hit| (hit.line, hit.start));
-    hits
-}
-
-fn push_ascii_hit(hits: &mut Vec<HeaderHit>, line: usize, lower: &str, needle: &str, key: &str) {
-    let mut from = 0;
-    while let Some(offset) = lower[from..].find(needle) {
-        let byte = from + offset;
-        hits.push(HeaderHit {
-            key: key.to_owned(),
-            line,
-            start: char_count(lower, byte),
-            end: char_count(lower, byte + needle.len()),
-        });
-        from = byte + needle.len();
-    }
-}
-
-fn week_hits(line: usize, lower: &str) -> Vec<HeaderHit> {
-    let needle = "current week (";
-    let mut hits = Vec::new();
-    let mut from = 0;
-    while let Some(offset) = lower[from..].find(needle) {
-        let start_byte = from + offset;
-        let inner_byte = start_byte + needle.len();
-        let Some(rel_end) = lower[inner_byte..].find(')') else {
-            break;
-        };
-        let inner = &lower[inner_byte..inner_byte + rel_end];
-        let end_byte = inner_byte + rel_end + 1;
-        hits.push(HeaderHit {
-            key: WindowKind::from_week_inner(inner).key().to_owned(),
-            line,
-            start: char_count(lower, start_byte),
-            end: char_count(lower, end_byte),
-        });
-        from = end_byte;
-    }
-    hits
-}
-
-fn char_count(text: &str, byte: usize) -> usize {
-    text.get(..byte.min(text.len()))
-        .map_or(0, |prefix| prefix.chars().count())
-}
-
-fn region_text(lines: &[&str], hit: &HeaderHit, next: Option<&HeaderHit>, columns: bool) -> String {
-    let mut out = String::new();
-    let header_chars: Vec<char> = lines[hit.line].chars().collect();
-    let same_line_end = match next {
-        Some(next) if next.line == hit.line => next.start,
-        _ => header_chars.len(),
-    };
-    let rest_start = hit.end.min(header_chars.len());
-    let rest_end = same_line_end.min(header_chars.len()).max(rest_start);
-    out.extend(header_chars[rest_start..rest_end].iter().copied());
-    out.push('\n');
-
-    for offset in 1..=HEADER_SCAN_LINES {
-        let index = hit.line + offset;
-        if index >= lines.len() {
-            break;
-        }
-        if !columns && next.is_some_and(|next| next.line == index) {
-            break;
-        }
-        let chars: Vec<char> = lines[index].chars().collect();
-        if columns {
-            let end = match next {
-                Some(next) if next.line == hit.line => next.start,
-                _ => chars.len(),
-            };
-            let start = hit.start.min(chars.len());
-            let end = end.min(chars.len()).max(start);
-            out.extend(chars[start..end].iter().copied());
-        } else {
-            out.extend(chars);
-        }
-        out.push('\n');
-    }
-    out
-}
-
-fn parse_window_block(window: &str, region: &str, now_unix: i64) -> Option<RateLimitInfo> {
-    let mut used_percent = None;
-    let mut resets_at = None;
-    for line in region.lines() {
-        if used_percent.is_none() {
-            used_percent = parse_used_percent(line);
-        }
-        if resets_at.is_none() {
-            resets_at = parse_resets_at(line, now_unix);
-        }
-        if used_percent.is_some() && resets_at.is_some() {
-            break;
-        }
-    }
-    let used_percent = used_percent?;
+/// One window line: its header, then `N% used` and `resets ...` after it.
+fn parse_window_line(line: &str, now_unix: i64) -> Option<RateLimitInfo> {
+    let (key, rest) = window_header(line)?;
+    let used_percent = parse_used_percent(rest)?;
     Some(RateLimitInfo {
         status: None,
-        rate_limit_type: Some(window.to_owned()),
-        resets_at,
+        rate_limit_type: Some(key),
+        resets_at: parse_resets_at(rest, now_unix),
         utilization: Some(used_percent / 100.0),
         overage_status: None,
         overage_resets_at: None,
@@ -171,12 +36,29 @@ fn parse_window_block(window: &str, region: &str, now_unix: i64) -> Option<RateL
     })
 }
 
-fn strip_box_drawing(line: &str) -> String {
-    line.trim()
-        .trim_start_matches(['│', '|', '╭', '╰', '╮', '╯'])
-        .trim_end_matches(['│', '|', '╭', '╰', '╮', '╯'])
-        .trim()
-        .to_string()
+/// The window key a line starts with, and the text after the header.
+fn window_header(line: &str) -> Option<(String, &str)> {
+    let line = line.trim();
+    let lower = line.to_ascii_lowercase();
+    let fixed = [
+        ("current session", WindowKind::FiveHour),
+        ("extra usage", WindowKind::ExtraUsage),
+    ];
+    for (header, kind) in fixed {
+        if lower.starts_with(header) {
+            return Some((kind.key().to_owned(), &line[header.len()..]));
+        }
+    }
+    let inner_start = "current week (".len();
+    if !lower.starts_with("current week (") {
+        return None;
+    }
+    let inner_len = lower[inner_start..].find(')')?;
+    let inner = &lower[inner_start..inner_start + inner_len];
+    Some((
+        WindowKind::from_week_inner(inner).key().to_owned(),
+        &line[inner_start + inner_len + 1..],
+    ))
 }
 
 fn parse_used_percent(line: &str) -> Option<f64> {
@@ -231,12 +113,12 @@ fn split_trailing_unit(token: &str) -> Option<(&str, &str)> {
 
 /// Resolve "Resets 5:30am" / "Resets Sep 5, 8am" against the local clock.
 ///
-/// Time zones match by construction: the probe's `claude` child inherits our
-/// environment, and (verified on 2.1.252) the panel renders reset times in
-/// the process `TZ` - the same zone `chrono::Local` reads here. The panel's
-/// own "(America/Los_Angeles)" label is only touched by the month-anchored
-/// day parse, which requires a month name and so never matches digits inside
-/// a tz label like "(UTC+10)". Known gap, deliberately unhandled: a reset
+/// Time zones match by construction: the `claude` child inherits our
+/// environment and prints reset times in the process `TZ` (TUI panel on
+/// 2.1.252; print mode on adapter 0.114.0 printed this machine's zone), the
+/// same zone `chrono::Local` reads here. The trailing "(America/New_York)"
+/// label is only touched by the month-anchored day parse, which requires a
+/// month name and so never matches digits inside a tz label like "(UTC+10)". Known gap, deliberately unhandled: a reset
 /// landing in a DST-ambiguous or skipped local hour makes `single()` return
 /// `None`, dropping the countdown for that window rather than showing a time
 /// that is wrong by an hour.

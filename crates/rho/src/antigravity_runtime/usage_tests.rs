@@ -30,12 +30,12 @@ fn parses_agy_usage_report() {
                 Some(1_796_260_944)
             ),
             window(
-                "Gemini weekly",
+                "Gemini Weekly",
                 0.5335460901260376 * 100.0,
                 Some(1_796_722_713)
             ),
             window("Claude and GPT 5-hour", 100.0, None),
-            window("Claude and GPT weekly", 100.0, None),
+            window("Claude and GPT Weekly", 100.0, None),
         ]
     );
 }
@@ -54,16 +54,15 @@ fn rejects_unsuccessful_report() {
 #[cfg(unix)]
 #[tokio::test]
 async fn fetch_reads_agy_stdout_and_rejects_failed_exit() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let report = dir.path().join("report.json");
     std::fs::write(&report, AGY_1_5_22_USAGE).unwrap();
     let fake = |name: &str, body: String| {
         let path = dir.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        crate::cli_runtime::CliExecutable::from_path(path)
+        std::fs::write(&path, format!("{body}\n")).unwrap();
+        // Run through /bin/sh rather than exec the fresh file, which can fail
+        // with ETXTBSY under parallel load (see `cli_runtime::probe`).
+        crate::cli_runtime::CliExecutable::interpreted("/bin/sh".into(), vec![path.into()])
     };
     let working = fake(
         "agy-working",
@@ -81,5 +80,8 @@ async fn fetch_reads_agy_stdout_and_rejects_failed_exit() {
         super::fetch(&working).await.unwrap(),
         parse(AGY_1_5_22_USAGE.as_bytes()).unwrap()
     );
-    assert!(super::fetch(&old).await.is_err());
+    assert!(matches!(
+        super::fetch(&old).await,
+        Err(crate::usage_limits::UsageLimitsError::Command { .. })
+    ));
 }
