@@ -5,8 +5,9 @@
 use super::*;
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::target::CreateBrowserContext;
+use rho_browser::cdp::BackendNodeId;
 use rho_browser::tab::Tab;
-use rho_browser::{Browser, LaunchOptions};
+use rho_browser::{Browser, LaunchOptions, PageSession};
 use std::time::Duration;
 
 const NEEDS_BROWSER: &str = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE";
@@ -17,6 +18,8 @@ struct Fixture {
     browser: Browser,
     _profile: tempfile::TempDir,
     open: OpenTab,
+    /// The tab's page, for the DOM queries refs are made from.
+    page: PageSession,
     start: String,
 }
 
@@ -38,7 +41,8 @@ impl Fixture {
         Self {
             browser,
             _profile: profile,
-            open: OpenTab::of(tab),
+            page: tab.page().clone(),
+            open: OpenTab::new("tab-1".to_owned(), tab),
             start: format!("http://{server}/"),
         }
     }
@@ -50,7 +54,7 @@ impl Fixture {
 
     /// A ref to the element `selector` finds, as `read_page` would give.
     async fn refer(&mut self, selector: &str) -> String {
-        let page = self.open.tab().page().clone();
+        let page = &self.page;
         let document = page
             .call_raw("DOM.getDocument", json!({ "depth": 0 }))
             .await
@@ -133,30 +137,23 @@ const CLICKS: &str = r##"<title>start</title>
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_click_lands_on_its_target_or_fails() {
     let mut fixture = Fixture::new(CLICKS).await;
-    let left = |count| Pointer::Click {
-        button: MouseButton::Left,
-        count,
-    };
     let cases = [
-        ("#plain", left(1), Modifiers::NONE, true, "plain 1"),
-        ("#plain", left(2), Modifiers::NONE, true, "plain 2"),
-        ("#plain", left(1), Modifiers::SHIFT, true, "plain 1 shift"),
+        ("#plain", Pointer::Left, Modifiers::NONE, true, "plain 1"),
+        ("#plain", Pointer::Double, Modifiers::NONE, true, "plain 2"),
         (
-            "#right",
-            Pointer::Click {
-                button: MouseButton::Right,
-                count: 1,
-            },
-            Modifiers::NONE,
+            "#plain",
+            Pointer::Left,
+            Modifiers::SHIFT,
             true,
-            "right",
+            "plain 1 shift",
         ),
+        ("#right", Pointer::Right, Modifiers::NONE, true, "right"),
         ("#hover", Pointer::Hover, Modifiers::NONE, true, "hovered"),
-        ("#bold", left(1), Modifiers::NONE, true, "inner"),
-        ("#far", left(1), Modifiers::NONE, true, "far"),
-        ("#link", left(1), Modifiers::NONE, true, "next"),
-        ("#under", left(1), Modifiers::NONE, false, "start"),
-        ("#hidden", left(1), Modifiers::NONE, false, "start"),
+        ("#bold", Pointer::Left, Modifiers::NONE, true, "inner"),
+        ("#far", Pointer::Left, Modifiers::NONE, true, "far"),
+        ("#link", Pointer::Left, Modifiers::NONE, true, "next"),
+        ("#under", Pointer::Left, Modifiers::NONE, false, "start"),
+        ("#hidden", Pointer::Left, Modifiers::NONE, false, "start"),
     ];
     let mut outcomes = Vec::new();
     for (selector, pointer, modifiers, _, _) in &cases {
@@ -174,7 +171,7 @@ async fn a_click_lands_on_its_target_or_fails() {
     }
     fixture.reload().await;
     let at = Target::Point { x: 550, y: 35 };
-    let clicked = point(&mut fixture.open, left(1), &at, Modifiers::NONE).await;
+    let clicked = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE).await;
     outcomes.push((
         "(550, 35)",
         clicked.is_ok(),
@@ -194,8 +191,8 @@ const FIELDS: &str = r##"<title>start</title>
 <form action="/next"><input id="field" name="q"></form>"##;
 
 // Covers: typing enters text at the focus, a key or chord the model names
-// reaches the page as a keyboard would send it, so ctrl+a selects and
-// Backspace deletes, and Enter submits a form, returning
+// reaches the page as a keyboard would send it, so alt and meta chords
+// type nothing, ctrl+a selects and Backspace deletes, and Enter submits a form, returning
 // once the next page is ready.
 // Owner: browser page actions, end to end
 #[tokio::test]
@@ -206,10 +203,7 @@ async fn typed_text_and_keys_reach_the_focused_field() {
     let field = fixture.refer("#field").await;
     point(
         &mut fixture.open,
-        Pointer::Click {
-            button: MouseButton::Left,
-            count: 1,
-        },
+        Pointer::Left,
         &Target::Ref(field),
         Modifiers::NONE,
     )
@@ -222,7 +216,7 @@ async fn typed_text_and_keys_reach_the_focused_field() {
         .await
         .unwrap();
     seen.push(fixture.read(value).await);
-    for keys in ["ctrl+a", "x", "BackSpace"] {
+    for keys in ["alt+a", "meta+a", "ctrl+a", "x", "BackSpace"] {
         let chords = keys::sequence(keys).unwrap();
         press_keys(&mut fixture.open, keys, &chords, 1)
             .await
@@ -242,6 +236,8 @@ async fn typed_text_and_keys_reach_the_focused_field() {
         [
             json!("héllo wörld 👋"),
             json!("héllo wörld 👋"),
+            json!("héllo wörld 👋"),
+            json!("héllo wörld 👋"),
             json!("x"),
             json!(""),
             json!("next"),
@@ -259,11 +255,14 @@ const FORM: &str = r##"<title>start</title>
 <input id="second" type="radio" name="choice">
 <select id="pick" onchange="document.title = 'pick ' + this.value">
   <option value="a">Apple</option><option value="b">Banana</option>
+  <option value="c" disabled>Cherry</option>
 </select>
 <textarea id="area"></textarea>
 <input id="off" disabled>
 <input id="locked" readonly>
 <input id="file" type="file">
+<input id="filled" type="number" value="5">
+<fieldset disabled><input id="fenced"></fieldset>
 <div id="plain">plain</div>
 <script>
   // As React does: it remembers the value it last set through the
@@ -286,8 +285,9 @@ const FORM: &str = r##"<title>start</title>
 // click would, so the page's input and change handlers run, including a
 // React-style value tracker; it refuses what it cannot set (a disabled,
 // read-only or file field, a value of the wrong kind, an option that is not
-// there, a radio button turned off, an element that is not a field) and
-// leaves those as they were.
+// there or is disabled, a radio button turned off, an element that is not a
+// field, a field in a disabled fieldset) and leaves those as they were,
+// even a filled field the value would have cleared.
 // Owner: browser page actions, end to end
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
@@ -297,64 +297,89 @@ async fn form_input_sets_fields_as_a_user_would() {
         .map(el => el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)]";
     fixture.reload().await;
     let untouched = fixture.read(state).await;
+    // What a case leaves: the title and each field's value, in page order,
+    // from the untouched page.
+    let after = |title: &str, changes: &[(usize, Value)]| {
+        let mut state = untouched.as_array().unwrap().clone();
+        state[0] = json!(title);
+        for (index, value) in changes {
+            state[*index] = value.clone();
+        }
+        Value::Array(state)
+    };
     let cases = [
-        ("#text", json!("hello"), true),
-        ("#tracked", json!("hello"), true),
-        ("#number", json!(42), true),
-        ("#number", json!("abc"), false),
-        ("#box", json!(true), true),
-        ("#box", json!(false), true),
-        ("#box", json!("yes"), false),
-        ("#second", json!(true), true),
-        ("#first", json!(false), false),
-        ("#pick", json!("Banana"), true),
-        ("#pick", json!("b"), true),
-        ("#pick", json!("Cherry"), false),
-        ("#area", json!("two\nlines"), true),
-        ("#off", json!("x"), false),
-        ("#locked", json!("x"), false),
-        ("#file", json!("x"), false),
-        ("#plain", json!("x"), false),
+        (
+            "#text",
+            json!("hello"),
+            true,
+            after("input hello", &[(1, json!("hello"))]),
+        ),
+        (
+            "#tracked",
+            json!("hello"),
+            true,
+            after("changed", &[(2, json!("hello"))]),
+        ),
+        (
+            "#number",
+            json!(42),
+            true,
+            after("start", &[(3, json!("42"))]),
+        ),
+        ("#number", json!("abc"), false, untouched.clone()),
+        (
+            "#box",
+            json!(true),
+            true,
+            after("box true", &[(4, json!(true))]),
+        ),
+        ("#box", json!(false), true, untouched.clone()),
+        ("#box", json!("yes"), false, untouched.clone()),
+        (
+            "#second",
+            json!(true),
+            true,
+            after("start", &[(5, json!(false)), (6, json!(true))]),
+        ),
+        ("#first", json!(false), false, untouched.clone()),
+        (
+            "#pick",
+            json!("Banana"),
+            true,
+            after("pick b", &[(7, json!("b"))]),
+        ),
+        (
+            "#pick",
+            json!("b"),
+            true,
+            after("pick b", &[(7, json!("b"))]),
+        ),
+        ("#pick", json!("Durian"), false, untouched.clone()),
+        ("#pick", json!("Cherry"), false, untouched.clone()),
+        (
+            "#area",
+            json!("two\nlines"),
+            true,
+            after("start", &[(8, json!("two\nlines"))]),
+        ),
+        ("#off", json!("x"), false, untouched.clone()),
+        ("#locked", json!("x"), false, untouched.clone()),
+        ("#file", json!("x"), false, untouched.clone()),
+        ("#filled", json!("abc"), false, untouched.clone()),
+        ("#fenced", json!("x"), false, untouched.clone()),
+        ("#plain", json!("x"), false, untouched.clone()),
     ];
     let mut outcomes = Vec::new();
-    for (selector, value, _) in &cases {
+    for (selector, value, _, _) in &cases {
         fixture.reload().await;
         let element = fixture.refer(selector).await;
         let set = form_input(&mut fixture.open, &element, value).await;
         outcomes.push((*selector, set.is_ok(), fixture.read(state).await));
     }
-
-    // What each case leaves: the title and each field's value, in page
-    // order, from the untouched page.
-    let after = |title: &str, index: usize, value: Value| {
-        let mut state = untouched.as_array().unwrap().clone();
-        state[0] = json!(title);
-        state[index] = value;
-        Value::Array(state)
-    };
-    let expected = vec![
-        ("#text", true, after("input hello", 1, json!("hello"))),
-        ("#tracked", true, after("changed", 2, json!("hello"))),
-        ("#number", true, after("start", 3, json!("42"))),
-        ("#number", false, untouched.clone()),
-        ("#box", true, after("box true", 4, json!(true))),
-        ("#box", true, untouched.clone()),
-        ("#box", false, untouched.clone()),
-        ("#second", true, {
-            let mut state = after("start", 6, json!(true));
-            state[5] = json!(false);
-            state
-        }),
-        ("#first", false, untouched.clone()),
-        ("#pick", true, after("pick b", 7, json!("b"))),
-        ("#pick", true, after("pick b", 7, json!("b"))),
-        ("#pick", false, untouched.clone()),
-        ("#area", true, after("start", 8, json!("two\nlines"))),
-        ("#off", false, untouched.clone()),
-        ("#locked", false, untouched.clone()),
-        ("#file", false, untouched.clone()),
-        ("#plain", false, untouched.clone()),
-    ];
+    let expected: Vec<_> = cases
+        .into_iter()
+        .map(|(selector, _, set, state)| (selector, set, state))
+        .collect();
     assert_eq!(outcomes, expected);
     fixture.close().await;
 }

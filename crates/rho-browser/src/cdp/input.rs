@@ -96,22 +96,17 @@ pub struct DispatchKeyEvent {
     pub kind: KeyEventKind,
     /// The key's value, such as `a`, `A` or `Enter`, as `KeyboardEvent.key`.
     pub key: String,
-    /// The physical key, such as `KeyA`, as `KeyboardEvent.code`; empty when
-    /// there is none.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub code: String,
+    /// The physical key, such as `KeyA`, as `KeyboardEvent.code`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// The text the key inserts, for a [`KeyEventKind::KeyDown`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// The legacy `KeyboardEvent.keyCode`; 0 when there is none.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub windows_virtual_key_code: u32,
+    /// The legacy `KeyboardEvent.keyCode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_virtual_key_code: Option<u32>,
     #[serde(skip_serializing_if = "Modifiers::is_empty")]
     pub modifiers: Modifiers,
-}
-
-fn is_zero(value: &u32) -> bool {
-    *value == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

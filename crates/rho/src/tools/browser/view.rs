@@ -15,14 +15,6 @@ use rho_sdk::tool::ToolError;
 /// model is billed by pixels, not bytes, so this only trims the request.
 const JPEG_QUALITY: u8 = 80;
 
-/// Resolves after the page has drawn two frames, by when it has acted on an
-/// input it was sent. A wheel scroll moved the page within 17 to 36 ms, and
-/// this took 50. A click's handler had run, and a link's navigation had
-/// started, within 2 to 15 ms, against 15 to 42 ms for this
-/// (chrome-headless-shell 158, Linux).
-pub(super) const NEXT_FRAMES: &str =
-    "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))";
-
 pub(super) async fn screenshot(open: &mut OpenTab) -> Result<Reply, ToolError> {
     let caption = format!("Screenshot of {}.", open.id);
     capture(open, None, caption).await
@@ -75,7 +67,7 @@ pub(super) async fn scroll(
         delta_y: Some(delta_y),
     })
     .await?;
-    open.evaluate(NEXT_FRAMES).await?;
+    open.drawn().await?;
     Ok(Reply::text(format!(
         "Scrolled {} {distance} px at ({x}, {y}).",
         direction.name()
@@ -84,7 +76,7 @@ pub(super) async fn scroll(
 
 pub(super) async fn scroll_to(open: &mut OpenTab, element: &str) -> Result<Reply, ToolError> {
     let node = open.node(element).await?;
-    open.scroll_into_view(node, element).await?;
+    open.scroll_into_view(&node).await?;
     Ok(Reply::text(format!("Scrolled {element} into view.")))
 }
 

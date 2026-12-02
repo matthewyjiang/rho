@@ -179,7 +179,7 @@ impl Tab {
                 return Err(LoadError::Failed(error));
             }
             match navigated.loader_id {
-                Some(loader) => self.settle(events, Ready::of(loader)).await,
+                Some(loader) => self.settle(events, Ready::of(loader)).await.map(drop),
                 None => Ok(()),
             }
         })
@@ -212,7 +212,7 @@ impl Tab {
                     .await?;
             }
         }
-        self.settle(events, Ready::next_document()).await
+        self.settle(events, Ready::next_document()).await.map(drop)
     }
 
     /// `load`, or [`LoadError::TimedOut`] once `limit` passes. A load
@@ -236,15 +236,20 @@ impl Tab {
         }
     }
 
-    async fn settle(&self, mut events: EventStream, mut ready: Ready) -> Result<(), LoadError> {
+    /// Waits on `events` until `ready` is reached, or for a started
+    /// navigation, until it stops with no new document.
+    async fn settle(&self, mut events: EventStream, mut ready: Ready) -> Result<Effect, LoadError> {
         loop {
             match events.recv().await {
-                Ok(event) if ready.reached(&event, &self.frame) => return Ok(()),
-                Ok(_) => {}
+                Ok(event) => {
+                    if let Some(effect) = ready.ends(&event, &self.frame) {
+                        return Ok(effect);
+                    }
+                }
                 // The page sent thousands of events since the load began,
                 // so it is well under way; waiting longer could only end at
                 // the limit.
-                Err(StreamEnd::Lagged) => return Ok(()),
+                Err(StreamEnd::Lagged) => return Ok(Effect::Navigated),
                 Err(StreamEnd::Closed) => return Err(LoadError::Closed),
             }
         }
@@ -345,30 +350,9 @@ impl Watch {
                 () = &mut drawn => return Ok(Effect::Stayed),
             }
         }
-        let tab = self.tab.clone();
-        tab.within(limit, self.until_ready()).await
-    }
-
-    async fn until_ready(mut self) -> Result<Effect, LoadError> {
-        let mut ready = Ready::next_document();
-        loop {
-            match self.events.recv().await {
-                Ok(event) if ready.reached(&event, &self.tab.frame) => {
-                    return Ok(Effect::Navigated)
-                }
-                Ok(event) => {
-                    let stopped = event
-                        .parse::<FrameStoppedLoading>()
-                        .and_then(Result::ok)
-                        .is_some_and(|stopped| stopped.frame_id == self.tab.frame);
-                    if stopped && ready == Ready::next_document() {
-                        return Ok(Effect::Stayed);
-                    }
-                }
-                Err(StreamEnd::Lagged) => return Ok(Effect::Navigated),
-                Err(StreamEnd::Closed) => return Err(LoadError::Closed),
-            }
-        }
+        let tab = self.tab;
+        tab.within(limit, tab.settle(self.events, Ready::started()))
+            .await
     }
 }
 
@@ -383,6 +367,9 @@ pub(crate) enum Ready {
     /// Whatever the frame does next: a new document, whose loader its
     /// `init` event names, or a move within the current one.
     NextDocument { loader: Option<String> },
+    /// As [`Ready::NextDocument`], for a navigation the frame has started,
+    /// which may yet stop with no new document, as a download does.
+    Started { loader: Option<String> },
 }
 
 impl Ready {
@@ -394,11 +381,39 @@ impl Ready {
         Self::NextDocument { loader: None }
     }
 
+    pub(crate) fn started() -> Self {
+        Self::Started { loader: None }
+    }
+
+    /// Whether this waits for a new document that has not begun yet.
+    fn awaits_document(&self) -> bool {
+        matches!(
+            self,
+            Self::NextDocument { loader: None } | Self::Started { loader: None }
+        )
+    }
+
+    /// How the wait ends at `event`, if it does: at the page being ready,
+    /// or, for a started navigation, at `frame` stopping loading before a
+    /// new document began. A back, forward or reload may stop loading the
+    /// document it leaves first, so it waits on.
+    pub(crate) fn ends(&mut self, event: &Event, frame: &FrameId) -> Option<Effect> {
+        if self.reached(event, frame) {
+            return Some(Effect::Navigated);
+        }
+        let stopped = matches!(self, Self::Started { loader: None })
+            && event
+                .parse::<FrameStoppedLoading>()
+                .and_then(Result::ok)
+                .is_some_and(|stopped| stopped.frame_id == *frame);
+        stopped.then_some(Effect::Stayed)
+    }
+
     /// Whether `event` makes `frame`'s page ready. Events of other frames,
     /// and of the document the frame is leaving, do not.
-    pub(crate) fn reached(&mut self, event: &Event, frame: &FrameId) -> bool {
+    fn reached(&mut self, event: &Event, frame: &FrameId) -> bool {
         if let Some(Ok(moved)) = event.parse::<NavigatedWithinDocument>() {
-            return moved.frame_id == *frame && matches!(self, Self::NextDocument { loader: None });
+            return moved.frame_id == *frame && self.awaits_document();
         }
         let Some(Ok(step)) = event.parse::<LifecycleEvent>() else {
             return false;
@@ -410,8 +425,11 @@ impl Ready {
             Self::Loader(loader)
             | Self::NextDocument {
                 loader: Some(loader),
+            }
+            | Self::Started {
+                loader: Some(loader),
             } => *loader == step.loader_id && READY_AT.contains(&step.name.as_str()),
-            Self::NextDocument { loader } => {
+            Self::NextDocument { loader } | Self::Started { loader } => {
                 if step.name == "init" {
                     *loader = Some(step.loader_id);
                 }

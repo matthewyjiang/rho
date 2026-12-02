@@ -5,7 +5,7 @@
 //! and also take the X11 names models write for the computer use tool
 //! (`Return`, `BackSpace`, `Page_Down`). Codes follow a US keyboard.
 
-use rho_browser::cdp::input::Modifiers;
+use rho_browser::cdp::input::{DispatchKeyEvent, KeyEventKind, Modifiers};
 
 /// One key, pressed with `modifiers` held.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,13 +19,52 @@ pub(super) struct Chord {
 pub(super) struct Key {
     /// `KeyboardEvent.key`, such as `a` or `Enter`.
     pub(super) key: String,
-    /// `KeyboardEvent.code`, such as `KeyA`; empty for a character with no
+    /// `KeyboardEvent.code`, such as `KeyA`; none for a character with no
     /// key of its own here.
-    pub(super) code: &'static str,
-    /// The legacy `keyCode`, or 0.
-    pub(super) key_code: u32,
+    pub(super) code: Option<&'static str>,
+    /// The legacy `keyCode`.
+    pub(super) key_code: Option<u32>,
     /// What the key types, if anything.
     pub(super) text: Option<String>,
+}
+
+impl Key {
+    /// The event of pressing this key with `modifiers` held: one that types
+    /// its text, if it has any and no modifier but shift is held. Chrome
+    /// typed the text of alt+a and meta+a into a field, and selected all for
+    /// ctrl+a sent without it (chrome-headless-shell 158, Linux).
+    pub(super) fn down(&self, modifiers: Modifiers) -> DispatchKeyEvent {
+        let text = self
+            .text
+            .clone()
+            .filter(|_| modifiers.without(Modifiers::SHIFT) == Modifiers::NONE);
+        let kind = match text {
+            Some(_) => KeyEventKind::KeyDown,
+            None => KeyEventKind::RawKeyDown,
+        };
+        self.event(kind, text, modifiers)
+    }
+
+    /// The event of releasing this key with `modifiers` still held.
+    pub(super) fn up(&self, modifiers: Modifiers) -> DispatchKeyEvent {
+        self.event(KeyEventKind::KeyUp, None, modifiers)
+    }
+
+    fn event(
+        &self,
+        kind: KeyEventKind,
+        text: Option<String>,
+        modifiers: Modifiers,
+    ) -> DispatchKeyEvent {
+        DispatchKeyEvent {
+            kind,
+            key: self.key.clone(),
+            code: self.code.map(str::to_owned),
+            text,
+            windows_virtual_key_code: self.key_code,
+            modifiers,
+        }
+    }
 }
 
 /// One step of typing a string.
@@ -38,7 +77,7 @@ pub(super) enum Typed {
 }
 
 /// The modifiers in the order they are pressed, with their keys.
-pub(super) const MODIFIERS: [(Modifiers, &str, &str, u32); 4] = [
+const MODIFIERS: [(Modifiers, &str, &str, u32); 4] = [
     (Modifiers::CTRL, "Control", "ControlLeft", 17),
     (Modifiers::ALT, "Alt", "AltLeft", 18),
     (Modifiers::META, "Meta", "MetaLeft", 91),
@@ -181,6 +220,22 @@ const FUNCTION_CODES: [&str; 12] = [
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
 ];
 
+/// The keys of the modifiers in `held`, in the order they are pressed.
+pub(super) fn held(held: Modifiers) -> impl DoubleEndedIterator<Item = (Modifiers, Key)> {
+    MODIFIERS
+        .into_iter()
+        .filter(move |(modifier, ..)| held.contains(*modifier))
+        .map(|(modifier, key, code, key_code)| {
+            let key = Key {
+                key: key.to_owned(),
+                code: Some(code),
+                key_code: Some(key_code),
+                text: None,
+            };
+            (modifier, key)
+        })
+}
+
 /// The chords of `text`: a key (`Enter`), a chord joined with `+`
 /// (`ctrl+a`), or several separated by spaces (`Backspace Backspace`).
 pub(super) fn sequence(text: &str) -> Result<Vec<Chord>, String> {
@@ -273,8 +328,8 @@ fn key(name: &str, modifiers: Modifiers) -> Option<Key> {
     if let Some((_, key, code, key_code)) = modifier(&lower) {
         return Some(Key {
             key: key.to_owned(),
-            code,
-            key_code,
+            code: Some(code),
+            key_code: Some(key_code),
             text: None,
         });
     }
@@ -285,8 +340,8 @@ fn key(name: &str, modifiers: Modifiers) -> Option<Key> {
         let code = *FUNCTION_CODES.get(number.checked_sub(1)?)?;
         return Some(Key {
             key: code.to_owned(),
-            code,
-            key_code: 111 + u32::try_from(number).ok()?,
+            code: Some(code),
+            key_code: Some(111 + u32::try_from(number).ok()?),
             text: None,
         });
     }
@@ -299,8 +354,8 @@ fn named(lower: &str) -> Option<Key> {
         .find(|named| named.names.contains(&lower))
         .map(|named| Key {
             key: named.key.to_owned(),
-            code: named.code,
-            key_code: named.key_code,
+            code: Some(named.code),
+            key_code: Some(named.key_code),
             text: named.text.map(str::to_owned),
         })
 }
@@ -318,22 +373,22 @@ fn modifier(name: &str) -> Option<(Modifiers, &'static str, &'static str, u32)> 
         .find(|(candidate, ..)| *candidate == modifier)
 }
 
-/// The key that types `c`. Letters, digits and space have their own key
-/// codes; other characters are sent by value alone.
+/// The key that types `c`. Letters, digits and space have keys of their
+/// own here; other characters are sent by value alone.
 fn character(c: char) -> Key {
-    let (code, key_code) = match c {
-        'a'..='z' | 'A'..='Z' => (
+    let coded = match c {
+        'a'..='z' | 'A'..='Z' => Some((
             LETTER_CODES[letter_index(c)],
             u32::from(c.to_ascii_uppercase()),
-        ),
-        '0'..='9' => (DIGIT_CODES[usize::from(c as u8 - b'0')], u32::from(c)),
-        ' ' => ("Space", 32),
-        _ => ("", 0),
+        )),
+        '0'..='9' => Some((DIGIT_CODES[usize::from(c as u8 - b'0')], u32::from(c))),
+        ' ' => Some(("Space", 32)),
+        _ => None,
     };
     Key {
         key: c.to_string(),
-        code,
-        key_code,
+        code: coded.map(|(code, _)| code),
+        key_code: coded.map(|(_, key_code)| key_code),
         text: Some(c.to_string()),
     }
 }

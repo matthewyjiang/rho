@@ -116,37 +116,8 @@ impl BrowserTool {
             TabsRequest::ScrollTo { element, tab_id } => {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
             }
-            TabsRequest::Point {
-                pointer,
-                target,
-                modifiers,
-                tab_id,
-            } => {
-                let open = tabs.get(tab_id.as_deref())?;
-                let done = actions::point(open, pointer, &target, modifiers).await?;
-                acted(tabs, tab_id.as_deref(), done).await
-            }
-            TabsRequest::Type { text, tab_id } => {
-                let done = actions::type_text(tabs.get(tab_id.as_deref())?, &text).await?;
-                acted(tabs, tab_id.as_deref(), done).await
-            }
-            TabsRequest::Key {
-                text,
-                chords,
-                repeat,
-                tab_id,
-            } => {
-                let open = tabs.get(tab_id.as_deref())?;
-                let done = actions::press_keys(open, &text, &chords, repeat).await?;
-                acted(tabs, tab_id.as_deref(), done).await
-            }
-            TabsRequest::FormInput {
-                element,
-                value,
-                tab_id,
-            } => {
-                let open = tabs.get(tab_id.as_deref())?;
-                let done = actions::form_input(open, &element, &value).await?;
+            TabsRequest::Act { act, tab_id } => {
+                let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
                 acted(tabs, tab_id.as_deref(), done).await
             }
             TabsRequest::NewTab => {
@@ -170,11 +141,7 @@ impl BrowserTool {
                 tabs.close(&tab_id).await?;
                 let mut text = format!("Closed tab {tab_id}");
                 if let Some(current) = tabs.current().map(str::to_owned) {
-                    let lines = tabs.lines().await;
-                    if tabs.note_shown(&lines) {
-                        text.push_str("\n\n");
-                        text.push_str(&text::tab_context(&lines, &current));
-                    }
+                    with_tab_context(tabs, &current, &mut text).await;
                 }
                 Ok(Reply::text(text))
             }
@@ -275,34 +242,45 @@ async fn navigate(
         text.push_str("\n\n");
         text.push_str(&dialogs);
     }
-    let lines = tabs.lines().await;
-    if tabs.note_shown(&lines) {
-        text.push_str("\n\n");
-        text.push_str(&text::tab_context(&lines, &id));
-    }
+    with_tab_context(tabs, &id, &mut text).await;
     Ok(Reply::text(text))
 }
 
-/// `done`, what an action did on tab `tab_id`, followed by the dialogs the
-/// page opened meanwhile and the tab list when it changed, such as when the
-/// action navigated.
+/// `done`, what an action did on tab `tab_id` or why it failed, followed
+/// by the dialogs the page opened meanwhile and, when it did, the tab list
+/// if it changed, such as when the action navigated.
 async fn acted(
     tabs: &mut Tabs,
     tab_id: Option<&str>,
-    mut done: String,
+    done: Result<String, ToolError>,
 ) -> Result<Reply, ToolError> {
-    let open = tabs.get(tab_id)?;
+    // A tab that closed has no dialogs left to tell of.
+    let Ok(open) = tabs.get(tab_id) else {
+        return done.map(Reply::text);
+    };
     let id = open.id.clone();
-    if let Some(dialogs) = text::dialogs(&open.take_dialogs()) {
-        done.push_str("\n\n");
-        done.push_str(&dialogs);
-    }
+    let dialogs = text::dialogs(&open.take_dialogs());
+    let mut text = match (done, dialogs) {
+        (Ok(text), None) => text,
+        (Ok(text), Some(dialogs)) => format!("{text}\n\n{dialogs}"),
+        (Err(error), None) => return Err(error),
+        (Err(error), Some(dialogs)) => {
+            let message = format!("{}\n\n{dialogs}", error.message());
+            return Err(ToolError::new(error.kind(), message));
+        }
+    };
+    with_tab_context(tabs, &id, &mut text).await;
+    Ok(Reply::text(text))
+}
+
+/// Appends the tab list to `text`, as seen from tab `id`, when the model
+/// has not seen it as it is now.
+async fn with_tab_context(tabs: &mut Tabs, id: &str, text: &mut String) {
     let lines = tabs.lines().await;
     if tabs.note_shown(&lines) {
-        done.push_str("\n\n");
-        done.push_str(&text::tab_context(&lines, &id));
+        text.push_str("\n\n");
+        text.push_str(&text::tab_context(&lines, id));
     }
-    Ok(Reply::text(done))
 }
 
 /// What Chrome reports for a page whose connection rho's proxy did not

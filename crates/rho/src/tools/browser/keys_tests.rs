@@ -4,9 +4,19 @@ use pretty_assertions::assert_eq;
 fn key(key: &str, code: &'static str, key_code: u32, text: Option<&str>) -> Key {
     Key {
         key: key.to_owned(),
-        code,
-        key_code,
+        code: Some(code),
+        key_code: Some(key_code),
         text: text.map(str::to_owned),
+    }
+}
+
+/// A character with no key of its own here.
+fn uncoded(c: &str) -> Key {
+    Key {
+        key: c.to_owned(),
+        code: None,
+        key_code: None,
+        text: Some(c.to_owned()),
     }
 }
 
@@ -60,11 +70,8 @@ fn names_and_chords_become_key_events() {
         ),
         ("space", vec![chord(none, key(" ", "Space", 32, Some(" ")))]),
         ("7", vec![chord(none, key("7", "Digit7", 55, Some("7")))]),
-        (
-            "ctrl++",
-            vec![chord(Modifiers::CTRL, key("+", "", 0, Some("+")))],
-        ),
-        ("+", vec![chord(none, key("+", "", 0, Some("+")))]),
+        ("ctrl++", vec![chord(Modifiers::CTRL, uncoded("+"))]),
+        ("+", vec![chord(none, uncoded("+"))]),
     ];
     for (text, expected) in cases {
         assert_eq!(sequence(text), Ok(expected), "{text}");
@@ -114,7 +121,7 @@ fn typing_presses_keys_and_inserts_the_rest() {
         ("\r\n\r", vec![enter(), enter()]),
         ("\t", vec![Typed::Key(key("Tab", "Tab", 9, None))]),
         ("é👋a", vec![Typed::Text("é👋".to_owned()), a()]),
-        ("!", vec![Typed::Key(key("!", "", 0, Some("!")))]),
+        ("!", vec![Typed::Key(uncoded("!"))]),
     ];
     for (text, expected) in cases {
         assert_eq!(typing(text), expected, "{text:?}");

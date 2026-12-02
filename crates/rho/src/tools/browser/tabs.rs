@@ -37,6 +37,14 @@ pub(super) const VIEWPORT: Viewport = Viewport {
 /// on Linux, so ten bound the worst case near 1.5 GB.
 pub(super) const TAB_LIMIT: usize = 10;
 
+/// Resolves after the page has drawn two frames, by when it has acted on an
+/// input it was sent. A wheel scroll moved the page within 17 to 36 ms, and
+/// this took 50. A click's handler had run, and a link's navigation had
+/// started, within 2 to 15 ms, against 15 to 42 ms for this
+/// (chrome-headless-shell 158, Linux).
+const NEXT_FRAMES: &str =
+    "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))";
+
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
 /// accessibility tree, took 481 ms (chrome-headless-shell 158, Linux).
@@ -167,12 +175,7 @@ impl Tabs {
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab {
-            id,
-            tab,
-            refs: Refs::default(),
-            world: None,
-        });
+        self.open.push(OpenTab::new(id, tab));
         Ok(self.open.last_mut().expect("just pushed"))
     }
 
@@ -242,21 +245,14 @@ impl Tabs {
 }
 
 impl OpenTab {
-    /// `tab`, as the tool code sees an open tab, for tests that drive a real
-    /// browser.
-    #[cfg(test)]
-    pub(super) fn of(tab: Tab) -> Self {
+    /// `tab` as tab `id`, with no refs yet.
+    pub(super) fn new(id: String, tab: Tab) -> Self {
         Self {
-            id: "tab-1".to_owned(),
+            id,
             tab,
             refs: Refs::default(),
             world: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn tab(&self) -> &Tab {
-        &self.tab
     }
 
     /// The loader of the tab's current document, after which its refs
@@ -272,13 +268,20 @@ impl OpenTab {
         Ok(loader)
     }
 
-    /// The node `element`, a ref such as `ref_3`, names in the tab's
-    /// current document.
-    pub(super) async fn node(&mut self, element: &str) -> Result<BackendNodeId, ToolError> {
+    /// The node `name`, a ref such as `ref_3`, names in the tab's current
+    /// document.
+    pub(super) async fn node<'a>(&mut self, name: &'a str) -> Result<Node<'a>, ToolError> {
         let loader = self.document().await?;
-        self.refs
-            .node(element, &loader)
-            .map_err(|error| execution(error.to_string()))
+        let id = self
+            .refs
+            .node(name, &loader)
+            .map_err(|error| execution(error.to_string()))?;
+        Ok(Node { id, name })
+    }
+
+    /// Resolves after the page has drawn two frames since now.
+    pub(super) async fn drawn(&mut self) -> Result<(), ToolError> {
+        self.evaluate(NEXT_FRAMES).await.map(drop)
     }
 
     /// Starts watching for a navigation an input sets off.
@@ -310,23 +313,27 @@ impl OpenTab {
         self.tab.take_dialogs()
     }
 
-    /// Scrolls `node`, which `element` names, into view.
-    pub(super) async fn scroll_into_view(
+    /// Scrolls `node` into view.
+    pub(super) async fn scroll_into_view(&self, node: &Node<'_>) -> Result<(), ToolError> {
+        let command = ScrollIntoViewIfNeeded {
+            backend_node_id: node.id,
+        };
+        match self.on_node(&command).await? {
+            Some(_) => Ok(()),
+            None => Err(node.stale()),
+        }
+    }
+
+    /// Sends `command`, about a node, to the tab: `None` when the browser
+    /// refuses it, as for a node the page removed, or for a node it does
+    /// not draw when asked for its box.
+    pub(super) async fn on_node<C: Command>(
         &self,
-        node: BackendNodeId,
-        element: &str,
-    ) -> Result<(), ToolError> {
-        let scrolled = within_limit(self.tab.page().call(&ScrollIntoViewIfNeeded {
-            backend_node_id: node,
-        }))
-        .await;
-        match scrolled {
-            Ok(_) => Ok(()),
-            // The browser no longer has the node, such as after the page
-            // removed it.
-            Err(CallError::Browser(CdpError::Protocol { .. })) => {
-                Err(execution(StaleRef(element.to_owned()).to_string()))
-            }
+        command: &C,
+    ) -> Result<Option<C::Response>, ToolError> {
+        match within_limit(self.tab.page().call(command)).await {
+            Ok(response) => Ok(Some(response)),
+            Err(CallError::Browser(CdpError::Protocol { .. })) => Ok(None),
             Err(error) => Err(execution(format!("the browser could not do that: {error}"))),
         }
     }
@@ -379,28 +386,24 @@ impl OpenTab {
         Ok(evaluated.result.value.unwrap_or(Value::Null))
     }
 
-    /// Calls `function` in rho's isolated world with `node`, which
-    /// `element` names, as `this`, and returns its value.
+    /// Calls `function` in rho's isolated world with `node` as `this`, and
+    /// returns its value.
     pub(super) async fn call_on(
         &mut self,
-        node: BackendNodeId,
-        element: &str,
+        node: &Node<'_>,
         function: &str,
         arguments: Vec<Value>,
     ) -> Result<Value, ToolError> {
         let world = self.world().await?;
-        let resolved = within_limit(self.tab.page().call(&ResolveNode {
-            backend_node_id: node,
+        let resolve = ResolveNode {
+            backend_node_id: node.id,
             execution_context_id: world,
-        }))
-        .await;
-        let object = match resolved {
-            Ok(resolved) => resolved.object.object_id,
-            // The browser no longer has the node.
-            Err(CallError::Browser(CdpError::Protocol { .. })) => None,
-            Err(error) => return Err(execution(format!("the browser could not do that: {error}"))),
-        }
-        .ok_or_else(|| execution(StaleRef(element.to_owned()).to_string()))?;
+        };
+        let object = self
+            .on_node(&resolve)
+            .await?
+            .and_then(|resolved| resolved.object.object_id)
+            .ok_or_else(|| node.stale())?;
         let called = self
             .call(&CallFunctionOn {
                 function_declaration: function.to_owned(),
@@ -423,6 +426,20 @@ impl OpenTab {
             )));
         }
         Ok(called.result.value.unwrap_or(Value::Null))
+    }
+}
+
+/// A node a ref names.
+pub(super) struct Node<'a> {
+    pub(super) id: BackendNodeId,
+    /// The ref, such as `ref_3`.
+    pub(super) name: &'a str,
+}
+
+impl Node<'_> {
+    /// The error for a node the page no longer has.
+    fn stale(&self) -> ToolError {
+        execution(StaleRef(self.name.to_owned()).to_string())
     }
 }
 

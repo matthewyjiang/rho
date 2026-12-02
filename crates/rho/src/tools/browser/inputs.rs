@@ -1,13 +1,13 @@
 //! Each browser tool's input, parsed and checked before the browser starts,
 //! so a bad call costs nothing.
 
-use super::actions::{Pointer, Target};
-use super::keys::{self, Chord};
+use super::actions::{Act, Pointer, Target};
+use super::keys;
 use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
 use super::snapshot::Filter;
 use super::tabs::VIEWPORT;
 use super::text::{self, Destination};
-use rho_browser::cdp::input::{Modifiers, MouseButton};
+use rho_browser::cdp::input::Modifiers;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde::Deserialize;
 use serde_json::Value;
@@ -56,26 +56,9 @@ pub(super) enum TabsRequest {
         element: String,
         tab_id: Option<String>,
     },
-    Point {
-        pointer: Pointer,
-        target: Target,
-        modifiers: Modifiers,
-        tab_id: Option<String>,
-    },
-    Type {
-        text: String,
-        tab_id: Option<String>,
-    },
-    Key {
-        /// As the model wrote it, for the reply.
-        text: String,
-        chords: Vec<Chord>,
-        repeat: u8,
-        tab_id: Option<String>,
-    },
-    FormInput {
-        element: String,
-        value: Value,
+    /// An action on the page: a click, typing, a key or a form field.
+    Act {
+        act: Act,
         tab_id: Option<String>,
     },
     NewTab,
@@ -143,6 +126,43 @@ enum AnyTarget {
         #[serde(rename = "ref")]
         element: String,
     },
+}
+
+impl AnyTarget {
+    fn parse(self) -> Result<Target, ToolError> {
+        match self {
+            Self::Coordinate { x, y } => {
+                let (x, y) = point(x, y)?;
+                Ok(Target::Point { x, y })
+            }
+            Self::Ref { element } => Ok(Target::Ref(element)),
+        }
+    }
+}
+
+/// A click of `pointer`'s kind: a target and the keys held during it.
+fn pointing(pointer: Pointer, arguments: Value) -> Result<TabsRequest, ToolError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        target: AnyTarget,
+        modifiers: Option<String>,
+        tab_id: Option<String>,
+    }
+    let input: Input = parse(arguments)?;
+    let modifiers = match input.modifiers.as_deref() {
+        None | Some("") => Modifiers::NONE,
+        Some(text) => keys::modifiers(text).map_err(invalid)?,
+    };
+    let act = Act::Point {
+        pointer,
+        target: input.target.parse()?,
+        modifiers,
+    };
+    Ok(TabsRequest::Act {
+        act,
+        tab_id: input.tab_id,
+    })
 }
 
 #[derive(Deserialize)]
@@ -285,47 +305,26 @@ impl Request {
                     tab_id: input.tab_id,
                 }
             }
-            Action::LeftClick
-            | Action::RightClick
-            | Action::MiddleClick
-            | Action::DoubleClick
-            | Action::TripleClick
-            | Action::Hover => {
+            Action::LeftClick => pointing(Pointer::Left, arguments)?,
+            Action::RightClick => pointing(Pointer::Right, arguments)?,
+            Action::MiddleClick => pointing(Pointer::Middle, arguments)?,
+            Action::DoubleClick => pointing(Pointer::Double, arguments)?,
+            Action::TripleClick => pointing(Pointer::Triple, arguments)?,
+            Action::Hover => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Input {
                     target: AnyTarget,
-                    modifiers: Option<String>,
                     tab_id: Option<String>,
                 }
                 let input: Input = parse(arguments)?;
-                let click = |button, count| Pointer::Click { button, count };
-                let pointer = match action {
-                    Action::RightClick => click(MouseButton::Right, 1),
-                    Action::MiddleClick => click(MouseButton::Middle, 1),
-                    Action::DoubleClick => click(MouseButton::Left, 2),
-                    Action::TripleClick => click(MouseButton::Left, 3),
-                    Action::Hover if input.modifiers.is_some() => {
-                        return Err(invalid("hover takes no modifiers"));
-                    }
-                    Action::Hover => Pointer::Hover,
-                    _ => click(MouseButton::Left, 1),
+                let act = Act::Point {
+                    pointer: Pointer::Hover,
+                    target: input.target.parse()?,
+                    modifiers: Modifiers::NONE,
                 };
-                let target = match input.target {
-                    AnyTarget::Coordinate { x, y } => {
-                        let (x, y) = point(x, y)?;
-                        Target::Point { x, y }
-                    }
-                    AnyTarget::Ref { element } => Target::Ref(element),
-                };
-                let modifiers = match input.modifiers.as_deref() {
-                    None | Some("") => Modifiers::NONE,
-                    Some(text) => keys::modifiers(text).map_err(invalid)?,
-                };
-                TabsRequest::Point {
-                    pointer,
-                    target,
-                    modifiers,
+                TabsRequest::Act {
+                    act,
                     tab_id: input.tab_id,
                 }
             }
@@ -337,8 +336,8 @@ impl Request {
                     tab_id: Option<String>,
                 }
                 let input: Input = parse(arguments)?;
-                TabsRequest::Type {
-                    text: input.text,
+                TabsRequest::Act {
+                    act: Act::Type(input.text),
                     tab_id: input.tab_id,
                 }
             }
@@ -359,10 +358,13 @@ impl Request {
                         KEY_REPEAT.end()
                     )));
                 }
-                TabsRequest::Key {
+                let act = Act::Key {
                     chords: keys::sequence(&input.text).map_err(invalid)?,
                     text: input.text,
                     repeat,
+                };
+                TabsRequest::Act {
+                    act,
                     tab_id: input.tab_id,
                 }
             }
@@ -385,9 +387,11 @@ impl Request {
                     )));
                 }
                 let RefTarget::Ref { element } = input.target;
-                TabsRequest::FormInput {
-                    element,
-                    value: input.value,
+                TabsRequest::Act {
+                    act: Act::FormInput {
+                        element,
+                        value: input.value,
+                    },
                     tab_id: input.tab_id,
                 }
             }

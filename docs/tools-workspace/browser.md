@@ -3,9 +3,10 @@
 Parent: [Tools and workspace](/tools-workspace).
 
 The browser tools let the agent load web pages in a headless browser, read
-them, look at them, and act on them: click, type and fill in forms. Use them when a page needs a real browser: it renders
-with JavaScript, it is a local dev server, or the agent needs to see the
-layout. For a plain article or document, `fetch_content` is cheaper.
+them, look at them, and act on them: click, type and fill in forms. Use them
+when a page needs a real browser: it renders with JavaScript, it is a local
+dev server, or the agent needs to see the layout. For a plain article or
+document, `fetch_content` is cheaper.
 
 Only sessions the daemon runs have the tools. Delegated agents, workflow
 agents, `rho run` and read-only sessions do not. A build without the default
@@ -64,16 +65,18 @@ A hidden element cannot be clicked. A click by coordinate lands wherever it
 is aimed.
 
 `type` presses a key for each character a US keyboard types, Enter for a line
-break, and inserts other characters, such as `é` or emoji, as an input
-method would. `key` takes key names such as `Enter`, `Tab`, `Escape`,
-`Backspace`, `ArrowUp`, `PageDown` and `F5`, or a single character, joined
-with `ctrl`, `alt`, `shift` or `meta` by `+`.
+break and Tab for a tab, which moves the focus, and inserts other characters,
+such as `é` or emoji, as an input method would. `key` takes key names such
+as `Enter`, `Tab`, `Escape`, `Backspace`, `ArrowUp`, `PageDown` and `F5`, or
+a single character, joined with `ctrl`, `alt`, `shift` or `meta` by `+`. A
+chord with `ctrl`, `alt` or `meta` types nothing.
 
 `form_input` sets a field the way typing or a click would, so the page's own
 handlers see the change: a string or number for a text field, `true` or
 `false` for a checkbox or radio button, and an option's value or visible text
-for a select. It refuses a disabled or read-only field, a file input, and a
-value the field does not take, and says why.
+for a select. It refuses a disabled or read-only field, a file input, a
+disabled option, and a value the field does not take, and says why, leaving
+the field as it was.
 
 Each action returns once the page has acted on it. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
