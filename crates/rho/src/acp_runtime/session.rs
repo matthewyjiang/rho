@@ -67,7 +67,7 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
         ),
     }?;
     if let Some(observer) = request.overrides.observer.take() {
-        sink.observed_by(observer, &request.prompt);
+        sink.observed_by(observer);
     }
     Ok(sink)
 }

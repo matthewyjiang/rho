@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::{
     code_mode::ContextExposure,
-    sdk_registry::{ToolBundle, ToolCaller, EXTERNAL_RESULT_DELIVERY},
+    sdk_registry::{IdleDelivery, ToolBundle, ToolCaller},
 };
 
 mod host;
@@ -211,8 +211,9 @@ impl Tool for UiTool {
 /// Express notation, which its instructions carry instead
 /// (`prompt/agent_session.rs`), since Claude Code cuts an MCP tool's
 /// description past 4,096 characters, and with how an action taken after
-/// the call returned reaches it ([`EXTERNAL_RESULT_DELIVERY`]).
-fn external_agent_description() -> String {
+/// the call returned reaches it, as `idle` says.
+fn external_agent_description(idle: IdleDelivery) -> String {
+    let delivery = idle.clause();
     format!(
         "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
@@ -223,7 +224,7 @@ fn external_agent_description() -> String {
      `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
      tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
      action taken after the call returned is delivered as a result naming the surface. \
-     {EXTERNAL_RESULT_DELIVERY} Function calls to the client are not available.\n\n\
+     {delivery} Function calls to the client are not available.\n\n\
      The A2UI Express notation is in your instructions, under \"User interface\"."
     )
 }
@@ -246,7 +247,7 @@ impl UiBundle {
     pub(super) fn new(surfaces: SurfaceHost, caller: ToolCaller) -> Self {
         let description = match caller {
             ToolCaller::RhoLoop => rho_loop_description(),
-            ToolCaller::ExternalAgent => external_agent_description(),
+            ToolCaller::ExternalAgent(idle) => external_agent_description(idle),
         };
         Self {
             tools: vec![Arc::new(UiTool {

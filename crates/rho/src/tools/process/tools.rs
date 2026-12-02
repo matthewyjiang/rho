@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
 
-use crate::tools::sdk_registry::{ToolCaller, EXTERNAL_RESULT_DELIVERY};
+use crate::tools::sdk_registry::ToolCaller;
 
 /// How long a stopped process may exit on its own before it is killed.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
@@ -148,8 +148,8 @@ impl Tool for Process {
         let mut description = DESCRIPTION.to_owned();
         match self.caller {
             ToolCaller::RhoLoop => description.push_str(RHO_LOOP_DELIVERY),
-            ToolCaller::ExternalAgent => {
-                let delivery = format!("its result is delivered when it exits. Use kind service for dev servers, watchers, and anything you will not wait on: nothing waits on it, and its exit result is delivered the same way. {EXTERNAL_RESULT_DELIVERY} To wait for a task within this turn, poll with wait_seconds; do not poll in a tight loop.");
+            ToolCaller::ExternalAgent(idle) => {
+                let delivery = format!("its result is delivered when it exits. Use kind service for dev servers, watchers, and anything you will not wait on: {}. {} To wait for a task within this turn, poll with wait_seconds; do not poll in a tight loop.", idle.service_clause(), idle.clause());
                 description.push_str(&delivery);
             }
         }

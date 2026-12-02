@@ -47,7 +47,7 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
-    acp_tools,
+    acp_background, acp_tools,
     acp_turns::{self, Opener},
     budget::ModelSlot,
     engine::Engine,
@@ -69,9 +69,9 @@ use crate::{
         prompt_content::PromptContext,
         session_assembly::SignIn,
         session_runtime::{
-            ApprovalPolicy, CacheWarming, ChildAgents, CredentialFailure, HostCapabilities,
-            IdleTurns, RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole,
-            SessionRuntime, SessionUse,
+            ApprovalPolicy, BackgroundWait, CacheWarming, ChildAgents, CredentialFailure,
+            HostCapabilities, IdleTurns, RunShape, SessionBuild, SessionLaunch, SessionOpening,
+            SessionRole, SessionRuntime, SessionUse,
         },
         subagent_pool::SubagentPool,
         tools_prompt::ToolSourceLoad,
@@ -449,6 +449,11 @@ async fn open_runtime(
         persistence,
         adds_to_saved,
     } = setup;
+    // Whether the daemon wakes the idle session for its background results,
+    // whatever runs its turns: it gates what news the session takes and
+    // the tools that need a wake, for Rho's loop and an agent of another
+    // runtime alike.
+    let background_wait = BackgroundWait::of(children, idle_turns);
     // The config each session opens with publishes its custom providers to
     // the daemon, as each rho process publishes its own at startup.
     global.providers.activate()?;
@@ -506,7 +511,9 @@ async fn open_runtime(
                 ));
             }
             // Rho's tools the agent is served, from what the session's
-            // config leaves it, as a Rho session's are.
+            // config leaves it, as a Rho session's are. The daemon wakes it
+            // for their results as it would a Rho session opened so, which
+            // gates `watch_pull_request` and peer notices as below.
             let tools = acp_tools::ToolsSetup {
                 config: config.clone(),
                 config_path: config_path.clone(),
@@ -516,6 +523,7 @@ async fn open_runtime(
                 available: available_tools,
                 questions,
                 surfaces,
+                idle: acp_background::idle_delivery(background_wait),
             };
             let turns = acp_turns::open(opening, external, opener, tools)?;
             return Ok(OpenedSession {
@@ -576,19 +584,20 @@ async fn open_runtime(
         }
     }
     // Only a session whose idle turns the daemon starts links and watches
-    // pull requests, since news could wake no other: one whose wait
-    // `BackgroundWait::of` (session_runtime/delegation.rs) makes `HostTurns`.
-    // A T3 Code session has T3's own. A client that takes no daemon turns
-    // (`rho run --detach`, ACP, `idle_wake: never`) gets no tools, so its
-    // agent waits as a headless run does.
-    // Likewise, only such a session hears of the turns it starts in other
-    // sessions through session control (see `peer_wake`).
-    let (pull_requests, peer_sessions) = match (children, idle_turns) {
-        (ChildAgents::InProcess, IdleTurns::Host) => (
+    // pull requests, since news could wake no other: one that waits as
+    // `HostTurns`. A T3 Code session (`HostWakes`) has T3's own. A client
+    // that takes no daemon turns (`rho run --detach`, ACP, `idle_wake:
+    // never`) gets no tools, so its agent waits as a headless run does. A
+    // session an agent of another runtime runs is gated by the same wait,
+    // above (`acp_background::idle_delivery`). Likewise, only such a session
+    // hears of the turns it starts in other sessions through session
+    // control (see `peer_wake`).
+    let (pull_requests, peer_sessions) = match background_wait {
+        BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
             Some(PeerInbox::default()),
         ),
-        (ChildAgents::InProcess, IdleTurns::Never) | (ChildAgents::HostThreads, _) => (None, None),
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.

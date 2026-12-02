@@ -67,3 +67,26 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   says `rho-claude-follow-up-first`, waits for a `_session/steering` request
   (the task's exit, which it declines), and ends; the run then sends the
   exit as a follow-up turn, which replies `rho-claude-follow-up-heard`.
+- `session_tools_wake.json`: `session_tools.json`'s setup, advertising
+  steering and `sessionCapabilities.resume`. Its first process's turn calls
+  the served `process` to start `cat gate` (tool call `toolu_rho_gated`,
+  which blocks on a FIFO the test writes once the turn ended) and replies
+  `rho-claude-wake-started`. Each process that resumes the session replies
+  `rho-claude-wake-heard`, asking nothing: the turn the daemon starts on
+  its own to deliver the task's exit, for a session opened with
+  `idle_wake: turn`.
+- `session_tools_wake_refused.json`: `session_tools_wake.json`, except that
+  the first process to resume the session has `session/resume` refused
+  (marker file `resume-refused`), and a process that resumes it replies
+  `rho-claude-wake-retried`.
+- `session_restart_unsent.json`: a daemon session on Claude Code that takes
+  MCP servers over its connection and advertises
+  `sessionCapabilities.resume`. Its first process replies
+  `rho-claude-restart-first`. The first process to resume the session makes
+  `resume-stalled` in its working directory and never answers
+  `session/resume`, as an agent that hangs before it takes its prompt does;
+  every later one replies `rho-claude-restart-resumed`.
+- `session_restart_sent.json`: `session_restart_unsent.json`'s replies, with
+  no stall on `session/resume`: the first resumed process to take a prompt
+  makes `prompt-held` in its working directory and hangs in that turn until
+  cancelled; every later one replies `rho-claude-restart-resumed`.

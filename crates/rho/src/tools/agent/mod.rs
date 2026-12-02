@@ -32,7 +32,7 @@ use {
     },
 };
 
-use super::sdk_registry::{ToolCaller, EXTERNAL_RESULT_DELIVERY};
+use super::sdk_registry::ToolCaller;
 
 use super::agent_output::{
     format_background_start, format_list_entry, format_snapshot, AgentRunView, SnapshotFormat,
@@ -228,7 +228,7 @@ impl Tool for AgentTool {
         let runs = " Nobody is asked to approve a run's tool calls: one that needs approval is denied, unless in Auto the classifier allows it. Runs are hidden from the session list, deleted with this session, and cannot start agents.";
         let background_guidance = match self.caller {
             ToolCaller::RhoLoop => format!(" Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish.{runs}"),
-            ToolCaller::ExternalAgent => format!(" Every call starts a background run and returns its id immediately. {EXTERNAL_RESULT_DELIVERY} Continue independent work so a required result can land during this turn, or check on the run with `agents`. Never sleep, and do not declare the task complete before required agents finish.{runs}"),
+            ToolCaller::ExternalAgent(idle) => format!(" Every call starts a background run and returns its id immediately. {} Continue independent work so a required result can land during this turn, or check on the run with `agents`. Never sleep, and do not declare the task complete before required agents finish.{runs}", idle.clause()),
         };
         agent_spec(
             &self.advertised,
@@ -413,7 +413,7 @@ impl Tool for AgentsTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let delivery = match self.caller {
             ToolCaller::RhoLoop => "Completions and child notices are delivered automatically at safe provider boundaries during work and before final completion. Completions and requests for parent action can wake an idle parent; informational child notices cannot. Waiting for a result means ending your turn, not polling status.".to_owned(),
-            ToolCaller::ExternalAgent => format!("Completions and requests for parent action are delivered as results. {EXTERNAL_RESULT_DELIVERY} Informational child notices wait for one of those, or for your next turn."),
+            ToolCaller::ExternalAgent(idle) => format!("Completions and requests for parent action are delivered as results. {} Informational child notices wait for one of those, or for your next turn.", idle.clause()),
         };
         rho_sdk::model::ToolSpec {
             name: AGENTS_TOOL.into(),

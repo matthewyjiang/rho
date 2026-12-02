@@ -75,6 +75,21 @@ pub(crate) struct Script {
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
     #[serde(default)]
     pub(crate) setup_mcp: Vec<Value>,
+    /// A file, relative to the agent's working directory, that marks a
+    /// process that stalled on `session/resume`: the first process to
+    /// resume its session, finding no such file, makes it and never
+    /// answers, as an agent that hangs before it takes its prompt does,
+    /// until Rho ends it (within the setup step's budget); later processes
+    /// resume as usual.
+    #[serde(default)]
+    pub(crate) stall_resume_once: Option<String>,
+    /// A file, relative to the agent's working directory, that marks a
+    /// process whose `session/resume` was refused: the first process to
+    /// resume its session, finding no such file, makes it and answers with
+    /// an error, as an agent that cannot restore the conversation does;
+    /// later processes resume as usual.
+    #[serde(default)]
+    pub(crate) refuse_resume_once: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -104,6 +119,12 @@ pub(crate) enum Step {
     },
     /// Signal readiness, then await a real session/cancel notification.
     Hang,
+    /// [`Self::Hang`], in the first process to play it, which makes
+    /// `marker`, a file relative to the agent's working directory; nothing
+    /// in a process that finds it made, which plays on.
+    HangOnce {
+        marker: String,
+    },
     /// Close the transport while the prompt is still pending.
     Disconnect,
     /// Signal readiness, await session/cancel, then close the transport
@@ -258,6 +279,8 @@ impl ScriptedAgent {
         let resumed_turns = script.resumed_turns.unwrap_or_default();
         let resume_modes = modes.clone();
         let resume_config_options = new_config_options.clone();
+        let stall_resume_once = script.stall_resume_once;
+        let refuse_resume_once = script.refuse_resume_once;
         let prompt_closed = closed.clone();
         let prompt_cancelled = cancelled.clone();
         let prompt_signals = signals.clone();
@@ -347,8 +370,20 @@ impl ScriptedAgent {
                 agent_client_protocol::on_receive_request!(),
             )
             .on_receive_request(
-                async move |request: ResumeSessionRequest, responder, _cx| {
+                async move |request: ResumeSessionRequest, responder, cx| {
                     record_request(&resume_record, "session/resume", &request);
+                    if refuse_resume_once.as_deref().is_some_and(first_to_mark) {
+                        return responder
+                            .respond_with_error(fake_error("could not restore the conversation"));
+                    }
+                    if stall_resume_once.as_deref().is_some_and(first_to_mark) {
+                        // Held unanswered, off the dispatch loop, until Rho
+                        // ends the process.
+                        return cx.spawn(async move {
+                            let _unanswered = responder;
+                            std::future::pending::<Result<(), Error>>().await
+                        });
+                    }
                     *resume_turns.lock().expect("script turns") =
                         VecDeque::from(resumed_turns.clone());
                     responder.respond(
@@ -509,6 +544,17 @@ fn substitute(value: Value, server: &str, session: &str) -> Value {
     }
 }
 
+/// Whether this process is the first to reach a once-only step marked by
+/// `marker`, a file relative to its working directory: it makes the file,
+/// so no later process is.
+fn first_to_mark(marker: &str) -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(marker)
+        .is_ok()
+}
+
 fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize) {
     record
         .lock()
@@ -593,6 +639,13 @@ async fn play_turn(
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
                 return responder.respond(PromptResponse::new(StopReason::Cancelled));
+            }
+            Step::HangOnce { marker } => {
+                if first_to_mark(&marker) {
+                    let _ = signals.send(Signal::Waiting);
+                    cancelled.cancelled().await;
+                    return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                }
             }
             Step::Disconnect => {
                 closed.cancel();

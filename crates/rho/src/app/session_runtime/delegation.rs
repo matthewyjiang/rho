@@ -77,8 +77,10 @@ pub(crate) enum BackgroundWait {
 impl BackgroundWait {
     /// How a session whose children `children` runs waits: a host that runs
     /// them as its own threads wakes the session itself, whatever
-    /// `idle_turns` says.
-    pub(super) fn of(children: super::ChildAgents, idle_turns: super::IdleTurns) -> Self {
+    /// `idle_turns` says. The daemon decides from it, as a session opens,
+    /// what it serves the session and whether it wakes it, whatever runs
+    /// the session's turns.
+    pub(crate) fn of(children: super::ChildAgents, idle_turns: super::IdleTurns) -> Self {
         match (children, idle_turns) {
             (super::ChildAgents::HostThreads, _) => Self::HostWakes,
             (super::ChildAgents::InProcess, super::IdleTurns::Host) => Self::HostTurns,

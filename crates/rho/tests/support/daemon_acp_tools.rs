@@ -3,23 +3,25 @@
 //! and what they ask reaches the person as the session's input requests.
 //! Each call shows clients the card a Rho session's call of the tool shows.
 //! The results of the background work they start reach the agent while a
-//! turn runs, as a follow-up turn as it ends, or ahead of its next prompt.
+//! turn runs, as a follow-up turn as it ends, or ahead of its next prompt;
+//! where the session's client takes the daemon's turns, in a turn the
+//! daemon starts on its own once the session sits idle.
 
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use rho_protocol::{
-    methods::{SessionDelete, SessionNewQueried, SessionSurfaceAction},
+    methods::{SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction},
     AgentRuntime, AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client,
-    ClientEnvironment, DeleteWork, InputAnswer, JobState, Operation, PermissionMode,
-    ProtocolVersion, SessionDeleteParams, SessionEvent, SessionId, SessionSetup,
-    SessionSurfaceActionParams, Surfaces, ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
-    TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
+    ClientEnvironment, DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode,
+    ProtocolVersion, SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId,
+    SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
 };
 
 use super::{
-    answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session, next_input,
-    on_antigravity, prompt, settled_job, Follower, Part, Sandbox,
+    answer, conversation, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
+    next_input, on_antigravity, prompt, settled_job, Follower, Part, Sandbox,
 };
 
 /// Tools the session serves Claude Code, and tools it must not: rho's own
@@ -506,7 +508,9 @@ fn prompt_blocks(entries: &[Value]) -> Vec<Vec<String>> {
 // and cards shown both by the run's journal and by the daemon. While the
 // work runs, a delete that refuses on background work is refused; once it
 // ended with its result undelivered, nothing holds a daemon upgrade, since
-// nothing would wake the session to deliver it.
+// nothing would wake the session to deliver it; nor does the daemon start a
+// turn for it, as for a session whose client takes the daemon's turns (the
+// agent would hear three prompts).
 // Owner: daemon sessions on an external runtime (background delivery).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn served_background_results_reach_the_agent_mid_turn_and_at_the_next_turn() {
@@ -634,17 +638,26 @@ async fn restart_cuts_short(sandbox: &Sandbox) -> u64 {
 
 /// The text of each assistant message `session`'s file saved, in order.
 fn saved_replies(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
+    saved_messages(sandbox, session, "Assistant")
+}
+
+/// The text of each message of `role` (`User`, `Assistant`) `session`'s
+/// file saved, in order: the first save is a snapshot, each later one a
+/// delta.
+fn saved_messages(sandbox: &Sandbox, session: &SessionId, role: &str) -> Vec<String> {
     sandbox
         .session_records(session)
         .iter()
         .flat_map(|record| {
-            record["transition"]["delta"]["appended_history"]
+            let transition = &record["transition"];
+            transition["snapshot"]["history"]
                 .as_array()
+                .or_else(|| transition["delta"]["appended_history"].as_array())
                 .cloned()
                 .unwrap_or_default()
         })
         .filter_map(|message| {
-            let blocks = message.get("Assistant")?.as_array()?;
+            let blocks = message.get(role)?.as_array()?;
             Some(
                 blocks
                     .iter()
@@ -703,4 +716,375 @@ async fn a_follow_up_turn_for_background_results_keeps_both_replies() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// A new session on Claude Code whose client takes the turns the daemon
+/// starts (`idle_wake: turn`), as the terminal UI's does.
+async fn new_woken_claude_session(
+    sandbox: &Sandbox,
+    client: &Client,
+    environment: ClientEnvironment,
+) -> SessionId {
+    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
+    opening.runtime = Some(AgentRuntime::ClaudeCli);
+    opening.params.setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    client
+        .request::<SessionNewQueried>(&opening)
+        .await
+        .expect("the agent's session opens")
+        .session
+}
+
+// Covers: a Claude Code session whose client takes the daemon's turns is
+// woken for a served task that exits once the session sits idle: the daemon
+// starts a turn of its own, with no person's prompt, whose prompt carries
+// the task's exit as a block of its own ahead of the turn's own text. Its
+// clients see no user message for it, as for a Rho session's delivery turn,
+// and the exit's card once; the session's file saves the delivered results
+// as the turn's user message, and the agent's reply after it. Once a daemon
+// restart reopens the session, an attach replays the conversation clients
+// saw live, with no user message for the delivery either. Kills: the
+// ACP engine refusing daemon turns (no second prompt, the job's state never
+// moves), the session waiting as `HoldPrompt` with wakes asked for (no
+// watcher starts the turn), the delivery turn showing its prompt as a
+// user's message or the card twice, results never committed (a later wake
+// delivers them again), a delivery turn saving no user message (the
+// file's history no longer alternates), and the run's journal recording the
+// delivery's prompt as the user's (the replay shows a user message live
+// clients never saw).
+// Owner: daemon sessions on an external runtime (idle wakes).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_claude_session_is_woken_for_a_served_tasks_exit() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_tools_wake.json");
+    sandbox.set_permission_mode("bypass");
+    // The process blocks reading it until the test writes it.
+    let gate = gate(&sandbox);
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_woken_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let journal = fake_claude_journal(&sandbox);
+
+    prompt(&client, &session, "Start the work.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    // The gated process exits once the gate is written, after the turn
+    // ended: nothing but the daemon starts the next turn.
+    std::fs::write(&gate, "go\n").expect("the gated process reads the gate");
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let events = follower.leave().await;
+    // Discovery and the listing, then the start.
+    let replies = journaled(&journal, "mcp/message", Part::Reply);
+    let gated = started_process(&replies[2]);
+    let carries = |text: &str| text.contains(&format!("process_id: {gated}"));
+    let prompts = prompt_blocks(&journaled(
+        &journal,
+        "session/prompt",
+        Part::Param("prompt"),
+    ));
+    // Each turn's user messages and how it ended, in order.
+    let mut turns: Vec<(usize, Option<TurnOutcome>)> = vec![(0, None)];
+    for (_, event) in &events {
+        let current = turns.last_mut().expect("a turn");
+        match event {
+            SessionEvent::UserMessage { .. } => current.0 += 1,
+            SessionEvent::TurnEnded { outcome, .. } => {
+                current.1 = Some(outcome.clone());
+                turns.push((0, None));
+            }
+            _ => {}
+        }
+    }
+    turns.pop();
+    let saved_prompts = saved_messages(&sandbox, &session, "User");
+    let shown_rows = vec![
+        "person: Start the work.".to_owned(),
+        "agent: rho-claude-wake-started".to_owned(),
+        "agent: rho-claude-wake-heard".to_owned(),
+    ];
+    // A restart reopens the session from its file: what the attach replays
+    // is what clients saw live.
+    let restarted = sandbox
+        .rho("tool-call")
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    let live = conversation(&events.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>());
+    let replayed = conversation(&replayed(&sandbox, &session).await);
+
+    assert_eq!(
+        (
+            state,
+            turns,
+            // The person's text alone, then the delivered exit as a block
+            // of its own ahead of the turn's own text.
+            prompts
+                .iter()
+                .map(|blocks| (
+                    blocks.len(),
+                    blocks.first().is_some_and(|text| carries(text)),
+                    blocks.last().is_some_and(|text| carries(text)),
+                ))
+                .collect::<Vec<_>>(),
+            prompts.first().and_then(|blocks| blocks.first()).cloned(),
+            cards_titled(&events, "Completed · cat gate"),
+            saved_prompts
+                .iter()
+                .map(|text| (text == "Start the work.", carries(text)))
+                .collect::<Vec<_>>(),
+            saved_replies(&sandbox, &session),
+            restarted.success(),
+            (live, replayed),
+        ),
+        (
+            JobState::Completed,
+            vec![
+                (
+                    1,
+                    Some(TurnOutcome::Answered {
+                        text: "rho-claude-wake-started".to_owned(),
+                        stop: AnswerStop::EndTurn,
+                    })
+                ),
+                (
+                    0,
+                    Some(TurnOutcome::Answered {
+                        text: "rho-claude-wake-heard".to_owned(),
+                        stop: AnswerStop::EndTurn,
+                    })
+                ),
+            ],
+            vec![(1, false, false), (2, true, false)],
+            Some("Start the work.".to_owned()),
+            1,
+            vec![(true, false), (false, true)],
+            vec![
+                "rho-claude-wake-started".to_owned(),
+                "rho-claude-wake-heard".to_owned(),
+            ],
+            true,
+            (shown_rows.clone(), shown_rows),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a delivery turn whose run never sent its prompt, here because the
+// agent refused to resume the session, saves nothing to the session's file
+// and keeps the results, which then ride ahead of the person's next prompt
+// and are saved with neither. Kills: a delivery turn saving its user
+// message before its run sent it (the file holds the results as a message
+// the agent never got).
+// Owner: daemon sessions on an external runtime (idle wakes).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delivery_turn_the_agent_never_got_saves_nothing() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_tools_wake_refused.json");
+    sandbox.set_permission_mode("bypass");
+    let gate = gate(&sandbox);
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_woken_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let journal = fake_claude_journal(&sandbox);
+
+    prompt(&client, &session, "Start the work.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    std::fs::write(&gate, "go\n").expect("the gated process reads the gate");
+    // The delivery turn, which fails as the agent refuses to resume.
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let woken = settled_job(&sandbox, &client, &session).await.state;
+    prompt(&client, &session, "Go on.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let last = settled_job(&sandbox, &client, &session).await.state;
+    follower.leave().await;
+    let replies = journaled(&journal, "mcp/message", Part::Reply);
+    let gated = started_process(&replies[2]);
+    let carries = |text: &str| text.contains(&format!("process_id: {gated}"));
+    let prompts = prompt_blocks(&journaled(
+        &journal,
+        "session/prompt",
+        Part::Param("prompt"),
+    ));
+
+    assert_eq!(
+        (
+            (woken, last),
+            prompts
+                .iter()
+                .map(|blocks| (
+                    blocks.len(),
+                    blocks.first().is_some_and(|text| carries(text)),
+                    blocks.last().cloned(),
+                ))
+                .collect::<Vec<_>>(),
+            saved_messages(&sandbox, &session, "User"),
+        ),
+        (
+            (JobState::Failed, JobState::Completed),
+            vec![
+                (1, false, Some("Start the work.".to_owned())),
+                (2, true, Some("Go on.".to_owned())),
+            ],
+            vec!["Start the work.".to_owned(), "Go on.".to_owned()],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// What a fresh client attaching to `session` replays of it.
+async fn replayed(sandbox: &Sandbox, session: &SessionId) -> Vec<SessionEvent> {
+    let (mut follower, attached) = Follower::attach(sandbox, session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    follower
+        .leave()
+        .await
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect()
+}
+
+/// Where a daemon restart cuts a person's turn on Claude Code short.
+#[derive(Clone, Copy, Debug)]
+enum CutShort {
+    /// Before the turn's run sent the person's prompt: the agent's process
+    /// stalls on `session/resume`.
+    BeforeThePrompt,
+    /// Once the agent took the prompt: its turn hangs on it.
+    AfterThePrompt,
+}
+
+// Covers: `rho daemon restart` during a person's turn on Claude Code, in a
+// session whose client takes the daemon's turns, continues that turn once
+// the client attaches again. Cut short before the turn's run sent the
+// person's prompt, the continuing turn sends the agent that prompt, which
+// the session's file saved and clients show once; cut short after, it
+// sends the restart's note, which the file saves once sent and clients
+// never see as a person's message. Kills: the continuing turn always
+// sending the restart's note (the agent never hears the person's prompt),
+// the run not noting its prompt unsent before its process starts (same),
+// the run not clearing that note as it sends the prompt (the second case
+// resends the person's prompt), a resent prompt saved or shown again, and
+// the restart's note recorded as a person's message.
+// Owner: daemon sessions on an external runtime (restart continuation).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_continues_a_claude_turn_with_the_prompt_the_agent_never_got() {
+    for cut in [CutShort::BeforeThePrompt, CutShort::AfterThePrompt] {
+        // The fixture, the file its agent makes once it holds the turn, and
+        // what follows the person's two prompts among the agent's prompts
+        // and the file's user messages: the restart's note once it is sent.
+        let (fixture, held, note) = match cut {
+            CutShort::BeforeThePrompt => ("session_restart_unsent.json", "resume-stalled", vec![]),
+            CutShort::AfterThePrompt => ("session_restart_sent.json", "prompt-held", vec![None]),
+        };
+        let sandbox = Sandbox::new();
+        let environment = fake_claude_playing(&sandbox, fixture);
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = new_woken_claude_session(&sandbox, &client, environment.clone()).await;
+        let journal = fake_claude_journal(&sandbox);
+
+        prompt(&client, &session, "Remember ZEBRA.", &environment).await;
+        let first = settled_job(&sandbox, &client, &session).await.state;
+        prompt(&client, &session, "What was it?", &environment).await;
+        // Within the agent's setup budget, before the run gives up on a
+        // stalled `session/resume`.
+        sandbox
+            .poll_until("the agent to hold the turn", async || {
+                sandbox.workspace.join(held).exists().then_some(())
+            })
+            .await;
+        let restarted = sandbox
+            .rho("tool-call")
+            .args(["daemon", "restart"])
+            .status()
+            .unwrap();
+        // As the terminal UI reattaches, taking the daemon's turns.
+        let client = sandbox.connect().await;
+        let reattached = client
+            .request::<SessionAttach>(&SessionAttachParams {
+                session: session.clone(),
+                after: None,
+                environment: environment.clone(),
+                setup: SessionSetup {
+                    idle_wake: IdleWake::Turn,
+                    ..SessionSetup::default()
+                },
+            })
+            .await
+            .unwrap();
+        let continued = settled_job(&sandbox, &client, &session).await.state;
+        let shown = conversation(&replayed(&sandbox, &session).await);
+        let person = |text: &String| {
+            ["Remember ZEBRA.", "What was it?"]
+                .contains(&text.as_str())
+                .then(|| text.clone())
+        };
+        // The person's text each prompt ends with; `None` for another.
+        let prompts: Vec<Option<String>> = prompt_blocks(&journaled(
+            &journal,
+            "session/prompt",
+            Part::Param("prompt"),
+        ))
+        .iter()
+        .map(|blocks| blocks.last().and_then(person))
+        .collect();
+        let saved_prompts: Vec<Option<String>> = saved_messages(&sandbox, &session, "User")
+            .iter()
+            .map(person)
+            .collect();
+        let persons = [
+            Some("Remember ZEBRA.".to_owned()),
+            Some("What was it?".to_owned()),
+        ];
+        let asked: Vec<Option<String>> = persons.into_iter().chain(note).collect();
+
+        assert_eq!(
+            (
+                (first, restarted.success(), reattached.state, continued),
+                prompts,
+                saved_prompts,
+                saved_replies(&sandbox, &session),
+                shown,
+            ),
+            (
+                (
+                    JobState::Completed,
+                    true,
+                    JobState::Running,
+                    JobState::Completed
+                ),
+                asked.clone(),
+                asked,
+                vec![
+                    "rho-claude-restart-first".to_owned(),
+                    "rho-claude-restart-resumed".to_owned(),
+                ],
+                vec![
+                    "person: Remember ZEBRA.".to_owned(),
+                    "agent: rho-claude-restart-first".to_owned(),
+                    "person: What was it?".to_owned(),
+                    "agent: rho-claude-restart-resumed".to_owned(),
+                ],
+            ),
+            "{cut:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

@@ -84,26 +84,61 @@ impl DelegationConfig {
 
 /// Whose loop calls a tool set's tools, which decides the tools that only
 /// rho's own loop can use.
+///
+/// The two gate `watch_pull_request`, whose news only a turn the daemon
+/// starts delivers, differently: a Rho loop gets it with the pull request
+/// inbox, which its host gives only a session the daemon wakes, so the
+/// inbox's presence is the gate; an external agent gets the inbox, for the
+/// link tools, either way, so its [`IdleDelivery`] is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ToolCaller {
     /// Rho's own loop: it gets the orchestration tools (`codemode`,
     /// `tool_search`), recall of the tool results its compaction elided,
-    /// and `watch_pull_request`, whose news starts the session's turns.
+    /// and `watch_pull_request`, whose news starts the session's turns,
+    /// with the pull request inbox.
     #[default]
     RhoLoop,
     /// An agent on another runtime that rho serves the tools to over MCP:
-    /// it orchestrates and compacts on its own, and only a turn the daemon
-    /// starts could deliver a watch's news, so it gets none of them. The
-    /// results of the background work its tools start reach it as
-    /// [`EXTERNAL_RESULT_DELIVERY`] says.
-    ExternalAgent,
+    /// it orchestrates and compacts on its own, so it gets neither the
+    /// orchestration tools nor recall. It gets `watch_pull_request` only
+    /// where the daemon wakes it ([`IdleDelivery::WakeTurn`]). The results
+    /// of the background work its tools start reach it as
+    /// [`IdleDelivery::clause`] says.
+    ExternalAgent(IdleDelivery),
 }
 
 /// How the results of the background work a tool starts reach
-/// [`ToolCaller::ExternalAgent`] (see the daemon's `acp_background`): the
-/// clause each description and instruction that tells it carries, so they
-/// all say it alike.
-pub(crate) const EXTERNAL_RESULT_DELIVERY: &str = "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.";
+/// [`ToolCaller::ExternalAgent`] once its turn ended (see the daemon's
+/// `acp_background`): decided as its session opens, from whether its client
+/// takes the turns the daemon starts (`idle_wake: turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdleDelivery {
+    /// The daemon starts a turn that delivers them, as it does for a Rho
+    /// session.
+    WakeTurn,
+    /// They wait for the session's next prompt: nothing wakes it.
+    NextPrompt,
+}
+
+impl IdleDelivery {
+    /// The clause each description and instruction that tells the agent
+    /// how results reach it carries, so they all say it alike.
+    pub(crate) fn clause(self) -> &'static str {
+        match self {
+            Self::WakeTurn => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. Once you are idle, rho wakes you with a new turn that carries them, so you may end your turn to wait for a result.",
+            Self::NextPrompt => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.",
+        }
+    }
+
+    /// What `process` says of a service's exit: a service's exit wakes no
+    /// session, whatever wakes it for a task's.
+    pub(crate) fn service_clause(self) -> &'static str {
+        match self {
+            Self::WakeTurn => "nothing waits on it, and its exit result never wakes you: it comes with a later turn",
+            Self::NextPrompt => "nothing waits on it, and its exit result is delivered the same way",
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct ToolSetOptions {
@@ -406,7 +441,7 @@ impl AppToolSet {
                     tool_set.recall = Some(store.clone());
                     Some(store)
                 }
-                ToolCaller::ExternalAgent => None,
+                ToolCaller::ExternalAgent(_) => None,
             };
             tool_set.add_bundle(super::sessions::sdk_bundle(
                 tool_set.session_search.clone(),
@@ -439,11 +474,12 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
+            // A watch's news needs a turn the daemon starts to deliver it.
             match caller {
-                ToolCaller::RhoLoop => {
+                ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
                     tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
                 }
-                ToolCaller::ExternalAgent => {}
+                ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => {}
             }
             tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
             tool_set.pull_requests = Some(inbox);
@@ -524,7 +560,7 @@ impl AppToolSet {
                     .inventory
                     .extend(&orchestration, ContextExposure::Direct);
             }
-            ToolCaller::ExternalAgent => {}
+            ToolCaller::ExternalAgent(_) => {}
         }
 
         tool_set

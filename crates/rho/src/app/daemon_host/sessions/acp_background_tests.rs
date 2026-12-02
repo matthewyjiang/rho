@@ -2,10 +2,11 @@ use pretty_assertions::assert_eq;
 
 use futures_util::FutureExt;
 
-use super::{CallsInFlight, TurnDelivery};
+use super::{super::idle_wake::IdleWatch, idle_delivery, of_sources, CallsInFlight, TurnDelivery};
 use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources},
+        session_runtime::{BackgroundWait, ChildAgents, IdleTurns},
         subagent_manager::SubagentManager,
     },
     cli_runtime::parent_messages::Delivered,
@@ -139,4 +140,39 @@ async fn a_turn_is_sent_nothing_while_a_served_call_runs() {
         (pumping, sent_mid_call, still_pumping, sent_after),
         (true, false, true, true)
     );
+}
+
+// Covers: a session an agent of another runtime runs is woken for its
+// background results where a Rho session opened the same way would be
+// woken by the daemon, and not where a T3 Code client's own threads would
+// wake that Rho session (`HostWakes`), a waker no agent of another
+// runtime's session has: only a woken session gets an idle watcher, and
+// waits on a finished result, which keeps it active until a turn takes it.
+// Kills: the T3 arm mapped to a daemon wake (a watcher starts turns the
+// client never asked for), and a woken session's background waiting as
+// `HoldPrompt` (no watcher, so a result waits for a prompt).
+// Owner: daemon ACP background delivery (idle wake gate).
+#[test]
+fn only_a_session_whose_client_takes_daemon_turns_is_woken_for_a_result() {
+    let cases = [
+        (ChildAgents::InProcess, IdleTurns::Host),
+        (ChildAgents::HostThreads, IdleTurns::Host),
+    ];
+    let mut seen = Vec::new();
+    for (children, idle_turns) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let manager = manager(root.path());
+        let workflows = WorkflowRunTracker::new();
+        workflow(&workflows, "wf-1", /*finished*/ true);
+        let idle = idle_delivery(BackgroundWait::of(children, idle_turns));
+        let background = of_sources(SESSION_ID.to_owned(), idle, sources(&manager, &workflows));
+
+        seen.push((
+            IdleWatch::for_wait(background.wait()).is_some(),
+            background.awaited().is_some_and(|work| work.has_result()),
+        ));
+    }
+
+    // (watched, waits on the finished result)
+    assert_eq!(seen, vec![(true, true), (false, false)]);
 }

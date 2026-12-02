@@ -62,6 +62,12 @@ pub(crate) trait RunObserver: Send {
     /// the run's answer ignores it.
     fn replied(&mut self, _reply: &str) {}
 
+    /// Called once, as the run sends the agent its prompt, right before it
+    /// goes out: from here the agent may act on it, and a run cut short
+    /// after this may have. Must not block; may write a file. A host that
+    /// does not care whether the prompt went out ignores it.
+    fn prompting(&mut self) {}
+
     /// Called once, right after [`Self::recorded`] heard how the run ended,
     /// with the reply the run gives its parent, if it gave one. May write a
     /// file, as the run's journal is written on the same task.
@@ -73,6 +79,9 @@ pub(crate) struct StatusSink {
     inner: RunArtifactSink,
     rate_limits: Option<Box<dyn RateLimitRecorder>>,
     observer: Option<Box<dyn RunObserver>>,
+    /// What the journal recorded for the run's prompt as the sink opened,
+    /// which an observer hears first.
+    opening: Option<AttachmentEvent>,
 }
 
 impl StatusSink {
@@ -91,11 +100,12 @@ impl StatusSink {
             inner,
             rate_limits,
             observer: None,
+            opening: Some(AttachmentEvent::Prompt(prompt.to_owned())),
         })
     }
 
     /// Resume after the executor already wrote the Starting boundary, with
-    /// the title and journal start `overrides` set.
+    /// the title, journal start and record of the prompt `overrides` set.
     pub(crate) fn continue_from(
         path: PathBuf,
         mut status: RunStatus,
@@ -106,10 +116,11 @@ impl StatusSink {
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
         status.last_activity = Some(label.starting_activity.into());
+        let opening = overrides.prompt_record.event(prompt);
         let mut inner = RunArtifactSink::continue_from(
             path,
             status,
-            prompt,
+            opening.clone(),
             status_tx,
             overrides.live_title.clone(),
             overrides.journal,
@@ -119,13 +130,16 @@ impl StatusSink {
             inner,
             rate_limits,
             observer: None,
+            opening,
         })
     }
 
     /// Lets `observer` hear what the run records from here on, starting
-    /// with `prompt`, which the sink recorded when it opened.
-    pub(crate) fn observed_by(&mut self, mut observer: Box<dyn RunObserver>, prompt: &str) {
-        observer.recorded(&AttachmentEvent::Prompt(prompt.to_owned()));
+    /// with what the sink recorded for the prompt when it opened.
+    pub(crate) fn observed_by(&mut self, mut observer: Box<dyn RunObserver>) {
+        if let Some(opening) = &self.opening {
+            observer.recorded(opening);
+        }
         self.observer = Some(observer);
     }
 
@@ -160,8 +174,14 @@ impl StatusSink {
         }
     }
 
+    /// Marks the run running as it sends the agent its prompt (the ACP
+    /// driver calls this right before the prompt goes out), and tells the
+    /// observer, if any ([`RunObserver::prompting`]).
     pub(crate) fn mark_running(&mut self) {
         self.inner.mark_running("running");
+        if let Some(observer) = self.observer.as_mut() {
+            observer.prompting();
+        }
     }
 
     pub(crate) fn apply_effect(&mut self, effect: StreamEffect) {

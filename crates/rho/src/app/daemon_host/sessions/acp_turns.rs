@@ -19,14 +19,15 @@
 //! the agent asks them (see `acp_asks.rs`). The session serves the agent
 //! tools of rho's, whose calls run in the session (see `acp_tools.rs`), and
 //! delivers the results of the work they start into its turns (see
-//! `acp_background.rs`).
+//! `acp_background.rs`), and into the turns the daemon starts on its own
+//! where the session's client takes them (see `acp_turns/daemon_turn.rs`).
 //!
 //! Its agent names no session, so rho's title agent names it from its first
 //! message, as a session of rho's is named (see `session_runtime/title.rs`):
-//! asked at the first prompt the session saves while loaded, on rho's
-//! model and the session's credentials. A failed turn does not ask again,
-//! as a session of rho's does: what failed it was the agent, not rho's
-//! model.
+//! asked at the first prompt of a person's that the session saves while
+//! loaded, on rho's model and the session's credentials, and never at a
+//! turn the daemon starts. A failed turn does not ask again, as a session
+//! of rho's does: what failed it was the agent, not rho's model.
 
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ use tokio::sync::mpsc;
 use super::{
     acp_asks::{AllowedForSession, TurnAsks},
     acp_background, acp_instructions,
-    acp_tools::{ServedTools, ToolsSetup, TurnTools},
+    acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
@@ -61,11 +62,16 @@ use crate::{
     },
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
-    run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart},
+    run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
     session_environment::Ambient,
     subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
+
+mod daemon_turn;
+mod unsent;
+
+use unsent::UnsentPrompt;
 
 /// The settings a session an agent runs keeps in its folder, which its
 /// turns take over the agent's bound ones.
@@ -399,19 +405,57 @@ impl AcpTurns {
         if cancel.is_cancelled() {
             return Ok(Ran::Cancelled);
         }
-        let asked = Message::user_text(&shown);
-        self.history.push(asked.clone());
-        if let Err(error) =
-            self.file
-                .save_engine_history(&self.history, &[asked], self.model.clone())
-        {
-            self.history.pop();
-            return Err(failed(format!("could not save the prompt: {error:#}")));
+        let asked = TurnPrompt {
+            save: PromptSave::First(Message::user_text(&shown)),
+            sent,
+            record: PromptRecord::Shown,
+        };
+        // What the served tools' background work left rides ahead of it.
+        let background = self.tools.as_mut().map(ServedTools::deliver_into_turn);
+        self.run_asked(view, asked, background, environment, cancel)
+            .await
+    }
+
+    /// Runs `asked`'s turn, which `view` shows, as one run of the agent, in
+    /// `environment`, delivering `background` into it, until it ends or
+    /// `cancel` stops it, saving its prompt as `asked` says. A turn that
+    /// could not start its run, as one whose prompt the file did not take,
+    /// runs nothing, and puts `background`'s results back.
+    async fn run_asked(
+        &mut self,
+        view: &mut DaemonView,
+        asked: TurnPrompt,
+        background: Option<TurnBackground>,
+        environment: Ambient,
+        cancel: &CancellationToken,
+    ) -> Result<Ran, wire::TurnError> {
+        let TurnPrompt { save, sent, record } = asked;
+        if let Err(error) = self.prepare(&save, &sent) {
+            if let (Some(tools), Some(background)) = (&mut self.tools, background) {
+                tools.put_back(background);
+            }
+            return Err(error);
         }
-        if let Some(title) = self.request_title(&view.session).await {
-            spawn_title(&view.session, title);
+        // A person's prompt, saved: the session's name comes from its first.
+        if matches!(save, PromptSave::First(_)) {
+            if let Some(title) = self.request_title(&view.session).await {
+                spawn_title(&view.session, title);
+            }
         }
-        let (status, replies, left_plan_for) = self.run(view, sent, environment, cancel).await?;
+        let RunEnd { prompted, ended } = self
+            .run(view, sent, record, background, environment, cancel)
+            .await;
+        // The daemon's own prompt, once the agent got it, as its results.
+        if let (PromptSave::OnceSent(message), true) = (save, prompted) {
+            if let Err(error) = self.save_messages(vec![message]) {
+                tracing::warn!(
+                    session = %self.id,
+                    error = format!("{error:#}"),
+                    "could not save the daemon's prompt to the session's file"
+                );
+            }
+        }
+        let (status, replies, left_plan_for) = ended?;
         // The agent left plan mode as the person approved: so do its later
         // turns, and the session's clients see it.
         if let Some(mode) = left_plan_for {
@@ -428,28 +472,18 @@ impl AcpTurns {
             self.agent_session = Some(agent_session.clone());
         }
         // Every reply the run gave, in order: a follow-up turn the run sent
-        // for background results adds one after the first.
-        if !replies.is_empty() {
-            let answered: Vec<Message> = replies
-                .iter()
-                .map(|reply| Message::assistant_text(reply.as_str()))
-                .collect();
-            let kept = self.history.len();
-            self.history.extend(answered.iter().cloned());
-            // The journal still holds the replies, which a reopen shows. Kept
-            // out of the history the file did not take, so the next save's
-            // revision still follows the file's.
-            if let Err(error) =
-                self.file
-                    .save_engine_history(&self.history, &answered, self.model.clone())
-            {
-                self.history.truncate(kept);
-                tracing::warn!(
-                    session = %self.id,
-                    error = format!("{error:#}"),
-                    "could not save the agent's replies to the session's file"
-                );
-            }
+        // for background results adds one after the first. The journal still
+        // holds the replies, which a reopen shows.
+        let answered: Vec<Message> = replies
+            .iter()
+            .map(|reply| Message::assistant_text(reply.as_str()))
+            .collect();
+        if let Err(error) = self.save_messages(answered) {
+            tracing::warn!(
+                session = %self.id,
+                error = format!("{error:#}"),
+                "could not save the agent's replies to the session's file"
+            );
         }
         match status.state {
             // A run's status keeps its answer, not why the agent stopped.
@@ -500,33 +534,72 @@ impl AcpTurns {
         ))
     }
 
-    /// Runs the agent once on `prompt`, showing what it records and
-    /// putting what it asks to the person who attends the session, and
-    /// returns its final status, its replies, one for each of its turns that
-    /// gave one, and the mode a plan the person approved moved it to.
+    /// Readies the run of a turn whose prompt `save` says when to save and
+    /// whose run sends `sent`: saves a person's prompt, notes the prompt the
+    /// run has yet to send ([`UnsentPrompt`]), and writes the run's
+    /// starting status. Nothing ran if it fails.
+    fn prepare(&mut self, save: &PromptSave, sent: &str) -> Result<(), wire::TurnError> {
+        if let PromptSave::First(message) = save {
+            self.save_messages(vec![message.clone()])
+                .map_err(|error| failed(format!("could not save the prompt: {error:#}")))?;
+        }
+        subagent::ensure_private_directory(&self.artifacts)
+            .map_err(|error| failed(format!("could not make the agent's folder: {error}")))?;
+        UnsentPrompt::in_folder(&self.artifacts).track(save, sent);
+        subagent::initialize_status(&self.artifacts.join(RESULT_FILE_NAME), &self.started())
+            .map_err(|error| failed(format!("could not write the agent's status: {error}")))
+    }
+
+    /// The status a turn's run starts from. It keeps the agent's session
+    /// id, which a reopen reads from the status: a turn that ends before it
+    /// resumed the session must not forget it.
+    fn started(&self) -> RunStatus {
+        RunStatus {
+            runtime_session_id: self.agent_session.clone(),
+            ..self.agent.agent().artifact_identity().starting_status()
+        }
+    }
+
+    /// Adds `messages` to the conversation, saved to the session's file;
+    /// none saves nothing. A save the file did not take leaves them out of
+    /// the history too, so the next save's revision still follows the
+    /// file's.
+    fn save_messages(&mut self, messages: Vec<Message>) -> anyhow::Result<()> {
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let kept = self.history.len();
+        self.history.extend(messages.iter().cloned());
+        let saved = self
+            .file
+            .save_engine_history(&self.history, &messages, self.model.clone());
+        if saved.is_err() {
+            self.history.truncate(kept);
+        }
+        saved
+    }
+
+    /// Runs the agent once on `prompt`, which its journal records as
+    /// `record` says, delivering `background` into the run, showing what it
+    /// records and putting what it asks to the person who attends the
+    /// session. Its starting status is written already (see
+    /// [`Self::prepare`]).
     async fn run(
         &mut self,
         view: &mut DaemonView,
         prompt: String,
+        record: PromptRecord,
+        background: Option<TurnBackground>,
         environment: Ambient,
         cancel: &CancellationToken,
-    ) -> Result<(RunStatus, Vec<String>, Option<PermissionMode>), wire::TurnError> {
+    ) -> RunEnd {
         let output_file = self.artifacts.join(RESULT_FILE_NAME);
         // Each turn after the first continues the journal.
         let journal = match self.artifacts.join(ATTACHMENT_FILE_NAME).exists() {
             true => JournalStart::Continue,
             false => JournalStart::New,
         };
-        subagent::ensure_private_directory(&self.artifacts)
-            .map_err(|error| failed(format!("could not make the agent's folder: {error}")))?;
-        // Keeps the agent's session id, which a reopen reads from here: a
-        // turn that ends before it resumed the session must not forget it.
-        let started = RunStatus {
-            runtime_session_id: self.agent_session.clone(),
-            ..self.agent.agent().artifact_identity().starting_status()
-        };
-        subagent::initialize_status(&output_file, &started)
-            .map_err(|error| failed(format!("could not write the agent's status: {error}")))?;
+        let started = self.started();
         let (status_tx, status) = tokio::sync::watch::channel(started.clone());
         let cancellation = RunCancellation::new();
         let search_path = environment.path();
@@ -534,6 +607,7 @@ impl AcpTurns {
         let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
             news,
             mapped: ExternalEvents::default(),
+            unsent: UnsentPrompt::in_folder(&self.artifacts),
         });
         let inputs = CliRunInputs {
             prompt,
@@ -555,11 +629,7 @@ impl AcpTurns {
         let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
         // What the served tools' background work left, and leaves while the
         // turn runs, reaches the agent.
-        let (delivery, mailbox) = self
-            .tools
-            .as_mut()
-            .map(ServedTools::deliver_into_turn)
-            .unzip();
+        let (delivery, mailbox) = background.unzip();
         let guide = match &self.tools {
             Some(tools) => Some(tools.guide().await),
             None => None,
@@ -580,6 +650,7 @@ impl AcpTurns {
             overrides.observer = Some(observer);
             overrides.resume = resume;
             overrides.journal = journal;
+            overrides.prompt_record = record;
             overrides.person = person;
             overrides.agent_tools = agent_tools;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
@@ -590,7 +661,7 @@ impl AcpTurns {
         };
         let run = acp_background::alongside(delivery, run);
         tokio::pin!(run);
-        let mut replies = Vec::new();
+        let mut of_run = Told::default();
         let mut cancelled = false;
         let ran = loop {
             tokio::select! {
@@ -600,7 +671,7 @@ impl AcpTurns {
                     cancellation.cancel();
                 }
                 // Before asks: an ask names a tool call the run showed.
-                Some(news) = heard.recv() => show(view, news, &mut replies),
+                Some(news) = heard.recv() => of_run.show(view, news),
                 Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
                     Heard::LeftPlan(mode) => left_plan_for = Some(mode),
@@ -629,7 +700,7 @@ impl AcpTurns {
         // What the run recorded as it ended, and a plan exit it told the
         // person of as it did; an ask still unread asks nobody now.
         while let Ok(news) = heard.try_recv() {
-            show(view, news, &mut replies);
+            of_run.show(view, news);
         }
         while let Some(Ok(told)) = heard_by_person.as_mut().map(|heard| heard.try_recv()) {
             match told {
@@ -637,36 +708,90 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
-        let unkept = ran.map_err(|error| failed(format!("{error:#}")))?;
-        let status = status.borrow().clone();
-        if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
-            unkept.keep();
-        }
-        Ok((status, replies, left_plan_for))
+        let Told { replies, prompted } = of_run;
+        let ended = ran
+            .map_err(|error| failed(format!("{error:#}")))
+            .map(|unkept| {
+                let status = status.borrow().clone();
+                if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
+                    unkept.keep();
+                }
+                (status, replies, left_plan_for)
+            });
+        RunEnd { prompted, ended }
     }
+}
+
+/// A turn's prompt: when the session's file saves it as the turn's user
+/// message, what the agent is sent, and what the run's journal, which
+/// clients see live and as it replays, records for it.
+struct TurnPrompt {
+    save: PromptSave,
+    sent: String,
+    record: PromptRecord,
+}
+
+/// When the session's file saves a turn's prompt as its user message.
+enum PromptSave {
+    /// Before the run, whatever the run does: a person's prompt.
+    First(Message),
+    /// Once the run sent it: the daemon's own, which a run that never sent
+    /// it, putting back what it carried, leaves unsaid.
+    OnceSent(Message),
+    /// Never: the file saved it with the turn a restart cut short before
+    /// that turn's run sent it, which this turn resends (see `unsent`).
+    Saved,
+}
+
+/// How a turn's run went.
+struct RunEnd {
+    /// Whether the run sent the agent its prompt.
+    prompted: bool,
+    /// Its final status, its replies, one for each of its turns that gave
+    /// one, and the mode a plan the person approved moved it to; or why it
+    /// failed to run.
+    ended: Result<(RunStatus, Vec<String>, Option<PermissionMode>), wire::TurnError>,
 }
 
 /// What a turn's run tells the turn as it records it.
 enum TurnNews {
     Shown(Vec<wire::SessionEvent>),
+    /// The run is about to send its prompt.
+    Prompted,
     Replied(String),
 }
 
-/// Shows `news` to the turn's clients through `view`, noting each reply.
-fn show(view: &mut DaemonView, news: TurnNews, replies: &mut Vec<String>) {
-    match news {
-        TurnNews::Shown(events) => {
-            let prompt = events
-                .iter()
-                .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
-            view.inserted(&events);
-            view.session.feed.publish(events);
-            // The run recorded its prompt: the turn began.
-            if prompt {
+/// What the turn heard of its run: the replies the run gave, and whether
+/// it sent its prompt.
+#[derive(Default)]
+struct Told {
+    replies: Vec<String>,
+    prompted: bool,
+}
+
+impl Told {
+    /// Shows `news` to the turn's clients through `view`, noting each reply
+    /// and the prompt's going out.
+    fn show(&mut self, view: &mut DaemonView, news: TurnNews) {
+        match news {
+            TurnNews::Shown(events) => {
+                let prompt = events
+                    .iter()
+                    .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
+                view.inserted(&events);
+                view.session.feed.publish(events);
+                // The run recorded its prompt: the turn began.
+                if prompt {
+                    view.began();
+                }
+            }
+            TurnNews::Prompted => {
+                self.prompted = true;
+                // A prompt the journal hides begins its turn as it goes out.
                 view.began();
             }
+            TurnNews::Replied(text) => self.replies.push(text),
         }
-        TurnNews::Replied(text) => replies.push(text),
     }
 }
 
@@ -674,6 +799,9 @@ fn show(view: &mut DaemonView, news: TurnNews, replies: &mut Vec<String>) {
 struct TurnObserver {
     news: mpsc::UnboundedSender<TurnNews>,
     mapped: ExternalEvents,
+    /// Cleared as the run sends its prompt, on the run's task, so a daemon
+    /// stopped right after still finds it cleared.
+    unsent: UnsentPrompt,
 }
 
 impl RunObserver for TurnObserver {
@@ -683,6 +811,11 @@ impl RunObserver for TurnObserver {
             // The turn went away: nobody shows the run any more.
             let _ = self.news.send(TurnNews::Shown(events));
         }
+    }
+
+    fn prompting(&mut self) {
+        self.unsent.sent();
+        let _ = self.news.send(TurnNews::Prompted);
     }
 
     fn replied(&mut self, reply: &str) {

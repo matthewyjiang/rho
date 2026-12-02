@@ -73,6 +73,13 @@ impl LoadedSession {
         self.wake_held.load(Ordering::Relaxed)
     }
 
+    /// Whether the daemon or the session's host gave up waking the session
+    /// for the result its work holds (see [`Self::give_up_waking`]), until
+    /// a turn starts.
+    pub(super) fn wake_given_up(&self) -> bool {
+        self.wake_gave_up.load(Ordering::Relaxed)
+    }
+
     /// A turn starts and takes the session's results, so whatever gave up
     /// waking the session for them, or held them, looks again once it ends.
     /// Call under the turn lock as the turn starts, before its activity is
@@ -85,7 +92,7 @@ impl LoadedSession {
     /// Whether the daemon or the session's host will start a turn for work
     /// the session waits on.
     fn wake_due(&self) -> bool {
-        !self.wake_gave_up.load(Ordering::Relaxed)
+        !self.wake_given_up()
             && self
                 .background
                 .awaited()

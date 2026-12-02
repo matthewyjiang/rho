@@ -109,6 +109,31 @@ pub(crate) enum JournalStart {
     Continue,
 }
 
+/// What a run's attach journal records for the run's prompt, which a live
+/// observer hears first and a replay shows as the journal has it, so both
+/// agree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PromptRecord {
+    /// The prompt itself ([`AttachmentEvent::Prompt`]), which clients show
+    /// as a user message: someone's words.
+    #[default]
+    Shown,
+    /// Not the prompt, which is its host's own and nobody's message, as a
+    /// turn a daemon starts on its own sends: the notice that stands for it
+    /// ([`AttachmentEvent::Notice`]), if any, else nothing.
+    Hidden { notice: Option<String> },
+}
+
+impl PromptRecord {
+    /// The event the journal records for `prompt`, if any.
+    pub(crate) fn event(&self, prompt: &str) -> Option<AttachmentEvent> {
+        match self {
+            Self::Shown => Some(AttachmentEvent::Prompt(prompt.to_owned())),
+            Self::Hidden { notice } => notice.clone().map(AttachmentEvent::Notice),
+        }
+    }
+}
+
 impl AttachmentWriter {
     /// Open `events.jsonl` beside `result_path` where `start` says: a new
     /// private file, or the end of the one an earlier run wrote.

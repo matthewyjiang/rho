@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     skills::{Skill, SkillSource},
-    tools::sdk_registry::EXTERNAL_RESULT_DELIVERY,
+    tools::sdk_registry::IdleDelivery,
 };
 
 /// Whether the agent's runtime reads the project's AGENTS.md files itself.
@@ -47,12 +47,15 @@ pub(crate) enum SkillFiles {
 /// The tools of rho's a run serves the agent
 /// ([`crate::acp_runtime::agent_tools`]), for the instructions on using
 /// them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServedToolGuide {
     /// The tools, by rho's names for them.
     pub(crate) tools: Vec<String>,
     /// The skills rho finds for the session, which the `skill` tool loads.
     pub(crate) skills: Vec<Skill>,
+    /// How the results of the work they start reach the agent once its turn
+    /// ended: whether the daemon wakes the session for them.
+    pub(crate) idle: IdleDelivery,
 }
 
 impl ServedToolGuide {
@@ -63,7 +66,7 @@ impl ServedToolGuide {
 
 /// How the agent reaches rho's tools and how their calls run; the
 /// instructions follow it with how the results of the background work they
-/// start reach it ([`EXTERNAL_RESULT_DELIVERY`]).
+/// start reach it ([`IdleDelivery::clause`]).
 const SERVED_TOOLS: &str = "
 # rho's tools
 
@@ -107,7 +110,7 @@ pub(crate) fn agent_session_instructions(
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
         text.push_str(SERVED_TOOLS);
-        text.push_str(EXTERNAL_RESULT_DELIVERY);
+        text.push_str(served.idle.clause());
         text.push('\n');
         if served.serves("ui") {
             text.push_str(UI_TOOL);
