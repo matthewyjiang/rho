@@ -108,6 +108,11 @@ mod headless;
 #[path = "support/daemon_mcp.rs"]
 mod mcp;
 
+// Unix: its children block in shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_child_delivery.rs"]
+mod child_delivery;
+
 #[path = "support/daemon_config.rs"]
 mod config;
 #[path = "support/daemon_config_tables.rs"]

@@ -8,18 +8,12 @@
 
 use crate::{
     app::{
-        peer_sessions::PeerBatch,
-        pull_requests::NewsBatch,
+        boundary_sources::Reserved,
         subagent_messaging::{NoticeDelivery, SubagentNotice},
     },
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     subagent::RunState,
-    tools::{
-        agent::{SubagentManager, SubagentNotification},
-        process::ProcessNotification,
-        ui::SurfaceAction,
-        workflow_tracker::WorkflowNotification,
-    },
+    tools::agent::{SubagentManager, SubagentNotification},
 };
 use rho_protocol::{
     display::{
@@ -31,17 +25,11 @@ use rho_protocol::{
 
 /// Finished background work drained for one boundary.
 pub(crate) struct BoundaryResults<'a> {
+    /// What the session's subagents told it before they finished.
     pub(crate) notices: &'a [SubagentNotice],
-    pub(crate) subagents: &'a [SubagentNotification],
-    pub(crate) workflows: &'a [WorkflowNotification],
-    pub(crate) processes: &'a [ProcessNotification],
-    /// What the user did on A2UI surfaces while no `ui` call waited.
-    pub(crate) surface_actions: &'a [SurfaceAction],
-    /// What changed on the session's watched pull requests.
-    pub(crate) pull_requests: &'a NewsBatch,
-    /// How turns the session started in other sessions ended, or the
-    /// questions they ask.
-    pub(crate) peer_sessions: &'a PeerBatch,
+    /// The results the boundary took, one batch per source, in the order
+    /// the model reads them.
+    pub(crate) reserved: &'a [Reserved],
 }
 
 /// Model input sections and display rows for one boundary, in delivery order.
@@ -84,56 +72,59 @@ impl BoundaryResults<'_> {
                 ))));
             }
         }
-        if !self.subagents.is_empty() {
-            model.push(crate::tools::agent::notification_prompt(self.subagents));
-            for notification in self.subagents {
-                rows.push(DisplayRow::Notification(Box::new(subagent_result_row(
-                    manager,
-                    notification,
-                ))));
+        for reserved in self.reserved.iter().filter(|reserved| !reserved.is_empty()) {
+            match reserved {
+                Reserved::Subagents(_, notifications) => {
+                    model.push(crate::tools::agent::notification_prompt(notifications));
+                    for notification in notifications {
+                        rows.push(DisplayRow::Notification(Box::new(subagent_result_row(
+                            manager,
+                            notification,
+                        ))));
+                    }
+                }
+                Reserved::Workflows(_, notifications) => {
+                    let (input, display) =
+                        crate::tools::workflow_tracker::notification_prompts(notifications);
+                    model.push(input);
+                    rows.push(DisplayRow::Notice(display));
+                }
+                Reserved::Processes(_, notifications) => {
+                    model.push(crate::tools::process::notification_prompt(notifications));
+                    rows.extend(notifications.iter().map(|notification| {
+                        DisplayRow::Notification(Box::new(notification.row()))
+                    }));
+                }
+                Reserved::Surfaces(_, actions) => {
+                    for crate::tools::ui::SurfaceAction { surface, action } in actions {
+                        model.push(format!(
+                            "The user acted on surface `{surface}`, which the `ui` tool showed. The A2UI action:\n\n{action}"
+                        ));
+                        let name = action.get("name").and_then(serde_json::Value::as_str);
+                        rows.push(DisplayRow::Notice(format!(
+                            "surface action\n{} on surface {surface}",
+                            name.unwrap_or("action")
+                        )));
+                    }
+                }
+                Reserved::PullRequests(_, news) => {
+                    model.push(news.prompt());
+                    rows.extend(
+                        news.news
+                            .iter()
+                            .map(|news| DisplayRow::Notification(Box::new(news.row()))),
+                    );
+                }
+                Reserved::Peers(_, notices) => {
+                    model.push(notices.prompt());
+                    rows.extend(
+                        notices
+                            .rows()
+                            .into_iter()
+                            .map(|row| DisplayRow::Notification(Box::new(row))),
+                    );
+                }
             }
-        }
-        if !self.workflows.is_empty() {
-            let (input, display) =
-                crate::tools::workflow_tracker::notification_prompts(self.workflows);
-            model.push(input);
-            rows.push(DisplayRow::Notice(display));
-        }
-        if !self.processes.is_empty() {
-            model.push(crate::tools::process::notification_prompt(self.processes));
-            rows.extend(
-                self.processes
-                    .iter()
-                    .map(|notification| DisplayRow::Notification(Box::new(notification.row()))),
-            );
-        }
-        for SurfaceAction { surface, action } in self.surface_actions {
-            model.push(format!(
-                "The user acted on surface `{surface}`, which the `ui` tool showed. The A2UI action:\n\n{action}"
-            ));
-            let name = action.get("name").and_then(serde_json::Value::as_str);
-            rows.push(DisplayRow::Notice(format!(
-                "surface action\n{} on surface {surface}",
-                name.unwrap_or("action")
-            )));
-        }
-        if !self.pull_requests.is_empty() {
-            model.push(self.pull_requests.prompt());
-            rows.extend(
-                self.pull_requests
-                    .news
-                    .iter()
-                    .map(|news| DisplayRow::Notification(Box::new(news.row()))),
-            );
-        }
-        if !self.peer_sessions.is_empty() {
-            model.push(self.peer_sessions.prompt());
-            rows.extend(
-                self.peer_sessions
-                    .rows()
-                    .into_iter()
-                    .map(|row| DisplayRow::Notification(Box::new(row))),
-            );
         }
         BoundaryMessage { model, rows }
     }
