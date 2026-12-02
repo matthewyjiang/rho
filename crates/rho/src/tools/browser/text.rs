@@ -189,7 +189,7 @@ pub(super) fn url(text: &str) -> String {
 
 /// Page-supplied `text` in double quotes on one line, cut at
 /// [`TITLE_LIMIT`].
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let text = one_line(text, TITLE_LIMIT)
         .replace('\\', "\\\\")
         .replace('"', "\\\"");

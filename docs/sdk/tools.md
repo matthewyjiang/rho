@@ -150,7 +150,7 @@ Registering a tool exposes its schema but grants no sensitive authority. The ind
 | Host approval | Denied when no handler is configured |
 | Workspace root | Absent |
 
-`ScopedWorkspacePolicy` opts into each class separately. Network URL hosts and tool-managed network built-ins are separate grants. Paths outside the primary workspace additionally require `allow_outside_workspace_paths`, whether they come from an attached root or unrestricted path resolution.
+`ScopedWorkspacePolicy` opts into each class separately. Network URL hosts and tool-managed network built-ins are separate grants. `NetworkTarget::PageAction`, acting on a loaded web page as a user would, is checked against the URL hosts like a URL; a policy that only reads can deny it. Paths outside the primary workspace additionally require `allow_outside_workspace_paths`, whether they come from an attached root or unrestricted path resolution.
 
 Each `CapabilityRequest` contains a `CapabilityOperation` and `CapabilitySource`. The source distinguishes a host-provided tool, built-in tool, and prompt construction. Policy and approval code receives owned structured facts and must never parse a display command, shell preview, or model explanation.
 

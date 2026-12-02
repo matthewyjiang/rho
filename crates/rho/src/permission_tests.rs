@@ -171,6 +171,40 @@ fn workspace_policy_agrees_with_decision_for_when_writes_are_not_tracked() {
         .is_none());
 }
 
+// Covers: plan mode, which only reads, denies acting on a web page (a click,
+// typing, a form submit) while still allowing the page to be loaded; the
+// other modes decide a page action as any network access.
+// Owner: application permission policy
+#[test]
+fn plan_mode_denies_acting_on_a_page_but_not_loading_it() {
+    let load = CapabilityRequest::network(
+        NetworkTarget::Url("https://example.com/form".into()),
+        source("navigate"),
+    );
+    let act = CapabilityRequest::network(
+        NetworkTarget::PageAction("https://example.com/form".into()),
+        source("left_click"),
+    );
+    let denied = PolicyDecision::Deny {
+        reason: "acting on a page is not allowed in plan mode".into(),
+    };
+    for (mode, acting) in [
+        (PermissionMode::Plan, denied),
+        (PermissionMode::Supervised, PolicyDecision::Allow),
+        (PermissionMode::AllowEdits, PolicyDecision::Allow),
+        (PermissionMode::Auto, PolicyDecision::Allow),
+    ] {
+        let policy = mode
+            .workspace_policy(SessionWriteLog::default(), std::env::var_os("PATH"))
+            .expect("policy exists for checked modes");
+        assert_eq!(
+            (policy.evaluate(&load), policy.evaluate(&act)),
+            (PolicyDecision::Allow, acting),
+            "{mode:?}"
+        );
+    }
+}
+
 // Covers: checked modes no longer silently allow reads of arbitrary filesystem
 // paths; primary-workspace and host-attached roots stay free. There is no
 // secret-path denylist — PathScope is the policy input.

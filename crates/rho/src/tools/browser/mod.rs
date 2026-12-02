@@ -1,15 +1,17 @@
-//! The browser tools: `navigate` and the tools that read pages and manage
-//! tabs, named and shaped after Anthropic's browser toolset.
+//! The browser tools: `navigate` and the tools that read pages, act on
+//! them and manage tabs, named and shaped after Anthropic's browser toolset.
 //!
 //! They drive the daemon's shared headless browser through the session's
 //! [`SessionBrowser`], in a browser context of the session's own. Only a
 //! daemon session gets one, so only it gets these tools. `navigate` is
 //! declared to the model, and its description names the rest, which load
 //! through `tool_search`: a session that never browses pays for one tool's
-//! schema, not thirteen.
+//! schema, not twenty-two.
 
+mod actions;
 mod calls;
 mod inputs;
+mod keys;
 mod reads;
 mod refs;
 mod schema;

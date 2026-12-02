@@ -1,0 +1,493 @@
+//! The tools that act on a page: the clicks, `hover`, `type`, `key` and
+//! `form_input`.
+//!
+//! Each sends its input, then waits for the page to act on it: two drawn
+//! frames, or, when the input starts a navigation of the tab, until the
+//! page it leads to is ready (see [`Watch::settle`]).
+
+use super::keys::{self, Chord, Typed};
+use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
+use super::tabs::{execution, Node, OpenTab, VIEWPORT};
+use super::text;
+use rho_browser::cdp::dom::GetContentQuads;
+use rho_browser::cdp::input::{
+    DispatchMouseEvent, InsertText, Modifiers, MouseButton, MouseEventKind,
+};
+use rho_browser::tab::{Effect, LoadError, Viewport, Watch};
+use rho_sdk::tool::ToolError;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// An action on a page.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Act {
+    /// A click or hover over `target`, holding `modifiers`.
+    Point {
+        pointer: Pointer,
+        target: Target,
+        modifiers: Modifiers,
+    },
+    /// Typing text at the page's focus.
+    Type(String),
+    /// Pressing `chords` in turn, `repeat` times over. `text` is the keys
+    /// as the model wrote them, for the reply.
+    Key {
+        text: String,
+        chords: Vec<Chord>,
+        repeat: u8,
+    },
+    /// Setting the form field a ref names to a string, number or boolean.
+    FormInput { element: String, value: Value },
+}
+
+/// Where a pointer action lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Target {
+    /// The element a ref such as `ref_3` names, at the center of its box.
+    Ref(String),
+    /// A point in the viewport, in CSS pixels.
+    Point { x: u32, y: u32 },
+}
+
+/// What a pointer action does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pointer {
+    Left,
+    Right,
+    Middle,
+    Double,
+    Triple,
+    Hover,
+}
+
+impl Pointer {
+    /// The button it clicks and how many times, or `None` for a hover.
+    fn clicks(self) -> Option<(MouseButton, u32)> {
+        match self {
+            Self::Left => Some((MouseButton::Left, 1)),
+            Self::Right => Some((MouseButton::Right, 1)),
+            Self::Middle => Some((MouseButton::Middle, 1)),
+            Self::Double => Some((MouseButton::Left, 2)),
+            Self::Triple => Some((MouseButton::Left, 3)),
+            Self::Hover => None,
+        }
+    }
+
+    /// What it did to `what`, for the reply.
+    fn done(self, what: &str) -> String {
+        match self {
+            Self::Left => format!("Clicked {what}."),
+            Self::Right => format!("Right-clicked {what}."),
+            Self::Middle => format!("Middle-clicked {what}."),
+            Self::Double => format!("Double-clicked {what}."),
+            Self::Triple => format!("Triple-clicked {what}."),
+            Self::Hover => format!("Hovered over {what}."),
+        }
+    }
+}
+
+/// Does `act` on `open`'s page and says what it did.
+pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<String, ToolError> {
+    match act {
+        Act::Point {
+            pointer,
+            target,
+            modifiers,
+        } => point(open, *pointer, target, *modifiers).await,
+        Act::Type(text) => type_text(open, text).await,
+        Act::Key {
+            text,
+            chords,
+            repeat,
+        } => press_keys(open, text, chords, *repeat).await,
+        Act::FormInput { element, value } => form_input(open, element, value).await,
+    }
+}
+
+/// What is under `(x, y)`: `null` when it is `this` or inside it, or else
+/// the element there, if any. A text node stands for its element, and a
+/// label for the control it clicks.
+const UNCOVERED: &str = r##"function (x, y) {
+  const self = this.nodeType === Node.ELEMENT_NODE ? this : this.parentElement;
+  const root = this.getRootNode();
+  const hit = (typeof root.elementFromPoint === "function" ? root : document).elementFromPoint(x, y);
+  if (hit === null) return { tag: null, id: "", classes: "" };
+  if (self === null || self === hit || self.contains(hit)) return null;
+  if (hit.closest("label")?.control === self) return null;
+  const classes = typeof hit.className === "string" ? hit.className.trim() : "";
+  return { tag: hit.localName, id: hit.id, classes };
+}"##;
+
+/// What covers the point an element would be clicked at.
+#[derive(Deserialize)]
+struct Cover {
+    /// The covering element's tag, or none when no element is there.
+    tag: Option<String>,
+    id: String,
+    classes: String,
+}
+
+impl Cover {
+    /// A short description, such as `<div id="banner">`.
+    fn describe(&self) -> String {
+        let Some(tag) = &self.tag else {
+            return "no element".to_owned();
+        };
+        let mut text = format!("<{tag}");
+        for (name, value) in [("id", &self.id), ("class", &self.classes)] {
+            if !value.is_empty() {
+                text.push_str(&format!(" {name}={}", text::quoted(value)));
+            }
+        }
+        text.push('>');
+        text
+    }
+}
+
+/// Sets a form field to `value`, firing the events typing would, and
+/// returns `{set}` with what it shows now, or `{refused}` with why not,
+/// leaving the field as it was. A select's options are listed up to
+/// `limit`; one that takes several adds the option to those selected.
+const SET_VALUE: &str = r##"function (value, limit) {
+  const el = this;
+  if (el.nodeType !== Node.ELEMENT_NODE) return { refused: "not_field", tag: "#text" };
+  const tag = el.localName;
+  const fire = () => {
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  if (el.matches(":disabled")) return { refused: "disabled" };
+  if (tag === "select") {
+    const wanted = String(value);
+    const options = [...el.options];
+    const option = options.find(o => o.value === wanted)
+      ?? options.find(o => o.textContent.trim() === wanted.trim());
+    if (option === undefined) {
+      return { refused: "no_option", options: options.slice(0, limit).map(o => o.textContent.trim()) };
+    }
+    if (option.disabled) return { refused: "option_disabled" };
+    if (el.multiple) option.selected = true;
+    else for (const other of options) other.selected = other === option;
+    fire();
+    return { set: option.textContent.trim() };
+  }
+  if (tag === "input" && (el.type === "checkbox" || el.type === "radio")) {
+    if (typeof value !== "boolean") return { refused: "needs_boolean", type: el.type };
+    if (el.type === "radio" && el.checked && !value) return { refused: "radio_off" };
+    if (el.checked !== value) el.click();
+    if (el.checked !== value) return { refused: "unchanged" };
+    return { set: value };
+  }
+  if (tag === "input" && ["file", "button", "submit", "reset", "image"].includes(el.type)) {
+    return { refused: "not_field", tag: "input type=" + el.type };
+  }
+  if (tag === "input" || tag === "textarea") {
+    if (el.readOnly) return { refused: "readonly" };
+    const text = String(value);
+    const before = el.value;
+    el.focus();
+    el.value = text;
+    if (el.value !== text) {
+      const shows = el.value;
+      el.value = before;
+      return { refused: "rejected", type: el.type, shows };
+    }
+    fire();
+    return { set: el.value };
+  }
+  return { refused: el.isContentEditable ? "editable" : "not_field", tag };
+}"##;
+
+/// What [`SET_VALUE`] returns.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SetValue {
+    Set { set: Value },
+    Refused(Refusal),
+}
+
+/// Why [`SET_VALUE`] did not set a field.
+#[derive(Deserialize)]
+#[serde(tag = "refused", rename_all = "snake_case")]
+enum Refusal {
+    Disabled,
+    Readonly,
+    /// A radio button asked to turn off.
+    RadioOff,
+    /// A checkbox or radio button the page kept as it was.
+    Unchanged,
+    /// A select with no such option, and its first options.
+    NoOption {
+        options: Vec<String>,
+    },
+    OptionDisabled,
+    /// A checkbox or radio button given a value that is not a boolean.
+    NeedsBoolean {
+        #[serde(rename = "type")]
+        kind: String,
+    },
+    /// A field that did not take the value, and what it showed with it.
+    Rejected {
+        #[serde(rename = "type")]
+        kind: String,
+        shows: String,
+    },
+    /// An editable element that is not a form field.
+    Editable {
+        tag: String,
+    },
+    NotField {
+        tag: String,
+    },
+}
+
+impl Refusal {
+    fn message(&self, element: &str) -> String {
+        match self {
+            Self::Disabled => format!("{element} is disabled, so it cannot be set."),
+            Self::Readonly => format!("{element} is read-only, so it cannot be set."),
+            Self::NoOption { options } => format!(
+                "{element} has no option with that value or text. Its options: {}.",
+                options
+                    .iter()
+                    .map(|option| text::quoted(option))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::OptionDisabled => {
+                format!("{element}'s option with that value or text is disabled.")
+            }
+            Self::NeedsBoolean { kind } => {
+                format!("{element} is a {kind}; set it with true or false.")
+            }
+            Self::RadioOff => format!(
+                "{element} is a radio button, which is turned off by setting another in its group."
+            ),
+            Self::Unchanged => format!("{element} did not change: the page kept it as it was."),
+            Self::Rejected { kind, shows } => format!(
+                "{element} is a {kind} field and did not take that value: it showed {} with it, so it was left as it was.",
+                text::quoted(shows)
+            ),
+            Self::Editable { tag } => format!(
+                "{element} is an editable <{tag}>, not a form field: click it and type instead."
+            ),
+            Self::NotField { tag } => format!(
+                "{element} is a <{tag}>, not a form field form_input can set: use a text field, text area, checkbox, radio button or select."
+            ),
+        }
+    }
+}
+
+/// Clicks or hovers over `target`, holding `modifiers`.
+async fn point(
+    open: &mut OpenTab,
+    pointer: Pointer,
+    target: &Target,
+    modifiers: Modifiers,
+) -> Result<String, ToolError> {
+    let (x, y) = match target {
+        Target::Point { x, y } => (f64::from(*x), f64::from(*y)),
+        Target::Ref(element) => element_point(open, element).await?,
+    };
+    let watch = open.watch();
+    let mouse = |kind, button, click_count| DispatchMouseEvent {
+        kind,
+        x,
+        y,
+        button,
+        click_count,
+        modifiers,
+        delta_x: None,
+        delta_y: None,
+    };
+    open.call(&mouse(
+        MouseEventKind::Moved,
+        /*button*/ None,
+        /*click_count*/ None,
+    ))
+    .await?;
+    if let Some((button, count)) = pointer.clicks() {
+        for click in 1..=count {
+            for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
+                open.call(&mouse(kind, Some(button), Some(click))).await?;
+            }
+        }
+    }
+    let what = match target {
+        Target::Ref(element) => format!("element {element}"),
+        Target::Point { x, y } => format!("({x}, {y})"),
+    };
+    settle(open, watch, pointer.done(&what)).await
+}
+
+/// Types `text` at the page's focus.
+async fn type_text(open: &mut OpenTab, text: &str) -> Result<String, ToolError> {
+    let watch = open.watch();
+    for step in keys::typing(text) {
+        match step {
+            Typed::Key(key) => {
+                let chord = Chord {
+                    modifiers: Modifiers::NONE,
+                    key,
+                };
+                press(open, &chord).await?;
+            }
+            Typed::Text(text) => {
+                open.call(&InsertText { text }).await?;
+            }
+        }
+    }
+    let count = text.chars().count();
+    settle(open, watch, format!("Typed {count} characters.")).await
+}
+
+/// Presses `chords` in turn, `repeat` times over.
+async fn press_keys(
+    open: &mut OpenTab,
+    text: &str,
+    chords: &[Chord],
+    repeat: u8,
+) -> Result<String, ToolError> {
+    let watch = open.watch();
+    for _ in 0..repeat {
+        for chord in chords {
+            press(open, chord).await?;
+        }
+    }
+    let times = match repeat {
+        1 => String::new(),
+        repeat => format!(" {repeat} times"),
+    };
+    settle(open, watch, format!("Pressed {text}{times}.")).await
+}
+
+/// Sets the form field `element` names to `value`.
+async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<String, ToolError> {
+    let node = open.node(element).await?;
+    let watch = open.watch();
+    let answer = open
+        .call_on(&node, SET_VALUE, vec![value.clone(), json!(FIND_LIMIT)])
+        .await?;
+    let answer: SetValue = serde_json::from_value(answer)
+        .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
+    let shown = match answer {
+        SetValue::Set { set } => set,
+        SetValue::Refused(refusal) => return Err(execution(refusal.message(element))),
+    };
+    let shown = match shown {
+        Value::String(shown) => text::quoted(&shown),
+        other => other.to_string(),
+    };
+    settle(open, watch, format!("Set {element} to {shown}.")).await
+}
+
+/// The point to click `element` at: the center of the part of its box in
+/// the viewport, once scrolled into view, if nothing covers it there.
+async fn element_point(open: &mut OpenTab, element: &str) -> Result<(f64, f64), ToolError> {
+    let node = open.node(element).await?;
+    open.scroll_into_view(&node).await?;
+    let (x, y) = drawn_center(open, &node).await?;
+    let cover = open
+        .call_on(&node, UNCOVERED, vec![json!(x), json!(y)])
+        .await?;
+    let cover: Option<Cover> = serde_json::from_value(cover)
+        .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
+    match cover {
+        None => Ok((x, y)),
+        Some(cover) => Err(execution(format!(
+            "{element} is covered by {} at ({x:.0}, {y:.0}), which would get the click instead. Close or move what covers it, or click by coordinate.",
+            cover.describe()
+        ))),
+    }
+}
+
+/// The center of the part of `node`'s box in the viewport.
+async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), ToolError> {
+    let quads = open
+        .on_node(&GetContentQuads {
+            backend_node_id: node.id,
+        })
+        .await?
+        // A node the page does not draw has no box.
+        .map(|quads| quads.quads)
+        .unwrap_or_default();
+    visible_center(&quads, VIEWPORT).ok_or_else(|| {
+        execution(format!(
+            "{} is not visible in the viewport, so it cannot be clicked: it may be hidden or have no size. Use read_page or screenshot to find what to click.",
+            node.name
+        ))
+    })
+}
+
+/// The center of the first of `quads`, each four corners as `x, y` pairs,
+/// whose part within `viewport` is at least a pixel each way, so the point
+/// is on the element.
+fn visible_center(quads: &[[f64; 8]], viewport: Viewport) -> Option<(f64, f64)> {
+    let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
+    quads.iter().find_map(|quad| {
+        let xs = [quad[0], quad[2], quad[4], quad[6]];
+        let ys = [quad[1], quad[3], quad[5], quad[7]];
+        let left = xs.iter().copied().fold(f64::INFINITY, f64::min).max(0.0);
+        let right = xs
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
+            .min(width);
+        let top = ys.iter().copied().fold(f64::INFINITY, f64::min).max(0.0);
+        let bottom = ys
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
+            .min(height);
+        (right - left >= 1.0 && bottom - top >= 1.0)
+            .then(|| ((left + right) / 2.0, (top + bottom) / 2.0))
+    })
+}
+
+/// Presses `chord`: its modifiers down in order, the key, then the
+/// modifiers up in reverse.
+async fn press(open: &OpenTab, chord: &Chord) -> Result<(), ToolError> {
+    let held: Vec<_> = keys::held(chord.modifiers).collect();
+    let mut modifiers = Modifiers::NONE;
+    for (modifier, key) in &held {
+        modifiers = modifiers.with(*modifier);
+        open.call(&key.down(modifiers)).await?;
+    }
+    open.call(&chord.key.down(modifiers)).await?;
+    open.call(&chord.key.up(modifiers)).await?;
+    for (modifier, key) in held.iter().rev() {
+        modifiers = modifiers.without(*modifier);
+        open.call(&key.up(modifiers)).await?;
+    }
+    Ok(())
+}
+
+/// Waits for the input sent since `watch` began to take effect, then
+/// returns `done`, with a note when the page it led to did not load.
+async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<String, ToolError> {
+    let drawn = async {
+        // A page that cannot run the script has acted all the same.
+        let _ = open.drawn().await;
+    };
+    match watch.settle(drawn, NAVIGATION_LIMIT).await {
+        Ok(Effect::Stayed | Effect::Navigated) => Ok(done),
+        Err(LoadError::TimedOut(limit)) => Ok(format!(
+            "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.",
+            limit.as_secs()
+        )),
+        Err(LoadError::Closed) => Err(execution(format!(
+            "{done} Then the tab closed, or the browser exited."
+        ))),
+        Err(error @ (LoadError::Cdp(_) | LoadError::Failed(_) | LoadError::NoHistory(_))) => Err(
+            execution(format!("{done} Then the browser could not tell what it did: {error}")),
+        ),
+    }
+}
+
+#[cfg(test)]
+#[path = "actions_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "actions_live_tests.rs"]
+mod live_tests;

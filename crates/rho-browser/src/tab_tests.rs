@@ -21,10 +21,22 @@ fn within_document(frame: &str) -> Event {
     )
 }
 
-/// The index of the event at which `ready` is reached, if any.
-fn ready_at(mut ready: Ready, events: &[Event]) -> Option<usize> {
+fn stopped(frame: &str) -> Event {
+    Event::new("Page.frameStoppedLoading", json!({ "frameId": frame }))
+}
+
+/// The index of the event at which a wait for `ready` ends, and how.
+fn ends_at(mut ready: Ready, events: &[Event]) -> Option<(usize, Effect)> {
     let frame = FrameId::from(MAIN);
-    events.iter().position(|event| ready.reached(event, &frame))
+    events
+        .iter()
+        .enumerate()
+        .find_map(|(index, event)| Some((index, ready.ends(event, &frame)?)))
+}
+
+/// The index of the event at which `ready` is reached, if any.
+fn ready_at(ready: Ready, events: &[Event]) -> Option<usize> {
+    ends_at(ready, events).map(|(index, _)| index)
 }
 
 // Covers: a navigation waits for its own document's load, not a frame's or
@@ -101,5 +113,43 @@ fn a_history_step_is_ready_at_the_next_documents_load_or_a_move_within_it() {
             expected,
             "{name}"
         );
+    }
+}
+
+// Covers: a navigation an input started ends when the frame stops loading
+// before a new document begins, as a download does, while a history step
+// waits through the old document stopping for the next one.
+// Owner: page readiness
+#[test]
+fn only_a_started_navigation_ends_when_loading_stops_with_no_new_document() {
+    let download = vec![stopped("child-frame"), stopped(MAIN)];
+    let leaving = vec![
+        stopped(MAIN),
+        lifecycle(MAIN, "next", "init"),
+        stopped(MAIN),
+        lifecycle(MAIN, "next", "load"),
+    ];
+    let cases = [
+        (
+            "started, download",
+            Ready::started(),
+            &download,
+            Some((1, Effect::Stayed)),
+        ),
+        (
+            "history step, download",
+            Ready::next_document(),
+            &download,
+            None,
+        ),
+        (
+            "history step, new document",
+            Ready::next_document(),
+            &leaving,
+            Some((3, Effect::Navigated)),
+        ),
+    ];
+    for (name, ready, events, expected) in cases {
+        assert_eq!(ends_at(ready, events), expected, "{name}");
     }
 }

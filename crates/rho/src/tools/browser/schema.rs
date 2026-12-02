@@ -1,6 +1,6 @@
 //! Each browser tool's name, description and input schema, after the
-//! members of Anthropic's `browser_toolset_20260801` that read pages and
-//! manage tabs, which current models are trained on.
+//! members of Anthropic's `browser_toolset_20260801`, which current models
+//! are trained on.
 
 use super::tabs::VIEWPORT;
 use super::text::READ_LIMIT;
@@ -31,6 +31,10 @@ pub(super) const FIND_LIMIT: usize = 20;
 /// The default `read_page` depth, as Anthropic's toolset states.
 pub(super) const DEFAULT_DEPTH: usize = 15;
 
+/// How many times one `key` call may press its keys, as Anthropic's
+/// toolset states.
+pub(super) const KEY_REPEAT: RangeInclusive<u8> = 1..=100;
+
 /// One browser tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -42,6 +46,15 @@ pub(super) enum Action {
     Zoom,
     Scroll,
     ScrollTo,
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    DoubleClick,
+    TripleClick,
+    Hover,
+    Type,
+    Key,
+    FormInput,
     Wait,
     NewTab,
     ListTabs,
@@ -50,7 +63,7 @@ pub(super) enum Action {
 }
 
 impl Action {
-    pub(super) const ALL: [Self; 13] = [
+    pub(super) const ALL: [Self; 22] = [
         Self::Navigate,
         Self::ReadPage,
         Self::Find,
@@ -59,6 +72,15 @@ impl Action {
         Self::Zoom,
         Self::Scroll,
         Self::ScrollTo,
+        Self::LeftClick,
+        Self::RightClick,
+        Self::MiddleClick,
+        Self::DoubleClick,
+        Self::TripleClick,
+        Self::Hover,
+        Self::Type,
+        Self::Key,
+        Self::FormInput,
         Self::Wait,
         Self::NewTab,
         Self::ListTabs,
@@ -76,6 +98,15 @@ impl Action {
             Self::Zoom => "zoom",
             Self::Scroll => "scroll",
             Self::ScrollTo => "scroll_to",
+            Self::LeftClick => "left_click",
+            Self::RightClick => "right_click",
+            Self::MiddleClick => "middle_click",
+            Self::DoubleClick => "double_click",
+            Self::TripleClick => "triple_click",
+            Self::Hover => "hover",
+            Self::Type => "type",
+            Self::Key => "key",
+            Self::FormInput => "form_input",
             Self::Wait => "wait",
             Self::NewTab => "new_tab",
             Self::ListTabs => "list_tabs",
@@ -113,6 +144,22 @@ impl Action {
                 "Scroll at a viewport position, which scrolls the element under it. scroll_amount is in wheel notches of {NOTCH} px, {min_notches} to {max_notches}, default {DEFAULT_NOTCHES}."
             ),
             Self::ScrollTo => "Scroll a referenced element into view.".to_owned(),
+            Self::LeftClick => format!(
+                "Left-click a viewport coordinate or a referenced element. A referenced element is scrolled into view and clicked at its center, and the click fails if another element covers it there. modifiers is a chord held during the click, such as \"shift\" or \"ctrl+shift\". Returns once the page has acted on the click, or when it starts a navigation, once the next page loads, at most {} s.",
+                NAVIGATION_LIMIT.as_secs()
+            ),
+            Self::RightClick => "Right-click a coordinate or element, as left_click does.".to_owned(),
+            Self::MiddleClick => "Middle-click a coordinate or element, as left_click does.".to_owned(),
+            Self::DoubleClick => "Double left-click a coordinate or element, as left_click does.".to_owned(),
+            Self::TripleClick => "Triple left-click a coordinate or element, as left_click does, which typically selects a line or paragraph.".to_owned(),
+            Self::Hover => "Move the pointer over a coordinate or element without clicking.".to_owned(),
+            Self::Type => "Type a literal string at the current focus. A line break presses Enter.".to_owned(),
+            Self::Key => format!(
+                "Press a key or chord: a single key (\"Enter\"), a chord joined with + (\"ctrl+a\"), or a space-separated sequence (\"Backspace Backspace\"). repeat is {} to {}, default 1.",
+                KEY_REPEAT.start(),
+                KEY_REPEAT.end()
+            ),
+            Self::FormInput => "Set a form element's value directly: true or false for a checkbox or radio button, an option's value or visible text for a select, and text for other fields.".to_owned(),
             Self::Wait => format!(
                 "Wait duration seconds, 0 to {WAIT_SECONDS}, such as for a page to update."
             ),
@@ -187,6 +234,50 @@ impl Action {
                 json!({ "target": ref_target(), "tab_id": tab_id }),
                 &["target"],
             ),
+            Self::LeftClick
+            | Self::RightClick
+            | Self::MiddleClick
+            | Self::DoubleClick
+            | Self::TripleClick => (
+                json!({
+                    "target": target(),
+                    "modifiers": {
+                        "type": "string",
+                        "description": "Keys held during the click, such as \"shift\" or \"ctrl+shift\"."
+                    },
+                    "tab_id": tab_id,
+                }),
+                &["target"],
+            ),
+            Self::Hover => (json!({ "target": target(), "tab_id": tab_id }), &["target"]),
+            Self::Type => (
+                json!({ "text": { "type": "string" }, "tab_id": tab_id }),
+                &["text"],
+            ),
+            Self::Key => (
+                json!({
+                    "text": {
+                        "type": "string",
+                        "description": "A key (\"Enter\"), a chord (\"ctrl+a\") or keys separated by spaces (\"Backspace Backspace\")."
+                    },
+                    "repeat": {
+                        "type": "integer",
+                        "minimum": KEY_REPEAT.start(),
+                        "maximum": KEY_REPEAT.end(),
+                        "default": 1
+                    },
+                    "tab_id": tab_id,
+                }),
+                &["text"],
+            ),
+            Self::FormInput => (
+                json!({
+                    "target": ref_target(),
+                    "value": { "type": ["string", "number", "boolean"] },
+                    "tab_id": tab_id,
+                }),
+                &["target", "value"],
+            ),
             Self::Wait => (
                 json!({
                     "duration": { "type": "number", "minimum": 0, "maximum": WAIT_SECONDS },
@@ -220,6 +311,11 @@ fn coordinate_target() -> Value {
         "required": ["type", "x", "y"],
         "additionalProperties": false,
     })
+}
+
+/// A coordinate or a ref.
+fn target() -> Value {
+    json!({ "oneOf": [coordinate_target(), ref_target()] })
 }
 
 fn ref_target() -> Value {

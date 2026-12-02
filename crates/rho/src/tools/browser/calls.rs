@@ -3,9 +3,9 @@
 
 use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
-use super::tabs::{execution, Held, SessionTabs};
+use super::tabs::{execution, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{reads, view};
+use super::{actions, reads, view};
 use crate::browser::{connect, navigation};
 use rho_browser::tab::{LoadError, Step};
 use rho_sdk::model::{ImageContent, ToolSpec};
@@ -65,17 +65,23 @@ impl Tool for BrowserTool {
                 navigation::allowed(url.as_str())
                     .await
                     .map_err(|reason| execution(format!("Navigation refused: {reason}.")))?;
-                authorize(&context, url.as_str()).await?;
+                let target = NetworkTarget::Url(url.to_string());
+                authorize(&context, target, Action::Navigate).await?;
             }
             let mut held = self.tabs.hold().await?;
-            let reply = self.run(&mut held, request).await;
+            let reply = self.run(&mut held, request, &context).await;
             after_lost_tabs(reply, held.lost_tabs)
         })
     }
 }
 
 impl BrowserTool {
-    async fn run(&self, held: &mut Held<'_>, request: TabsRequest) -> Result<Reply, ToolError> {
+    async fn run(
+        &self,
+        held: &mut Held<'_>,
+        request: TabsRequest,
+        context: &ToolContext,
+    ) -> Result<Reply, ToolError> {
         let tabs = &mut held.tabs;
         let limit = READ_LIMIT.min(self.max_output_bytes);
         match request {
@@ -116,6 +122,15 @@ impl BrowserTool {
             TabsRequest::ScrollTo { element, tab_id } => {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
             }
+            TabsRequest::Act { act, tab_id } => {
+                let open = tabs.get(tab_id.as_deref())?;
+                // Asked of each action, so a mode that only reads, such as
+                // plan mode, can refuse it.
+                let target = NetworkTarget::PageAction(open.url().await);
+                authorize(context, target, self.action).await?;
+                let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
+                acted(tabs, tab_id.as_deref(), done).await
+            }
             TabsRequest::NewTab => {
                 let id = tabs.open(&held.context).await?.id.clone();
                 let lines = tabs.lines().await;
@@ -137,11 +152,7 @@ impl BrowserTool {
                 tabs.close(&tab_id).await?;
                 let mut text = format!("Closed tab {tab_id}");
                 if let Some(current) = tabs.current().map(str::to_owned) {
-                    let lines = tabs.lines().await;
-                    if tabs.note_shown(&lines) {
-                        text.push_str("\n\n");
-                        text.push_str(&text::tab_context(&lines, &current));
-                    }
+                    with_tab_context(tabs, &current, &mut text).await;
                 }
                 Ok(Reply::text(text))
             }
@@ -242,12 +253,45 @@ async fn navigate(
         text.push_str("\n\n");
         text.push_str(&dialogs);
     }
+    with_tab_context(tabs, &id, &mut text).await;
+    Ok(Reply::text(text))
+}
+
+/// `done`, what an action did on tab `tab_id` or why it failed, followed
+/// by the dialogs the page opened meanwhile and, when it did, the tab list
+/// if it changed, such as when the action navigated.
+async fn acted(
+    tabs: &mut Tabs,
+    tab_id: Option<&str>,
+    done: Result<String, ToolError>,
+) -> Result<Reply, ToolError> {
+    // A tab that closed has no dialogs left to tell of.
+    let Ok(open) = tabs.get(tab_id) else {
+        return done.map(Reply::text);
+    };
+    let id = open.id.clone();
+    let dialogs = text::dialogs(&open.take_dialogs());
+    let mut text = match (done, dialogs) {
+        (Ok(text), None) => text,
+        (Ok(text), Some(dialogs)) => format!("{text}\n\n{dialogs}"),
+        (Err(error), None) => return Err(error),
+        (Err(error), Some(dialogs)) => {
+            let message = format!("{}\n\n{dialogs}", error.message());
+            return Err(ToolError::new(error.kind(), message));
+        }
+    };
+    with_tab_context(tabs, &id, &mut text).await;
+    Ok(Reply::text(text))
+}
+
+/// Appends the tab list to `text`, as seen from tab `id`, when the model
+/// has not seen it as it is now.
+async fn with_tab_context(tabs: &mut Tabs, id: &str, text: &mut String) {
     let lines = tabs.lines().await;
     if tabs.note_shown(&lines) {
         text.push_str("\n\n");
-        text.push_str(&text::tab_context(&lines, &id));
+        text.push_str(&text::tab_context(&lines, id));
     }
-    Ok(Reply::text(text))
 }
 
 /// What Chrome reports for a page whose connection rho's proxy did not
@@ -296,13 +340,18 @@ async fn wait(seconds: f64, context: &ToolContext) -> Result<Reply, ToolError> {
     Ok(Reply::text(format!("Waited {seconds} s.")))
 }
 
-/// Asks the session's permission policy whether the session may load `url`,
-/// as `fetch_content` does for a URL it fetches.
-async fn authorize(context: &ToolContext, url: &str) -> Result<(), ToolError> {
+/// Asks the session's permission policy whether `action` may reach
+/// `target`: load a URL, as `fetch_content` does for one it fetches, or act
+/// on the page there.
+async fn authorize(
+    context: &ToolContext,
+    target: NetworkTarget,
+    action: Action,
+) -> Result<(), ToolError> {
     context
         .authorize(CapabilityRequest::network(
-            NetworkTarget::Url(url.to_owned()),
-            CapabilitySource::built_in_tool(Action::Navigate.name()),
+            target,
+            CapabilitySource::built_in_tool(action.name()),
         ))
         .await
         .map(|_| ())
@@ -314,3 +363,7 @@ async fn authorize(context: &ToolContext, url: &str) -> Result<(), ToolError> {
             }
         })
 }
+
+#[cfg(test)]
+#[path = "calls_live_tests.rs"]
+mod live_tests;

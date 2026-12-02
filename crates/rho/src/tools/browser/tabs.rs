@@ -10,13 +10,15 @@ use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::SessionBrowser;
-use rho_browser::cdp::dom::ScrollIntoViewIfNeeded;
+use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
-use rho_browser::cdp::runtime::{Evaluate, ExecutionContextId};
+use rho_browser::cdp::runtime::{
+    CallArgument, CallFunctionOn, Evaluate, ExecutionContextId, ReleaseObject,
+};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId};
 use rho_browser::manager::Context;
-use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
@@ -34,6 +36,14 @@ pub(super) const VIEWPORT: Viewport = Viewport {
 /// Each heavy real page measured 23 to 153 MB of PSS in chrome-headless-shell
 /// on Linux, so ten bound the worst case near 1.5 GB.
 pub(super) const TAB_LIMIT: usize = 10;
+
+/// Resolves after the page has drawn two frames, by when it has acted on an
+/// input it was sent. A wheel scroll moved the page within 17 to 36 ms, and
+/// this took 50. A click's handler had run, and a link's navigation had
+/// started, within 2 to 15 ms, against 15 to 42 ms for this
+/// (chrome-headless-shell 158, Linux).
+const NEXT_FRAMES: &str =
+    "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))";
 
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
@@ -165,12 +175,7 @@ impl Tabs {
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab {
-            id,
-            tab,
-            refs: Refs::default(),
-            world: None,
-        });
+        self.open.push(OpenTab::new(id, tab));
         Ok(self.open.last_mut().expect("just pushed"))
     }
 
@@ -240,6 +245,16 @@ impl Tabs {
 }
 
 impl OpenTab {
+    /// `tab` as tab `id`, with no refs yet.
+    pub(super) fn new(id: String, tab: Tab) -> Self {
+        Self {
+            id,
+            tab,
+            refs: Refs::default(),
+            world: None,
+        }
+    }
+
     /// The loader of the tab's current document, after which its refs
     /// follow.
     pub(super) async fn document(&mut self) -> Result<String, ToolError> {
@@ -251,6 +266,27 @@ impl OpenTab {
             .loader_id;
         self.refs.follow(&loader);
         Ok(loader)
+    }
+
+    /// The node `name`, a ref such as `ref_3`, names in the tab's current
+    /// document.
+    pub(super) async fn node<'a>(&mut self, name: &'a str) -> Result<Node<'a>, ToolError> {
+        let loader = self.document().await?;
+        let id = self
+            .refs
+            .node(name, &loader)
+            .map_err(|error| execution(error.to_string()))?;
+        Ok(Node { id, name })
+    }
+
+    /// Resolves after the page has drawn two frames since now.
+    pub(super) async fn drawn(&mut self) -> Result<(), ToolError> {
+        self.evaluate(NEXT_FRAMES).await.map(drop)
+    }
+
+    /// Starts watching for a navigation an input sets off.
+    pub(super) fn watch(&self) -> Watch {
+        self.tab.watch()
     }
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
@@ -277,23 +313,27 @@ impl OpenTab {
         self.tab.take_dialogs()
     }
 
-    /// Scrolls `node`, which `element` names, into view.
-    pub(super) async fn scroll_into_view(
+    /// Scrolls `node` into view.
+    pub(super) async fn scroll_into_view(&self, node: &Node<'_>) -> Result<(), ToolError> {
+        let command = ScrollIntoViewIfNeeded {
+            backend_node_id: node.id,
+        };
+        match self.on_node(&command).await? {
+            Some(_) => Ok(()),
+            None => Err(node.stale()),
+        }
+    }
+
+    /// Sends `command`, about a node, to the tab: `None` when the browser
+    /// refuses it, as for a node the page removed, or for a node it does
+    /// not draw when asked for its box.
+    pub(super) async fn on_node<C: Command>(
         &self,
-        node: BackendNodeId,
-        element: &str,
-    ) -> Result<(), ToolError> {
-        let scrolled = within_limit(self.tab.page().call(&ScrollIntoViewIfNeeded {
-            backend_node_id: node,
-        }))
-        .await;
-        match scrolled {
-            Ok(_) => Ok(()),
-            // The browser no longer has the node, such as after the page
-            // removed it.
-            Err(CallError::Browser(CdpError::Protocol { .. })) => {
-                Err(execution(StaleRef(element.to_owned()).to_string()))
-            }
+        command: &C,
+    ) -> Result<Option<C::Response>, ToolError> {
+        match within_limit(self.tab.page().call(command)).await {
+            Ok(response) => Ok(Some(response)),
+            Err(CallError::Browser(CdpError::Protocol { .. })) => Ok(None),
             Err(error) => Err(execution(format!("the browser could not do that: {error}"))),
         }
     }
@@ -306,25 +346,29 @@ impl OpenTab {
             .map_err(|error| execution(format!("the browser could not do that: {error}")))
     }
 
-    /// Runs `expression` in rho's isolated world of the tab's document,
-    /// where the page's own scripts cannot change what it sees, and returns
-    /// its value.
-    pub(super) async fn evaluate(&mut self, expression: &str) -> Result<Value, ToolError> {
+    /// rho's isolated world of the tab's document, where the page's own
+    /// scripts cannot change what rho's scripts see.
+    async fn world(&mut self) -> Result<ExecutionContextId, ToolError> {
         let loader = self.document().await?;
-        let world = match &self.world {
-            Some((world_loader, world)) if *world_loader == loader => *world,
-            _ => {
-                let world = self
-                    .call(&CreateIsolatedWorld {
-                        frame_id: self.tab.frame().clone(),
-                        world_name: "rho".to_owned(),
-                    })
-                    .await?
-                    .execution_context_id;
-                self.world = Some((loader, world));
-                world
+        if let Some((world_loader, world)) = &self.world {
+            if *world_loader == loader {
+                return Ok(*world);
             }
-        };
+        }
+        let world = self
+            .call(&CreateIsolatedWorld {
+                frame_id: self.tab.frame().clone(),
+                world_name: "rho".to_owned(),
+            })
+            .await?
+            .execution_context_id;
+        self.world = Some((loader, world));
+        Ok(world)
+    }
+
+    /// Runs `expression` in rho's isolated world and returns its value.
+    pub(super) async fn evaluate(&mut self, expression: &str) -> Result<Value, ToolError> {
+        let world = self.world().await?;
         let evaluated = self
             .call(&Evaluate {
                 expression: expression.to_owned(),
@@ -340,6 +384,62 @@ impl OpenTab {
             )));
         }
         Ok(evaluated.result.value.unwrap_or(Value::Null))
+    }
+
+    /// Calls `function` in rho's isolated world with `node` as `this`, and
+    /// returns its value.
+    pub(super) async fn call_on(
+        &mut self,
+        node: &Node<'_>,
+        function: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Value, ToolError> {
+        let world = self.world().await?;
+        let resolve = ResolveNode {
+            backend_node_id: node.id,
+            execution_context_id: world,
+        };
+        let object = self
+            .on_node(&resolve)
+            .await?
+            .and_then(|resolved| resolved.object.object_id)
+            .ok_or_else(|| node.stale())?;
+        let called = self
+            .call(&CallFunctionOn {
+                function_declaration: function.to_owned(),
+                object_id: object.clone(),
+                arguments: arguments
+                    .into_iter()
+                    .map(|value| CallArgument { value })
+                    .collect(),
+                return_by_value: true,
+                await_promise: false,
+            })
+            .await;
+        // Best effort: the handle goes with the document anyway.
+        let _ = answer(self.tab.page().call(&ReleaseObject { object_id: object })).await;
+        let called = called?;
+        if let Some(exception) = called.exception_details {
+            return Err(execution(format!(
+                "the browser could not do that: {}",
+                exception.text
+            )));
+        }
+        Ok(called.result.value.unwrap_or(Value::Null))
+    }
+}
+
+/// A node a ref names.
+pub(super) struct Node<'a> {
+    pub(super) id: BackendNodeId,
+    /// The ref, such as `ref_3`.
+    pub(super) name: &'a str,
+}
+
+impl Node<'_> {
+    /// The error for a node the page no longer has.
+    fn stale(&self) -> ToolError {
+        execution(StaleRef(self.name.to_owned()).to_string())
     }
 }
 

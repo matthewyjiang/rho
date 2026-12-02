@@ -40,10 +40,55 @@ impl Command for Evaluate {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemoteObject {
     /// The value, when it was returned by value.
     #[serde(default)]
     pub value: Option<Value>,
+    /// A handle to the object, when it was returned by reference. It holds
+    /// the object until [`ReleaseObject`] or its world goes away.
+    #[serde(default)]
+    pub object_id: Option<RemoteObjectId>,
+}
+
+/// A handle to an object in a JavaScript world.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RemoteObjectId(pub String);
+
+/// `Runtime.callFunctionOn`: calls a function with an object as `this`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallFunctionOn {
+    /// The function's source, such as `function (x) { return this.id; }`.
+    pub function_declaration: String,
+    pub object_id: RemoteObjectId,
+    pub arguments: Vec<CallArgument>,
+    pub return_by_value: bool,
+    pub await_promise: bool,
+}
+
+/// An argument to [`CallFunctionOn`], passed by value.
+#[derive(Debug, Clone, Serialize)]
+pub struct CallArgument {
+    pub value: Value,
+}
+
+impl Command for CallFunctionOn {
+    const METHOD: &'static str = "Runtime.callFunctionOn";
+    type Response = Evaluated;
+}
+
+/// `Runtime.releaseObject`: lets go of a handle.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseObject {
+    pub object_id: RemoteObjectId,
+}
+
+impl Command for ReleaseObject {
+    const METHOD: &'static str = "Runtime.releaseObject";
+    type Response = super::Empty;
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

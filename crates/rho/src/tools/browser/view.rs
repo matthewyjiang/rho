@@ -3,11 +3,10 @@
 
 use super::calls::{Image, Reply};
 use super::inputs::{Direction, Region};
-use super::refs::StaleRef;
 use super::schema::NOTCH;
 use super::tabs::{execution, OpenTab, VIEWPORT};
 use base64::Engine as _;
-use rho_browser::cdp::input::{DispatchMouseEvent, MouseEventKind};
+use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseEventKind};
 use rho_browser::cdp::page::{CaptureScreenshot, Clip, GetLayoutMetrics, ImageFormat};
 use rho_sdk::tool::ToolError;
 
@@ -15,11 +14,6 @@ use rho_sdk::tool::ToolError;
 /// 115 KB against PNG's 163 KB, and example.com 65 KB against 76 KB. The
 /// model is billed by pixels, not bytes, so this only trims the request.
 const JPEG_QUALITY: u8 = 80;
-
-/// Resolves after the page has drawn two frames, by when a wheel scroll it
-/// was sent has moved it: they moved within 17 to 36 ms, and this took 50.
-const NEXT_FRAMES: &str =
-    "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))";
 
 pub(super) async fn screenshot(open: &mut OpenTab) -> Result<Reply, ToolError> {
     let caption = format!("Screenshot of {}.", open.id);
@@ -66,11 +60,14 @@ pub(super) async fn scroll(
         kind: MouseEventKind::Wheel,
         x: f64::from(x),
         y: f64::from(y),
+        button: None,
+        click_count: None,
+        modifiers: Modifiers::NONE,
         delta_x: Some(delta_x),
         delta_y: Some(delta_y),
     })
     .await?;
-    open.evaluate(NEXT_FRAMES).await?;
+    open.drawn().await?;
     Ok(Reply::text(format!(
         "Scrolled {} {distance} px at ({x}, {y}).",
         direction.name()
@@ -78,12 +75,8 @@ pub(super) async fn scroll(
 }
 
 pub(super) async fn scroll_to(open: &mut OpenTab, element: &str) -> Result<Reply, ToolError> {
-    let loader = open.document().await?;
-    let node = open
-        .refs
-        .node(element, &loader)
-        .map_err(|error: StaleRef| execution(error.to_string()))?;
-    open.scroll_into_view(node, element).await?;
+    let node = open.node(element).await?;
+    open.scroll_into_view(&node).await?;
     Ok(Reply::text(format!("Scrolled {element} into view.")))
 }
 

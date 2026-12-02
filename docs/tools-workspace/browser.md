@@ -3,9 +3,10 @@
 Parent: [Tools and workspace](/tools-workspace).
 
 The browser tools let the agent load web pages in a headless browser, read
-them, and look at them. Use them when a page needs a real browser: it renders
-with JavaScript, it is a local dev server, or the agent needs to see the
-layout. For a plain article or document, `fetch_content` is cheaper.
+them, look at them, and act on them: click, type and fill in forms. Use them
+when a page needs a real browser: it renders with JavaScript, it is a local
+dev server, or the agent needs to see the layout. For a plain article or
+document, `fetch_content` is cheaper.
 
 Only sessions the daemon runs have the tools. Delegated agents, workflow
 agents, `rho run` and read-only sessions do not. A build without the default
@@ -27,6 +28,11 @@ browses pays for one tool's schema.
 | `zoom` | A cropped, upscaled image of a region of the viewport |
 | `scroll` | Scroll at a viewport position, by 1 to 10 wheel notches of 100 px |
 | `scroll_to` | Scroll a referenced element into view |
+| `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | Click a referenced element or a viewport coordinate, optionally holding keys such as `shift` |
+| `hover` | Move the pointer over a referenced element or a viewport coordinate |
+| `type` | Type text at the focus |
+| `key` | Press a key (`Enter`), a chord (`ctrl+a`) or a sequence (`Backspace Backspace`), up to 100 times |
+| `form_input` | Set a text field, checkbox, radio button or select directly |
 | `wait` | Wait up to 30 seconds, such as for a page to update |
 | `new_tab`, `list_tabs`, `switch_tab`, `close_tab` | Manage the session's tabs |
 
@@ -49,6 +55,33 @@ Page content reaches the model framed as information from the page's origin,
 not as instructions. Text hidden with `display: none`, `visibility: hidden` or
 `aria-hidden` is left out. Page titles in tab lists are cut at 300
 characters.
+
+## Acting on a page
+
+A click on a reference scrolls the element into view and clicks the center
+of its box. When another element covers that point, such as a cookie banner,
+the click fails and says what covers it, rather than landing on the cover.
+A hidden element cannot be clicked. A click by coordinate lands wherever it
+is aimed.
+
+`type` presses a key for each character a US keyboard types, Enter for a line
+break and Tab for a tab, which moves the focus, and inserts other characters,
+such as `é` or emoji, as an input method would. `key` takes key names such
+as `Enter`, `Tab`, `Escape`, `Backspace`, `ArrowUp`, `PageDown` and `F5`, or
+a single character, joined with `ctrl`, `alt`, `shift` or `meta` by `+`. A
+chord with `ctrl`, `alt` or `meta` types nothing.
+
+`form_input` sets a field the way typing or a click would, so the page's own
+handlers see the change: a string or number for a text field, `true` or
+`false` for a checkbox or radio button, and an option's value or visible text
+for a select. It refuses a disabled or read-only field, a file input, a
+disabled option, and a value the field does not take, and says why, leaving
+the field as it was.
+
+Each action returns once the page has acted on it. When it starts a
+navigation, such as a click on a link or Enter in a form, it returns once the
+next page loads, at most 30 seconds. A navigation the page starts later, from
+a timer, is not waited for; use `wait` or read the page again.
 
 ## The browser
 
@@ -74,7 +107,10 @@ said. Downloads are refused.
 ## Permissions
 
 `navigate` asks the session's permission policy for network access to the URL,
-as `fetch_content` does. Every tool but `wait` declares network access. Only
+as `fetch_content` does. Every tool but `wait` declares network access. Each
+page action (a click, `hover`, `type`, `key` or `form_input`) asks the policy
+too, naming the page it acts on. Plan mode refuses page actions, since one can
+submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except
 `localhost`, `*.localhost` and private network addresses, which are `http`.
 
