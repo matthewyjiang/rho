@@ -26,6 +26,12 @@
 //! parent's background list says it did ([`Subagents::ended`]). A relay
 //! that loses the daemon reports the child `unknown`.
 //!
+//! A session the parent started with the `sessions` tool is a child too,
+//! announced when the call that started it links it, and relayed the same
+//! way ([`ChildKind::Started`]). It is no background work: it is titled as
+//! its own session is, and it outlives its turns, so the relay reports
+//! the state its session is in rather than how a run ended.
+//!
 //! The registry also records which children each parent announced on this
 //! connection: the methods a host may not send for a child are refused for
 //! them, and a subagent's question is put to the host under the child
@@ -46,15 +52,22 @@ use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as
 use rho_protocol::{
     methods::{JobList, SessionObserve},
     BackgroundItem, BackgroundStatus, BackgroundWork, ClientError, DetachReason, ErrorCode,
-    JobKind, JobListParams, JobState, JobSummary, Replay, SessionAttachResponse, SessionEvent,
-    SessionId, SessionObserveParams, SessionOptions,
+    JobListParams, JobState, Replay, SessionAttachResponse, SessionEvent, SessionId,
+    SessionObserveParams, SessionOptions,
 };
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
 
-use super::{background::subagent_idle, bridge, port::V2Port, requests};
+use super::{
+    background::subagent_idle,
+    bridge,
+    child_jobs::{run_ended, started_by, StartedChild},
+    child_kind::ChildKind,
+    port::V2Port,
+    requests,
+};
 use crate::app::{
     acp::{
         host_features::{HostFeatures, Toggles},
@@ -89,6 +102,7 @@ pub(super) struct Subagents {
 struct Child {
     /// The ACP id of the session that announced it.
     parent: String,
+    kind: ChildKind,
     /// The relay of its session's stream, while one runs.
     relay: Option<JoinHandle<()>>,
     state: Arc<Mutex<ChildState>>,
@@ -161,13 +175,14 @@ impl Subagents {
         *lock(&self.features) = features;
     }
 
-    /// Records that `parent` announced `child`; a child keeps its first
-    /// parent.
-    pub(super) fn announced(&self, parent: &v2::SessionId, child: &v2::SessionId) {
+    /// Records that `parent` announced `child`, a child of `kind`; a child
+    /// keeps its first parent and kind.
+    pub(super) fn announced(&self, parent: &v2::SessionId, child: &v2::SessionId, kind: ChildKind) {
         lock(&self.children)
             .entry(child.0.to_string())
             .or_insert_with(|| Child {
                 parent: parent.0.to_string(),
+                kind,
                 relay: None,
                 state: Arc::default(),
             });
@@ -207,12 +222,34 @@ impl Subagents {
         child: String,
         session: SessionId,
     ) {
-        let relayed = lock(&self.children)
-            .get(&child)
-            .is_some_and(|known| known.relay.is_some());
+        let relayed = lock(&self.children).get(&child).is_some_and(|known| {
+            known
+                .relay
+                .as_ref()
+                .is_some_and(|relay| !relay.is_finished() || !known.kind.follows_again())
+        });
         if !relayed {
             self.relay(cx, parent, child, session, Show::Live);
         }
+    }
+
+    /// Announces `child`, a child of `kind`, on `parent`, titled `title`
+    /// when known, recording it first.
+    pub(super) fn announce(
+        &self,
+        cx: &V2ConnectionTo<Client>,
+        parent: &v2::SessionId,
+        child: &v2::SessionId,
+        kind: ChildKind,
+        title: Option<String>,
+    ) {
+        self.announced(parent, child, kind);
+        let announced = v2::SubagentUpdate::new(child.clone());
+        let announced = match title {
+            Some(title) => announced.title(title),
+            None => announced,
+        };
+        send(cx, parent, v2::SessionUpdate::SubagentUpdate(announced));
     }
 
     /// Takes how child `child` of `parent` ended, as the parent's background
@@ -260,9 +297,10 @@ impl Subagents {
     }
 
     /// The children of a resume of `parent`, which announced them again
-    /// before this: relays each that runs in `work` again, from its start
-    /// as history when the resume replayed, and otherwise from now. A
-    /// replay waits for each child's history and gives every child it
+    /// before this: relays each that runs in `work` again, and each session
+    /// it started, which it announces again here with its title, from its
+    /// start as history when the resume replayed, and otherwise from now.
+    /// A replay waits for each child's history and gives every child it
     /// announced its own `replay_complete`, all before the response.
     pub(super) async fn resume(
         &self,
@@ -271,7 +309,12 @@ impl Subagents {
         work: &[BackgroundWork],
         resumed: Resumed,
     ) {
-        let running: HashMap<String, SessionId> = sessions(work).collect();
+        let mut relayable: HashMap<String, SessionId> = sessions(work).collect();
+        for started in self.started_by(parent).await {
+            let id = v2::SessionId::new(started.session.as_str());
+            self.announce(cx, parent, &id, ChildKind::Started, started.title);
+            relayable.insert(id.0.to_string(), started.session);
+        }
         let announced: Vec<String> = lock(&self.children)
             .iter()
             .filter(|(_, child)| child.parent == parent.0.as_ref())
@@ -279,7 +322,7 @@ impl Subagents {
             .collect();
         let mut caught_up = Vec::new();
         for child in announced {
-            match (running.get(&child), resumed) {
+            match (relayable.get(&child), resumed) {
                 (Some(session), Resumed::Replayed) => {
                     let (told, waited) = oneshot::channel();
                     let history = Show::History {
@@ -301,6 +344,18 @@ impl Subagents {
         for waited in caught_up {
             // A relay that stopped first ended its history as it did.
             let _ = waited.await;
+        }
+    }
+
+    /// The sessions `parent` started, with their titles, as the daemon's
+    /// job list says.
+    async fn started_by(&self, parent: &v2::SessionId) -> Vec<StartedChild> {
+        match self.daemon.request::<JobList>(&JobListParams {}).await {
+            Ok(response) => started_by(&response.jobs, &SessionId::new(parent.0.as_ref())),
+            Err(error) => {
+                tracing::debug!(%error, "could not list the sessions a session started");
+                Vec::new()
+            }
         }
     }
 
@@ -339,6 +394,7 @@ impl Subagents {
         lock(&state).unrelayed = false;
         let relay = Relay {
             daemon: Arc::clone(&self.daemon),
+            kind: known.kind,
             state,
             port: V2Port::child(cx.clone(), ChildReplay::Live),
             show,
@@ -417,6 +473,7 @@ impl Show {
 /// The task that relays one child's stream.
 struct Relay {
     daemon: Arc<Daemon>,
+    kind: ChildKind,
     state: Arc<Mutex<ChildState>>,
     port: V2Port,
     /// What the current observe's replay shows.
@@ -502,7 +559,7 @@ impl Relay {
                 Next::Stop(stopped) => {
                     self.daemon.unroute(&self.session);
                     self.history_over();
-                    if matches!(stopped, Stopped::Ended) {
+                    if matches!(stopped, Stopped::Ended) && self.kind.learns_end_from_jobs() {
                         self.learn_how_it_ended().await;
                     }
                     self.stopped(stopped);
@@ -549,6 +606,14 @@ impl Relay {
                 Told::Unknown,
                 v2::StateUpdate::Unknown(v2::UnknownStateUpdate::new()),
             ),
+            // A started session that could not be observed at all, as one
+            // since deleted: no background list will say how it is.
+            (None, Stopped::Ended) if state.told.is_none() && !self.kind.learns_end_from_jobs() => {
+                (
+                    Told::Unknown,
+                    v2::StateUpdate::Unknown(v2::UnknownStateUpdate::new()),
+                )
+            }
             (None, Stopped::Lost | Stopped::Ended | Stopped::Released) => return,
         };
         self.tell_locked(&mut state, told, update);
@@ -594,7 +659,10 @@ impl Relay {
             return;
         };
         self.options(&options);
-        self.busy(Foreground::of(state));
+        match self.kind.idle_at_observe(state) {
+            Some(idle) => self.tell_locked(&mut lock(&self.state), Told::Idle, idle),
+            None => self.busy(Foreground::of(state)),
+        }
     }
 
     async fn read(&mut self, mut routed: mpsc::UnboundedReceiver<Routed>) -> Next {
@@ -675,6 +743,16 @@ impl Relay {
                 );
             }
             SessionEvent::OptionsChanged { options } => self.options(options),
+            // A started session's title is its parent's title for it too.
+            SessionEvent::TitleChanged { title } if self.kind.mirrors_title() => {
+                let titled = v2::SubagentUpdate::new(self.child.clone()).title(title.clone());
+                send(
+                    self.port.cx(),
+                    &self.parent,
+                    v2::SessionUpdate::SubagentUpdate(titled),
+                );
+                self.mapped(event, Delivery::Live);
+            }
             // The child's questions are its parent's requests, and its own
             // background work is not shown.
             SessionEvent::InputRequested { .. }
@@ -782,24 +860,6 @@ impl Relay {
     }
 }
 
-/// How the subagent run that wrote `session` ended, as `jobs` says, once it
-/// did.
-fn run_ended(jobs: &[JobSummary], session: &SessionId) -> Option<BackgroundStatus> {
-    let job = jobs
-        .iter()
-        .rev()
-        .find(|job| job.kind == JobKind::Subagent && job.session.as_ref() == Some(session))?;
-    match job.state {
-        JobState::Completed => Some(BackgroundStatus::Completed),
-        JobState::Failed | JobState::TimedOut => Some(BackgroundStatus::Failed),
-        JobState::Cancelled => Some(BackgroundStatus::Cancelled),
-        JobState::Interrupted | JobState::Unknown => Some(BackgroundStatus::Unknown),
-        JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
-        // A state a newer daemon sends.
-        _ => Some(BackgroundStatus::Unknown),
-    }
-}
-
 /// Tells the host child `child` of `parent` is in state `update`, which is
 /// `told`, on the child and then as the parent's mirror, unless that is
 /// what it was told last.
@@ -865,7 +925,8 @@ fn replay_complete() -> v2::SessionUpdate {
 }
 
 /// Sends `update` on `session`; a host that is gone hears nothing more.
-/// Nothing a relay sends announces a child.
+/// Nothing a relay sends announces a child, and [`Subagents::announce`]
+/// records the child it announces first.
 fn send(cx: &V2ConnectionTo<Client>, session: &v2::SessionId, update: v2::SessionUpdate) {
     let notification = v2::UpdateSessionNotification::new(session.clone(), update);
     if let Err(error) = cx.send_notification(notification) {

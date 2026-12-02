@@ -26,9 +26,9 @@ use std::{
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::{schema::MaybeUndefined, v1::schema as v1, v2::schema as v2};
-use rho_protocol::SubagentRef;
+use rho_protocol::{SessionCall, SessionId, SessionRef, SubagentRef};
 
-use super::{bridge, git_patch::FileContents, subagents::child_id};
+use super::{bridge, child_kind::ChildKind, git_patch::FileContents, subagents::child_id};
 use crate::app::acp::markers;
 
 /// The ID of Rho's todo list plan.
@@ -121,10 +121,76 @@ pub(super) fn chunk_message_id(
     }
 }
 
+/// A child a parent's tool call links, as Rho's marker on the call's
+/// content names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Linked {
+    /// The subagent an `agent` call started.
+    Subagent(SubagentRef),
+    /// The session a `sessions` call started.
+    Started(SessionId),
+    /// A session a `sessions` call named that was there before it, such as
+    /// one it prompts. It is a child only if one was started by this
+    /// parent: v2 may only link a session the host knows, so the call
+    /// links none, and the port follows such a child again.
+    Named(SessionId),
+}
+
+impl Linked {
+    /// The child the markers in `meta` name, left in place.
+    fn read(meta: Option<&v1::Meta>) -> Option<Self> {
+        markers::subagent_in(meta)
+            .map(Self::Subagent)
+            .or_else(|| Self::of_session(markers::session_in(meta)?))
+    }
+
+    /// The child the markers in `meta` name, which they lose.
+    fn take(meta: &mut Option<v1::Meta>) -> Option<Self> {
+        markers::take_subagent(meta)
+            .map(Self::Subagent)
+            .or_else(|| Self::of_session(markers::take_session(meta)?))
+    }
+
+    /// The session `reference` names, by what the call did to it; nothing
+    /// for a call a newer daemon names that this rho cannot tell.
+    fn of_session(reference: SessionRef) -> Option<Self> {
+        match reference.call? {
+            SessionCall::Started => Some(Self::Started(reference.session)),
+            SessionCall::Named => Some(Self::Named(reference.session)),
+            _ => None,
+        }
+    }
+
+    /// The child's ACP id.
+    pub(super) fn id(&self) -> String {
+        match self {
+            Self::Subagent(child) => child_id(&child.run, child.session.as_ref()),
+            Self::Started(session) | Self::Named(session) => session.as_str().to_owned(),
+        }
+    }
+
+    /// The child's own session, which a relay follows, once it has one.
+    pub(super) fn session(&self) -> Option<&SessionId> {
+        match self {
+            Self::Subagent(child) => child.session.as_ref(),
+            Self::Started(session) | Self::Named(session) => Some(session),
+        }
+    }
+
+    /// What the child is to its parent, if the link makes it one.
+    pub(super) fn kind(&self) -> Option<ChildKind> {
+        match self {
+            Self::Subagent(_) => Some(ChildKind::Subagent),
+            Self::Started(_) => Some(ChildKind::Started),
+            Self::Named(_) => None,
+        }
+    }
+}
+
 /// The children Rho's v1 `update` links, which v2 shows as `session`
 /// content items: the host must have been told of each first, and one
 /// with a session of its own can be relayed from the link alone.
-pub(super) fn linked_children(update: &v1::SessionUpdate) -> Vec<SubagentRef> {
+pub(super) fn linked_children(update: &v1::SessionUpdate) -> Vec<Linked> {
     let contents: &[v1::ToolCallContent] = match update {
         v1::SessionUpdate::ToolCall(call) => &call.content,
         v1::SessionUpdate::ToolCallUpdate(call) => call.fields.content.as_deref().unwrap_or(&[]),
@@ -133,7 +199,7 @@ pub(super) fn linked_children(update: &v1::SessionUpdate) -> Vec<SubagentRef> {
     contents
         .iter()
         .filter_map(|content| match content {
-            v1::ToolCallContent::Content(content) => markers::subagent_in(content.meta.as_ref()),
+            v1::ToolCallContent::Content(content) => Linked::read(content.meta.as_ref()),
             _ => None,
         })
         .collect()
@@ -292,15 +358,18 @@ fn tool_call_contents(
         .zip(sources)
         .enumerate()
         .filter(|(index, _)| !covered.contains(index))
-        .map(|(_, (piece, source))| match piece {
-            Piece::Diff(diff) => Ok(v2::ToolCallContent::from(file_diff(
-                diff,
-                source.map(|(_, source)| source),
-            ))),
-            Piece::Session(child) => Ok(v2::ToolCallContent::Session(v2::SessionReference::new(
-                child.clone(),
-            ))),
-            Piece::Other(content) => other_content(content),
+        .filter_map(|(_, (piece, source))| {
+            Some(match piece {
+                Piece::Diff(diff) => Ok(v2::ToolCallContent::from(file_diff(
+                    diff,
+                    source.map(|(_, source)| source),
+                ))),
+                Piece::Session(child) => Ok(v2::ToolCallContent::Session(
+                    v2::SessionReference::new(child.clone()),
+                )),
+                Piece::Unlinked => return None,
+                Piece::Other(content) => other_content(content),
+            })
         })
         .collect()
 }
@@ -308,8 +377,12 @@ fn tool_call_contents(
 /// A piece of a v1 call's content, read for Rho's markers.
 enum Piece {
     Diff(MarkedDiff),
-    /// The child session of the subagent an `agent` call started.
+    /// The child session of the subagent an `agent` call started, or of
+    /// the session a `sessions` call started.
     Session(v2::SessionId),
+    /// A session a `sessions` call named, which v2 links only once the
+    /// host knows it, so it shows nothing.
+    Unlinked,
     Other(Box<v1::ToolCallContent>),
 }
 
@@ -325,15 +398,11 @@ impl Piece {
                     moved_from,
                 })
             }
-            v1::ToolCallContent::Content(mut content) => {
-                match markers::take_subagent(&mut content.meta) {
-                    Some(child) => Self::Session(v2::SessionId::new(child_id(
-                        &child.run,
-                        child.session.as_ref(),
-                    ))),
-                    None => Self::Other(Box::new(v1::ToolCallContent::Content(content))),
-                }
-            }
+            v1::ToolCallContent::Content(mut content) => match Linked::take(&mut content.meta) {
+                Some(Linked::Named(_)) => Self::Unlinked,
+                Some(child) => Self::Session(v2::SessionId::new(child.id())),
+                None => Self::Other(Box::new(v1::ToolCallContent::Content(content))),
+            },
             other => Self::Other(Box::new(other)),
         }
     }

@@ -1,10 +1,8 @@
-use std::path::PathBuf;
-
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, BackgroundStatus, JobId, JobKind, JobState, JobSummary};
+use rho_protocol as wire;
 use serde_json::{json, Value};
 
-use super::{child_options, run_ended};
+use super::child_options;
 
 fn model_ref(provider: &str, model: &str) -> wire::ModelRef {
     wire::ModelRef {
@@ -71,87 +69,4 @@ fn a_childs_selects_offer_only_their_current_value() {
             ]
         )
     );
-}
-
-fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
-    JobSummary {
-        id: JobId::new(id),
-        kind,
-        state,
-        workspace: PathBuf::from("/work"),
-        parent: None,
-        session: Some(wire::SessionId::new(session)),
-        run: None,
-        workflow_run: None,
-        result_pending: false,
-        created_at: 0,
-        updated_at: 0,
-        error: None,
-        queue: None,
-        live: None,
-        grant: None,
-        grant_limit: None,
-        worktree: None,
-        worktree_stale: false,
-        child: None,
-    }
-}
-
-// Covers: a child whose relay stopped without hearing how its run ended,
-// as one never listed, ends as the latest subagent job that wrote its
-// session ended, not as a session job of the same id; a run still under
-// way, or one the daemon knows nothing of, says nothing yet.
-// Owner: ACP v2 child session state
-#[test]
-fn a_childs_end_is_its_runs_job_state() {
-    use JobKind::{Session, Subagent};
-    use JobState::{Cancelled, Completed, Failed, Interrupted, Running, TimedOut};
-    let cases = [
-        (
-            "a completed run",
-            vec![job("j", Subagent, "c", Completed)],
-            Some(BackgroundStatus::Completed),
-        ),
-        (
-            "a run that timed out failed",
-            vec![job("j", Subagent, "c", TimedOut)],
-            Some(BackgroundStatus::Failed),
-        ),
-        (
-            "a cancelled run",
-            vec![job("j", Subagent, "c", Cancelled)],
-            Some(BackgroundStatus::Cancelled),
-        ),
-        (
-            "an interrupted run ended unseen",
-            vec![job("j", Subagent, "c", Interrupted)],
-            Some(BackgroundStatus::Unknown),
-        ),
-        (
-            "a run under way has not ended",
-            vec![job("j", Subagent, "c", Running)],
-            None,
-        ),
-        (
-            "the latest run of the session counts, and no session job",
-            vec![
-                job("old", Subagent, "c", Failed),
-                job("new", Subagent, "c", Completed),
-                job("turns", Session, "c", Cancelled),
-            ],
-            Some(BackgroundStatus::Completed),
-        ),
-        (
-            "another session's run says nothing",
-            vec![job("j", Subagent, "other", Completed)],
-            None,
-        ),
-    ];
-    for (case, jobs, expected) in cases {
-        assert_eq!(
-            run_ended(&jobs, &wire::SessionId::new("c")),
-            expected,
-            "{case}"
-        );
-    }
 }
