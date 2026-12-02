@@ -27,7 +27,7 @@ use crate::{
         acp::{
             daemon,
             host_features::HostFeatures,
-            inputs::InputContext,
+            inputs::{Asking, InputContext, QuestionTimeouts},
             sessions::{
                 Accept, Attacher, Attachment, Control, Inbound, Opening, ReplayFrom, Resync,
                 Shared, Show, Waiter,
@@ -265,6 +265,8 @@ impl Pump {
             placeholders: Arc::new(AtomicU64::new(0)),
             asks: Default::default(),
             cancels: Default::default(),
+            timeouts: QuestionTimeouts::Hold,
+            asking: Asking::now(),
         };
         let (inbound, receiver) = mpsc::unbounded_channel();
         let (replayed, _) = oneshot::channel();

@@ -15,6 +15,7 @@
 //! leaves it running.
 
 mod background;
+mod child_inputs;
 mod child_jobs;
 mod child_kind;
 mod elicitation;
@@ -22,6 +23,7 @@ mod errors;
 mod git_patch;
 mod port;
 mod prompt;
+mod relay;
 mod requests;
 mod subagents;
 mod terminals;
@@ -47,7 +49,10 @@ use subagents::{Resumed, Subagents};
 
 /// The ACP v2 agent for one connection.
 pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
-    let subagents = Arc::new(Subagents::new(Arc::clone(&agent.daemon)));
+    let subagents = Arc::new(Subagents::new(
+        Arc::clone(&agent.daemon),
+        agent.sessions.placeholders(),
+    ));
     Agent
         .v2()
         .name("rho")
@@ -351,10 +356,12 @@ pub(super) fn agent(agent: Arc<Adapter>) -> impl ConnectTo<Client> {
 /// `session/resume`, replaying history through `replay` first when asked
 /// and marking its end with `replay_complete`. The session's live updates
 /// and requests wait until the response: the session's pump holds them
-/// behind the attach's replay (`sessions::Started::open`). Before the
-/// response, v2 requires a current-state snapshot, with an announcement
-/// before it of each piece of background work it lists, and asks for the
-/// session's current info and usage, which the replay leaves out.
+/// behind the attach's replay (`sessions::Started::open`), and its started
+/// children's requests wait for the gate `Subagents::resume` returns.
+/// Before the response, v2 requires a current-state snapshot, with an
+/// announcement before it of each piece of background work it lists, and
+/// asks for the session's current info and usage, which the replay leaves
+/// out.
 async fn resume(
     agent: &Adapter,
     subagents: &Arc<Subagents>,
@@ -405,7 +412,7 @@ async fn resume(
     for update in announcements {
         port.send_update(&session_id, update)?;
     }
-    subagents
+    let children = subagents
         .resume(port.cx(), &session_id, &started.background, resumed)
         .await;
     for update in current {
@@ -417,6 +424,7 @@ async fn resume(
             .available_commands(setup.available_commands),
     )?;
     started.open();
+    children.open();
     Ok(())
 }
 
