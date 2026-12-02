@@ -571,8 +571,9 @@ pub enum ToolContent {
     /// change; until then the element comes as its own item.
     BrowserElement(super::BrowserElement),
     /// The subagent a finished `agent` call started, whether it still runs
-    /// or not, as long as the daemon knows the run: a replay after a daemon
-    /// restart leaves it out, and so does a call that failed.
+    /// or not. The reference is saved with the call, so a replay sends it
+    /// after a daemon restart too. A call that failed has none, and neither
+    /// does a replay of a call a daemon before 3.10 saved.
     Subagent(super::SubagentRef),
     /// The session a `sessions` call named or started, such as the one a
     /// `prompt`, `wait`, or `answer` acted on, or the one a `new` opened,

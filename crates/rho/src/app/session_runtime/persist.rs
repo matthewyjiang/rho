@@ -42,13 +42,14 @@ use super::{
     events::{InsertedMessage, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
+    subagent_links::linked_subagents,
     PromptScope, SessionRuntime, StartedSessions,
 };
 use crate::{
     added_dirs::AddedDirs,
-    app::active_prompt::ActivePrompt,
+    app::{active_prompt::ActivePrompt, subagent_manager::SubagentManager},
     session::{
-        tree::{DisplayKeys, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
+        tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
         Session as StoredSession, SessionPersistence, SessionProvenance,
     },
     tools::todo::TodoState,
@@ -202,6 +203,7 @@ impl SessionRuntime {
             stored,
             rollback,
             state: self.durable_state(),
+            subagents: self.built.tools.subagents().cloned(),
             display: Mutex::new(display),
         }));
         self.built
@@ -274,16 +276,19 @@ impl SessionRuntime {
         let Some(stored) = self.stored()?.cloned() else {
             return Ok(());
         };
-        let mut display = checkpoint.0.lock_display();
-        let mut pending = display.pending_rows(snapshot.history(), SaveScope::Settle);
+        let store = &checkpoint.0;
+        let mut display = store.lock_display();
+        let mut pending = store.pending_rows(&display, snapshot.history(), SaveScope::Settle);
         if !display.follows(snapshot.history()) {
+            // After the marked rows, so their places stand.
             pending.rows.extend(
                 assistant_text
                     .filter(|text| !text.is_empty())
                     .map(Message::assistant_text),
             );
         }
-        stored.save_settled_turn(&snapshot, &pending.rows, &pending.keys, ended)?;
+        let marks = std::mem::take(&mut pending.marks);
+        stored.save_settled_turn(&snapshot, &pending.rows, marks, ended)?;
         display.mark_written(pending);
         Ok(())
     }
@@ -489,6 +494,9 @@ struct CheckpointStore {
     /// The session state as the turn began; only the host changes it, such
     /// as its settings, between turns.
     state: DurableState,
+    /// The session's subagents, whose runs saves link the rows of the
+    /// `agent` calls that started them to.
+    subagents: Option<SubagentManager>,
     display: Mutex<TurnDisplay>,
 }
 
@@ -504,11 +512,26 @@ impl CheckpointStore {
         let snapshot = self.state.decorate(snapshot);
         if let Some(stored) = &self.stored {
             let mut display = self.lock_display();
-            let pending = display.pending_rows(snapshot.history(), SaveScope::Step);
-            stored.save_snapshot_keyed(&snapshot, &pending.rows, &pending.keys)?;
+            let mut pending = self.pending_rows(&display, snapshot.history(), SaveScope::Step);
+            let marks = std::mem::take(&mut pending.marks);
+            stored.save_snapshot_keyed(&snapshot, &pending.rows, marks)?;
             display.mark_written(pending);
         }
         Ok(())
+    }
+
+    /// The rows a save of `history` adds, as `display` has them, marked
+    /// with their keys and with the runs the `agent` call results among
+    /// them link.
+    fn pending_rows(
+        &self,
+        display: &TurnDisplay,
+        history: &[Message],
+        scope: SaveScope,
+    ) -> PendingRows {
+        let mut pending = display.pending_rows(history, scope);
+        pending.marks.subagents = linked_subagents(&pending.rows, history, self.subagents.as_ref());
+        pending
     }
 }
 
@@ -582,8 +605,10 @@ enum SaveScope {
 /// What one save writes, and the display state once it lands.
 struct PendingRows {
     rows: Vec<Message>,
-    /// The keys of `rows` that are model replies or steers.
-    keys: DisplayKeys,
+    /// The keys of `rows` that are model replies or steers, and, once
+    /// [`CheckpointStore::pending_rows`] links them, the runs of those that
+    /// are `agent` call results.
+    marks: DisplayMarks,
     applied_written: usize,
     followed: Followed,
 }
@@ -619,12 +644,12 @@ impl TurnDisplay {
             return PendingRows {
                 rows,
                 // History no longer shows which reply is which.
-                keys: DisplayKeys::new(),
+                marks: DisplayMarks::default(),
                 applied_written,
                 followed: Followed::Lost,
             };
         };
-        let mut keys = DisplayKeys::new();
+        let mut marks = DisplayMarks::default();
         let mut taken = 0;
         for row in appended {
             if let Some((_, shown)) = applied.next_if(|(model, _)| model == row) {
@@ -654,14 +679,14 @@ impl TurnDisplay {
                     }
                     (None, false) => None,
                 };
-                keys.extend(key.map(|key| (rows.len(), key)));
+                marks.keys.extend(key.map(|key| (rows.len(), key)));
                 rows.push(shown.unwrap_or(row).clone());
             }
             taken += 1;
         }
         PendingRows {
             rows,
-            keys,
+            marks,
             applied_written: self.applied.len() - applied.len(),
             followed: Followed::Tracking {
                 written: written + taken,

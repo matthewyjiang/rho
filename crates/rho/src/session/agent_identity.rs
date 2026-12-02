@@ -281,6 +281,7 @@ impl Session {
                     },
                     display_messages: Vec::new(),
                     display_keys: Default::default(),
+                    display_subagents: Default::default(),
                     turn_end: None,
                 },
             };

@@ -39,6 +39,7 @@ fn saved(texts: &[&str]) -> SavedTurn {
             saved_at: Some(SAVED_AT),
             key: None,
             turn_end: None,
+            subagent: None,
         })
         .collect();
     let tool_set = AppToolSet::disabled();
@@ -516,6 +517,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         saved_at: None,
         key: None,
         turn_end: None,
+        subagent: None,
     };
     let rows = [
         ProjectedMessage {
@@ -527,6 +529,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
             saved_at: None,
             key: None,
             turn_end: None,
+            subagent: None,
         },
         unsaved(Message::Assistant(
             vec![rho_sdk::model::ContentBlock::ToolCall(read("read"))].into(),

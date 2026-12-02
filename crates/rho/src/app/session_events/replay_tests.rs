@@ -3,8 +3,8 @@ use std::{path::Path, sync::Arc};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, MessageId, PlanEntry,
-    PlanStatus, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent, ToolKind,
-    ToolStatus,
+    PlanStatus, SessionEvent as WireEvent, SubagentRef, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolKind, ToolStatus,
 };
 use rho_sdk::{
     model::{self, AbortedAssistant, AssistantMessage, Message, ToolResult},
@@ -30,7 +30,7 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{ProjectedMessage, TurnEnd},
+    session::tree::{DisplayMarks, ProjectedMessage, SubagentLink, TurnEnd},
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::{TodoItem, TodoList, TodoStatus},
@@ -48,6 +48,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
             saved_at: None,
             key: None,
             turn_end: None,
+            subagent: None,
         })
         .collect()
 }
@@ -724,6 +725,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
         saved_at: Some(saved_at),
         key: None,
         turn_end: None,
+        subagent: None,
     })
     .collect();
     let mut transcript = SavedTranscript::default();
@@ -1054,4 +1056,139 @@ fn a_transcript_saved_turn_by_turn_replays_as_one_and_the_same_each_time() {
             .collect::<Vec<_>>()
     );
     assert_eq!(rendered.len(), transcript.len());
+}
+
+// Covers: an `agent` call's replay links the subagent its save wrote with
+// its result, titled as live showed it, read back from the session file by
+// a replay whose session knows no subagents, as after a daemon restart.
+// Owner: session event replay of saved calls
+#[test]
+fn an_agent_call_replays_the_subagent_saved_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    let session = crate::session::Session::create_in_root(root.path(), root.path()).unwrap();
+    let rows = [
+        Message::user_text("delegate"),
+        Message::Assistant(
+            vec![model::ContentBlock::ToolCall(model::ToolCall::new(
+                "call-1".into(),
+                "agent".into(),
+                json!({"prompt": "Fix the parser"}),
+            ))]
+            .into(),
+        ),
+        Message::ToolResult(ToolResult::succeeded("call-1", "started run-1").into()),
+    ];
+    let snapshot = rho_sdk::SessionSnapshot::new(
+        rho_sdk::SessionId::from_string(session.id().to_owned()).unwrap(),
+        rho_sdk::Revision::from_u64(1),
+        rows.to_vec(),
+        model::ModelIdentity::new("provider", "api", "model"),
+        rho_sdk::CompactionState::default(),
+    );
+    let marks = DisplayMarks {
+        subagents: vec![(
+            2,
+            SubagentLink {
+                run: "run-1".into(),
+                session: Some("child-1".into()),
+                title: Some("Fix the parser".into()),
+            },
+        )],
+        ..DisplayMarks::default()
+    };
+    session
+        .save_settled_turn(&snapshot, &rows, marks, TurnEnd::Completed)
+        .unwrap();
+
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    transcript.push(SavedTurn::capture(
+        &session.active_display_history().unwrap(),
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    let content = transcript
+        .events()
+        .filter_map(|event| match event.event {
+            WireEvent::ToolCall(update) => update.content,
+            _ => None,
+        })
+        .last();
+    assert_eq!(
+        content,
+        Some(vec![
+            text("started run-1"),
+            ToolContent::Subagent(
+                SubagentRef::new("run-1", Some(rho_protocol::SessionId::new("child-1")))
+                    .titled("Fix the parser")
+            ),
+        ])
+    );
+}
+
+// Covers: a replay of a whole session at once, as after a daemon restart,
+// links each `agent` call to the subagent saved with its own result, though
+// a provider reused the call's id: for a call a cancel cut off before its
+// result, for another `agent` call, and for a later call of another tool,
+// which links none.
+// Owner: session event replay of saved calls
+#[test]
+fn a_saved_subagent_survives_calls_reusing_its_id() {
+    let call = |name: &str| {
+        vec![model::ContentBlock::ToolCall(model::ToolCall::new(
+            "x".into(),
+            name.into(),
+            json!({}),
+        ))]
+    };
+    let link = |run: &str, title: &str| SubagentLink {
+        run: run.into(),
+        session: None,
+        title: Some(title.into()),
+    };
+    let mut rows = saved_rows(&[
+        Message::user_text("look"),
+        Message::AbortedAssistant(Arc::new(AbortedAssistant {
+            content: call("read_file"),
+            ..Default::default()
+        })),
+        Message::user_text("delegate"),
+        Message::Assistant(call("agent").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "started run-1").into()),
+        Message::Assistant(call("agent").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "started run-2").into()),
+        Message::assistant_text("delegated"),
+        Message::user_text("read it"),
+        Message::Assistant(call("read_file").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "file").into()),
+    ]);
+    rows[4].subagent = Some(link("run-1", "Fix the parser"));
+    rows[6].subagent = Some(link("run-2", "Test the parser"));
+
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    transcript.push(SavedTurn::capture(
+        &rows,
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    let contents: Vec<_> = transcript
+        .events()
+        .filter_map(|event| match event.event {
+            WireEvent::ToolCall(update) => update.content,
+            _ => None,
+        })
+        .collect();
+    let subagent =
+        |run: &str, title: &str| ToolContent::Subagent(SubagentRef::new(run, None).titled(title));
+    assert_eq!(
+        contents,
+        vec![
+            vec![text("started run-1"), subagent("run-1", "Fix the parser")],
+            vec![text("started run-2"), subagent("run-2", "Test the parser")],
+            vec![text("file")],
+        ]
+    );
 }

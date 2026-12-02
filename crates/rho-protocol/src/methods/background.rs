@@ -247,6 +247,16 @@ pub struct SubagentRef {
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionId>,
+    /// What the run showed as when the `agent` call that started it
+    /// finished: its title, or until it had one its task's first non-blank
+    /// line. Later titles do not change it. Present only on a finished
+    /// `agent` call's [`super::ToolContent::Subagent`]: absent on a
+    /// question's ([`super::InputRequest::subagent`]) and any other
+    /// reference, for a blank task, and from a daemon before 3.10, which
+    /// still sends the reference without it. So match a question to its
+    /// subagent's call by `run`, not by comparing whole references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl SubagentRef {
@@ -254,7 +264,14 @@ impl SubagentRef {
         Self {
             run: run.into(),
             session,
+            title: None,
         }
+    }
+
+    /// The same reference, showing as `title`.
+    pub fn titled(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
 }
 

@@ -15482,6 +15482,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "What the run showed as when the `agent` call that started it\nfinished: its title, or until it had one its task's first non-blank\nline. Later titles do not change it. Present only on a finished\n`agent` call's [`super::ToolContent::Subagent`]: absent on a\nquestion's ([`super::InputRequest::subagent`]) and any other\nreference, for a blank task, and from a daemon before 3.10, which\nstill sends the reference without it. So match a question to its\nsubagent's call by `run`, not by comparing whole references.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -16345,7 +16352,7 @@
         },
         {
           "$ref": "#/$defs/SubagentRef",
-          "description": "The subagent a finished `agent` call started, whether it still runs\nor not, as long as the daemon knows the run: a replay after a daemon\nrestart leaves it out, and so does a call that failed.",
+          "description": "The subagent a finished `agent` call started, whether it still runs\nor not. The reference is saved with the call, so a replay sends it\nafter a daemon restart too. A call that failed has none, and neither\ndoes a replay of a call a daemon before 3.10 saved.",
           "properties": {
             "type": {
               "const": "subagent",

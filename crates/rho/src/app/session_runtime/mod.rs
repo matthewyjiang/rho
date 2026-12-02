@@ -72,6 +72,7 @@ mod saved_settings;
 mod session_tools;
 mod settings;
 mod started_sessions;
+mod subagent_links;
 mod switch;
 #[cfg(test)]
 mod test_support;
