@@ -134,6 +134,48 @@ fn a_model_write_keeps_only_a_chosen_auth() {
     }
 }
 
+// Covers: nothing chooses the conversation model: a file without a
+// `[model]` table, or with one naming only its provider, reads it unset
+// as the default, without failing to load; a set chooses it, and a reset
+// removes only the model's leaves, unsetting it again while the reasoning
+// level and aliases its table also holds stay.
+// Owner: config wire codec (conversation model).
+#[test]
+fn the_conversation_model_is_unset_until_chosen_and_after_a_reset() {
+    let read = |text: &str| {
+        let doc = ConfigDocument::parse(text).unwrap();
+        let (config, _) = resolve(&doc).unwrap();
+        let entry = &agent_values(&doc, &config)[&SettingKey::new("model")];
+        (entry.value.clone(), entry.source)
+    };
+    let unset = (None, ValueSource::Default);
+    let rest = "reasoning = \"high\"\n\n[model.aliases]\nfast = \"gpt-5.5-mini\"\n";
+    let chosen = applied(
+        &format!("[model]\n{rest}"),
+        &[set("model", rho_model("anthropic", "claude-opus-4-8"))],
+    )
+    .unwrap();
+    let reset_again = applied(&chosen, &[reset("model")]).unwrap();
+    assert_eq!(
+        [
+            read(""),
+            read("[model]\nprovider = \"anthropic\"\nreasoning = \"high\"\n"),
+            read(&chosen),
+            read(&reset_again),
+        ],
+        [
+            unset.clone(),
+            unset.clone(),
+            (
+                Some(rho_model("anthropic", "claude-opus-4-8")),
+                ValueSource::Global
+            ),
+            unset,
+        ]
+    );
+    assert_eq!(reset_again, format!("[model]\n{rest}"));
+}
+
 /// The file after the changes, or each error that refused them.
 type Written = Result<String, Vec<&'static str>>;
 
@@ -260,7 +302,7 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
 #[test]
 fn agent_values_say_which_values_the_file_sets() {
     let doc = ConfigDocument::parse(
-        "[behavior]\nrtk = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
+        "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\nrtk = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
     )
     .unwrap();
     let (config, _) = resolve(&doc).unwrap();

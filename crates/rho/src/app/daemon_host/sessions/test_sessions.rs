@@ -121,7 +121,7 @@ async fn opened(
     load: Load,
     provider: Arc<dyn ModelProvider>,
 ) -> LoadedSession {
-    let config = Config::default();
+    let config = Config::with_test_model();
     let sdk = rho_sdk::Rho::builder()
         .provider_shared(Arc::clone(&provider))
         .build()
@@ -161,7 +161,7 @@ async fn opened(
         OpenedSession {
             engine: super::engine::Engine::Rho(Box::new(runtime)),
             config,
-            global: Arc::new(Config::default()),
+            global: Arc::new(Config::with_test_model()),
             environment: SessionEnvironment::default(),
             setup: rho_protocol::SessionSetup::default(),
             owner: None,

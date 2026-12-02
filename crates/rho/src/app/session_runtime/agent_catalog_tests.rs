@@ -38,7 +38,7 @@ async fn the_model_is_told_each_agent_change_once() {
         .unwrap();
     let mut runtime = unattended_runtime_on(
         root.path(),
-        &Config::default(),
+        &Config::with_test_model(),
         QuestionSupport::Unavailable,
         sdk,
         provider,

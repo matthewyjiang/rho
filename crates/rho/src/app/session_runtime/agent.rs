@@ -45,6 +45,22 @@ struct SavedModelOverride {
     auth: String,
 }
 
+/// The model a delegated session's file keeps as its call's override, if
+/// it keeps one that reads.
+pub(super) fn saved_model_override(stored: &StoredSession) -> Option<super::CurrentModel> {
+    let encoded = stored.session_metadata(MODEL_OVERRIDE_METADATA).ok()??;
+    let SavedModelOverride {
+        provider,
+        model,
+        auth,
+    } = serde_json::from_str(&encoded).ok()?;
+    Some(super::CurrentModel {
+        provider,
+        model,
+        auth,
+    })
+}
+
 /// A later host-selected model supersedes the launch override. Keep the marker
 /// and concrete selection together at every durable save, including step saves.
 pub(super) fn decorate_model_override(

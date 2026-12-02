@@ -74,7 +74,7 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
     let mut inventory = AppToolSet::disabled();
     inventory.add_bundle(StaticToolBundle::new(tools));
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let shared: Arc<dyn ModelProvider> = Arc::new(provider.clone());
     let sdk = agent_runtime(
         Arc::clone(&shared),
@@ -242,7 +242,7 @@ async fn requests_carry_saved_message_times_across_resume() {
         ],
     );
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let shared: Arc<dyn ModelProvider> = Arc::new(provider.clone());
     let tools = AppToolSet::disabled();
     let sdk = agent_runtime(Arc::clone(&shared), &tools, root.path(), no_compaction());
@@ -368,7 +368,7 @@ impl ModelProvider for CutOffFirstReply {
 async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
     let provider = Arc::new(CutOffFirstReply::default());
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let shared: Arc<dyn ModelProvider> = provider.clone();
     let sdk = agent_runtime(
         Arc::clone(&shared),
@@ -469,7 +469,7 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
     let mut inventory = AppToolSet::disabled();
     inventory.add_bundle(StaticToolBundle::new(tools));
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let shared: Arc<dyn ModelProvider> = Arc::new(provider);
     let sdk = agent_runtime(
         Arc::clone(&shared),

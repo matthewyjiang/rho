@@ -122,11 +122,13 @@ impl Workspace {
 pub(super) enum Opening {
     /// Nothing yet: a new session in `workspace`, running as agent `agent`,
     /// the default agent when `None`, which session `started_by` started
-    /// through session control, if one did.
+    /// through session control, if one did, on `model` in place of the
+    /// conversation model when one names it.
     New {
         workspace: Workspace,
         agent: Option<String>,
         started_by: Option<rho_sdk::SessionId>,
+        model: Option<OpensOn>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.
@@ -145,6 +147,93 @@ impl Opening {
             } => cwd,
             Self::Saved(stored) | Self::Fork(stored) => stored.cwd(),
         }
+    }
+}
+
+/// A model a new session opens on in place of the conversation model, so
+/// it opens even while that is unset. `new.rs` switches the session to it
+/// once it opens, as a client would, which an agent that names its own
+/// model takes too.
+pub(super) enum OpensOn {
+    /// Its client's [`SessionSetup::model`]; one the session cannot run
+    /// fails the open with `InvalidParams`.
+    Asked(rho_protocol::SetupModel),
+    /// The one the session that starts it chose for the sessions it starts.
+    /// One that no longer resolves is left to the switch that follows,
+    /// which reports it, unless the session's agent names its own model.
+    Chosen(rho_protocol::ModelRef),
+}
+
+/// Puts on `config` the model the session `opening` opens on in place of
+/// the conversation model: a new session's [`OpensOn`], or, while the
+/// conversation model is unset, the model a saved session or the session a
+/// fork starts from keeps as its own, which it then restores. Only binding
+/// reads it, so its agent's checks and sign-in see the model it runs on.
+async fn open_on_own_model(
+    opening: &Opening,
+    config: &mut Config,
+    environment: &SessionEnvironment,
+) -> anyhow::Result<()> {
+    use crate::{
+        app::session_options::{available_auths, resolve_model, AuthPick},
+        config::AuthOrigin,
+    };
+    // Resolved as a switch from the conversation model, or from none.
+    let current = config
+        .conversation_model()
+        .map(|chosen| crate::app::session_runtime::CurrentModel {
+            provider: chosen.provider.into(),
+            model: chosen.model.into(),
+            auth: chosen.auth.into(),
+        })
+        .unwrap_or_else(|| crate::app::session_runtime::CurrentModel {
+            provider: String::new(),
+            model: String::new(),
+            auth: String::new(),
+        });
+    let (model, auth, refusable) = match opening {
+        Opening::New { model: None, .. } => return Ok(()),
+        Opening::New {
+            model: Some(OpensOn::Asked(asked)),
+            ..
+        } => (&asked.model, asked.auth.as_deref(), true),
+        Opening::New {
+            model: Some(OpensOn::Chosen(chosen)),
+            ..
+        } => (chosen, None, false),
+        Opening::Saved(stored) | Opening::Fork(stored) => {
+            if config.conversation_model().is_some() {
+                return Ok(());
+            }
+            if let Some(saved) = crate::app::session_runtime::saved_model(stored) {
+                config.set_conversation_model(
+                    saved.provider,
+                    saved.model,
+                    saved.auth,
+                    AuthOrigin::Configured,
+                );
+            }
+            return Ok(());
+        }
+    };
+    let auths = available_auths(environment.credentials()).await;
+    let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
+    match resolve_model(&model.provider, &model.model, &current, pick) {
+        Ok(selection) => {
+            let origin = match auth {
+                Some(_) => AuthOrigin::Configured,
+                None => AuthOrigin::Inferred,
+            };
+            config.set_conversation_model(
+                selection.provider,
+                selection.model,
+                selection.auth,
+                origin,
+            );
+            Ok(())
+        }
+        Err(refused) if refusable => Err(refused.into()),
+        Err(_) => Ok(()),
     }
 }
 
@@ -311,10 +400,24 @@ pub(super) async fn open_session(
     .map_err(open_failed)
 }
 
-/// The error for a session the daemon could not open: `SignInRequired`
-/// when signing in can fix it, in Rho's words with the full cause only in
-/// the daemon's log, else `SessionOpenFailed`.
+/// The error for a session the daemon could not open: `ModelRequired` when
+/// it needed the conversation model and nobody has chosen one,
+/// `InvalidParams` for a [`SessionSetup::model`] it cannot run,
+/// `SignInRequired` when signing in can fix it, in Rho's words with the
+/// full cause only in the daemon's log, else `SessionOpenFailed`.
 pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
+    if let Some(required) = error.downcast_ref::<crate::config::ModelRequired>() {
+        return RpcError::new(
+            ErrorCode::ModelRequired,
+            format!("could not open session: {required}"),
+        );
+    }
+    if let Some(refused) = error.downcast_ref::<crate::app::session_options::ModelRefused>() {
+        return RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("could not open session: {refused}"),
+        );
+    }
     if let Some(refused) = error.downcast_ref::<NotForSessions>() {
         let data =
             rho_protocol::AgentNotForSessions::new(refused.agent.clone(), refused.runtime.into());
@@ -465,7 +568,8 @@ async fn open_runtime(
     if let Err(error) = crate::credential_store::activate_from_config(&global, &config_path) {
         tracing::warn!(error = %format!("{error:#}"), "could not open the credential store");
     }
-    let config = (*global).clone();
+    let mut config = (*global).clone();
+    open_on_own_model(&opening, &mut config, &environment).await?;
     let available_tools = root_host_tools(
         &config,
         LaunchTools::from_flags(left_out.tools, left_out.subagents),

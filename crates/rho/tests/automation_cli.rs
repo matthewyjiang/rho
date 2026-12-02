@@ -145,7 +145,7 @@ fn applies_configured_tool_output_limit() {
     std::fs::write(root.path().join("large.txt"), "abcdefgh").unwrap();
     std::fs::write(
         root.path().join("config.toml"),
-        "web_search.mode = \"off\"\n\n[output]\nmax_output_bytes = 5\n",
+        format!("web_search.mode = \"off\"\n{MODEL}\n[output]\nmax_output_bytes = 5\n"),
     )
     .unwrap();
 
@@ -212,8 +212,8 @@ fn no_system_prompt_and_no_tools_only_affect_the_current_run() {
     assert!(inspection["tools"].as_array().unwrap().is_empty());
 
     // Reading config never writes it, so a run that saves nothing leaves
-    // no file at all.
-    let config = std::fs::read_to_string(root.path().join("config.toml")).unwrap_or_default();
+    // the file as it was.
+    let config = std::fs::read_to_string(root.path().join("config.toml")).unwrap();
     assert!(!config.contains("no_system_prompt"));
     assert!(!config.contains("no_tools"));
 }
@@ -519,6 +519,21 @@ fn startup_failure_writes_only_run_ended() {
     );
 }
 
+// Covers: nothing picks a model for a run: one whose config names none, as
+// a machine nobody set up, ends as a configuration error.
+// Owner: rho run startup (process contract)
+#[test]
+fn a_run_needs_a_model_someone_chose() {
+    let root = TempDir::new().unwrap();
+    std::fs::write(root.path().join("config.toml"), "").unwrap();
+    let output = run(&root, "fixed", &["run", "--output", "jsonl", "hello"], None);
+
+    assert_eq!(
+        run_ended(&jsonl_events(&output)),
+        ("configuration_error", 2)
+    );
+}
+
 // Covers: a JSONL stream that cannot be written ends the run as an output
 // error, exit 1, naming the write that failed whatever the run's own end:
 // one that failed to start (else exit 2) or could not open its status file.
@@ -526,10 +541,14 @@ fn startup_failure_writes_only_run_ended() {
 #[test]
 fn broken_jsonl_stdout_fails_the_run() {
     let cases: [(&str, &str, &[&str]); 3] = [
-        ("runs", "", &[]),
+        ("runs", MODEL, &[]),
         ("fails to start", "not valid toml = [", &[]),
         // The workspace is a directory, so no status file can be written there.
-        ("cannot keep its status file", "", &["--output-file", "."]),
+        (
+            "cannot keep its status file",
+            MODEL,
+            &["--output-file", "."],
+        ),
     ];
     for (case, config, flags) in cases {
         let root = TempDir::new().unwrap();
@@ -868,7 +887,15 @@ fn run(root: &TempDir, mode: &str, args: &[&str], input: Option<&str>) -> Output
     child.wait_with_output().unwrap()
 }
 
+/// The conversation model the fixture provider answers as, which a test's
+/// own `config.toml` names, or [`command`] writes for one that has none.
+const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n";
+
 fn command(root: &TempDir, mode: &str) -> Command {
+    let config = root.path().join("config.toml");
+    if !config.exists() {
+        std::fs::write(&config, MODEL).unwrap();
+    }
     let mut command = Command::new(env!("CARGO_BIN_EXE_rho"));
     command
         .current_dir(root.path())
@@ -884,7 +911,7 @@ fn command(root: &TempDir, mode: &str) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .arg("--config")
-        .arg(root.path().join("config.toml"));
+        .arg(config);
     command
 }
 

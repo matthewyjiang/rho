@@ -110,6 +110,7 @@ pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpenin
 pub(crate) use persist::SessionStorage;
 pub(crate) use prompt::PromptScope;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
+pub(crate) use saved_settings::saved_model;
 use saved_settings::SettingsPolicy;
 pub(crate) use session_tools::SessionTools;
 pub(crate) use settings::SettingChangeError;

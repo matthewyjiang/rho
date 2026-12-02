@@ -58,6 +58,8 @@ max_output_bytes = 64000
 mode = "auto"
 ```
 
+The conversation model has no default. Until `[model]` names both a `provider` and a `model`, or an `@alias` that names its provider, Rho has no model to run: a session or `rho run` that would use it stops with an error saying how to set one up. A table naming only one of them still loads, and is unset the same way. An agent, `--model`, or a client that names a whole model runs without it.
+
 The TUI's own settings sit at the top level of `~/.rho/clients/tui.toml`:
 
 ```toml

@@ -88,7 +88,7 @@ async fn steering_through_the_handle_reaches_only_a_running_model_turn() {
         requests: Mutex::new(Vec::new()),
     });
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let mut runtime = runtime_on(root.path(), &config, provider.clone()).await;
     let handle = runtime.handle();
 
@@ -207,7 +207,7 @@ async fn a_cancelled_prompt_takes_no_steering() {
         requests: Mutex::new(Vec::new()),
     });
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let mut runtime = runtime_on(root.path(), &config, provider.clone()).await;
     let handle = runtime.handle();
     let prompt = runtime.begin_prompt(&config).await.unwrap();

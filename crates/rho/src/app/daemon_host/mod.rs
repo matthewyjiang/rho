@@ -466,6 +466,7 @@ impl Service for DaemonHost {
             DaemonFeature::SystemPrompts,
             DaemonFeature::StoppingNotice,
             DaemonFeature::JobChanges,
+            DaemonFeature::SetupModels,
         ])
     }
 

@@ -9,7 +9,7 @@ use crate::{
         daemon_host::{
             jobs::{JobRecord, JobRegistry, JobStore},
             sessions::{
-                configure::set_up_started_session,
+                configure::set_up_new_session,
                 options::started_session_defaults,
                 test_sessions::{load, Load},
                 Sessions,
@@ -109,11 +109,12 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
         let mut started_runtime = started.engine.try_lock().unwrap();
         choosing_runtime.reopen_with_started_sessions_record_for_tests(record);
 
-        let opened = set_up_started_session(
+        let chosen = started_session_defaults(choosing_runtime.started_session_defaults());
+        let opened = set_up_new_session(
             started_runtime.as_mut().unwrap().as_rho_mut().unwrap(),
             &Config::default(),
-            &choosing.id,
-            started_session_defaults(choosing_runtime.started_session_defaults()),
+            Some((&choosing.id, chosen)),
+            /*asked*/ None,
         )
         .await
         .map_err(|error| error.code);

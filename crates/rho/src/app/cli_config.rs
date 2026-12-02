@@ -740,10 +740,10 @@ async fn refresh_model_list_for_provider(
 }
 
 fn selected_model_for_refresh(config: &Config, provider: &str) -> Option<String> {
-    if provider == config.provider {
-        return Some(config.model.clone());
+    match config.conversation_model() {
+        Some(chosen) if chosen.provider == provider => Some(chosen.model.into()),
+        _ => catalog::default_model_for_provider(provider),
     }
-    catalog::default_model_for_provider(provider)
 }
 
 /// Whether startup must fetch `descriptor`'s model list before it can select.

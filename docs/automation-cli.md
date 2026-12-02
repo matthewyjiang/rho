@@ -170,7 +170,7 @@ Exit codes are part of the automation contract:
 | ---: | --- |
 | `0` | Normal model completion |
 | `1` | Authentication, provider, tool-host, output, or another run failure |
-| `2` | Invalid invocation or configuration |
+| `2` | Invalid invocation or configuration, including no model set up |
 | `124` | Timeout or model-step limit reached (default budget or `--max-steps`) |
 | `130` | SIGINT, after cleanup |
 | `143` | SIGTERM, after cleanup |

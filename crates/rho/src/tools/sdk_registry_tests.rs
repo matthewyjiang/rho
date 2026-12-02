@@ -135,7 +135,7 @@ fn canonical_tool_names_match_the_unfiltered_registry() {
                 upload_dir: Some(root.path().to_owned()),
                 ..Default::default()
             },
-            ..Config::default()
+            ..Config::with_test_model()
         };
         let options = ToolSetOptions::default()
             .advisor(AdvisorSessionStore::new())
@@ -614,7 +614,7 @@ async fn sdk_skill_tool_loads_embedded_agent_creator_without_workspace() {
 
 #[test]
 fn security_declarations_distinguish_network_builtins_from_host_tools() {
-    let config = Config::default();
+    let config = Config::with_test_model();
     let tool_set = AppToolSet::new(
         &config,
         RuntimeDiagnostics::new(&config),

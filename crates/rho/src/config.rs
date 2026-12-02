@@ -22,6 +22,10 @@ pub(crate) use provider_config::ensure_serves_chat;
 mod auth;
 pub(crate) use auth::{provider_auth_with_credentials, AuthOrigin};
 
+#[path = "config_conversation_model.rs"]
+mod conversation_model;
+pub(crate) use conversation_model::{ConversationModel, ModelRequired};
+
 #[path = "config_streaming.rs"]
 mod streaming;
 pub use streaming::StreamingMode;
@@ -89,11 +93,6 @@ pub(crate) use upgrade_2x_note::take_upgrade_note;
 /// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
 pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
-
-/// The conversation model a fresh install starts on.
-pub(crate) const DEFAULT_PROVIDER: &str = "openai";
-pub(crate) const DEFAULT_MODEL: &str = "gpt-5.5";
-pub(crate) const DEFAULT_AUTH: &str = "api-key";
 
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +208,10 @@ pub struct Config {
     pub compact_target_percent: u8,
     /// Optional model selections for reserved internal agents, keyed by stable agent ID.
     pub internal_agents: BTreeMap<String, InternalAgentModelConfig>,
+    /// Internal agent entries that fill in from the conversation model,
+    /// held as the file writes them while none is set up, so a write keeps
+    /// them; the next load after a model is chosen fills them in.
+    pub(crate) waiting_internal_agents: BTreeMap<String, load::PartialInternalAgent>,
     pub favorite_models: Vec<String>,
     /// Web-search mode, selected backend, and per-backend endpoints.
     pub web_search: WebSearchSettings,
@@ -250,11 +253,11 @@ pub(crate) fn default_inline_shell() -> String {
 }
 
 /// The auth `provider` runs on when nothing chose one: its default, or
-/// the placeholder loading resolves for a provider rho does not describe,
-/// such as a custom host.
+/// keyless for a provider rho does not describe, such as a custom host,
+/// whose stored key loading promotes it to.
 pub(super) fn provider_default_auth(provider: &str) -> String {
     provider::provider_descriptor(provider).map_or_else(
-        || DEFAULT_AUTH.into(),
+        || provider::KEYLESS_AUTH.into(),
         |descriptor| descriptor.default_auth().id.into(),
     )
 }
@@ -278,12 +281,13 @@ impl Default for Config {
         Self {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
-            provider: DEFAULT_PROVIDER.into(),
-            model: DEFAULT_MODEL.into(),
+            // No conversation model until someone chooses one.
+            provider: String::new(),
+            model: String::new(),
             model_aliases: ModelAliases::default(),
             model_alias: None,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
-            auth: DEFAULT_AUTH.into(),
+            auth: String::new(),
             auth_origin: AuthOrigin::Inferred,
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
@@ -291,6 +295,7 @@ impl Default for Config {
             compact_threshold_percent: compaction.threshold_percent,
             compact_target_percent: compaction.target_percent,
             internal_agents: BTreeMap::new(),
+            waiting_internal_agents: BTreeMap::new(),
             favorite_models: Vec::new(),
             web_search: WebSearchSettings::default(),
             xai_image_generation: true,

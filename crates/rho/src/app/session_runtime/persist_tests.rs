@@ -24,7 +24,7 @@ async fn runtime(
     provider: Arc<dyn ModelProvider>,
     tools: AppToolSet,
 ) -> SessionRuntime {
-    let config = Config::default();
+    let config = Config::with_test_model();
     let runtime = rho_sdk::Rho::builder()
         .provider_shared(Arc::clone(&provider))
         .build()

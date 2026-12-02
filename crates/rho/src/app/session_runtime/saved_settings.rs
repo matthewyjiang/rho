@@ -218,6 +218,22 @@ impl SessionRuntime {
     }
 }
 
+/// The model `stored`'s file keeps as the session's own, which it reopens on
+/// even while the conversation model is unset: the settings a host kept,
+/// else a delegated call's model override. `None` when it keeps neither,
+/// or a record that does not read, which [`SessionRuntime::restore_settings`]
+/// reports as it opens.
+pub(crate) fn saved_model(stored: &StoredSession) -> Option<CurrentModel> {
+    match saved_settings(stored) {
+        Ok(Some(saved)) => Some(CurrentModel {
+            provider: saved.provider,
+            model: saved.model,
+            auth: saved.auth,
+        }),
+        Ok(None) | Err(_) => super::agent::saved_model_override(stored),
+    }
+}
+
 /// The settings `stored`'s file keeps, or `None` when it keeps none.
 fn saved_settings(stored: &StoredSession) -> anyhow::Result<Option<SavedSettings>> {
     let Some(encoded) = stored.session_metadata(SETTINGS_METADATA)? else {

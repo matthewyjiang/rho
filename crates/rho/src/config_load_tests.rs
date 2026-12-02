@@ -3,6 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::super::{Config, ConfigWarning};
+use rho_providers::reasoning::ReasoningLevel;
 
 fn parse_settings(text: &str) -> anyhow::Result<(Config, Vec<ConfigWarning>)> {
     Config::parse_settings_with_warnings(text)
@@ -362,6 +363,101 @@ auth = "anthropic-api-key"
     );
 }
 
+// Covers: nothing fills in a conversation model nobody chose. A `[model]`
+// table naming one of provider and model leaves it unset and loads; an
+// `@alias` naming a provider chooses one. While it is unset, an internal
+// agent entry that would fill in from it has no model, with a warning that
+// says so, and one that names its own, through an alias too, keeps it.
+// Owner: config load
+#[test]
+fn a_conversation_model_nobody_chose_stays_unset() {
+    const ALIASES: &str = "[model.aliases]\ndeep = \"anthropic/claude-opus-4-8\"\n";
+    let loaded = |text: &str| {
+        let (config, warnings) = parse_settings(&format!("{text}\n{ALIASES}")).unwrap();
+        let chosen = config
+            .conversation_model()
+            .map(|chosen| format!("{}/{}", chosen.provider, chosen.model));
+        let agents = config.internal_agents.keys().cloned().collect::<Vec<_>>();
+        let waiting = warnings
+            .iter()
+            .map(|warning| match warning {
+                ConfigWarning::Normalized { from, .. } => from.clone(),
+                other => panic!("unexpected warning {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        (chosen, agents, waiting)
+    };
+    let anthropic = Some("anthropic/claude-opus-4-8".to_owned());
+    let agents = "[internal_agents.advisor]\nreasoning = \"high\"\n\n\
+        [internal_agents.compaction]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n\
+        [internal_agents.session-title]\nmodel = \"@deep\"\n";
+    assert_eq!(
+        [
+            loaded(""),
+            loaded("[model]\nprovider = \"anthropic\"\n"),
+            loaded("[model]\nmodel = \"gpt-5.5\"\n"),
+            loaded("[model]\nmodel = \"@deep\"\n"),
+            loaded(agents),
+        ],
+        [
+            (None, vec![], vec![]),
+            (None, vec![], vec![]),
+            (None, vec![], vec![]),
+            (anthropic, vec![], vec![]),
+            (
+                None,
+                vec!["compaction".into(), "session-title".into()],
+                vec!["for agent 'advisor'".into()],
+            ),
+        ]
+    );
+}
+
+// Covers: an internal agent entry waiting for a conversation model
+// outlasts a write to another entry, so setting up a model later fills it
+// in rather than finding it gone.
+// Owner: config save
+#[test]
+fn a_write_keeps_an_entry_waiting_for_a_conversation_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[internal_agents.advisor]\nreasoning = \"high\"\n\n\
+         [internal_agents.compaction]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n",
+    )
+    .unwrap();
+
+    Config::edit(&path, |config| {
+        config.internal_agents.remove("compaction");
+    })
+    .unwrap();
+    Config::edit(&path, |config| {
+        config.provider = "anthropic".into();
+        config.model = "claude-opus-4-8".into();
+    })
+    .unwrap();
+
+    let config = Config::load(Some(path)).unwrap();
+    let advisor = config.internal_agents["advisor"].expect_rho();
+    assert_eq!(
+        (
+            config
+                .internal_agents
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            (advisor.provider.as_str(), advisor.model.as_str()),
+            config.internal_agents["advisor"].reasoning,
+        ),
+        (
+            vec!["advisor"],
+            ("anthropic", "claude-opus-4-8"),
+            Some(ReasoningLevel::High),
+        )
+    );
+}
+
 // Covers: only agents declared as delegating may delegate, so a hand-edited
 // runtime key on a structured internal agent falls back to the conversation
 // selection rather than keeping the rejected runtime's model name.
@@ -370,6 +466,10 @@ auth = "anthropic-api-key"
 fn internal_agents_that_cannot_delegate_fall_back_to_the_rho_runtime() {
     let (config, warnings) = parse_settings(
         r#"
+[model]
+provider = "openai"
+model = "gpt-5.5"
+
 [internal_agents.compaction]
 runtime = "claude-cli"
 model = "opus"
@@ -456,6 +556,10 @@ fn conversation_triple(config: &Config, id: &str) -> (String, String, String) {
 fn catalog_agent_entries_without_a_model_are_dropped_with_a_warning() {
     let (config, warnings) = parse_settings(
         r#"
+[model]
+provider = "openai"
+model = "gpt-5.5"
+
 [internal_agents.plugin-reviewer]
 reasoning = "high"
 

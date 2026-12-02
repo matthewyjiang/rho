@@ -8,10 +8,11 @@
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
-    any_value, AnySetting, Apply, IntegerSpec, ModelSetting, ModelSpec, Setting, SettingMeta,
+    any_value, AnySetting, Apply, ConversationModelSetting, IntegerSpec, ModelSetting, ModelSpec,
+    Setting, SettingMeta,
 };
 use super::{
-    CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
+    AuthOrigin, CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
     InternalAgentTarget, OpenAiSearchConnection, SearchBackend, WebSearchMode,
 };
 use {
@@ -120,7 +121,7 @@ const PERCENT: IntegerSpec = IntegerSpec {
     unit: Some(IntegerUnit::Percent),
 };
 
-static MODEL: Setting<Config, ModelSetting> = Setting {
+static MODEL: Setting<Config, ConversationModelSetting> = Setting {
     key: rho_protocol::methods::CONVERSATION_MODEL,
     meta: meta(
         "models",
@@ -130,32 +131,37 @@ static MODEL: Setting<Config, ModelSetting> = Setting {
         Apply::NextSession,
     ),
     spec: RHO_ONLY,
-    get: |config| ModelSetting::Rho {
-        provider: config.provider.clone(),
-        model: match config.current_model_alias() {
-            Some(alias) => format!("@{alias}"),
-            None => config.model.clone(),
-        },
-        auth: config.configured_auth(),
+    // Unset, with no default, until someone chooses one.
+    get: |config| {
+        ConversationModelSetting(config.conversation_model().map(|chosen| ModelSetting::Rho {
+            provider: chosen.provider.into(),
+            model: match config.current_model_alias() {
+                Some(alias) => format!("@{alias}"),
+                None => chosen.model.into(),
+            },
+            auth: config.configured_auth(),
+        }))
     },
-    set: |config, model| match model {
-        ModelSetting::Rho {
+    set: |config, model| match model.0 {
+        None => config.clear_conversation_model(),
+        Some(ModelSetting::Rho {
             provider,
             model,
             auth,
-        } => {
-            config.provider = provider;
-            config.model = model;
-            match auth {
-                Some(auth) => config.choose_auth(auth),
-                None => config.infer_auth(crate::config::provider_default_auth(&config.provider)),
-            }
+        }) => {
+            let (auth, origin) = match auth {
+                Some(auth) => (auth, AuthOrigin::Configured),
+                None => (
+                    crate::config::provider_default_auth(&provider),
+                    AuthOrigin::Inferred,
+                ),
+            };
             // A chosen model replaces the alias it was resolved from;
             // loading resolves an `@alias` model again.
-            config.model_alias = None;
+            config.set_conversation_model(provider, model, auth, origin);
         }
         // RHO_ONLY keeps the reader from producing one.
-        ModelSetting::ClaudeCli { .. } => {}
+        Some(ModelSetting::ClaudeCli { .. }) => {}
     },
     validate: any_value,
 };
@@ -717,6 +723,9 @@ fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
 
 /// Replaces an internal agent's model, keeping its reasoning override.
 fn set_internal_agent_model(config: &mut Config, id: &str, model: Option<ModelSetting>) {
+    // A choice, or a reset, replaces an entry waiting for a conversation
+    // model.
+    config.waiting_internal_agents.remove(id);
     let Some(model) = model else {
         config.internal_agents.remove(id);
         return;

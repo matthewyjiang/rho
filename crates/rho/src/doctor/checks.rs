@@ -267,6 +267,18 @@ pub(super) fn selected_model_check(
     }
 }
 
+/// The selected-model row of a machine nobody chose a conversation model
+/// for, which no session that would run on it opens on.
+pub(crate) fn model_not_set_up_check() -> DoctorCheck {
+    DoctorCheck::new(
+        DoctorCheckId::SelectedModel,
+        "Selected model",
+        DoctorStatus::Fail,
+        "not set up",
+    )
+    .with_hint("run `rho` and choose one, or set `[model] provider` and `model` in config.toml")
+}
+
 /// Warns when the permission screen's entry asks a model as the wrong kind,
 /// judged by the decision models its provider listed at the last refresh, and
 /// fails on an allow threshold out of range, which fails every screen. A

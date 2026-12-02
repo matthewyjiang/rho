@@ -63,14 +63,13 @@ const FILE_ONLY: [FileOnly; 8] = [
         docs: "/configuration#internal-agent-models",
         encode: |config| {
             let entries = config
-                .internal_agents
+                .waiting_internal_agents
                 .iter()
-                .map(|(id, selection)| {
-                    (
-                        id.as_str(),
-                        PersistedInternalAgent::new(selection, &config.model_aliases),
-                    )
-                })
+                .map(|(id, entry)| (id.as_str(), InternalAgentEntry::Waiting(entry)))
+                .chain(config.internal_agents.iter().map(|(id, selection)| {
+                    let persisted = PersistedInternalAgent::new(selection, &config.model_aliases);
+                    (id.as_str(), InternalAgentEntry::Selection(persisted))
+                }))
                 .collect::<BTreeMap<_, _>>();
             non_empty(&entries, BTreeMap::is_empty)
         },
@@ -238,6 +237,12 @@ pub(crate) fn resolve(
     if !errors.is_empty() {
         return Err(errors);
     }
+    // A `[model]` table naming only one of provider and model, or an
+    // `@alias` that names no provider, chooses nothing.
+    if config.conversation_model().is_none() {
+        config.clear_conversation_model();
+    }
+    let mut waiting = BTreeMap::new();
     config.internal_agents = internal_agents
         .unwrap_or_default()
         .into_iter()
@@ -254,10 +259,16 @@ pub(crate) fn resolve(
                 });
                 return None;
             }
-            let selection = internal_agent_selection(&id, entry, &config, &mut warnings);
-            Some((id, selection))
+            match internal_agent_selection(&id, entry.clone(), &config, &mut warnings) {
+                Some(selection) => Some((id, selection)),
+                None => {
+                    waiting.insert(id, entry);
+                    None
+                }
+            }
         })
         .collect();
+    config.waiting_internal_agents = waiting;
     cross_field(config.resolve_internal_agent_model_aliases(), &mut errors);
     cross_field(config.normalize_provider_profiles(), &mut errors);
     if config.compact_target_percent >= config.compact_threshold_percent {
@@ -364,21 +375,40 @@ impl<'a> PersistedInternalAgent<'a> {
     }
 }
 
-#[derive(Deserialize)]
+/// One `[internal_agents.<id>]` entry as the file writes it. An entry that
+/// fills in from the conversation model while none is set up is kept so
+/// (`Config::waiting_internal_agents`), and written back as it was.
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-struct PartialInternalAgent {
+pub(crate) struct PartialInternalAgent {
     /// `rho` (default) or `claude-cli`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     auth: Option<String>,
     /// How a decision-model entry asks its model; see [`ModelKind`].
+    #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<ModelKind>,
     /// The P(allow) percent at which a decision-model permission screen
     /// allows. Range-checked where the screen is built, so a bad value names
     /// its limit instead of failing the whole config load.
+    #[serde(skip_serializing_if = "Option::is_none")]
     allow_threshold_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<ReasoningLevel>,
+}
+
+/// An `[internal_agents.<id>]` entry as a write keeps it.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum InternalAgentEntry<'a> {
+    Selection(PersistedInternalAgent<'a>),
+    /// Waiting for a conversation model to fill in from, as the file had it.
+    Waiting(&'a PartialInternalAgent),
 }
 
 /// The internal agent that judged `/goal`, removed in Rho 3. Config files
@@ -424,21 +454,36 @@ fn catalog_entry_cannot_override(
 ///
 /// An unusable `runtime` value falls back to the whole conversation selection
 /// rather than failing the config load, and Rho-only keys on a `claude-cli`
-/// entry are reported instead of silently dropped.
+/// entry are reported instead of silently dropped. `None` for an entry that
+/// would fill in from the conversation model while it is unset: the agent
+/// has no model of its own until someone chooses one.
 fn internal_agent_selection(
     id: &str,
     group: PartialInternalAgent,
     cfg: &Config,
     warnings: &mut Vec<ConfigWarning>,
-) -> InternalAgentModelConfig {
+) -> Option<InternalAgentModelConfig> {
     let runtime = internal_agent_runtime_key(id, group.runtime.as_deref(), warnings);
     let mut selection = match runtime {
         InternalAgentRuntimeKey::Rho => {
-            let provider = group.provider.unwrap_or_else(|| cfg.provider.clone());
+            // An `@alias` that names a provider names the entry's.
+            let provider = group.provider.or_else(|| {
+                let alias = group.model.as_deref()?.strip_prefix('@')?;
+                cfg.model_aliases.get(alias)?.provider.clone()
+            });
+            let (provider, model) = match (provider, group.model) {
+                (Some(provider), Some(model)) => (provider, model),
+                (provider, model) => {
+                    let chosen = conversation_model_to_fill(id, cfg, warnings)?;
+                    (
+                        provider.unwrap_or_else(|| chosen.provider.into()),
+                        model.unwrap_or_else(|| chosen.model.into()),
+                    )
+                }
+            };
             let auth = group
                 .auth
                 .unwrap_or_else(|| inferred_provider_auth(&provider, &cfg.provider, &cfg.auth));
-            let model = group.model.unwrap_or_else(|| cfg.model.clone());
             let mut selection = InternalAgentModelConfig::new(provider, model, auth);
             if let InternalAgentTarget::Rho(rho) = &mut selection.target {
                 rho.kind = group.kind;
@@ -451,7 +496,12 @@ fn internal_agent_selection(
         // using, so keeping any one of them risks a pairing no runtime asked
         // for - a conversation model routed through the entry's credentials.
         InternalAgentRuntimeKey::Rejected => {
-            InternalAgentModelConfig::new(cfg.provider.clone(), cfg.model.clone(), cfg.auth.clone())
+            let chosen = conversation_model_to_fill(id, cfg, warnings)?;
+            InternalAgentModelConfig::new(
+                chosen.provider.into(),
+                chosen.model.into(),
+                chosen.auth.into(),
+            )
         }
         InternalAgentRuntimeKey::ClaudeCli => {
             for (key, value) in [
@@ -473,7 +523,26 @@ fn internal_agent_selection(
     };
     // `reasoning` is Rho vocabulary on both runtimes, so it survives either way.
     selection.reasoning = group.reasoning;
-    selection
+    Some(selection)
+}
+
+/// The conversation model internal agent `id`'s entry fills in from, or,
+/// while none is set up, a warning that the entry waits for one.
+fn conversation_model_to_fill<'a>(
+    id: &str,
+    cfg: &'a Config,
+    warnings: &mut Vec<ConfigWarning>,
+) -> Option<crate::config::ConversationModel<'a>> {
+    let chosen = cfg.conversation_model();
+    if chosen.is_none() {
+        warnings.push(ConfigWarning::Normalized {
+            key: "internal_agents",
+            from: format!("for agent '{id}'"),
+            to: "no override until a conversation model is set up, which the entry fills in from"
+                .into(),
+        });
+    }
+    chosen
 }
 
 /// Reads the `runtime` key of one `[internal_agents.<id>]` entry, reporting

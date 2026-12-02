@@ -52,9 +52,11 @@ fn read_model(
     let runtime_allowed = |runtime: ModelRuntime| spec.runtimes.contains(&runtime);
     match runtime.as_deref().unwrap_or(crate::config::RHO_RUNTIME_KEY) {
         crate::config::RHO_RUNTIME_KEY if runtime_allowed(ModelRuntime::Rho) => {
+            // No default fills a leaf the table leaves out (see
+            // `ConversationModelSetting`).
             Ok(Some(ModelSetting::Rho {
-                provider: provider.unwrap_or_else(|| crate::config::DEFAULT_PROVIDER.into()),
-                model: model.unwrap_or_else(|| crate::config::DEFAULT_MODEL.into()),
+                provider: provider.unwrap_or_default(),
+                model: model.unwrap_or_default(),
                 auth,
             }))
         }
@@ -209,6 +211,49 @@ impl SettingType for ModelSetting {
     }
     fn from_wire(value: &SettingValue, spec: &ModelSpec, current: &Self) -> Result<Self, String> {
         model_from_wire(value, spec, Some(current))
+    }
+}
+
+/// The conversation model, unset until someone chooses one. A table that
+/// names only one of `provider` and `model` reads unset, as no table does,
+/// unless its model is an `@alias`, which may name the provider. Its table
+/// holds other settings, such as the reasoning level and the aliases, so
+/// unsetting it removes only the model's own leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConversationModelSetting(pub(crate) Option<ModelSetting>);
+
+impl SettingType for ConversationModelSetting {
+    type Spec = ModelSpec;
+    fn kind(spec: &ModelSpec) -> SettingKind {
+        ModelSetting::kind(spec)
+    }
+    fn read(doc: &ConfigDocument, key: &str, spec: &ModelSpec) -> Result<Option<Self>, String> {
+        Ok(read_model(doc, key, spec)?
+            .filter(|model| match model {
+                ModelSetting::Rho {
+                    provider, model, ..
+                } => !model.is_empty() && (!provider.is_empty() || model.starts_with('@')),
+                ModelSetting::ClaudeCli { .. } => true,
+            })
+            .map(|model| Self(Some(model))))
+    }
+    fn write(&self, doc: &mut ConfigDocument, key: &str) {
+        match &self.0 {
+            Some(model) => write_model(model, doc, key),
+            None => remove_model(doc, key),
+        }
+    }
+    fn remove(doc: &mut ConfigDocument, key: &str) {
+        remove_model(doc, key);
+    }
+    fn owns(key: &str, path: &[String]) -> bool {
+        owns_model_leaf(key, path)
+    }
+    fn to_wire(&self) -> Option<SettingValue> {
+        self.0.as_ref().map(model_wire)
+    }
+    fn from_wire(value: &SettingValue, spec: &ModelSpec, current: &Self) -> Result<Self, String> {
+        model_from_wire(value, spec, current.0.as_ref()).map(|model| Self(Some(model)))
     }
 }
 

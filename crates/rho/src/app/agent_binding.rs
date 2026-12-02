@@ -654,6 +654,10 @@ fn bind_rho_config(
             config
         }
     };
+    // Every Rho session, root or child, binds here, so none starts without
+    // a model: an agent or request that names a whole model has one, and
+    // the rest run on the conversation model, unset until someone chooses.
+    config.require_conversation_model()?;
     if let Some(reasoning) = reasoning {
         config.reasoning = reasoning;
     }

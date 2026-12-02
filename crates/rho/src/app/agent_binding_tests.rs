@@ -145,7 +145,7 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
                 role,
                 available_tools,
             },
-            &Config::default(),
+            &Config::with_test_model(),
         )
         .unwrap();
         assert_eq!(
@@ -380,7 +380,7 @@ fn unavailable_explicit_tool_fails_before_execution() {
             role: AgentRole::AutomationRoot,
             available_tools: capability_set(&["read_file"]),
         },
-        &Config::default(),
+        &Config::with_test_model(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("write"));
@@ -467,6 +467,53 @@ fn agent_pin_to_a_decision_model_host_is_refused() {
             "{name}"
         );
     }
+}
+
+// Covers: while nobody chose a conversation model, an agent that runs on
+// it fails to bind with ModelRequired, so no session goes on to build a
+// provider for an empty model, and neither does one that names only its
+// model; one that names its provider and model binds on them.
+// Owner: agent binding
+#[test]
+fn only_an_agent_that_names_its_whole_model_binds_while_none_is_set_up() {
+    let bind = |model: ModelPolicy| {
+        AgentBinder::bind_with_credentials(
+            definition_with_model(model),
+            AgentInvocation {
+                role: AgentRole::DaemonRoot,
+                available_tools: capabilities(),
+            },
+            &Config::default(),
+            /*model_override*/ None,
+            &credentials(&["xai-oauth"]),
+        )
+        .map(|bound| {
+            let config = bound.rho_config().unwrap();
+            format!("{}/{}", config.provider, config.model)
+        })
+        .map_err(|error| error.downcast::<crate::config::ModelRequired>().unwrap())
+    };
+    let pin = |provider: Option<&str>| {
+        ModelPolicy::Select(ModelSelection {
+            provider: provider.map(str::to_owned),
+            model: "grok-4.5".into(),
+            auth: None,
+            fast: false,
+        })
+    };
+
+    assert_eq!(
+        [
+            bind(ModelPolicy::Inherit),
+            bind(pin(None)),
+            bind(pin(Some("xai"))),
+        ],
+        [
+            Err(crate::config::ModelRequired),
+            Err(crate::config::ModelRequired),
+            Ok("xai/grok-4.5".to_owned()),
+        ]
+    );
 }
 
 fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
@@ -651,7 +698,7 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
 fn artifact_identity_stamps_bound_reasoning_onto_starting_status() {
     let host = Config {
         reasoning: rho_sdk::ReasoningLevel::Low,
-        ..Config::default()
+        ..Config::with_test_model()
     };
     let rho = AgentBinder::bind(
         definition(ToolPolicy::All),
