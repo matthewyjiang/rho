@@ -196,15 +196,16 @@ pub use methods::{
     SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
 };
 pub use methods::{
-    BrowserCloseParams, BrowserCloseResponse, BrowserControlParams, BrowserControlResponse,
-    BrowserDestination, BrowserDriver, BrowserFrameAckParams, BrowserFrameAckResponse,
-    BrowserFrameParams, BrowserInput, BrowserInputParams, BrowserInputResponse, BrowserKeyAction,
-    BrowserModifiers, BrowserMouseAction, BrowserMouseButton, BrowserNavigateParams,
-    BrowserNavigateResponse, BrowserState, BrowserTab, BrowserTabAction, BrowserTabParams,
-    BrowserTabResponse, BrowserUnwatchParams, BrowserUnwatchResponse, BrowserViewport,
-    BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE,
-    BROWSER_CONTROL, BROWSER_FRAME, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
-    BROWSER_TAB, BROWSER_UNWATCH, BROWSER_WATCH,
+    BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
+    BrowserControlResponse, BrowserDestination, BrowserDriver, BrowserFrameAckParams,
+    BrowserFrameAckResponse, BrowserFrameParams, BrowserInput, BrowserInputParams,
+    BrowserInputResponse, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
+    BrowserMouseButton, BrowserNavigateParams, BrowserNavigateResponse, BrowserState, BrowserTab,
+    BrowserTabAction, BrowserTabParams, BrowserTabResponse, BrowserUnwatchParams,
+    BrowserUnwatchResponse, BrowserViewport, BrowserWatchId, BrowserWatchParams,
+    BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME,
+    BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
+    BROWSER_WATCH,
 };
 pub use methods::{
     CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,

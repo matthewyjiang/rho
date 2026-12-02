@@ -52,6 +52,20 @@ impl BrowserCall {
         }
     }
 
+    /// Whether the call drives the browser for a person. A connection runs
+    /// these one at a time, in the order it sent them, so a client may
+    /// pipeline input: a key's release never lands before its press.
+    pub(crate) fn drives(&self) -> bool {
+        match self {
+            Self::Input(_)
+            | Self::Navigate(_)
+            | Self::Tab(_)
+            | Self::Control(_)
+            | Self::Close(_) => true,
+            Self::FrameAck(_) | Self::Unwatch(_) => false,
+        }
+    }
+
     /// The session the call acts on, whose events published before its
     /// answer precede it, as a driver change before the answer that made
     /// it. A watch's ack and end name only the watch.

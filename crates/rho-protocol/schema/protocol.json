@@ -854,12 +854,26 @@
       "description": "Result of [`BROWSER_CLOSE`].",
       "type": "object"
     },
+    "BrowserControlDriver": {
+      "description": "Who [`BROWSER_CONTROL`] hands the browser to: [`BrowserDriver`]'s\nvalues, without its `unknown`, since a request names only a driver the\ndaemon knows. A value it does not know is\n[`crate::ErrorCode::InvalidParams`].",
+      "oneOf": [
+        {
+          "const": "agent",
+          "description": "Hand the browser back to the agent's browser tools.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "Take the browser over for the person.",
+          "type": "string"
+        }
+      ]
+    },
     "BrowserControlParams": {
       "description": "Params of [`BROWSER_CONTROL`].",
       "properties": {
         "driver": {
-          "$ref": "#/$defs/BrowserDriver",
-          "description": "[`BrowserDriver::User`] to take over, [`BrowserDriver::Agent`] to\nhand back."
+          "$ref": "#/$defs/BrowserControlDriver"
         },
         "session": {
           "$ref": "#/$defs/SessionId"

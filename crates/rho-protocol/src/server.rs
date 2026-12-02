@@ -804,7 +804,12 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(BROWSER_UNWATCH)
     }
 
-    /// Handles `rho/browser/input`: send a person's input to the tab.
+    /// Handles `rho/browser/input`: send a person's input to the tab. The
+    /// connection calls this, `navigate_browser`, `browser_tab`,
+    /// `control_browser` and `close_browser` one at a time for each of its
+    /// clients, in the order the client sent them, so an answer resolves
+    /// only once the input was dispatched; calls of other connections may
+    /// run meanwhile.
     fn browser_input(
         &self,
         params: BrowserInputParams,

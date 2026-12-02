@@ -347,6 +347,12 @@ impl ServiceCall {
         }
     }
 
+    /// Whether the connection runs the call in its ordered lane, after the
+    /// lane's earlier calls end, rather than at once in a task of its own.
+    pub(crate) fn in_order(&self) -> bool {
+        matches!(self, Self::Browser(call) if call.drives())
+    }
+
     /// Runs the call, returning its answer.
     pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
         match self {

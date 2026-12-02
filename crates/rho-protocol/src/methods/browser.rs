@@ -48,6 +48,12 @@ pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
 /// wheel, a key, or text an input method composed. Only while a person
 /// drives the browser ([`BROWSER_CONTROL`]); while the agent does, it is
 /// [`crate::ErrorCode::NotDriver`].
+///
+/// A connection runs its input, navigate, tab, control and close requests
+/// one at a time, in the order it sent them, each once the one before has
+/// answered. So a client may send input without waiting for answers, and a
+/// key's release never lands before its press. Requests from different
+/// connections have no order between them.
 pub const BROWSER_INPUT: &str = "rho/browser/input";
 
 /// Load a URL in one of a session's tabs, or go back, forward or reload,
@@ -587,15 +593,27 @@ impl BrowserTabResponse {
 #[non_exhaustive]
 pub struct BrowserControlParams {
     pub session: SessionId,
-    /// [`BrowserDriver::User`] to take over, [`BrowserDriver::Agent`] to
-    /// hand back.
-    pub driver: BrowserDriver,
+    pub driver: BrowserControlDriver,
 }
 
 impl BrowserControlParams {
-    pub fn new(session: SessionId, driver: BrowserDriver) -> Self {
+    pub fn new(session: SessionId, driver: BrowserControlDriver) -> Self {
         Self { session, driver }
     }
+}
+
+/// Who [`BROWSER_CONTROL`] hands the browser to: [`BrowserDriver`]'s
+/// values, without its `unknown`, since a request names only a driver the
+/// daemon knows. A value it does not know is
+/// [`crate::ErrorCode::InvalidParams`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserControlDriver {
+    /// Hand the browser back to the agent's browser tools.
+    Agent,
+    /// Take the browser over for the person.
+    User,
 }
 
 /// Result of [`BROWSER_CONTROL`].

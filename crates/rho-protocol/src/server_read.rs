@@ -1,15 +1,18 @@
 //! The connection's request reader: reads each line, answers the hello,
 //! and routes every later request to its own task, until the peer stops
-//! sending, the daemon shuts down, or the framing breaks.
+//! sending, the daemon shuts down, or the framing breaks. Calls that drive
+//! a browser for a person run instead in one ordered lane per connection
+//! ([`ServiceCall::in_order`]), one after another in the order they came.
 
-use std::{future::Future, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
-use tokio::{io::AsyncRead, task::JoinSet};
+use tokio::{io::AsyncRead, sync::mpsc, task::JoinSet};
 
 use crate::{
     forward::Forwarders,
     methods::{SessionDetach, SessionDetachParams, SessionDetachResponse},
     server::Service,
+    server_calls::ServiceCall,
     server_codec::encode_result,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
@@ -45,6 +48,7 @@ where
     let mut connection = Connection::AwaitingHello;
     // Tells the service its client left, however this stops reading.
     let mut accepted = None;
+    let mut lane = Lane::default();
     loop {
         // `read_line` is not cancel-safe, so only branches that end the
         // connection may race it.
@@ -85,19 +89,18 @@ where
                         }
                     }
                     Ok(Route::Call(call)) => {
-                        let responder = Responder::new(id, outbox);
-                        let service = Arc::clone(&service);
-                        let forwarders = Arc::clone(forwarders);
-                        calls.spawn(async move {
-                            let session = call.session().cloned();
-                            let answer = call.run(&*service).await;
-                            // What the session published before answering,
-                            // such as a refused turn's end, comes first.
-                            if let Some(session) = session {
-                                forwarders.flush(&session).await;
-                            }
-                            responder.send(answer);
-                        });
+                        let in_order = call.in_order();
+                        let answered = answer(
+                            call,
+                            Responder::new(id, outbox),
+                            Arc::clone(&service),
+                            Arc::clone(forwarders),
+                        );
+                        if in_order {
+                            lane.push(Box::pin(answered), calls);
+                        } else {
+                            calls.spawn(answered);
+                        }
                         // A finished call stays in the set until joined.
                         while calls.try_join_next().is_some() {}
                         continue;
@@ -133,6 +136,51 @@ where
         // A send fails only once the writer is gone, which the next
         // iteration observes.
         let _ = outbox.send(Outgoing::Response(response));
+    }
+}
+
+/// Runs `call` and sends its answer through `responder`.
+async fn answer<Svc: Service>(
+    call: ServiceCall,
+    responder: Responder,
+    service: Arc<Svc>,
+    forwarders: Arc<Forwarders>,
+) {
+    let session = call.session().cloned();
+    let answer = call.run(&*service).await;
+    // What the session published before answering, such as a refused
+    // turn's end, comes first.
+    if let Some(session) = session {
+        forwarders.flush(&session).await;
+    }
+    responder.send(answer);
+}
+
+/// A call waiting in the ordered lane.
+type Queued = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// The connection's ordered lane: one task, started with its first call,
+/// that runs each call it is handed once the one before it has answered.
+/// It holds no more than the connection's other calls do, one per request
+/// read, and ends once the reader stops, after the calls it holds.
+#[derive(Default)]
+struct Lane {
+    queue: Option<mpsc::UnboundedSender<Queued>>,
+}
+
+impl Lane {
+    fn push(&mut self, call: Queued, calls: &mut JoinSet<()>) {
+        let queue = self.queue.get_or_insert_with(|| {
+            let (queue, mut queued) = mpsc::unbounded_channel::<Queued>();
+            calls.spawn(async move {
+                while let Some(call) = queued.recv().await {
+                    call.await;
+                }
+            });
+            queue
+        });
+        // The lane's task ends only once this sender is gone.
+        let _ = queue.send(call);
     }
 }
 

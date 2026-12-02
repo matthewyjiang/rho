@@ -28,9 +28,10 @@ use crate::{
         SESSION_LIST, SESSION_NEW, SESSION_PROMPT, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
     },
     methods::{
-        BrowserFrameParams, BrowserViewport, BrowserWatchId, BrowserWatchParams,
-        BrowserWatchResponse, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME, BROWSER_FRAME_ACK,
-        BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_WATCH,
+        BrowserFrameParams, BrowserInput, BrowserInputParams, BrowserInputResponse,
+        BrowserViewport, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, BROWSER_CLOSE,
+        BROWSER_CONTROL, BROWSER_FRAME, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
+        BROWSER_TAB, BROWSER_WATCH,
     },
     methods::{CONFIG_GET, HELLO, SESSION_DETACH},
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientRole,
@@ -625,6 +626,18 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(2, SESSION_DETACH, serde_json::json!({"session": "s"})),
             ],
             vec![(id(1), Ok(())), (id(2), Ok(()))],
+        ),
+        (
+            "a browser control naming a driver the daemon does not know is refused",
+            vec![
+                hello_line(1, PROTOCOL_VERSION),
+                request_with_params(
+                    2,
+                    BROWSER_CONTROL,
+                    serde_json::json!({"session": "s", "driver": "pilot"}),
+                ),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::InvalidParams)))],
         ),
         (
             "parse errors keep the connection open",
@@ -1617,8 +1630,26 @@ async fn leaving_tells_a_login_its_client_is_gone() {
 
 /// Starts each browser watch with a relay that has already sent its first
 /// frame before the service answers, and hands the relay to the test.
+/// Records the text of each `text` input as it starts; one whose text is
+/// `held` waits for the test to add a permit to `gate`.
 struct BrowserService {
     senders: mpsc::UnboundedSender<BrowserFrameSender>,
+    started: Mutex<Vec<String>>,
+    gate: tokio::sync::Semaphore,
+}
+
+impl BrowserService {
+    fn new(senders: mpsc::UnboundedSender<BrowserFrameSender>) -> Self {
+        Self {
+            senders,
+            started: Mutex::default(),
+            gate: tokio::sync::Semaphore::new(0),
+        }
+    }
+
+    fn started(&self) -> Vec<String> {
+        self.started.lock().unwrap().clone()
+    }
 }
 
 impl Service for BrowserService {
@@ -1642,6 +1673,20 @@ impl Service for BrowserService {
         let response =
             BrowserWatchResponse::new(BrowserWatchId::new("w1"), BrowserViewport::new(1280, 800));
         Ok((response, frames))
+    }
+
+    async fn browser_input(
+        &self,
+        params: BrowserInputParams,
+    ) -> Result<BrowserInputResponse, RpcError> {
+        let BrowserInput::Text { text } = params.input else {
+            panic!("the tests send text");
+        };
+        self.started.lock().unwrap().push(text.clone());
+        if text == "held" {
+            self.gate.acquire().await.unwrap().forget();
+        }
+        Ok(BrowserInputResponse::default())
     }
 }
 
@@ -1668,7 +1713,7 @@ fn watch_params() -> serde_json::Value {
 /// once the watch's response and first frame arrived.
 async fn watching() -> (Peer, BrowserFrameSender) {
     let (senders, mut started) = mpsc::unbounded_channel();
-    let mut peer = Peer::connect(Arc::new(BrowserService { senders }));
+    let mut peer = Peer::connect(Arc::new(BrowserService::new(senders)));
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
     peer.send(request_with_params(2, BROWSER_WATCH, watch_params()))
         .await;
@@ -1707,6 +1752,47 @@ async fn leaving_tells_a_browser_watch_its_client_is_gone() {
     tokio::time::timeout(RESPONSE_DEADLINE, sender.closed())
         .await
         .expect("the connection drops the watch's frames within RESPONSE_DEADLINE");
+    assert_eq!(peer.remaining().await, Vec::new());
+}
+
+fn text_input(id: i64, text: &str) -> String {
+    request_with_params(
+        id,
+        BROWSER_INPUT,
+        serde_json::json!({"session": "s", "tab": "tab-1", "input": {"type": "text", "text": text}}),
+    )
+}
+
+// Covers: a connection runs a person's browser input in the order it sent
+// it, each after the one before has answered, so a pipelining client's
+// keys never land out of order, while its other calls are answered
+// meanwhile.
+// Owner: protocol server routing.
+#[tokio::test]
+async fn pipelined_browser_input_runs_in_order() {
+    let (senders, _) = mpsc::unbounded_channel();
+    let service = Arc::new(BrowserService::new(senders));
+    let mut peer = Peer::connect(Arc::clone(&service));
+    peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+    peer.send(text_input(2, "held")).await;
+    peer.send(text_input(3, "next")).await;
+    peer.send(request_line(4, DAEMON_STATUS)).await;
+
+    let before = peer.take(2).await;
+    let started_before = service.started();
+    service.gate.add_permits(1);
+    let after = peer.take(2).await;
+
+    assert_eq!(
+        (before, started_before, after, service.started()),
+        (
+            vec![answered(1), answered(4)],
+            vec!["held".to_owned()],
+            vec![answered(2), answered(3)],
+            vec!["held".to_owned(), "next".to_owned()],
+        )
+    );
+    peer.close_input().await;
     assert_eq!(peer.remaining().await, Vec::new());
 }
 
