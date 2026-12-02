@@ -13,7 +13,7 @@ use crate::cdp::page::{
     NavigatedWithinDocument, SetLifecycleEventsEnabled, StopLoading,
 };
 use crate::cdp::target::{CloseTarget, CreateTarget, GetTargetInfo, TargetInfo};
-use crate::cdp::{BrowserContextId, FrameId};
+use crate::cdp::{BrowserContextId, FrameId, TargetId};
 use crate::{CdpError, Connection, Event, EventStream, PageSession, StreamEnd};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -116,29 +116,7 @@ impl Tab {
                 browser_context_id: Some(context.clone()),
             })
             .await?;
-        let set_up = async {
-            let page = connection.attach(&created.target_id).await?;
-            page.call(&page::Enable {}).await?;
-            page.call(&SetLifecycleEventsEnabled { enabled: true })
-                .await?;
-            page.call(&SetDeviceMetricsOverride {
-                width: viewport.width,
-                height: viewport.height,
-                device_scale_factor: 1.0,
-                mobile: false,
-            })
-            .await?;
-            let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
-            let dialogs = Arc::default();
-            answer_dialogs(page.clone(), Arc::clone(&dialogs));
-            Ok(Self {
-                connection: connection.clone(),
-                page,
-                frame,
-                dialogs,
-            })
-        };
-        match set_up.await {
+        match Self::adopt(connection, &created.target_id, viewport).await {
             Ok(tab) => Ok(tab),
             Err(error) => {
                 // Best effort: the error says what went wrong either way.
@@ -150,6 +128,36 @@ impl Tab {
                 Err(error)
             }
         }
+    }
+
+    /// Takes over the page `target`, which the browser already has, such
+    /// as a tab a page opened, and renders it at `viewport`. A page it is
+    /// loading goes on loading.
+    pub async fn adopt(
+        connection: &Connection,
+        target: &TargetId,
+        viewport: Viewport,
+    ) -> Result<Self, CdpError> {
+        let page = connection.attach(target).await?;
+        page.call(&page::Enable {}).await?;
+        page.call(&SetLifecycleEventsEnabled { enabled: true })
+            .await?;
+        page.call(&SetDeviceMetricsOverride {
+            width: viewport.width,
+            height: viewport.height,
+            device_scale_factor: 1.0,
+            mobile: false,
+        })
+        .await?;
+        let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
+        let dialogs = Arc::default();
+        answer_dialogs(page.clone(), Arc::clone(&dialogs));
+        Ok(Self {
+            connection: connection.clone(),
+            page,
+            frame,
+            dialogs,
+        })
     }
 
     /// The tab's session, for calls this type does not wrap.

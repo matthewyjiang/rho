@@ -113,6 +113,21 @@ impl Command for GetTargetInfo {
     type Response = TargetInfoResult;
 }
 
+/// `Target.getTargets`: every target the browser has, in every context.
+#[derive(Debug, Clone, Serialize)]
+pub struct GetTargets {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Targets {
+    pub target_infos: Vec<TargetInfo>,
+}
+
+impl Command for GetTargets {
+    const METHOD: &'static str = "Target.getTargets";
+    type Response = Targets;
+}
+
 /// `Target.attachedToTarget`: a session opened. It arrives before the
 /// response to the attach that caused it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
