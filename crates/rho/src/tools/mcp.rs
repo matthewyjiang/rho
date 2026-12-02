@@ -24,6 +24,7 @@ mod http_client;
 pub(crate) mod inflight;
 pub(crate) mod oauth;
 mod probe;
+mod probe_redaction;
 mod probe_stores;
 pub(crate) mod progress;
 pub(crate) mod prompt_command;

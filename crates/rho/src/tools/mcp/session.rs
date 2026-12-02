@@ -109,15 +109,16 @@ impl McpLaunch {
         environment: &Ambient,
         secrets: BTreeMap<String, String>,
     ) -> Self {
-        let (named, path) = match &server.transport {
-            McpTransport::Stdio { env_from_env, .. } => (env_from_env.values(), environment.path()),
-            McpTransport::StreamableHttp {
-                headers_from_env, ..
-            } => (headers_from_env.values(), None),
+        let path = match &server.transport {
+            McpTransport::Stdio { .. } => environment.path(),
+            McpTransport::StreamableHttp { .. } => None,
         };
         Self {
             server: server.clone(),
-            variables: named
+            variables: server
+                .transport
+                .variables_read()
+                .values()
                 .map(|variable| (variable.clone(), environment.read(variable)))
                 .collect(),
             path,

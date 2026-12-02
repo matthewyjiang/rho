@@ -43,7 +43,6 @@ pub(super) async fn probe(
                 unsaved: BTreeMap::new(),
                 stored: McpProbeStoredSecrets::Read,
                 tokens: McpProbeTokens::Saved,
-                kept: Vec::new(),
             };
             (identity, server, secrets)
         }
@@ -123,13 +122,12 @@ fn draft_server(
             unsaved,
             stored: McpProbeStoredSecrets::Skip,
             tokens: McpProbeTokens::Scratch,
-            kept: Vec::new(),
         };
         return Ok((UNNAMED.to_owned(), server, secrets));
     };
     validate_identity(&identity).map_err(|error| invalid_params(format!("{error:#}")))?;
     let saved = config.servers.get(&identity);
-    let kept = keep(&mut server.transport, saved, &draft.keep)?;
+    keep(&mut server.transport, saved, &draft.keep)?;
     let tokens = match saved {
         Some(saved) if same_login(&saved.transport, &server.transport) => McpProbeTokens::Saved,
         Some(_) | None => McpProbeTokens::Scratch,
@@ -138,20 +136,17 @@ fn draft_server(
         unsaved,
         stored: McpProbeStoredSecrets::Read,
         tokens,
-        kept,
     };
     Ok((identity, server, secrets))
 }
 
 /// Copies into `draft` each `headers` or `env` entry of `saved` that `slots`
-/// names, as a `rho/mcp/config/set` put keeps it, and returns the copied
-/// values.
+/// names, as a `rho/mcp/config/set` put keeps it.
 fn keep(
     draft: &mut McpTransport,
     saved: Option<&McpServerConfig>,
     slots: &[McpSecretSlot],
-) -> Result<Vec<String>, RpcError> {
-    let mut kept = Vec::with_capacity(slots.len());
+) -> Result<(), RpcError> {
     for slot in slots {
         let saved = saved.and_then(|saved| secret_map(&saved.transport, slot.kind));
         let value = saved
@@ -169,15 +164,14 @@ fn keep(
                 slot.name
             ))
         })?;
-        if target.insert(slot.name.clone(), value.clone()).is_some() {
+        if target.insert(slot.name.clone(), value).is_some() {
             return Err(invalid_params(format!(
                 "the draft sets `{}` and keeps it too",
                 slot.name
             )));
         }
-        kept.push(value);
     }
-    Ok(kept)
+    Ok(())
 }
 
 /// The `headers` or `env` map of `transport` that holds secrets of `kind`.

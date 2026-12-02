@@ -256,7 +256,11 @@ timeout, and exact environment for every hook, with `status: "untrusted"` on
 project hooks that have not been trusted. A hook whose file sets
 `enabled = false` is listed with `status: "off"`. The file's status wins over
 the hook's own: an off hook in an untrusted project file is listed as
-`untrusted`, and one in a file that does not load as `disabled`.
+`untrusted`. Only `rho/hooks/list`, which lists each hooks file on its own,
+reports `disabled`: the hooks of a file that would load while another hooks
+file is invalid, since a session then runs none. `/hooks` and
+`rho(action="hooks")` name the invalid file under `invalid` and list only
+the hooks the session runs.
 
 Project hooks must name their program by path (`./relative` or absolute), never
 a bare `PATH` name, so trusting a workspace cannot silently bind whatever `PATH`
