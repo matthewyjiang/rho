@@ -188,6 +188,10 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
                  <a href=\"/file\" style=\"top: 100px\">file</a>\
                  <button style=\"top: 150px\" onclick=\"document.title = 'clicked'\">nothing</button>",
             ),
+            "/busy" => (
+                "content-type: text/html",
+                "<img src=\"/hang\"><a href=\"/next\" style=\"position: absolute; left: 0; top: 0; width: 200px; height: 40px\">next</a>",
+            ),
             "/file" => (
                 "content-type: text/plain\r\ncontent-disposition: attachment; filename=file.txt",
                 "a file",
@@ -201,14 +205,34 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
     })
     .await;
     let start = format!("http://{server}/");
+    let busy = format!("http://{server}/busy");
     let cases = [
-        (20.0, Effect::Navigated, format!("http://{server}/next")),
-        (70.0, Effect::Navigated, format!("http://{server}/#here")),
-        (120.0, Effect::Stayed, start.clone()),
-        (170.0, Effect::Stayed, start.clone()),
+        (
+            &start,
+            20.0,
+            Effect::Navigated,
+            format!("http://{server}/next"),
+        ),
+        (
+            &start,
+            70.0,
+            Effect::Navigated,
+            format!("http://{server}/#here"),
+        ),
+        (&start, 120.0, Effect::Stayed, start.clone()),
+        (&start, 170.0, Effect::Stayed, start.clone()),
+        // Ready at an almost idle network while its image still loads, so
+        // the frame is loading when the click starts a navigation: Chrome
+        // 158 still sent frameStartedLoading, from the browser's side.
+        (
+            &busy,
+            20.0,
+            Effect::Navigated,
+            format!("http://{server}/next"),
+        ),
     ];
-    for (y, expected, url) in cases {
-        tab.load(&start, LIMIT).await.unwrap();
+    for (page, y, expected, url) in cases {
+        tab.load(page, LIMIT).await.unwrap();
         let watch = tab.watch();
         for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
             within(tab.page().call(&DispatchMouseEvent {
@@ -391,6 +415,9 @@ async fn the_browser_checks_every_page_it_loads() {
 
 /// Serves HTTP on this machine, answering each request for a path with
 /// `respond(path)`, a whole response.
+/// A path [`serve`] never answers, keeping the request open.
+const HANG: &str = "/hang";
+
 async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -405,6 +432,9 @@ async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                if path == HANG {
+                    return std::future::pending().await;
+                }
                 let _ = stream.write_all(respond(&path).as_bytes()).await;
             });
         }
