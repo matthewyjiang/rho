@@ -10,13 +10,15 @@ use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::SessionBrowser;
-use rho_browser::cdp::dom::ScrollIntoViewIfNeeded;
+use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
-use rho_browser::cdp::runtime::{Evaluate, ExecutionContextId};
+use rho_browser::cdp::runtime::{
+    CallArgument, CallFunctionOn, Evaluate, ExecutionContextId, ReleaseObject,
+};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId};
 use rho_browser::manager::Context;
-use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
@@ -240,6 +242,23 @@ impl Tabs {
 }
 
 impl OpenTab {
+    /// `tab`, as the tool code sees an open tab, for tests that drive a real
+    /// browser.
+    #[cfg(test)]
+    pub(super) fn of(tab: Tab) -> Self {
+        Self {
+            id: "tab-1".to_owned(),
+            tab,
+            refs: Refs::default(),
+            world: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn tab(&self) -> &Tab {
+        &self.tab
+    }
+
     /// The loader of the tab's current document, after which its refs
     /// follow.
     pub(super) async fn document(&mut self) -> Result<String, ToolError> {
@@ -251,6 +270,20 @@ impl OpenTab {
             .loader_id;
         self.refs.follow(&loader);
         Ok(loader)
+    }
+
+    /// The node `element`, a ref such as `ref_3`, names in the tab's
+    /// current document.
+    pub(super) async fn node(&mut self, element: &str) -> Result<BackendNodeId, ToolError> {
+        let loader = self.document().await?;
+        self.refs
+            .node(element, &loader)
+            .map_err(|error| execution(error.to_string()))
+    }
+
+    /// Starts watching for a navigation an input sets off.
+    pub(super) fn watch(&self) -> Watch {
+        self.tab.watch()
     }
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
@@ -306,25 +339,29 @@ impl OpenTab {
             .map_err(|error| execution(format!("the browser could not do that: {error}")))
     }
 
-    /// Runs `expression` in rho's isolated world of the tab's document,
-    /// where the page's own scripts cannot change what it sees, and returns
-    /// its value.
-    pub(super) async fn evaluate(&mut self, expression: &str) -> Result<Value, ToolError> {
+    /// rho's isolated world of the tab's document, where the page's own
+    /// scripts cannot change what rho's scripts see.
+    async fn world(&mut self) -> Result<ExecutionContextId, ToolError> {
         let loader = self.document().await?;
-        let world = match &self.world {
-            Some((world_loader, world)) if *world_loader == loader => *world,
-            _ => {
-                let world = self
-                    .call(&CreateIsolatedWorld {
-                        frame_id: self.tab.frame().clone(),
-                        world_name: "rho".to_owned(),
-                    })
-                    .await?
-                    .execution_context_id;
-                self.world = Some((loader, world));
-                world
+        if let Some((world_loader, world)) = &self.world {
+            if *world_loader == loader {
+                return Ok(*world);
             }
-        };
+        }
+        let world = self
+            .call(&CreateIsolatedWorld {
+                frame_id: self.tab.frame().clone(),
+                world_name: "rho".to_owned(),
+            })
+            .await?
+            .execution_context_id;
+        self.world = Some((loader, world));
+        Ok(world)
+    }
+
+    /// Runs `expression` in rho's isolated world and returns its value.
+    pub(super) async fn evaluate(&mut self, expression: &str) -> Result<Value, ToolError> {
+        let world = self.world().await?;
         let evaluated = self
             .call(&Evaluate {
                 expression: expression.to_owned(),
@@ -340,6 +377,52 @@ impl OpenTab {
             )));
         }
         Ok(evaluated.result.value.unwrap_or(Value::Null))
+    }
+
+    /// Calls `function` in rho's isolated world with `node`, which
+    /// `element` names, as `this`, and returns its value.
+    pub(super) async fn call_on(
+        &mut self,
+        node: BackendNodeId,
+        element: &str,
+        function: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Value, ToolError> {
+        let world = self.world().await?;
+        let resolved = within_limit(self.tab.page().call(&ResolveNode {
+            backend_node_id: node,
+            execution_context_id: world,
+        }))
+        .await;
+        let object = match resolved {
+            Ok(resolved) => resolved.object.object_id,
+            // The browser no longer has the node.
+            Err(CallError::Browser(CdpError::Protocol { .. })) => None,
+            Err(error) => return Err(execution(format!("the browser could not do that: {error}"))),
+        }
+        .ok_or_else(|| execution(StaleRef(element.to_owned()).to_string()))?;
+        let called = self
+            .call(&CallFunctionOn {
+                function_declaration: function.to_owned(),
+                object_id: object.clone(),
+                arguments: arguments
+                    .into_iter()
+                    .map(|value| CallArgument { value })
+                    .collect(),
+                return_by_value: true,
+                await_promise: false,
+            })
+            .await;
+        // Best effort: the handle goes with the document anyway.
+        let _ = answer(self.tab.page().call(&ReleaseObject { object_id: object })).await;
+        let called = called?;
+        if let Some(exception) = called.exception_details {
+            return Err(execution(format!(
+                "the browser could not do that: {}",
+                exception.text
+            )));
+        }
+        Ok(called.result.value.unwrap_or(Value::Null))
     }
 }
 

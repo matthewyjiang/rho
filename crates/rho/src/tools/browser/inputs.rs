@@ -1,10 +1,13 @@
 //! Each browser tool's input, parsed and checked before the browser starts,
 //! so a bad call costs nothing.
 
-use super::schema::{Action, DEFAULT_NOTCHES, SCROLL_NOTCHES, WAIT_SECONDS};
+use super::actions::{Pointer, Target};
+use super::keys::{self, Chord};
+use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
 use super::snapshot::Filter;
 use super::tabs::VIEWPORT;
 use super::text::{self, Destination};
+use rho_browser::cdp::input::{Modifiers, MouseButton};
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde::Deserialize;
 use serde_json::Value;
@@ -51,6 +54,28 @@ pub(super) enum TabsRequest {
     },
     ScrollTo {
         element: String,
+        tab_id: Option<String>,
+    },
+    Point {
+        pointer: Pointer,
+        target: Target,
+        modifiers: Modifiers,
+        tab_id: Option<String>,
+    },
+    Type {
+        text: String,
+        tab_id: Option<String>,
+    },
+    Key {
+        /// As the model wrote it, for the reply.
+        text: String,
+        chords: Vec<Chord>,
+        repeat: u8,
+        tab_id: Option<String>,
+    },
+    FormInput {
+        element: String,
+        value: Value,
         tab_id: Option<String>,
     },
     NewTab,
@@ -105,6 +130,19 @@ enum ReadFilter {
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 enum CoordinateTarget {
     Coordinate { x: i64, y: i64 },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum AnyTarget {
+    Coordinate {
+        x: i64,
+        y: i64,
+    },
+    Ref {
+        #[serde(rename = "ref")]
+        element: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -244,6 +282,112 @@ impl Request {
                 let RefTarget::Ref { element } = input.target;
                 TabsRequest::ScrollTo {
                     element,
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::LeftClick
+            | Action::RightClick
+            | Action::MiddleClick
+            | Action::DoubleClick
+            | Action::TripleClick
+            | Action::Hover => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    target: AnyTarget,
+                    modifiers: Option<String>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                let click = |button, count| Pointer::Click { button, count };
+                let pointer = match action {
+                    Action::RightClick => click(MouseButton::Right, 1),
+                    Action::MiddleClick => click(MouseButton::Middle, 1),
+                    Action::DoubleClick => click(MouseButton::Left, 2),
+                    Action::TripleClick => click(MouseButton::Left, 3),
+                    Action::Hover if input.modifiers.is_some() => {
+                        return Err(invalid("hover takes no modifiers"));
+                    }
+                    Action::Hover => Pointer::Hover,
+                    _ => click(MouseButton::Left, 1),
+                };
+                let target = match input.target {
+                    AnyTarget::Coordinate { x, y } => {
+                        let (x, y) = point(x, y)?;
+                        Target::Point { x, y }
+                    }
+                    AnyTarget::Ref { element } => Target::Ref(element),
+                };
+                let modifiers = match input.modifiers.as_deref() {
+                    None | Some("") => Modifiers::NONE,
+                    Some(text) => keys::modifiers(text).map_err(invalid)?,
+                };
+                TabsRequest::Point {
+                    pointer,
+                    target,
+                    modifiers,
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::Type => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    text: String,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::Type {
+                    text: input.text,
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::Key => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    text: String,
+                    repeat: Option<u8>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                let repeat = input.repeat.unwrap_or(1);
+                if !KEY_REPEAT.contains(&repeat) {
+                    return Err(invalid(format!(
+                        "repeat must be {} to {}; got {repeat}",
+                        KEY_REPEAT.start(),
+                        KEY_REPEAT.end()
+                    )));
+                }
+                TabsRequest::Key {
+                    chords: keys::sequence(&input.text).map_err(invalid)?,
+                    text: input.text,
+                    repeat,
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::FormInput => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    target: RefTarget,
+                    value: Value,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                if !matches!(
+                    input.value,
+                    Value::String(_) | Value::Number(_) | Value::Bool(_)
+                ) {
+                    return Err(invalid(format!(
+                        "value must be a string, number or boolean; got {}",
+                        input.value
+                    )));
+                }
+                let RefTarget::Ref { element } = input.target;
+                TabsRequest::FormInput {
+                    element,
+                    value: input.value,
                     tab_id: input.tab_id,
                 }
             }

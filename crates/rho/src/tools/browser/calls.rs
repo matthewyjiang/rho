@@ -3,9 +3,9 @@
 
 use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
-use super::tabs::{execution, Held, SessionTabs};
+use super::tabs::{execution, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{reads, view};
+use super::{actions, reads, view};
 use crate::browser::{connect, navigation};
 use rho_browser::tab::{LoadError, Step};
 use rho_sdk::model::{ImageContent, ToolSpec};
@@ -115,6 +115,39 @@ impl BrowserTool {
             } => view::scroll(tabs.get(tab_id.as_deref())?, x, y, direction, notches).await,
             TabsRequest::ScrollTo { element, tab_id } => {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
+            }
+            TabsRequest::Point {
+                pointer,
+                target,
+                modifiers,
+                tab_id,
+            } => {
+                let open = tabs.get(tab_id.as_deref())?;
+                let done = actions::point(open, pointer, &target, modifiers).await?;
+                acted(tabs, tab_id.as_deref(), done).await
+            }
+            TabsRequest::Type { text, tab_id } => {
+                let done = actions::type_text(tabs.get(tab_id.as_deref())?, &text).await?;
+                acted(tabs, tab_id.as_deref(), done).await
+            }
+            TabsRequest::Key {
+                text,
+                chords,
+                repeat,
+                tab_id,
+            } => {
+                let open = tabs.get(tab_id.as_deref())?;
+                let done = actions::press_keys(open, &text, &chords, repeat).await?;
+                acted(tabs, tab_id.as_deref(), done).await
+            }
+            TabsRequest::FormInput {
+                element,
+                value,
+                tab_id,
+            } => {
+                let open = tabs.get(tab_id.as_deref())?;
+                let done = actions::form_input(open, &element, &value).await?;
+                acted(tabs, tab_id.as_deref(), done).await
             }
             TabsRequest::NewTab => {
                 let id = tabs.open(&held.context).await?.id.clone();
@@ -248,6 +281,28 @@ async fn navigate(
         text.push_str(&text::tab_context(&lines, &id));
     }
     Ok(Reply::text(text))
+}
+
+/// `done`, what an action did on tab `tab_id`, followed by the dialogs the
+/// page opened meanwhile and the tab list when it changed, such as when the
+/// action navigated.
+async fn acted(
+    tabs: &mut Tabs,
+    tab_id: Option<&str>,
+    mut done: String,
+) -> Result<Reply, ToolError> {
+    let open = tabs.get(tab_id)?;
+    let id = open.id.clone();
+    if let Some(dialogs) = text::dialogs(&open.take_dialogs()) {
+        done.push_str("\n\n");
+        done.push_str(&dialogs);
+    }
+    let lines = tabs.lines().await;
+    if tabs.note_shown(&lines) {
+        done.push_str("\n\n");
+        done.push_str(&text::tab_context(&lines, &id));
+    }
+    Ok(Reply::text(done))
 }
 
 /// What Chrome reports for a page whose connection rho's proxy did not

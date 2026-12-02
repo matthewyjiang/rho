@@ -8,9 +8,9 @@
 
 use crate::cdp::emulation::SetDeviceMetricsOverride;
 use crate::cdp::page::{
-    self, DialogKind, GetFrameTree, GetNavigationHistory, HandleJavaScriptDialog,
-    JavascriptDialogOpening, LifecycleEvent, NavigateToHistoryEntry, NavigatedWithinDocument,
-    SetLifecycleEventsEnabled, StopLoading,
+    self, DialogKind, FrameStartedLoading, FrameStoppedLoading, GetFrameTree, GetNavigationHistory,
+    HandleJavaScriptDialog, JavascriptDialogOpening, LifecycleEvent, NavigateToHistoryEntry,
+    NavigatedWithinDocument, SetLifecycleEventsEnabled, StopLoading,
 };
 use crate::cdp::target::{CloseTarget, CreateTarget, GetTargetInfo, TargetInfo};
 use crate::cdp::{BrowserContextId, FrameId};
@@ -219,11 +219,11 @@ impl Tab {
     /// that times out, or whose caller gives up on it, is stopped: a
     /// navigation still waiting for its server holds up the page's other
     /// commands.
-    async fn within(
+    async fn within<T>(
         &self,
         limit: Duration,
-        load: impl std::future::Future<Output = Result<(), LoadError>>,
-    ) -> Result<(), LoadError> {
+        load: impl std::future::Future<Output = Result<T, LoadError>>,
+    ) -> Result<T, LoadError> {
         let mut unfinished = StopOnDrop(Some(self.page.clone()));
         let loaded = tokio::time::timeout(limit, load).await;
         let page = unfinished.0.take().expect("set above");
@@ -247,6 +247,16 @@ impl Tab {
                 Err(StreamEnd::Lagged) => return Ok(()),
                 Err(StreamEnd::Closed) => return Err(LoadError::Closed),
             }
+        }
+    }
+
+    /// Starts watching for a navigation an input sets off, such as a click
+    /// on a link. Call it before sending the input, then wait with
+    /// [`Watch::settle`].
+    pub fn watch(&self) -> Watch {
+        Watch {
+            events: self.page.events(),
+            tab: self.clone(),
         }
     }
 
@@ -275,6 +285,90 @@ impl Tab {
             })
             .await
             .map(|_| ())
+    }
+}
+
+/// What an input, such as a click or a key, did to its tab's page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// The page stayed where it was.
+    Stayed,
+    /// The tab navigated, within its document or to a new one, which is
+    /// ready to read.
+    Navigated,
+}
+
+/// A watch for the navigation an input may set off, from [`Tab::watch`].
+#[derive(Debug)]
+pub struct Watch {
+    tab: Tab,
+    events: EventStream,
+}
+
+impl Watch {
+    /// Waits for the input sent since [`Tab::watch`] to take effect: until
+    /// `drawn` resolves, which the caller makes resolve once the page has
+    /// drawn a frame or two since the input, unless the tab starts a
+    /// navigation first. Then it waits until the page it leads to is ready,
+    /// as [`Tab::load`] does, for at most `limit`. A navigation that ends
+    /// with no new document, such as one that became a download, leaves the
+    /// page where it was.
+    ///
+    /// A navigation the page starts later, such as from a timer, is not
+    /// waited for. One that starts at once may hold `drawn` up, as a page
+    /// waiting for its next document may stop drawing.
+    pub async fn settle(
+        mut self,
+        drawn: impl std::future::Future<Output = ()>,
+        limit: Duration,
+    ) -> Result<Effect, LoadError> {
+        let frame = self.tab.frame.clone();
+        tokio::pin!(drawn);
+        loop {
+            tokio::select! {
+                // Events first: one that came before `drawn` resolved is
+                // already queued when it does.
+                biased;
+                event = self.events.recv() => match event {
+                    Ok(event) => {
+                        if let Some(Ok(started)) = event.parse::<FrameStartedLoading>() {
+                            if started.frame_id == frame {
+                                break;
+                            }
+                        }
+                    }
+                    // Thousands of events since the input: whatever it set
+                    // off is well under way.
+                    Err(StreamEnd::Lagged) => return Ok(Effect::Navigated),
+                    Err(StreamEnd::Closed) => return Err(LoadError::Closed),
+                },
+                () = &mut drawn => return Ok(Effect::Stayed),
+            }
+        }
+        let tab = self.tab.clone();
+        tab.within(limit, self.until_ready()).await
+    }
+
+    async fn until_ready(mut self) -> Result<Effect, LoadError> {
+        let mut ready = Ready::next_document();
+        loop {
+            match self.events.recv().await {
+                Ok(event) if ready.reached(&event, &self.tab.frame) => {
+                    return Ok(Effect::Navigated)
+                }
+                Ok(event) => {
+                    let stopped = event
+                        .parse::<FrameStoppedLoading>()
+                        .and_then(Result::ok)
+                        .is_some_and(|stopped| stopped.frame_id == self.tab.frame);
+                    if stopped && ready == Ready::next_document() {
+                        return Ok(Effect::Stayed);
+                    }
+                }
+                Err(StreamEnd::Lagged) => return Ok(Effect::Navigated),
+                Err(StreamEnd::Closed) => return Err(LoadError::Closed),
+            }
+        }
     }
 }
 

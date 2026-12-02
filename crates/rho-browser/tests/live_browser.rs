@@ -2,9 +2,11 @@
 //! and run with `cargo test -p rho-browser --test live_browser -- --ignored`.
 
 use pretty_assertions::assert_eq;
+use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
+use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
-use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport};
+use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
 use rho_browser::{guard, proxy, Browser, LaunchOptions};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -150,6 +152,96 @@ async fn a_tab_loads_pages_and_steps_through_history() {
         .client_width;
     assert_eq!(width, 640.0);
     within(tab.close()).await.unwrap();
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: after an input, the tab waits for the page it led to when the
+// input starts a navigation, to a new document or within its own; a click
+// that navigates nowhere, or to a download, which brings no new document,
+// leaves the page where it was without waiting out the limit.
+// Owner: tab, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn an_input_is_waited_for_until_it_takes_effect() {
+    const LIMIT: Duration = Duration::from_secs(5);
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let connection = browser.connection();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap();
+    let server = serve(|path| {
+        let (headers, body) = match path {
+            "/" => (
+                "content-type: text/html",
+                "<style>a, button { position: absolute; left: 0; width: 200px; height: 40px; }</style>\
+                 <a href=\"/next\" style=\"top: 0\">next</a>\
+                 <a href=\"#here\" style=\"top: 50px\">anchor</a>\
+                 <a href=\"/file\" style=\"top: 100px\">file</a>\
+                 <button style=\"top: 150px\" onclick=\"document.title = 'clicked'\">nothing</button>",
+            ),
+            "/file" => (
+                "content-type: text/plain\r\ncontent-disposition: attachment; filename=file.txt",
+                "a file",
+            ),
+            _ => ("content-type: text/html", "<title>next</title>"),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\n{headers}\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await;
+    let start = format!("http://{server}/");
+    let cases = [
+        (20.0, Effect::Navigated, format!("http://{server}/next")),
+        (70.0, Effect::Navigated, format!("http://{server}/#here")),
+        (120.0, Effect::Stayed, start.clone()),
+        (170.0, Effect::Stayed, start.clone()),
+    ];
+    for (y, expected, url) in cases {
+        tab.load(&start, LIMIT).await.unwrap();
+        let watch = tab.watch();
+        for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
+            within(tab.page().call(&DispatchMouseEvent {
+                kind,
+                x: 100.0,
+                y,
+                button: Some(MouseButton::Left),
+                click_count: Some(1),
+                modifiers: Modifiers::NONE,
+                delta_x: None,
+                delta_y: None,
+            }))
+            .await
+            .unwrap();
+        }
+        let drawn = async {
+            let _ = tab
+                .page()
+                .call(&Evaluate {
+                    expression: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))".to_owned(),
+                    context_id: None,
+                    return_by_value: true,
+                    await_promise: true,
+                })
+                .await;
+        };
+        let effect = watch.settle(drawn, LIMIT).await;
+        assert_eq!(
+            (effect, within(tab.info()).await.unwrap().url),
+            (Ok(expected), url),
+            "y {y}"
+        );
+    }
     within(browser.close()).await.expect("the exit status");
 }
 

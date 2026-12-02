@@ -122,6 +122,31 @@ impl EventKind for LifecycleEvent {
     const METHOD: &'static str = "Page.lifecycleEvent";
 }
 
+/// `Page.frameStartedLoading`: the frame began a navigation, to a new
+/// document or within its own. It comes within milliseconds of the click,
+/// key or script that set it off, before the server answers.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameStartedLoading {
+    pub frame_id: FrameId,
+}
+
+impl EventKind for FrameStartedLoading {
+    const METHOD: &'static str = "Page.frameStartedLoading";
+}
+
+/// `Page.frameStoppedLoading`: the frame's navigation ended, whether or not
+/// it brought a new document: one that became a download brings none.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameStoppedLoading {
+    pub frame_id: FrameId,
+}
+
+impl EventKind for FrameStoppedLoading {
+    const METHOD: &'static str = "Page.frameStoppedLoading";
+}
+
 /// `Page.navigatedWithinDocument`: the frame moved within its document,
 /// such as to an anchor or through the History API, loading nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

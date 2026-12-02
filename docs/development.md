@@ -100,6 +100,13 @@ RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
   cargo test -p rho-browser --test live_browser -- --ignored
 ```
 
+The tools' page actions have live tests of their own in `rho-coding-agent`, ignored the same way:
+
+```bash
+RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
+  cargo test -p rho-coding-agent --lib tools::browser::actions -- --ignored
+```
+
 Each release pins one chrome-headless-shell build, with the sha256 and size of each platform's archive, since Chrome for Testing publishes no checksums. To move the pin, for example before a release:
 
 ```bash
