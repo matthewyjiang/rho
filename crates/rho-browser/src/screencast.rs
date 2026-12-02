@@ -1,0 +1,169 @@
+//! A tab's frames as it draws, for someone watching it.
+//!
+//! A [`Screencast`] attaches a session of its own to the tab, so it neither
+//! sees nor disturbs the session the tab's driver uses, and several can
+//! watch one tab at once, each at its own size. The browser sends at most
+//! three frames ahead of [`Screencast::ack`] (see [`FrameAck`]), so the
+//! watcher paces the stream: a page that does not change sends one frame,
+//! and one that does sends as fast as frames are acked, up to its frame
+//! rate.
+
+use crate::cdp::page::{ImageFormat, ScreencastFrame, ScreencastFrameAck, StartScreencast};
+use crate::cdp::target::DetachFromTarget;
+use crate::cdp::TargetId;
+use crate::{CdpError, Connection, EventStream, PageSession};
+use base64::Engine;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The largest frame a watcher draws, in pixels: frames are scaled down to
+/// fit it, keeping their shape, and never up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    pub max_width: u32,
+    pub max_height: u32,
+}
+
+/// A screencast of one tab, as JPEG frames.
+#[derive(Debug)]
+pub struct Screencast {
+    connection: Connection,
+    page: PageSession,
+    events: EventStream,
+}
+
+/// One frame of a [`Screencast`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// The JPEG image, base64-encoded.
+    pub data: String,
+    /// The image's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// When the browser drew it, in Unix milliseconds.
+    pub at: u64,
+    /// What acks it.
+    pub ack: FrameAck,
+}
+
+/// Acks a frame: a credit for the browser to send one more. The browser
+/// counts the frames it sent and has not had acked, and sends no more while
+/// three are, whichever frames the acks name: every frame of a screencast
+/// carries the same id (an animated page in chrome-headless-shell 158 sent
+/// three unacked frames, all naming id 1, and acking id 1 twice let exactly
+/// two more through). So ack each frame once, however late.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameAck(i64);
+
+impl Screencast {
+    /// Starts a screencast of tab `target` at JPEG `quality` (0 to 100),
+    /// its frames scaled to `fit`.
+    pub async fn start(
+        connection: &Connection,
+        target: &TargetId,
+        fit: Fit,
+        quality: u8,
+    ) -> Result<Self, CdpError> {
+        let page = connection.attach(target).await?;
+        let events = page.events();
+        let started = page
+            .call(&StartScreencast {
+                format: ImageFormat::Jpeg,
+                quality,
+                max_width: fit.max_width,
+                max_height: fit.max_height,
+            })
+            .await;
+        let screencast = Self {
+            connection: connection.clone(),
+            page,
+            events,
+        };
+        match started {
+            Ok(_) => Ok(screencast),
+            Err(error) => {
+                screencast.stop().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// The next frame, or `None` once the tab closed or the browser went
+    /// away. A frame whose image has no size the JPEG states is acked and
+    /// skipped.
+    pub async fn next(&mut self) -> Option<Frame> {
+        loop {
+            let event = self.events.recv().await.ok()?;
+            let Some(Ok(frame)) = event.parse::<ScreencastFrame>() else {
+                continue;
+            };
+            let ack = FrameAck(frame.session_id);
+            let Some((width, height)) = jpeg_size(&frame.data) else {
+                tracing::debug!("skipped a screencast frame whose JPEG states no size");
+                self.ack(ack).await.ok()?;
+                continue;
+            };
+            let at = match frame.metadata.timestamp {
+                Some(seconds) => (seconds * 1000.0) as u64,
+                None => SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| since.as_millis() as u64),
+            };
+            return Some(Frame {
+                data: frame.data,
+                width,
+                height,
+                at,
+                ack,
+            });
+        }
+    }
+
+    /// Lets the browser send one more frame, for the frame `ack` came with.
+    pub async fn ack(&self, ack: FrameAck) -> Result<(), CdpError> {
+        self.page
+            .call(&ScreencastFrameAck { session_id: ack.0 })
+            .await
+            .map(|_| ())
+    }
+
+    /// Stops the screencast by detaching its session. The tab stays open.
+    pub async fn stop(self) {
+        // Best effort: a tab or browser that is gone took the session along.
+        let _ = self
+            .connection
+            .call(&DetachFromTarget {
+                session_id: self.page.session_id().clone(),
+            })
+            .await;
+    }
+}
+
+/// The width and height a base64 JPEG states in its start-of-frame
+/// segment, or `None` when it states none.
+fn jpeg_size(base64: &str) -> Option<(u32, u32)> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64)
+        .ok()?;
+    let mut rest = bytes.strip_prefix(&[0xFF, 0xD8])?;
+    loop {
+        let [0xFF, marker, high, low, segment @ ..] = rest else {
+            return None;
+        };
+        let length = usize::from(u16::from_be_bytes([*high, *low]));
+        // Start of frame, baseline to lossless (SOF0 to SOF3): precision,
+        // then height and width.
+        if (0xC0..=0xC3).contains(marker) {
+            let [_precision, h1, h2, w1, w2, ..] = segment else {
+                return None;
+            };
+            let height = u16::from_be_bytes([*h1, *h2]);
+            let width = u16::from_be_bytes([*w1, *w2]);
+            return Some((u32::from(width), u32::from(height)));
+        }
+        rest = segment.get(length.checked_sub(2)?..)?;
+    }
+}
+
+#[cfg(test)]
+#[path = "screencast_tests.rs"]
+mod tests;

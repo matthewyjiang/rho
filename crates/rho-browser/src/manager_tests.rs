@@ -262,6 +262,51 @@ async fn a_lost_browser_starts_again_and_says_the_context_was_replaced() {
     }
 }
 
+// Covers: a user's existing context is handed back, tabs and all, only
+// while the browser that has it runs, and asking never starts a browser:
+// not before the first start, not for a user who has no context, not after
+// the browser closed, and not from an earlier launch once another user
+// started the browser again. Owner: browser manager
+#[tokio::test]
+async fn an_existing_context_never_starts_the_browser() {
+    let (core, fakes) = manager();
+    let before_start = within(core.existing_context(&"a")).await.map(|c| id(&c));
+    let first = within(core.context(&"a")).await.unwrap();
+    let running = within(core.existing_context(&"a"))
+        .await
+        .map(|c| (c.opened(), id(&c)));
+    let other_user = within(core.existing_context(&"b")).await.map(|c| id(&c));
+    let first_id = id(&first);
+    drop(first);
+    let generation = core.generation().await.unwrap();
+    let idle = core.unload_if_idle(generation, Instant::now() + IDLE).await;
+    let after_close = within(core.existing_context(&"a")).await.map(|c| id(&c));
+    let restarted = within(core.context(&"b")).await.unwrap();
+    let earlier_launch = within(core.existing_context(&"a")).await.map(|c| id(&c));
+    drop(restarted);
+
+    assert_eq!(
+        (
+            before_start,
+            running,
+            other_user,
+            idle,
+            after_close,
+            earlier_launch,
+            fakes.launches()
+        ),
+        (
+            None,
+            Some((Opened::Reused, first_id)),
+            None,
+            IdleCheck::Unloaded,
+            None,
+            None,
+            2
+        )
+    );
+}
+
 // Covers: a user's context denies downloads, so a page cannot write files
 // even through a full Chrome that would save them to the user's Downloads.
 // Owner: browser manager

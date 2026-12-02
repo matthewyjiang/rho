@@ -2,8 +2,8 @@
 //! members of Anthropic's `browser_toolset_20260801`, which current models
 //! are trained on.
 
-use super::tabs::VIEWPORT;
 use super::text::READ_LIMIT;
+use crate::browser::VIEWPORT;
 use serde_json::{json, Value};
 use std::ops::RangeInclusive;
 use std::time::Duration;

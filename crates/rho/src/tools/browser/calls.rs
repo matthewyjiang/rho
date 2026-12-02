@@ -249,7 +249,7 @@ async fn navigate(
         Destination::Url(url) => Some(url.as_str()),
         Destination::Back | Destination::Forward | Destination::Reload => None,
     };
-    show_loading(browser, held.context.id(), &open.id, new_url);
+    show_loading(browser, held.context.id(), open, new_url);
     let (loaded, target) = match destination {
         Destination::Url(url) => (open.load(url.as_str()).await, url.to_string()),
         Destination::Back => (open.go(Step::Back).await, "the previous page".to_owned()),

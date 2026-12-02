@@ -8,6 +8,7 @@ use crate::browser::view::{shown_tab, BrowserState, BrowserView, ViewTab};
 use crate::browser::Browsers;
 use crate::permission::{PermissionMode, SessionWriteLog};
 use pretty_assertions::assert_eq;
+use rho_browser::cdp::target::GetTargetInfo;
 use rho_sdk::model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall};
 use rho_sdk::provider::{ScriptedProvider, ScriptedTurn};
 use rho_sdk::tool::ToolErrorKind;
@@ -167,7 +168,8 @@ async fn until(
     .clone()
 }
 
-// Covers: a session's browser view follows its calls, each call's card
+// Covers: a session's browser view follows its calls, naming the
+// browser's own tab for each of its tabs, each call's card
 // names the tab it acted on (none for list_tabs), and when the browser
 // closes the view tells how: Unloaded when it went unused and rho closed
 // it, Crashed when it died on its own, its tabs gone either way. A client
@@ -244,6 +246,18 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
     }
     run.outcome().await.unwrap();
     let browsed = view.borrow_and_update().clone();
+    // What the browser shows in the tab each view tab names.
+    let mut shown_in = Vec::new();
+    for tab in &browsed.tabs {
+        let info = held
+            .connection()
+            .call(&GetTargetInfo {
+                target_id: tab.target.clone(),
+            })
+            .await
+            .unwrap();
+        shown_in.push((tab.id.clone(), info.target_info.url));
+    }
     drop(held);
     // Nothing holds the browser now, so it closes once idle.
     let unloaded = until(&mut view, BrowserState::Unloaded).await;
@@ -264,14 +278,26 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
         ..BrowserView::default()
     };
     assert_eq!(
-        (cards, browsed, unloaded, restarted, crashed),
+        (
+            cards,
+            shown_in,
+            browsed.clone(),
+            unloaded,
+            restarted,
+            crashed
+        ),
         (
             vec![tab("tab-1"), tab("tab-2"), None],
+            vec![
+                ("tab-1".to_owned(), page.clone()),
+                ("tab-2".to_owned(), "about:blank".to_owned()),
+            ],
             BrowserView {
                 state: BrowserState::Running,
                 tabs: vec![
                     ViewTab {
                         id: "tab-1".into(),
+                        target: browsed.tabs[0].target.clone(),
                         // Chrome's title for a page without one.
                         title: address.to_string(),
                         url: page.clone(),
@@ -279,6 +305,7 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
                     },
                     ViewTab {
                         id: "tab-2".into(),
+                        target: browsed.tabs[1].target.clone(),
                         title: "about:blank".into(),
                         url: "about:blank".into(),
                         loading: false,

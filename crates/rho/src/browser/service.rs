@@ -9,11 +9,14 @@
 
 use super::config::BrowserConfig;
 use super::view::{BrowserState, BrowserView};
+use super::watch::Watches;
 use super::{start, ReadConfig};
 use crate::daemon::DaemonPaths;
 use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
+use rho_browser::screencast::Fit;
 use rho_browser::{CloseReason, Connection};
+use rho_protocol::{BrowserFrames, BrowserWatchId, BrowserWatchResponse};
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -24,6 +27,7 @@ pub(crate) struct Browsers {
     rho_home: PathBuf,
     read_config: ReadConfig,
     current: tokio::sync::Mutex<Service>,
+    watches: Watches,
 }
 
 /// What a browser call answers once the daemon is stopping.
@@ -53,6 +57,7 @@ impl Browsers {
             rho_home: rho_home.to_path_buf(),
             read_config,
             current: tokio::sync::Mutex::new(Service::NotStarted),
+            watches: Watches::default(),
         }))
     }
 
@@ -65,6 +70,17 @@ impl Browsers {
             view: Arc::new(watch::Sender::new(BrowserView::default())),
             watched: Arc::default(),
         })
+    }
+
+    /// Records that `watch`'s client drew frame `seq` and those before it,
+    /// returning whether the watch runs.
+    pub(crate) fn ack_frame(&self, watch: &BrowserWatchId, seq: u64) -> bool {
+        self.watches.ack(watch, seq)
+    }
+
+    /// Ends `watch`, if it runs.
+    pub(crate) fn unwatch(&self, watch: &BrowserWatchId) {
+        self.watches.unwatch(watch);
     }
 
     /// Closes the browser, if it is running, as the daemon stops. No
@@ -212,6 +228,39 @@ impl SessionBrowser {
         ));
     }
 
+    /// Starts a client's watch of tab `tab`, its frames scaled to `fit`.
+    /// The watch keeps the browser open while it runs.
+    pub(crate) async fn watch(
+        &self,
+        tab: &str,
+        fit: Fit,
+    ) -> Result<(BrowserWatchResponse, BrowserFrames), WatchRefused> {
+        let target = self
+            .view
+            .borrow()
+            .tabs
+            .iter()
+            .find(|shown| shown.id == tab)
+            .map(|shown| shown.target.clone())
+            .ok_or(WatchRefused::NoTab)?;
+        // A watch never starts the browser: one that closed since the view
+        // listed the tab took the tab along.
+        let manager = match &*self.browsers.current.lock().await {
+            Service::Running(current) => Some(current.manager.clone()),
+            Service::NotStarted | Service::Closed => None,
+        };
+        let context = match manager {
+            Some(manager) => manager.existing_context(&self.session).await,
+            None => None,
+        }
+        .ok_or(WatchRefused::NoTab)?;
+        self.browsers
+            .watches
+            .start(context, &target, fit)
+            .await
+            .map_err(|error| WatchRefused::Browser(error.to_string()))
+    }
+
     /// Closes the session's context and its tabs, such as when the session
     /// ends.
     pub(crate) async fn release(&self) {
@@ -223,6 +272,15 @@ impl SessionBrowser {
             manager.release(&self.session).await;
         }
     }
+}
+
+/// Why a watch did not start.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WatchRefused {
+    /// The session has no such tab.
+    NoTab,
+    /// The browser failed, as this says.
+    Browser(String),
 }
 
 /// Waits for the browser of `context` to close, then tells the session's

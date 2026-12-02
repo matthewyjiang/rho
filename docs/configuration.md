@@ -436,7 +436,7 @@ unload_idle_after = "5m"
 
 - `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
-- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
 
 Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser. A change to `[browser]` takes effect on the next browser call, without restarting the daemon; it closes the running browser.
 

@@ -10,7 +10,7 @@ use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::view::ViewTab;
-use crate::browser::SessionBrowser;
+use crate::browser::{SessionBrowser, VIEWPORT};
 use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::runtime::{
@@ -20,19 +20,11 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::manager::Context;
-use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
+use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
 use std::time::Duration;
-
-/// Every tab's size: 1280 by 800 CSS pixels, a common laptop viewport. A
-/// screenshot of it costs ⌈1280/28⌉ × ⌈800/28⌉ = 1,334 image tokens, and
-/// fits the 1,568-pixel edge Claude takes without downscaling.
-pub(super) const VIEWPORT: Viewport = Viewport {
-    width: 1280,
-    height: 800,
-};
 
 /// How many tabs a session may have open, a tripwire rather than a target.
 /// Each heavy real page measured 23 to 153 MB of PSS in chrome-headless-shell
@@ -127,32 +119,35 @@ impl Held<'_> {
     pub(super) async fn show_tabs(&self) {
         let lines = self.tabs.lines().await;
         let current = self.tabs.current().map(str::to_owned);
+        let tabs = lines
+            .into_iter()
+            .zip(&self.tabs.open)
+            .map(|(line, open)| ViewTab {
+                id: line.id,
+                target: open.tab.page().target_id().clone(),
+                title: line.title,
+                url: line.url,
+                loading: false,
+            })
+            .collect();
         self.browser.show_in(self.context.id(), |view| {
-            view.tabs = lines
-                .into_iter()
-                .map(|line| ViewTab {
-                    id: line.id,
-                    title: line.title,
-                    url: line.url,
-                    loading: false,
-                })
-                .collect();
+            view.tabs = tabs;
             view.current = current;
         });
     }
 }
 
-/// Tells `browser`'s clients that tab `id` of `context` is loading, `url`
-/// when it is a new one rather than the page again or a step through its
-/// history.
+/// Tells `browser`'s clients that tab `open` of `context` is loading,
+/// `url` when it is a new one rather than the page again or a step through
+/// its history.
 pub(super) fn show_loading(
     browser: &SessionBrowser,
     context: &BrowserContextId,
-    id: &str,
+    open: &OpenTab,
     url: Option<&str>,
 ) {
     browser.show_in(context, |view| {
-        match view.tabs.iter_mut().find(|tab| tab.id == id) {
+        match view.tabs.iter_mut().find(|tab| tab.id == open.id) {
             Some(tab) => {
                 if let Some(url) = url {
                     url.clone_into(&mut tab.url);
@@ -160,7 +155,8 @@ pub(super) fn show_loading(
                 tab.loading = true;
             }
             None => view.tabs.push(ViewTab {
-                id: id.to_owned(),
+                id: open.id.clone(),
+                target: open.tab.page().target_id().clone(),
                 title: String::new(),
                 url: url.unwrap_or_default().to_owned(),
                 loading: true,
@@ -370,7 +366,8 @@ impl Tabs {
         self.open.iter().any(|tab| tab.id == id)
     }
 
-    /// The open tabs with their titles and URLs now.
+    /// The open tabs with their titles and URLs now, in the order of
+    /// `open`.
     pub(super) async fn lines(&self) -> Vec<TabLine> {
         let mut lines = Vec::with_capacity(self.open.len());
         for open in &self.open {
