@@ -121,8 +121,7 @@ pub(in crate::app) use test_support::{
     host_woken_runtime_on, idle_woken_runtime_on, unattended_runtime_on,
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
-pub(crate) use title::TitleJob;
-use title::TitleState;
+pub(crate) use title::{first_user_message, TitleJob, TitleState};
 pub(crate) use tree::{SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};

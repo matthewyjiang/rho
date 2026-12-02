@@ -153,7 +153,7 @@ impl Sandbox {
     /// [`Self::start_daemon`], with the TUI fixture answering the title
     /// agent, whose provider skips the automation fixture: it names a
     /// session "Fixture session title".
-    async fn start_titling_daemon(&self, mode: &str) -> Client {
+    pub(super) async fn start_titling_daemon(&self, mode: &str) -> Client {
         let mut command = self.rho(mode);
         command.env("RHO_TUI_TEST_MODE", "matrix");
         self.spawn_daemon(command, &[]).await.1
