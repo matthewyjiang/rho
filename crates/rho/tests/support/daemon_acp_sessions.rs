@@ -1144,6 +1144,78 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
     );
 }
 
+// Covers: a new session on a runtime whose program the client's machine
+// lacks, asked for by `runtime` or by the runtime's built-in `agent`, is
+// refused at once, with the reason the runtime list gives, and leaves no
+// job, rather than opening and failing its first turn.
+// Owner: daemon session open (sessions/new.rs), with runtimes.rs's reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
+    let sandbox = Sandbox::new();
+    let empty_bin = sandbox.workspace.parent().unwrap().join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).unwrap();
+    let no_claude: ClientEnvironment = sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), empty_bin.display().to_string())])
+        .collect();
+    let client = sandbox.start_daemon("tool-call").await;
+    let listed = client
+        .request::<RuntimeList>(&RuntimeListParams::new(no_claude.clone()))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::ClaudeCli)
+        .and_then(|runtime| runtime.unavailable)
+        .expect("the list says the machine cannot run Claude Code");
+
+    let mut refused = Vec::new();
+    for (runtime, agent) in [
+        (Some(AgentRuntime::ClaudeCli), None),
+        (None, Some("claude-cli".to_owned())),
+    ] {
+        let opening = SessionNewQuery::new(
+            SessionNewParams {
+                cwd: sandbox.workspace.clone(),
+                environment: no_claude.clone(),
+                agent,
+                setup: SessionSetup::default(),
+                parent: None,
+                grant: None,
+                worktree: false,
+            },
+            runtime,
+        );
+        let opened = client
+            .request::<SessionNewQueried>(&opening)
+            .await
+            .map(drop)
+            .map_err(|error| match error {
+                ClientError::Rpc { error, .. } => (error.error_code(), error.message),
+                error => panic!("the open failed outside the protocol: {error}"),
+            });
+        refused.push(opened);
+    }
+    let jobs = client
+        .request::<JobList>(&JobListParams {})
+        .await
+        .unwrap()
+        .jobs;
+
+    let refusal = Err((
+        Some(ErrorCode::SessionOpenFailed),
+        format!("could not open session: {listed}"),
+    ));
+    assert_eq!(
+        (refused, jobs.len()),
+        (vec![refusal.clone(), refusal], 0),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// How a daemon comes to know agy's models.
 #[derive(Debug)]
 enum LearnsAgyModels {

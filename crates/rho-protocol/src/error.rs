@@ -222,8 +222,10 @@ error_codes! {
         SessionNotLoaded = -32016,
         /// The daemon could not open the session, for example because the
         /// config is invalid, the agent a saved session was saved as changed
-        /// or is gone, or the session is a workflow node's, which only its
-        /// workflow continues (#1661).
+        /// or is gone, the session is a workflow node's, which only its
+        /// workflow continues (#1661), or, for a new session on another
+        /// runtime than rho's, the client's machine does not have that
+        /// runtime's program, as [`crate::RuntimeInfo::unavailable`] says.
         SessionOpenFailed = -32008,
         /// The daemon could not open the session because its model's auth
         /// profile has no usable credentials: none are saved or set, the

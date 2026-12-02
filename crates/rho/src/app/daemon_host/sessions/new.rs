@@ -43,7 +43,10 @@ use super::{
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
-    app::{daemon_host::wire::session_to_wire, session_runtime::StartedSessions},
+    app::{
+        daemon_host::{runtimes, wire::session_to_wire},
+        session_runtime::StartedSessions,
+    },
     session::{Session as StoredSession, SessionTarget},
 };
 
@@ -137,6 +140,17 @@ impl Sessions {
             starter.as_ref().map(|starter| &starter.grant),
         );
         let with = OpenWith::under(opening, &environment, setup)?;
+        // Refused now, as `rho/runtime/list` tells the client it would be,
+        // whether `runtime` or `agent` chose the runtime, rather than by
+        // the session's first turn, which may wait for a slot first; and
+        // before a worktree is added for it.
+        let engine = crate::agent::session_engine(agent.as_deref());
+        if let Some(reason) = runtimes::unavailable(engine, &with.environment) {
+            return Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!("could not open session: {reason}"),
+            ));
+        }
         let global = config_for_new(&self.settings).await?;
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
