@@ -152,6 +152,9 @@ struct FeedState {
     /// Whether the session is settled, as the last activity event sent it;
     /// `None` until the first.
     activity: Option<wire::SessionActivity>,
+    /// The session's browser, as the last browser event sent it; `None`
+    /// until the session's browser tools first ran.
+    browser: Option<wire::SessionBrowser>,
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
@@ -283,6 +286,7 @@ impl Feed {
                 usage: None,
                 saved_usage: None,
                 activity: None,
+                browser: None,
                 subscribers: Vec::new(),
                 closed: None,
             }),
@@ -376,6 +380,17 @@ impl Feed {
         };
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
+        }
+    }
+
+    /// Tells attached clients the session's browser is now `browser`,
+    /// unless they already know.
+    pub(super) fn update_browser(&self, browser: wire::SessionBrowser) {
+        let mut state = self.state();
+        if state.browser.as_ref() != Some(&browser) {
+            state.push(wire::SessionEvent::Browser {
+                browser: Box::new(browser),
+            });
         }
     }
 
@@ -629,6 +644,7 @@ impl FeedState {
                 self.pull_requests = (**pull_requests).clone();
             }
             wire::SessionEvent::Activity { state } => self.activity = Some(*state),
+            wire::SessionEvent::Browser { browser } => self.browser = Some((**browser).clone()),
             _ => {}
         }
         let seq = Seq(self.last.0 + 1);
@@ -658,7 +674,8 @@ impl FeedState {
     }
 
     /// What a client resuming from `after` is sent before the live events,
-    /// ending with the session's activity, once the feed reports it.
+    /// ending with the session's browser, once its tools ran, and its
+    /// activity, once the feed reports it.
     fn replay_from(&self, after: Option<&Cursor>) -> (Replay, ReplayEvents) {
         // The replay's buffered events are those after `from`.
         let (replay, events, from) = match after.filter(|cursor| self.resumes(cursor)) {
@@ -678,18 +695,30 @@ impl FeedState {
         // alone outgrew the buffer and was evicted (an activity event never
         // does), so the back says the level only while its seq is the last.
         // NEXT_MAJOR(rho-protocol): report a session's activity as SessionAttachResponse::activity and stop replaying a trailing synthetic SessionEvent::Activity.
-        let said = self.buffer.back().is_some_and(|newest| {
-            newest.event.seq == self.last
-                && newest.event.seq > from
-                && matches!(newest.event.event, wire::SessionEvent::Activity { .. })
+        // A replay that ends with the browser says the activity after it
+        // again.
+        // NEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.
+        let browser = self.browser.clone().map(|browser| {
+            StreamEvent::new(
+                self.last,
+                wire::SessionEvent::Browser {
+                    browser: Box::new(browser),
+                },
+            )
         });
+        let said = browser.is_none()
+            && self.buffer.back().is_some_and(|newest| {
+                newest.event.seq == self.last
+                    && newest.event.seq > from
+                    && matches!(newest.event.event, wire::SessionEvent::Activity { .. })
+            });
         let activity = self
             .activity
             .filter(|_| !said)
             .map(|state| StreamEvent::new(self.last, wire::SessionEvent::Activity { state }));
         let events = ReplayEvents {
-            len: events.len + usize::from(activity.is_some()),
-            events: Box::new(events.events.chain(activity)),
+            len: events.len + usize::from(browser.is_some()) + usize::from(activity.is_some()),
+            events: Box::new(events.events.chain(browser).chain(activity)),
         };
         (replay, events)
     }

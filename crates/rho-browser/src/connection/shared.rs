@@ -39,6 +39,8 @@ pub(super) enum Incoming {
 
 pub(super) struct Shared {
     state: Mutex<State>,
+    /// Why the connection closed, once it has, for callers waiting on it.
+    ended: tokio::sync::watch::Sender<Option<CloseReason>>,
 }
 
 #[derive(Default)]
@@ -77,6 +79,7 @@ impl Shared {
         state.routes.insert(Scope::Browser, Vec::new());
         Self {
             state: Mutex::new(state),
+            ended: tokio::sync::watch::Sender::new(None),
         }
     }
 
@@ -137,6 +140,17 @@ impl Shared {
         self.lock().closed.clone()
     }
 
+    /// Resolves with why the connection closed, once it has.
+    pub(super) async fn wait_closed(&self) -> CloseReason {
+        let mut ended = self.ended.subscribe();
+        let reason = ended
+            .wait_for(Option::is_some)
+            .await
+            // Never fails: `self` holds the sender.
+            .expect("the connection holds its sender");
+        reason.clone().expect("waited for a reason")
+    }
+
     /// Fails every waiting call and ends every event stream. Only the first
     /// reason counts.
     pub(super) fn close(&self, reason: CloseReason) {
@@ -148,7 +162,9 @@ impl Shared {
             let _ = pending.reply.send(Reply::Closed(reason.clone()));
         }
         state.routes.clear();
-        state.closed = Some(reason);
+        state.closed = Some(reason.clone());
+        drop(state);
+        self.ended.send_replace(Some(reason));
     }
 
     /// The reader or writer thread stopped for `reason`. When the pipe

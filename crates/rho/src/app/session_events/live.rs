@@ -562,6 +562,10 @@ impl LiveEvents {
                     .and_then(|output| crate::tools::ui::shown_surface(output.presentation()))
                     .or(reported);
                 finished.content.extend(surface);
+                let tab = result
+                    .output()
+                    .and_then(|output| crate::browser::view::shown_tab(output.presentation()));
+                finished.content.extend(tab);
                 let text = result.output().map(|output| output.content());
                 let linked = self
                     .call_links

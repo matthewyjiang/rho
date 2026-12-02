@@ -138,6 +138,12 @@ impl Connection {
         self.inner.shared.closed()
     }
 
+    /// Resolves with why the connection closed, once it has, such as the
+    /// browser exiting.
+    pub async fn wait_closed(&self) -> CloseReason {
+        self.inner.shared.wait_closed().await
+    }
+
     /// Browser-level events, such as `Target.*`, from now on. The stream ends
     /// when the connection closes, or with [`StreamEnd::Lagged`] if it falls
     /// [`EVENT_BUFFER`] events behind.

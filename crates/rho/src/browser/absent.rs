@@ -28,3 +28,9 @@ impl Browsers {
 
 #[derive(Clone)]
 pub(crate) enum SessionBrowser {}
+
+impl SessionBrowser {
+    pub(crate) fn view(&self) -> tokio::sync::watch::Receiver<super::view::BrowserView> {
+        match *self {}
+    }
+}

@@ -71,6 +71,7 @@ mod acp_turns;
 mod answer_question;
 mod awaited;
 mod background;
+mod browser;
 mod budget;
 mod cache_warm;
 mod capabilities;
@@ -131,6 +132,7 @@ mod worktree;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
+use browser::watch_browser;
 use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
 use child_questions::ChildQuestions;
@@ -251,6 +253,9 @@ struct LoadedSession {
     turn: Mutex<TurnSlot>,
     /// The session's events, as attached clients follow them.
     feed: Feed,
+    /// The session's way to the daemon's browser, when the daemon has one,
+    /// whose changes [`browser`] reports to the feed.
+    browser: Option<crate::browser::SessionBrowser>,
     /// Shared inventory handles; reads never wait for the active turn.
     mcp: Mutex<crate::app::session_mcp::SessionMcp>,
     /// The session's background processes, workflow runs and subagents;
@@ -377,6 +382,7 @@ impl LoadedSession {
             setup,
             owner,
             held_context,
+            browser,
         } = opened;
         let parts = match engine {
             Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
@@ -416,6 +422,7 @@ impl LoadedSession {
             mcp: Mutex::new(mcp),
             background,
             feed,
+            browser,
             job,
             jobs,
             engine: Arc::new(tokio::sync::Mutex::new(Some(engine))),
@@ -667,6 +674,7 @@ impl Sessions {
                     entry.report_activity();
                     self.watch_idle_results(&entry);
                     self.watch_background(&entry);
+                    watch_browser(&entry);
                     self.watch_cache_warm(&entry);
                     self.watch_child_questions(&entry);
                     if let Some(loaded) = tool_sources {

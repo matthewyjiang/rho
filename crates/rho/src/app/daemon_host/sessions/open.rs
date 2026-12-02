@@ -75,6 +75,7 @@ use crate::{
         tools_prompt::ToolSourceLoad,
     },
     browser::Browsers,
+    browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
     session::{Session as StoredSession, SessionPersistence},
@@ -181,6 +182,9 @@ pub(super) struct OpenedSession {
     /// none from here; a new fork's opener sets its word to the model
     /// before adding it.
     pub(super) held_context: PromptContext,
+    /// The session's way to the daemon's browser, shared with its browser
+    /// tools, when the daemon has a browser (see `browser.rs`).
+    pub(super) browser: Option<SessionBrowser>,
 }
 
 /// What a session is opened for.
@@ -508,6 +512,7 @@ async fn open_runtime(
                 },
                 owner: None,
                 held_context: PromptContext::default(),
+                browser: None,
             });
         }
         Err(rho) => rho,
@@ -566,6 +571,10 @@ async fn open_runtime(
         ),
         (ChildAgents::InProcess, IdleTurns::Never) | (ChildAgents::HostThreads, _) => (None, None),
     };
+    // Every session the daemon runs may browse, whoever starts its turns:
+    // the browser needs nothing to wake it.
+    let browser =
+        crate::browser::Browsers::session(services.and_then(|services| services.browsers), &id);
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path,
@@ -580,12 +589,7 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
-            // Every session the daemon runs may browse, whoever starts its
-            // turns: the browser needs nothing to wake it.
-            browser: crate::browser::Browsers::session(
-                services.and_then(|services| services.browsers),
-                &id,
-            ),
+            browser: browser.clone(),
             peer_sessions,
             children,
             idle_turns,
@@ -675,6 +679,7 @@ async fn open_runtime(
         },
         owner,
         held_context: PromptContext::default(),
+        browser,
     })
 }
 

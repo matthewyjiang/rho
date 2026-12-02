@@ -709,3 +709,50 @@ fn replays_end_with_the_activity_and_active_precedes_a_running_state() {
         )
     );
 }
+
+// Covers: once a session's browser was reported, every attach's replay,
+// tail or reset, ends with the current browser and then the activity
+// again, both counted in its length; and a browser event is sent only
+// when the browser changed. A client attaching late would show no browser,
+// or an old one, until the browser next changed.
+// Owner: daemon session feed.
+#[test]
+fn replays_end_with_the_browser_then_the_activity() {
+    let settled = wire::SessionEvent::Activity {
+        state: wire::SessionActivity::Settled,
+    };
+    let running = wire::SessionBrowser::new(
+        wire::BrowserState::Running,
+        vec![wire::BrowserTab::new(
+            "tab-1",
+            "Example Domain",
+            "https://example.com/",
+            false,
+        )],
+        Some("tab-1".into()),
+        wire::BrowserDriver::Agent,
+    );
+    let browser = wire::SessionEvent::Browser {
+        browser: Box::new(running.clone()),
+    };
+    let feed = idle_feed();
+    feed.update_activity(|| false);
+    feed.update_browser(running.clone());
+    feed.update_browser(running);
+
+    assert_eq!(
+        (replay(&feed, None), replay(&feed, cursor(&feed, 2))),
+        (
+            (
+                Replay::Reset,
+                vec![
+                    (1, settled.clone()),
+                    (2, browser.clone()),
+                    (2, browser.clone()),
+                    (2, settled.clone()),
+                ]
+            ),
+            (Replay::Tail, vec![(2, browser), (2, settled)]),
+        )
+    );
+}

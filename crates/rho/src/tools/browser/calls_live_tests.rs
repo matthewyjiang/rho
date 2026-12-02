@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::browser::config::BrowserConfig;
+use crate::browser::view::{shown_tab, BrowserState, BrowserView, ViewTab};
 use crate::browser::Browsers;
 use crate::permission::{PermissionMode, SessionWriteLog};
 use pretty_assertions::assert_eq;
@@ -148,5 +149,146 @@ async fn a_page_action_follows_the_sessions_permission_mode() {
             ),
             (PermissionMode::Supervised, (None, true)),
         ]
+    );
+}
+
+/// Waits for `view` to reach `state`, returning it then.
+async fn until(
+    view: &mut tokio::sync::watch::Receiver<BrowserView>,
+    state: BrowserState,
+) -> BrowserView {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        view.wait_for(|view| view.state == state),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the browser should reach {state:?}"))
+    .unwrap()
+    .clone()
+}
+
+// Covers: a session's browser view follows its calls, each call's card
+// names the tab it acted on (none for list_tabs), and when the browser
+// closes the view tells how: Unloaded when it went unused and rho closed
+// it, Crashed when it died on its own, its tabs gone either way. A client
+// would otherwise show tabs of a browser that is gone, or a crash as a
+// routine unload.
+// Owner: browser tools, as a session runs them
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let config = BrowserConfig {
+        executable: Some(executable.into()),
+        unload_idle_after: Some(Duration::from_millis(500)),
+        ..BrowserConfig::default()
+    };
+    let browsers = Browsers::for_daemon(
+        home.path(),
+        Box::new(move || Box::pin(std::future::ready(config.clone()))),
+    )
+    .unwrap();
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let mut view = browser.view();
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let tool = |action| BrowserTool {
+        tabs: Arc::clone(&tabs),
+        action,
+        max_output_bytes: 50_000,
+    };
+    let address = serve(Arc::new(Mutex::new(Vec::new()))).await;
+    let page = format!("http://{address}/");
+    let call = |id: &str, action: Action, arguments: Value| {
+        ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
+            ToolCall::new(id.into(), action.name().into(), arguments),
+        )]))
+    };
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("scripted", "test", "model"),
+        [
+            call("navigate", Action::Navigate, json!({ "url": page })),
+            call("new_tab", Action::NewTab, json!({})),
+            call("list_tabs", Action::ListTabs, json!({})),
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                "done".into(),
+            )])),
+        ],
+    );
+    let policy = PermissionMode::Supervised
+        .workspace_policy(SessionWriteLog::default(), None)
+        .expect("a checked mode");
+    let runtime = Rho::builder()
+        .provider(provider)
+        .workspace(Workspace::new(home.path()).unwrap())
+        .workspace_policy(policy)
+        .tool(tool(Action::Navigate))
+        .tool(tool(Action::NewTab))
+        .tool(tool(Action::ListTabs))
+        .build()
+        .unwrap();
+    let session = runtime.session(SessionOptions::default()).await.unwrap();
+    // Keeps the browser from its idle unload while the calls run.
+    let held = browser.context().await.unwrap();
+    let mut run = session.start(UserInput::text("browse")).await.unwrap();
+    let mut cards = Vec::new();
+    while let Some(event) = run.next_event().await {
+        if let RunEvent::ToolFinished { result, .. } = event {
+            cards.push(
+                result
+                    .output()
+                    .and_then(|output| shown_tab(output.presentation())),
+            );
+        }
+    }
+    run.outcome().await.unwrap();
+    let browsed = view.borrow_and_update().clone();
+    drop(held);
+    // Nothing holds the browser now, so it closes once idle.
+    let unloaded = until(&mut view, BrowserState::Unloaded).await;
+    let context = browser.context().await.unwrap();
+    let restarted = view.borrow_and_update().state;
+    // Answered or not, the browser dies.
+    let _ = context
+        .connection()
+        .call_raw("Browser.crash", json!({}))
+        .await;
+    let crashed = until(&mut view, BrowserState::Crashed).await;
+    drop(context);
+    browsers.close().await;
+
+    let tab = |id: &str| Some(rho_protocol::ToolContent::Browser { tab: id.into() });
+    let gone = |state| BrowserView {
+        state,
+        ..BrowserView::default()
+    };
+    assert_eq!(
+        (cards, browsed, unloaded, restarted, crashed),
+        (
+            vec![tab("tab-1"), tab("tab-2"), None],
+            BrowserView {
+                state: BrowserState::Running,
+                tabs: vec![
+                    ViewTab {
+                        id: "tab-1".into(),
+                        // Chrome's title for a page without one.
+                        title: address.to_string(),
+                        url: page.clone(),
+                        loading: false,
+                    },
+                    ViewTab {
+                        id: "tab-2".into(),
+                        title: "about:blank".into(),
+                        url: "about:blank".into(),
+                        loading: false,
+                    },
+                ],
+                current: Some("tab-2".into()),
+            },
+            gone(BrowserState::Unloaded),
+            BrowserState::Running,
+            gone(BrowserState::Crashed),
+        )
     );
 }

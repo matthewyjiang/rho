@@ -160,6 +160,7 @@ async fn loaded_session_under(
             setup: rho_protocol::SessionSetup::default(),
             owner: None,
             held_context: Default::default(),
+            browser: None,
         },
         /*auths*/ &[],
         &WakeDir::in_home(root),

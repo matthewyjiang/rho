@@ -15856,7 +15856,7 @@
           "type": "object"
         },
         {
-          "description": "The browser tab the call acted on, by its id, such as `tab-2`, as\nlong as the session has it: a client shows it with\n[`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]\nlists it. A call that failed before it reached a tab has none.",
+          "description": "The browser tab a finished call acted on, opened, or switched to, by\nits id, such as `tab-2`: a client shows it with\n[`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]\nlists it. A call that failed, one about the tab list or one that\nclosed a tab, and a replay of a saved call, have none.",
           "properties": {
             "tab": {
               "type": "string"
