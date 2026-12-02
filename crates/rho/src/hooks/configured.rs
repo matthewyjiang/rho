@@ -22,42 +22,47 @@ use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
 
 /// The user's hooks file under `rho_home`, then, given `project_root`, the
 /// project's, loaded only under `trust` as a session loads it, which it is
-/// listed with. Each is listed whether or not it exists, by the path people write: a project
-/// root comes from a canonical workspace, so verbatim (`\\?\C:\…`) on
-/// Windows.
+/// listed with. Each is listed whether or not it exists, by the path people
+/// write: a project root comes from a canonical workspace, so verbatim
+/// (`\\?\C:\…`) on Windows.
 pub(crate) fn configured_files(
     rho_home: Option<&Path>,
     project_root: Option<&Path>,
     trust: ProjectTrust,
 ) -> Vec<HooksFile> {
-    let user = rho_home.map(|home| (HooksFileScope::User, HooksFileRead::user(home)));
-    let project =
-        project_root.map(|root| (HooksFileScope::Project, HooksFileRead::project(root, trust)));
-    let trust = match trust {
+    // The user's file always loads, so only the project's carries a trust.
+    let listed_trust = match trust {
         ProjectTrust::Trusted => HooksProjectTrust::Trusted,
         ProjectTrust::Untrusted => HooksProjectTrust::Untrusted,
     };
+    let user = rho_home.map(|home| (HooksFileScope::User, None, HooksFileRead::user(home)));
+    let project = project_root.map(|root| {
+        (
+            HooksFileScope::Project,
+            Some(listed_trust),
+            HooksFileRead::project(root, trust),
+        )
+    });
     let files = user
         .into_iter()
         .chain(project)
-        .map(|(scope, mut file)| {
+        .map(|(scope, trust, mut file)| {
             file.path = without_verbatim_prefix(file.path);
-            (scope, file)
+            (scope, trust, file)
         })
         .collect::<Vec<_>>();
     // The first invalid file is the one a session fails on.
     let invalid = files
         .iter()
-        .find(|(_, file)| matches!(file.outcome, HooksFileOutcome::Invalid(_)))
-        .map(|(_, file)| file.path.clone());
+        .find(|(_, _, file)| matches!(file.outcome, HooksFileOutcome::Invalid(_)))
+        .map(|(_, _, file)| file.path.clone());
     files
         .into_iter()
-        .map(|(scope, file)| {
+        .map(|(scope, trust, file)| {
             let listed = listed(scope, file, invalid.as_deref());
-            match scope {
-                HooksFileScope::Project => listed.with_trust(trust),
-                // The user's file always loads; this daemon lists no other.
-                _ => listed,
+            match trust {
+                Some(trust) => listed.with_trust(trust),
+                None => listed,
             }
         })
         .collect()
