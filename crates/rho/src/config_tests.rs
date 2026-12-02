@@ -291,6 +291,7 @@ fn stale_model_alias_saves_the_concrete_model() {
 
 #[test]
 fn provider_base_url_rejects_invalid_or_unsupported_urls() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     for (section, field) in [
         ("[providers.ollama]", "providers.ollama.base_url"),
         (
@@ -447,6 +448,7 @@ fn a_claude_cli_advisor_round_trips_through_save() {
 // Owner: config to compaction wiring
 #[test]
 fn compaction_internal_agent_selects_the_summarizer_model() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig};
     use rho_sdk::ReasoningLevel;
 

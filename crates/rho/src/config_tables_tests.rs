@@ -29,6 +29,7 @@ fn applied(text: &str, table: EditableTable, changes: &[TableChange]) -> String 
 // Owner: config tables.
 #[test]
 fn a_put_replaces_the_whole_entry_and_leaves_the_rest_of_the_file() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let text = r#"# Mine.
 [providers.custom.local]
 # The box under the desk.

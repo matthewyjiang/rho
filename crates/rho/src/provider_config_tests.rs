@@ -151,6 +151,7 @@ fn built_in_providers_resolve_default_endpoint_without_config() {
 // Owner: provider config
 #[test]
 fn custom_openai_compatible_resolves_configured_endpoint() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(
@@ -366,6 +367,7 @@ fn custom_endpoint_options_load_intern_and_persist() {
 // Owner: provider config
 #[test]
 fn invalid_endpoint_options_name_the_offending_field() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let custom = "[providers.custom.cliproxy]\nbase_url = \"http://127.0.0.1:8317/v1\"\n";
     let ollama = "[providers.ollama]\nbase_url = \"http://127.0.0.1:11434/v1\"\n";
     let cases = [

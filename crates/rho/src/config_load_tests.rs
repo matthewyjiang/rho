@@ -59,6 +59,7 @@ auto_compact = true
 // Owner: config save
 #[test]
 fn writing_a_scalar_leaves_providers_byte_identical() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let original = r#"[behavior]
@@ -539,6 +540,7 @@ fn a_leftover_goal_judge_table_is_dropped_quietly() {
 // Owner: config load
 #[test]
 fn custom_provider_shadowed_by_a_builtin_is_skipped_with_a_warning() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let (config, warnings) = parse_settings(
         r#"
 [providers.custom.opencode]

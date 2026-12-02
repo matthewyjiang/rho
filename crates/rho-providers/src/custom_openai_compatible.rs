@@ -231,6 +231,11 @@ where
 }
 
 /// Serializes tests that mutate the process-wide custom provider set.
+///
+/// Loading, editing or running a config with custom hosts interns them, so
+/// a test whose config has any takes this lock too: a host interned again
+/// under the same name with other options replaces the descriptor a locked
+/// test reads.
 #[doc(hidden)]
 pub fn custom_provider_registry_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
