@@ -359,6 +359,61 @@ fn setting_rows_show_values_applies_and_problems() {
     );
 }
 
+// Covers: an empty `spec.help` produces no detail when nothing follows, and
+// prepends neither a leading space before `applies_suffix` nor leading blank
+// lines before a config error.
+// Owner: daemon settings schema → `/config` rows (pure).
+#[test]
+fn empty_help_omits_leading_separators_and_blank_detail() {
+    let empty = |key, label, applies| SettingSpec {
+        help: String::new(),
+        ..spec(key, label, SettingKind::Bool, applies)
+    };
+    let schema = ConfigSchema {
+        categories: vec![ConfigCategory {
+            id: "agent".into(),
+            label: "Agent".into(),
+        }],
+        settings: vec![
+            empty("a.plain", "Plain", Applies::Immediately),
+            empty("a.next", "Next", Applies::NextTurn),
+            empty("a.broken", "Broken", Applies::Immediately),
+        ],
+        file_only: Vec::new(),
+    };
+    let agent = values(
+        "a1",
+        vec![],
+        vec![ConfigError {
+            key: Some(SettingKey::new("a.broken")),
+            message: "bad value".into(),
+        }],
+    );
+    let settings = DaemonSettings::new(
+        schema,
+        Vec::new(),
+        agent,
+        values("t1", Vec::new(), Vec::new()),
+        ListedModels::Listed(models()),
+    );
+    let details: Vec<(String, Option<String>)> =
+        rows(settings.setting_rows(SettingsNamespace::Agent, "agent"))
+            .into_iter()
+            .map(|row| (row.label, row.detail))
+            .collect();
+    assert_eq!(
+        details,
+        vec![
+            ("Plain".into(), None),
+            ("Next".into(), Some("Applies from the next turn.".into())),
+            (
+                "Broken".into(),
+                Some("The file's value is not used: bad value".into()),
+            ),
+        ]
+    );
+}
+
 // Covers: a model setting's page offers the daemon's models and Claude Code's
 // rows as its runtimes allow, marks the current one, and offers a reset once the
 // file sets it; a choice left at its default offers no reset.

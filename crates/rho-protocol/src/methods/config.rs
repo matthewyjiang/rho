@@ -57,7 +57,7 @@ pub struct SettingSpec {
     pub section: Option<String>,
     pub label: String,
     /// What the setting does, without when it applies: [`Self::applies`]
-    /// says that.
+    /// says that. Empty when the label is self-explanatory.
     pub help: String,
     pub applies: Applies,
     /// Whether a project may override the setting once project config

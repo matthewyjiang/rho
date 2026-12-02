@@ -46,7 +46,8 @@ pub(crate) struct SettingMeta {
     pub(crate) category: &'static str,
     pub(crate) section: Option<&'static str>,
     pub(crate) label: &'static str,
-    /// What the setting does; [`Self::applies`] says when.
+    /// What the setting does; [`Self::applies`] says when. Empty when the
+    /// label is self-explanatory.
     pub(crate) help: &'static str,
     pub(crate) applies: Apply,
     pub(crate) overridable_per_project: bool,

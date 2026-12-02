@@ -300,7 +300,9 @@ impl DaemonSettings {
                     .and_then(|entry| entry.value.as_ref());
                 let mut detail = spec.help.clone();
                 if let Some(when) = applies_suffix(spec.applies) {
-                    detail.push(' ');
+                    if !detail.is_empty() {
+                        detail.push(' ');
+                    }
                     detail.push_str(when);
                 }
                 for error in current
@@ -308,14 +310,14 @@ impl DaemonSettings {
                     .iter()
                     .filter(|error| error.key.as_ref() == Some(&spec.key))
                 {
-                    detail.push_str(&format!(
-                        "\n\nThe file's value is not used: {}",
-                        error.message
-                    ));
+                    if !detail.is_empty() {
+                        detail.push_str("\n\n");
+                    }
+                    detail.push_str(&format!("The file's value is not used: {}", error.message));
                 }
                 PickerItem {
                     section: spec.section.clone(),
-                    detail: Some(PickerDetail::Text(detail)),
+                    detail: (!detail.is_empty()).then_some(PickerDetail::Text(detail)),
                     badge: Some(selected_badge(self.display_value(spec, value))),
                     selection_verb: Some(match spec.kind {
                         SettingKind::Bool => "toggle",
