@@ -38,7 +38,10 @@ use rho_sdk::CancellationToken;
 use tokio::sync::{oneshot, watch};
 
 use super::{
-    jobs::{JobAgent, JobEvent, JobId, JobRecord, JobRegistry, JobState, RegisterError, TurnEnd},
+    jobs::{
+        JobAgent, JobEvent, JobId, JobRecord, JobRegistry, JobState, Moved, RegisterError,
+        TransitionError, TurnEnd,
+    },
     sessions::{ChildFeeds, ChildStream},
 };
 use crate::{
@@ -358,24 +361,28 @@ impl Followed {
             self.show(event, status);
         }
     }
+}
 
-    /// Tells the run's clients its job moved to `state`, as `run` stands:
-    /// a job that ended ends the run's turn, after the rest of its events.
-    fn moved(&mut self, state: &JobState, run: &RunStatus) {
-        match state {
-            JobState::Ended(end) => {
-                self.show_rest(run);
-                self.stream.end(outcome(end, run), state);
-            }
-            JobState::Idle
-            | JobState::Queued
-            | JobState::Running
-            | JobState::Requeued
-            | JobState::WaitingForInput => {
-                self.stream.moved(state);
-            }
-        }
-    }
+/// Records `event` on job `job`, and tells the clients of a `followed` run
+/// where it left the job, as `run` stands: a job that ended ends the run's
+/// turn, after the rest of its events (see [`ChildStream::record`]).
+fn record_and_tell(
+    jobs: &JobRegistry,
+    job: &JobId,
+    event: JobEvent,
+    followed: &mut Option<Followed>,
+    run: &RunStatus,
+) -> Result<Moved, TransitionError> {
+    let Some(followed) = followed else {
+        return jobs.record(job, event);
+    };
+    let ended = if let JobEvent::TurnEnded(end) = &event {
+        followed.show_rest(run);
+        outcome(end, run)
+    } else {
+        None
+    };
+    followed.stream.record(|| jobs.record(job, event), ended)
 }
 
 /// How the turn of a run that ended as `end`, with status `run`, ended, as
@@ -440,13 +447,8 @@ async fn follow(
             followed.show_status(&run);
         }
         if let Some(event) = next_event(&state, &run, stopping.is_cancelled()) {
-            match jobs.record(&job, event) {
-                Ok(next) => {
-                    state = next.state;
-                    if let Some(followed) = &mut followed {
-                        followed.moved(&state, &run);
-                    }
-                }
+            match record_and_tell(&jobs, &job, event, &mut followed, &run) {
+                Ok(next) => state = next.state,
                 // Only the daemon's stop moves a subagent job on besides
                 // this task, by recording it interrupted, which no later
                 // event of the run undoes.
@@ -478,13 +480,10 @@ async fn follow(
             } else {
                 TurnEnd::Failed("the subagent run ended without a status".into())
             };
-            match jobs.record(&job, JobEvent::TurnEnded(end)) {
-                Ok(next) => {
-                    if let Some(followed) = &mut followed {
-                        followed.moved(&next.state, &run);
-                    }
-                }
-                Err(error) => tracing::debug!(%job, %error, "subagent job already ended"),
+            if let Err(error) =
+                record_and_tell(&jobs, &job, JobEvent::TurnEnded(end), &mut followed, &run)
+            {
+                tracing::debug!(%job, %error, "subagent job already ended");
             }
             break;
         }

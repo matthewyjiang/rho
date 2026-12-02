@@ -473,9 +473,15 @@ impl Feed {
     /// of its tree, if it has any. The feed becomes a new stream, so no
     /// cursor of the old one resumes, and every attached client is detached
     /// as lagged, which it answers by attaching again and replaying
-    /// `transcript`. Call between turns: the buffer holds no turn in
-    /// progress then.
-    pub(super) fn restart(&self, transcript: Option<SavedTurn>) {
+    /// `transcript`. Then runs `change` and publishes the events it returns,
+    /// all under the feed's lock, as [`Self::publish_change`] does: a
+    /// client never attaches to the new stream before them. Call between
+    /// turns: the buffer holds no turn in progress then.
+    pub(super) fn restart<E, I>(&self, transcript: Option<SavedTurn>, change: impl FnOnce() -> I)
+    where
+        E: Into<FeedEvent>,
+        I: IntoIterator<Item = E>,
+    {
         let mut state = self.state();
         state.stream = StreamId::new(uuid::Uuid::new_v4().to_string());
         state.transcript = SavedTranscript::default();
@@ -494,6 +500,9 @@ impl Feed {
         state.saved_usage = None;
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(DetachReason::Lagged);
+        }
+        for event in change() {
+            state.push(event);
         }
     }
 
