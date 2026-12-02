@@ -1730,7 +1730,7 @@
           "$ref": "#/$defs/ChildRole"
         },
         "title": {
-          "description": "What the child shows as: a subagent's or workflow node's task, as\nits run is titled, and a started session's title, as it was last\ntitled or renamed through the daemon. Kept once the child ends,\nunloads or the daemon restarts, unlike [`JobLive::title`]. Absent\nuntil the child is titled. A child an earlier daemon recorded has\nnone: a started session's until it reopens or the daemon renames\nit, a subagent's for good.",
+          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first non-blank line of its task, which stays if the run is\nnever titled. A started session's is its title, as it was last\ntitled or renamed through the daemon. Kept once the child ends,\nunloads or the daemon restarts, unlike [`JobLive::title`]. Absent\nuntil a started session is titled, and for a run whose task is\nblank. A child an earlier daemon recorded has none: a started\nsession's until it reopens or the daemon renames it, a subagent's\nfor good.",
           "type": [
             "string",
             "null"
