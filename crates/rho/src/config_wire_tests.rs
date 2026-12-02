@@ -160,12 +160,17 @@ fn the_conversation_model_is_unset_until_chosen_and_after_a_reset() {
         [
             read(""),
             read("[model]\nprovider = \"anthropic\"\nreasoning = \"high\"\n"),
+            // An alias whose target names no provider chooses no model.
+            read(&format!("[model]\nmodel = \"@fast\"\n{rest}")),
+            read("[model]\nmodel = \"@best\"\n\n[model.aliases]\nbest = \"anthropic/claude-opus-4-8\"\n"),
             read(&chosen),
             read(&reset_again),
         ],
         [
             unset.clone(),
             unset.clone(),
+            unset.clone(),
+            (Some(rho_model("anthropic", "@best")), ValueSource::Global),
             (
                 Some(rho_model("anthropic", "claude-opus-4-8")),
                 ValueSource::Global

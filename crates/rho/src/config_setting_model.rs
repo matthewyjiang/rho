@@ -1,11 +1,13 @@
 //! The model setting type: a model table's `runtime`, `provider`, `model`,
 //! and `auth` leaves, read, written, and carried over the protocol.
 
+use std::collections::BTreeMap;
+
 use rho_protocol::{ModelRuntime, SettingKind, SettingValue};
 use toml_edit::Value;
 
 use super::{path_starts_with, read_string, takes, SettingType};
-use crate::config::document::ConfigDocument;
+use crate::{config::document::ConfigDocument, model_aliases::ModelAliases};
 
 /// The runtimes a model setting may pick.
 pub(crate) struct ModelSpec {
@@ -216,9 +218,10 @@ impl SettingType for ModelSetting {
 
 /// The conversation model, unset until someone chooses one. A table that
 /// names only one of `provider` and `model` reads unset, as no table does,
-/// unless its model is an `@alias`, which may name the provider. Its table
-/// holds other settings, such as the reasoning level and the aliases, so
-/// unsetting it removes only the model's own leaves.
+/// unless its model is an `@alias` whose target names the provider, or
+/// that the file does not define, which fails to load. Its
+/// table holds other settings, such as the reasoning level and the
+/// aliases, so unsetting it removes only the model's own leaves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConversationModelSetting(pub(crate) Option<ModelSetting>);
 
@@ -228,11 +231,26 @@ impl SettingType for ConversationModelSetting {
         ModelSetting::kind(spec)
     }
     fn read(doc: &ConfigDocument, key: &str, spec: &ModelSpec) -> Result<Option<Self>, String> {
+        // As config load resolves it, so a table it leaves unset reads
+        // unset. An alias the file does not define, or defines badly, is
+        // kept for the load to refuse.
+        let alias_names_provider = |model: &str| {
+            let Some(name) = model.strip_prefix('@') else {
+                return false;
+            };
+            let Ok(Some(target)) = read_string(doc, &format!("{key}.aliases.{name}")) else {
+                return true;
+            };
+            ModelAliases::from_entries(BTreeMap::from([(name.to_owned(), target)]))
+                .map_or(true, |aliases| {
+                    aliases.get(name).is_some_and(|t| t.provider.is_some())
+                })
+        };
         Ok(read_model(doc, key, spec)?
             .filter(|model| match model {
                 ModelSetting::Rho {
                     provider, model, ..
-                } => !model.is_empty() && (!provider.is_empty() || model.starts_with('@')),
+                } => !model.is_empty() && (!provider.is_empty() || alias_names_provider(model)),
                 ModelSetting::ClaudeCli { .. } => true,
             })
             .map(|model| Self(Some(model))))

@@ -421,18 +421,14 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     // labels. Interactive sessions stay cache-only on the first frame, then
     // rewrite the startup prompt once if hydrate lands before the first request.
     tokio::spawn(rho_providers::model::models_dev::ensure_models_dev_catalog());
-    // With no model set up there are no levels to check: binding fails
-    // with `ModelRequired`, or an agent's own model is settled after it.
-    if config.conversation_model().is_some() {
-        cli_config::normalize_reasoning(
-            &mut config,
-            if cli.reasoning.is_some() {
-                rho_providers::model::ReasoningRequestSource::Explicit
-            } else {
-                rho_providers::model::ReasoningRequestSource::PersistedOrDefault
-            },
-        )?;
-    }
+    cli_config::normalize_reasoning(
+        &mut config,
+        if cli.reasoning.is_some() {
+            rho_providers::model::ReasoningRequestSource::Explicit
+        } else {
+            rho_providers::model::ReasoningRequestSource::PersistedOrDefault
+        },
+    )?;
     // CLI overrides are session-only unless the user passes --save and an
     // override actually changed the selection. Auto-saving rewrote the whole
     // file and dropped comments. Bare --save, no-op identical overrides, and

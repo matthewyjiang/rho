@@ -66,7 +66,7 @@ use rho_protocol::{
         SessionPrompt, SessionSteer,
     },
     ClientEnvironment, ClientError, ContentBlock, JobId, JobKind, JobListParams, JobState,
-    JobSummary, ModelChoice, ModelListParams, ModelRef, SessionCancelParams, SessionChange,
+    JobSummary, ModelListParams, ModelRef, SessionCancelParams, SessionChange,
     SessionConfigureParams, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams,
     SessionSetup, SessionSteerParams, SetupModel,
 };
@@ -77,7 +77,10 @@ use super::{
     daemon_cli::Unreachable,
     daemon_client::{Daemon, DaemonError},
 };
-use crate::{app::peer_sessions::Registration, daemon::ConnectAs};
+use crate::{
+    app::{peer_sessions::Registration, session_options::OfferedModels},
+    daemon::ConnectAs,
+};
 
 mod answer;
 mod catalog;
@@ -383,15 +386,17 @@ impl SessionControl {
                     .await?;
                 // One no list names, such as an off-catalog conversation
                 // model, is the daemon's to take or refuse.
-                let model = choose_model(&listed.models, wanted).or_else(|refused| {
-                    wanted
-                        .split_once('/')
-                        .map(|(provider, model)| ModelRef {
-                            provider: provider.to_owned(),
-                            model: model.to_owned(),
-                        })
-                        .ok_or(refused)
-                })?;
+                let model = choose_model(&OfferedModels::listed(&listed.models), wanted).or_else(
+                    |refused| {
+                        wanted
+                            .split_once('/')
+                            .map(|(provider, model)| ModelRef {
+                                provider: provider.to_owned(),
+                                model: model.to_owned(),
+                            })
+                            .ok_or(refused)
+                    },
+                )?;
                 (Some(SetupModel::new(model)), None)
             }
             (Some(wanted), false) => (None, Some(wanted)),
@@ -419,7 +424,7 @@ impl SessionControl {
         crate::worktree::require(params.worktree, opened.worktree.as_ref())
             .map_err(|error| ControlError::Invalid(error.to_string()))?;
         if let Some(wanted) = switch_to {
-            let model = choose_model(&opened.options.model.available, wanted)?;
+            let model = choose_model(&OfferedModels::new(&opened.options.model), wanted)?;
             self.daemon
                 .request::<SessionConfigure>(&SessionConfigureParams {
                     session: opened.session.clone(),
@@ -789,25 +794,23 @@ fn prompt_content(text: &str) -> Result<Vec<ContentBlock>, ControlError> {
     }])
 }
 
-/// The model `wanted` names among `available`, the models the session's
+/// The model `wanted` names among `offered`, the models the session's
 /// credentials reach: as `provider/model`, or as a model id only one
 /// provider offers.
-fn choose_model(available: &[ModelChoice], wanted: &str) -> Result<ModelRef, ControlError> {
-    let named = |choice: &&ModelChoice| match wanted.split_once('/') {
-        Some((provider, model)) => choice.model.provider == provider && choice.model.model == model,
-        None => false,
-    };
-    if let Some(choice) = available.iter().find(named) {
+fn choose_model(offered: &OfferedModels<'_>, wanted: &str) -> Result<ModelRef, ControlError> {
+    if let Some(choice) = offered.by_reference(wanted) {
         return Ok(choice.model.clone());
     }
-    let by_id: Vec<_> = available
+    let by_id: Vec<_> = offered
+        .available()
         .iter()
-        .filter(|choice| choice.model.model == wanted)
+        .filter(|choice| offered.answers(choice, wanted))
         .collect();
     match by_id.as_slice() {
         [choice] => Ok(choice.model.clone()),
         _ => {
-            let offered: Vec<String> = available
+            let offered: Vec<String> = offered
+                .available()
                 .iter()
                 .map(|choice| format!("{}/{}", choice.model.provider, choice.model.model))
                 .collect();
