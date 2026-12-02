@@ -45,6 +45,12 @@ pub(crate) enum AttachmentEvent {
         presentation: rho_protocol::display::Presentation,
     },
     Notice(String),
+    /// The agent's plan, replacing any earlier one: an agent on another
+    /// runtime reports its whole plan each time it changes. Journals
+    /// written before this variant hold the plan as a running tool card
+    /// keyed `acp-plan`, which still replays as that card. Old readers
+    /// render this variant as a skipped-event notice.
+    Plan(Vec<rho_protocol::PlanEntry>),
     ContextUsage(ContextUsage),
     Usage(ModelUsage),
     /// Completed model call that streamed generated output. The writer resolves
@@ -153,6 +159,7 @@ impl AttachmentWriter {
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }

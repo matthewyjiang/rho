@@ -5,13 +5,15 @@ use std::{collections::HashMap, path::PathBuf};
 use agent_client_protocol::v1::schema::{
     ContentBlock, Cost, Plan, PlanEntryStatus, SessionUpdate, StopReason, ToolCallId, UsageUpdate,
 };
-use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
+use rho_protocol::{display::ToolCardStatus, PlanEntry, PlanStatus};
 use rho_sdk::model::ContextUsage;
 
 use crate::{
     cli_runtime::{
-        stream_effect::{StatusPatch, StreamEffect},
-        stream_format::{bound_result_text, reasoning_effects, set_lines_body, text_effects},
+        stream_effect::{StatusPatch, StreamEffect, MAX_TOOL_PAYLOAD_CHARS},
+        stream_format::{
+            bound_result_text, bound_text, reasoning_effects, text_effects, MAX_TOOL_BODY_LINES,
+        },
     },
     run_artifacts::AttachmentEvent,
 };
@@ -46,7 +48,6 @@ pub(crate) struct EventRenderer {
     active_tools: HashMap<ToolCallId, StartedTool>,
     cwd: PathBuf,
     step_started: bool,
-    plan_started: bool,
     result_text: String,
     /// Turns that reached a stop reason, including ones a later cancel or
     /// disconnect interrupts the result of.
@@ -62,7 +63,6 @@ impl EventRenderer {
             active_tools: HashMap::new(),
             cwd,
             step_started: false,
-            plan_started: false,
             result_text: String::new(),
             turns: 0,
             result_segment_closed: false,
@@ -197,35 +197,51 @@ impl EventRenderer {
         }
     }
 
+    /// Records the agent's whole plan as it stands, which replaces the one
+    /// before: its first [`MAX_TOOL_BODY_LINES`] steps, and of their text
+    /// [`MAX_TOOL_PAYLOAD_CHARS`] in all, the bounds the plan's card kept
+    /// in the journal before plans were recorded as such. A notice says
+    /// when the plan is longer.
     fn render_plan(&mut self, plan: Plan) -> Vec<StreamEffect> {
         let mut effects = Vec::new();
-        let mut lines = Vec::new();
-        for entry in plan.entries {
-            let marker = match entry.status {
-                PlanEntryStatus::Pending => "☐",
-                PlanEntryStatus::InProgress => "◐",
-                PlanEntryStatus::Completed => "☑",
+        let mut entries = Vec::new();
+        let steps = plan.entries.len();
+        let mut text_left = MAX_TOOL_PAYLOAD_CHARS;
+        let mut cut = false;
+        for entry in plan.entries.into_iter().take(MAX_TOOL_BODY_LINES) {
+            if text_left == 0 {
+                cut = true;
+                break;
+            }
+            let chars = entry.content.chars().count();
+            let content = if chars > text_left {
+                cut = true;
+                bound_text(&entry.content, text_left, "plan step")
+            } else {
+                entry.content
+            };
+            text_left = text_left.saturating_sub(chars);
+            let status = match entry.status {
+                PlanEntryStatus::Pending => PlanStatus::Pending,
+                PlanEntryStatus::InProgress => PlanStatus::InProgress,
+                PlanEntryStatus::Completed => PlanStatus::Completed,
+                // A status a newer agent sends: the step still shows, as
+                // not started.
                 _ => {
                     effects.extend(notice("acp: unhandled plan entry status".into()));
-                    "?"
+                    PlanStatus::Pending
                 }
             };
-            lines.push(format!("{marker} {}", entry.content));
+            entries.push(PlanEntry { content, status });
         }
-        let mut card = ToolCard::new(
-            ToolCardStatus::Running,
-            ToolFamily::Form,
-            ToolHeader::call("Plan", /*primary*/ None),
-        );
-        set_lines_body(&mut card, &lines.join("\n"));
-        let key = Some("acp-plan".into());
-        let event = if self.plan_started {
-            AttachmentEvent::ToolUpdated { key, card }
-        } else {
-            self.plan_started = true;
-            AttachmentEvent::ToolStarted { key, card }
-        };
-        effects.push(StreamEffect::Attachment(event));
+        if cut || entries.len() < steps {
+            effects.extend(notice(format!(
+                "acp: the agent's plan has {steps} steps; recorded the first {} \
+                 ({MAX_TOOL_BODY_LINES} at most, {MAX_TOOL_PAYLOAD_CHARS} characters in all)",
+                entries.len()
+            )));
+        }
+        effects.push(StreamEffect::Attachment(AttachmentEvent::Plan(entries)));
         self.with_step_started(effects)
     }
 
