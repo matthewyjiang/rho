@@ -17,7 +17,8 @@
 //! makes, so the caller looks each host up once and decides where it goes.
 //!
 //! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
-//! loads to be ready to read.
+//! loads to be ready to read. [`screencast::Screencast`] streams a tab's
+//! frames as it draws.
 //!
 //! [`cdp`] holds the typed subset of the protocol that rho uses. A command
 //! outside it can still be sent with [`Connection::call_raw`].
@@ -40,6 +41,7 @@ pub mod manager;
 mod pipe;
 mod process;
 pub mod proxy;
+pub mod screencast;
 pub mod tab;
 
 pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};

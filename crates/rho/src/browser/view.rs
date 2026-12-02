@@ -41,6 +41,9 @@ pub(crate) enum BrowserState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewTab {
     pub(crate) id: String,
+    /// The browser's own id for the tab, which a watch screencasts.
+    #[cfg(feature = "browser")]
+    pub(crate) target: rho_browser::cdp::TargetId,
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) loading: bool,

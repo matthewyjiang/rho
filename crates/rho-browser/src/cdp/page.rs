@@ -327,3 +327,58 @@ impl Command for GetLayoutMetrics {
     const METHOD: &'static str = "Page.getLayoutMetrics";
     type Response = LayoutMetrics;
 }
+
+/// `Page.startScreencast`: send the page's frames as
+/// [`ScreencastFrame`] events while it draws, scaled down to fit
+/// `max_width` by `max_height`, never up. A page that does not change
+/// sends one frame. The browser sends no more while three frames wait for
+/// a [`ScreencastFrameAck`]; each ack is a credit for one more frame.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartScreencast {
+    pub format: ImageFormat,
+    /// JPEG quality, 0 to 100.
+    pub quality: u8,
+    pub max_width: u32,
+    pub max_height: u32,
+}
+
+impl Command for StartScreencast {
+    const METHOD: &'static str = "Page.startScreencast";
+    type Response = Empty;
+}
+
+/// A frame of a screencast.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreencastFrame {
+    /// The image, base64-encoded.
+    pub data: String,
+    pub metadata: ScreencastFrameMetadata,
+    /// What [`ScreencastFrameAck`] names to ack the frame: the screencast's
+    /// id, the same for each of its frames.
+    pub session_id: i64,
+}
+
+impl EventKind for ScreencastFrame {
+    const METHOD: &'static str = "Page.screencastFrame";
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreencastFrameMetadata {
+    /// When the frame was drawn, in seconds since the Unix epoch.
+    pub timestamp: Option<f64>,
+}
+
+/// `Page.screencastFrameAck`: lets the browser send one more frame.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreencastFrameAck {
+    pub session_id: i64,
+}
+
+impl Command for ScreencastFrameAck {
+    const METHOD: &'static str = "Page.screencastFrameAck";
+    type Response = Empty;
+}

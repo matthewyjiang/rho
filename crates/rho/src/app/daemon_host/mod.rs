@@ -837,4 +837,36 @@ impl Service for DaemonHost {
     ) -> Result<AuthChooseStoreResponse, RpcError> {
         store::choose(params, self.store_environment, &self.sessions).await
     }
+
+    // A build without the browser answers these `MethodNotFound`, the
+    // `Service` defaults.
+    #[cfg(feature = "browser")]
+    async fn watch_browser(
+        &self,
+        params: rho_protocol::BrowserWatchParams,
+    ) -> Result<
+        (
+            rho_protocol::BrowserWatchResponse,
+            rho_protocol::BrowserFrames,
+        ),
+        RpcError,
+    > {
+        self.sessions.watch_browser(params).await
+    }
+
+    #[cfg(feature = "browser")]
+    async fn ack_browser_frame(
+        &self,
+        params: rho_protocol::BrowserFrameAckParams,
+    ) -> Result<rho_protocol::BrowserFrameAckResponse, RpcError> {
+        self.sessions.ack_browser_frame(params)
+    }
+
+    #[cfg(feature = "browser")]
+    async fn unwatch_browser(
+        &self,
+        params: rho_protocol::BrowserUnwatchParams,
+    ) -> Result<rho_protocol::BrowserUnwatchResponse, RpcError> {
+        Ok(self.sessions.unwatch_browser(params))
+    }
 }

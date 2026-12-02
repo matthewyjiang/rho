@@ -4,7 +4,8 @@
 use super::calls::{Image, Reply};
 use super::inputs::{Direction, Region};
 use super::schema::NOTCH;
-use super::tabs::{execution, OpenTab, VIEWPORT};
+use super::tabs::{execution, OpenTab};
+use crate::browser::VIEWPORT;
 use base64::Engine as _;
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseEventKind};
 use rho_browser::cdp::page::{CaptureScreenshot, Clip, GetLayoutMetrics, ImageFormat};

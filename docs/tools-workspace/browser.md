@@ -94,7 +94,9 @@ a timer, is not waited for; use `wait` or read the page again.
 
 The daemon runs one browser, started on the first browser call and closed
 once no session has used it for [`browser.unload_idle_after`](/configuration#browser)
-(5 minutes by default). Each session gets a browser context of its own, so
+(5 minutes by default). A client watching one of a session's tabs, such as
+rho-ui's browser panel, counts as using it, so the browser stays open while
+you watch. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
 Closing the session closes its tabs.

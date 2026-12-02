@@ -15,6 +15,7 @@ include = ["/src/**", "/tests/**", "/CHANGELOG.md", "/README.md", "/LICENSE"]
 # sessions, so it depends on no other rho crate. scripts/architecture.json
 # enforces that boundary.
 [dependencies]
+base64 = "0.23"
 hex = "0.4"
 # The caller passes the reqwest::Client, so rho's TLS setup applies to
 # downloads.

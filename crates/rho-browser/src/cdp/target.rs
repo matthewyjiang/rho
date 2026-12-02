@@ -83,6 +83,19 @@ impl Command for AttachToTarget {
     type Response = Attached;
 }
 
+/// `Target.detachFromTarget`: ends an attached session, and what it
+/// started there, such as a screencast. The target stays open.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetachFromTarget {
+    pub session_id: SessionId,
+}
+
+impl Command for DetachFromTarget {
+    const METHOD: &'static str = "Target.detachFromTarget";
+    type Response = Empty;
+}
+
 /// `Target.closeTarget`: closes a tab.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

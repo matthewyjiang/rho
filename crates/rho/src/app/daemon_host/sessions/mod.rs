@@ -72,6 +72,8 @@ mod answer_question;
 mod awaited;
 mod background;
 mod browser;
+#[cfg(feature = "browser")]
+mod browser_watch;
 mod budget;
 mod cache_warm;
 mod capabilities;

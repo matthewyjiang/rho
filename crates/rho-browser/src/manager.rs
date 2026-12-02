@@ -149,6 +149,12 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> Manager<K> {
         self.core.context(user).await
     }
 
+    /// `user`'s browser context from an earlier call, tabs and all, if the
+    /// browser that has it still runs. Never starts the browser.
+    pub async fn existing_context(&self, user: &K) -> Option<Context> {
+        self.core.existing_context(user).await
+    }
+
     /// Disposes of `user`'s browser context, closing its tabs, such as when
     /// the user's session ends.
     pub async fn release(&self, user: &K) {
@@ -504,6 +510,23 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             later(Instant::now(), self.unload_idle_after),
         ));
         Ok((connection, generation))
+    }
+
+    pub(crate) async fn existing_context(&self, user: &K) -> Option<Context> {
+        let state = self.state.lock().await;
+        let browser = state.running.as_ref()?;
+        let held = state.contexts.get(user)?;
+        if held.generation != state.generation || browser.connection().closed().is_some() {
+            return None;
+        }
+        Some(Context {
+            connection: browser.connection().clone(),
+            id: held.id.clone(),
+            opened: Opened::Reused,
+            // Leased under the state's lock, so the browser cannot close as
+            // idle in between.
+            _lease: self.activity.lease(),
+        })
     }
 
     /// Disposes of `user`'s context, in a task of its own for the reason

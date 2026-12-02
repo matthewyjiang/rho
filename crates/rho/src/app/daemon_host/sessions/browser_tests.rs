@@ -63,6 +63,7 @@ async fn a_sessions_browser_changes_reach_its_clients() {
         view.state = BrowserState::Running;
         view.tabs.push(ViewTab {
             id: "tab-1".into(),
+            target: "target-1".into(),
             title: "Example Domain".into(),
             url: "https://example.com/".into(),
             loading: false,

@@ -7,8 +7,9 @@
 
 use super::keys::{self, Chord, Typed};
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
-use super::tabs::{execution, Node, OpenTab, VIEWPORT};
+use super::tabs::{execution, Node, OpenTab};
 use super::text;
+use crate::browser::VIEWPORT;
 use rho_browser::cdp::dom::GetContentQuads;
 use rho_browser::cdp::input::{
     DispatchMouseEvent, InsertText, Modifiers, MouseButton, MouseEventKind,

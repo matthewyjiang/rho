@@ -97,3 +97,37 @@ async fn only_the_watched_context_shows_tabs() {
         (None, Some("tab-1".into()))
     );
 }
+
+// Covers: a watch of a tab the session's view lists, on a browser that is
+// not running, as when it unloaded after the view listed the tab, answers
+// that the tab is gone without starting a browser, which would only sit
+// idle until it unloaded again. Owner: daemon browser service
+#[tokio::test]
+async fn a_watch_never_starts_the_browser() {
+    use super::super::view::ViewTab;
+    use rho_browser::cdp::TargetId;
+    let home = tempfile::tempdir().unwrap();
+    // Were a browser to start, it would fail fast here rather than download.
+    let browsers = service_running(home.path(), home.path().join("no-browser"));
+    let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    session.show(|view| {
+        view.tabs.push(ViewTab {
+            id: "tab-1".into(),
+            target: TargetId::from("gone"),
+            title: String::new(),
+            url: String::new(),
+            loading: false,
+        });
+    });
+    let fit = Fit {
+        max_width: 800,
+        max_height: 500,
+    };
+
+    let watched = session.watch("tab-1", fit).await.err();
+
+    assert_eq!(
+        (watched, session.view().borrow().state),
+        (Some(WatchRefused::NoTab), BrowserState::NotStarted)
+    );
+}
