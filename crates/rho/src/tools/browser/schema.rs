@@ -3,6 +3,7 @@
 //! are trained on.
 
 use super::text::READ_LIMIT;
+use crate::browser::config::BrowserConfig;
 use crate::browser::VIEWPORT;
 use serde_json::{json, Value};
 use std::ops::RangeInclusive;
@@ -12,6 +13,10 @@ use std::time::Duration;
 /// 1 s (Wikipedia, GitHub, Hacker News; chrome-headless-shell 158, Linux),
 /// and 30 s is also the longest `wait` Anthropic's toolset offers.
 pub(super) const NAVIGATION_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long `javascript_exec` waits for its script, and a promise it
+/// returns: as long as any other call to the browser.
+pub(super) const SCRIPT_LIMIT: Duration = super::tabs::CALL_LIMIT;
 
 /// The longest `wait`, in seconds, as Anthropic's toolset states.
 pub(super) const WAIT_SECONDS: f64 = 30.0;
@@ -60,10 +65,12 @@ pub(super) enum Action {
     ListTabs,
     SwitchTab,
     CloseTab,
+    JavascriptExec,
+    FileUpload,
 }
 
 impl Action {
-    pub(super) const ALL: [Self; 22] = [
+    pub(super) const ALL: [Self; 24] = [
         Self::Navigate,
         Self::ReadPage,
         Self::Find,
@@ -86,7 +93,23 @@ impl Action {
         Self::ListTabs,
         Self::SwitchTab,
         Self::CloseTab,
+        Self::JavascriptExec,
+        Self::FileUpload,
     ];
+
+    /// The tools a session with `[browser]` as `config` is offered: all
+    /// but `javascript_exec` and `file_upload`, each of which only its own
+    /// key turns on.
+    pub(super) fn offered(config: &BrowserConfig) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|action| match action {
+                Self::JavascriptExec => config.javascript_exec,
+                Self::FileUpload => config.upload_dir.is_some(),
+                _ => true,
+            })
+            .collect()
+    }
 
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -112,13 +135,17 @@ impl Action {
             Self::ListTabs => "list_tabs",
             Self::SwitchTab => "switch_tab",
             Self::CloseTab => "close_tab",
+            Self::JavascriptExec => "javascript_exec",
+            Self::FileUpload => "file_upload",
         }
     }
 
-    pub(super) fn description(self) -> String {
+    /// What the model is told the tool does, among the `offered` tools.
+    pub(super) fn description(self, offered: &[Self]) -> String {
         let (min_notches, max_notches) = (SCROLL_NOTCHES.start(), SCROLL_NOTCHES.end());
-        let others: Vec<&str> = Self::ALL
-            .into_iter()
+        let others: Vec<&str> = offered
+            .iter()
+            .copied()
             .filter(|action| *action != Self::Navigate)
             .map(Self::name)
             .collect();
@@ -167,6 +194,11 @@ impl Action {
             Self::ListTabs => "List the open tabs, including any a page opened.".to_owned(),
             Self::SwitchTab => "Make tab_id the current tab.".to_owned(),
             Self::CloseTab => "Close tab_id.".to_owned(),
+            Self::JavascriptExec => format!(
+                "Run text as JavaScript in the page, with the page's own privileges, and return the value of its last expression as text. Write an expression, not a return statement; a promise it returns is awaited, at most {} s.",
+                SCRIPT_LIMIT.as_secs()
+            ),
+            Self::FileUpload => "Set the files of a file input (<input type=\"file\">) a ref names to paths in the upload directory, absolute or relative to it. Only files inside that directory can be uploaded.".to_owned(),
         }
     }
 
@@ -285,6 +317,26 @@ impl Action {
                 }),
                 &["duration"],
             ),
+            Self::JavascriptExec => (
+                json!({
+                    "text": { "type": "string", "description": "JavaScript whose last expression's value is returned." },
+                    "tab_id": tab_id,
+                }),
+                &["text"],
+            ),
+            Self::FileUpload => (
+                json!({
+                    "target": ref_target(),
+                    "paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "description": "Files in the upload directory, absolute or relative to it."
+                    },
+                    "tab_id": tab_id,
+                }),
+                &["target", "paths"],
+            ),
             Self::NewTab | Self::ListTabs => (json!({}), &[]),
             Self::SwitchTab | Self::CloseTab => (
                 json!({ "tab_id": { "type": "string", "description": "Such as \"tab-2\"." } }),
@@ -329,3 +381,7 @@ fn ref_target() -> Value {
         "additionalProperties": false,
     })
 }
+
+#[cfg(test)]
+#[path = "schema_tests.rs"]
+mod tests;

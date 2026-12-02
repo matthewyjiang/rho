@@ -3,6 +3,7 @@
 
 use super::actions::{Act, Pointer, Target};
 use super::keys;
+use super::opt_in;
 use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
 use super::snapshot::Filter;
 use super::text::{self, Destination};
@@ -11,6 +12,7 @@ use rho_browser::cdp::input::Modifiers;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// A browser tool call's input.
 pub(super) enum Request {
@@ -228,7 +230,13 @@ enum RefTarget {
 }
 
 impl Request {
-    pub(super) fn parse(action: Action, arguments: Value) -> Result<Self, ToolError> {
+    /// The input of a call to `action`. `upload_dir` is where
+    /// `file_upload` takes files from.
+    pub(super) fn parse(
+        action: Action,
+        arguments: Value,
+        upload_dir: Option<&Path>,
+    ) -> Result<Self, ToolError> {
         let tabs = match action {
             Action::Wait => {
                 #[derive(Deserialize)]
@@ -445,6 +453,39 @@ impl Request {
                         element,
                         value: input.value,
                     },
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::JavascriptExec => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    text: String,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::Act {
+                    act: Act::Script(input.text),
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::FileUpload => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    target: RefTarget,
+                    paths: Vec<PathBuf>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                // Offered only with an upload directory.
+                let dir = upload_dir.ok_or_else(|| {
+                    invalid("file_upload is not enabled: set browser.upload_dir in config")
+                })?;
+                let files = opt_in::uploads(dir, &input.paths).map_err(invalid)?;
+                let RefTarget::Ref { element } = input.target;
+                TabsRequest::Act {
+                    act: Act::Upload { element, files },
                     tab_id: input.tab_id,
                 }
             }

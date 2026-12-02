@@ -28,11 +28,35 @@ pub(crate) struct BrowserConfig {
         with = "duration_text"
     )]
     pub(crate) unload_idle_after: Option<Duration>,
+    /// `true` offers `javascript_exec`, which runs the model's JavaScript
+    /// in the page with the page's own privileges. Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) javascript_exec: bool,
+    /// A directory of files the model may upload with `file_upload`, which
+    /// is offered only when this is set. It must be absolute, and only files
+    /// inside it, after following links, are accepted.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "absolute_path"
+    )]
+    pub(crate) upload_dir: Option<PathBuf>,
 }
 
 impl BrowserConfig {
     pub(crate) fn is_empty(&self) -> bool {
         self == &Self::default()
+    }
+
+    /// The part of the config the running browser was started with: which
+    /// tools sessions get does not need a new browser.
+    #[cfg(feature = "browser")]
+    pub(crate) fn launch(&self) -> Self {
+        Self {
+            javascript_exec: false,
+            upload_dir: None,
+            ..self.clone()
+        }
     }
 }
 
@@ -78,3 +102,7 @@ mod duration_text {
         Ok(Some(duration))
     }
 }
+
+#[cfg(all(test, feature = "browser"))]
+#[path = "config_tests.rs"]
+mod tests;

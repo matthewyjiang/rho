@@ -432,13 +432,17 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 # executable = "/usr/bin/google-chrome" # run this browser instead of downloading one
 # sandbox = false # run pages without Chrome's sandbox; read below first
 unload_idle_after = "5m"
+# javascript_exec = true # offer the javascript_exec tool
+# upload_dir = "/home/me/rho-uploads" # offer file_upload, with files from here
 ```
 
 - `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
 - `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `javascript_exec`: `true` offers the `javascript_exec` tool, which runs the model's JavaScript in the page with the page's own privileges. Off by default. Read [opt-in tools](/tools-workspace/browser#opt-in-tools) first.
+- `upload_dir`: an absolute directory whose files `file_upload` may set on a page's file input. Setting it offers the tool. Files outside it, after following links, are refused; rho never uploads from the workspace.
 
-Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser. A change to `[browser]` takes effect on the next browser call, without restarting the daemon; it closes the running browser.
+Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser. A change to `[browser]` takes effect on the next browser call, without restarting the daemon. A change to `executable`, `sandbox` or `unload_idle_after` closes the running browser; `javascript_exec` and `upload_dir` change only which tools sessions get.
 
 ### When the browser cannot start
 

@@ -107,7 +107,7 @@ impl Browsers {
             let mut service = self.current.lock().await;
             // Read under the lock, so calls racing a config edit agree on
             // which config is current instead of swapping it back and forth.
-            let config = (self.read_config)().await;
+            let config = (self.read_config)().await.launch();
             match &*service {
                 Service::Closed => return Err(STOPPING.to_owned()),
                 Service::Running(current) if current.config == config => {

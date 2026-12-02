@@ -66,6 +66,7 @@ async fn click_in(mode: PermissionMode) -> (Option<ToolErrorKind>, bool) {
         tabs: Arc::clone(&tabs),
         action,
         max_output_bytes: 50_000,
+        offer: Arc::default(),
     };
     let paths = Arc::new(Mutex::new(Vec::new()));
     let address = serve(Arc::clone(&paths)).await;
@@ -199,6 +200,7 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
         tabs: Arc::clone(&tabs),
         action,
         max_output_bytes: 50_000,
+        offer: Arc::default(),
     };
     let address = serve(Arc::new(Mutex::new(Vec::new()))).await;
     let page = format!("http://{address}/");

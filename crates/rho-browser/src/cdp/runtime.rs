@@ -23,6 +23,10 @@ pub struct Evaluate {
     /// Wait for a promise the expression returns and return what it
     /// resolves to.
     pub await_promise: bool,
+    /// Milliseconds after which the page stops running the expression, so
+    /// a script that never yields cannot keep its tab busy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -42,9 +46,21 @@ impl Command for Evaluate {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteObject {
-    /// The value, when it was returned by value.
+    /// The value's JavaScript type, such as `string`, `object` or
+    /// `undefined`.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    /// The value, when it was returned by value. `undefined`, and values
+    /// JSON cannot hold, have none.
     #[serde(default)]
     pub value: Option<Value>,
+    /// A value JSON cannot hold, as text: `NaN`, `-0`, `Infinity`, or a
+    /// bigint such as `1n`.
+    #[serde(default)]
+    pub unserializable_value: Option<String>,
+    /// The value as the console would show it, for some values.
+    #[serde(default)]
+    pub description: Option<String>,
     /// A handle to the object, when it was returned by reference. It holds
     /// the object until [`ReleaseObject`] or its world goes away.
     #[serde(default)]
@@ -92,6 +108,11 @@ impl Command for ReleaseObject {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExceptionDetails {
     pub text: String,
+    /// What was thrown, such as an `Error` whose description holds its
+    /// message and stack.
+    #[serde(default)]
+    pub exception: Option<RemoteObject>,
 }

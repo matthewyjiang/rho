@@ -256,6 +256,7 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
                     context_id: None,
                     return_by_value: true,
                     await_promise: true,
+                    timeout: None,
                 })
                 .await;
         };

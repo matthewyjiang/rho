@@ -57,3 +57,19 @@ impl Command for ResolveNode {
     const METHOD: &'static str = "DOM.resolveNode";
     type Response = ResolvedNode;
 }
+
+/// `DOM.setFileInputFiles`: sets the files of an `<input type="file">`,
+/// which the browser reads from `files`, paths on its own machine, and
+/// fires the input's `input` and `change` events. An input without
+/// `multiple` keeps only the first file. Fails for any other node.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFileInputFiles {
+    pub files: Vec<String>,
+    pub backend_node_id: BackendNodeId,
+}
+
+impl Command for SetFileInputFiles {
+    const METHOD: &'static str = "DOM.setFileInputFiles";
+    type Response = Empty;
+}
