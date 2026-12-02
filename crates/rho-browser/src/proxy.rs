@@ -155,8 +155,9 @@ pub async fn connect_first(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
     race(addresses, TcpStream::connect).await
 }
 
-/// [`connect_first`] with `attempt` making each attempt.
-async fn race<T, F, A>(addresses: &[SocketAddr], attempt: A) -> io::Result<T>
+/// [`connect_first`] with `attempt` making each attempt, such as one that
+/// asks a proxy for the address.
+pub async fn race<T, F, A>(addresses: &[SocketAddr], attempt: A) -> io::Result<T>
 where
     T: Send + 'static,
     F: Future<Output = io::Result<T>> + Send + 'static,

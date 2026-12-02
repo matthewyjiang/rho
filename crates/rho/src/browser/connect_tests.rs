@@ -24,6 +24,7 @@ fn resolve(name: &str) -> Vec<IpAddr> {
         "example.com" => &["93.184.215.14"],
         "metadata.test" => &["169.254.169.254"],
         "mixed.test" => &["93.184.215.14", "169.254.169.254"],
+        "dual.test" => &["2001:db9::5", "93.184.215.14"],
         _ => &[],
     };
     answer.iter().map(|a| a.parse().unwrap()).collect()
@@ -31,7 +32,8 @@ fn resolve(name: &str) -> Vec<IpAddr> {
 
 // Covers: with no proxy of the user's, the browser connects only to
 // addresses rho looked up and checked: local and LAN servers and public
-// hosts connect, `*.localhost` reaches loopback without DNS, and link-local
+// hosts connect, `*.localhost` (also with the root's trailing dot) reaches
+// loopback without DNS, and link-local
 // and metadata addresses are refused, named as an address in Chrome's form
 // (IPv6 without brackets) or behind a name, even when only one of a name's
 // addresses is.
@@ -47,6 +49,10 @@ async fn connections_go_only_to_checked_addresses() {
         ),
         (
             to("app.localhost", 3000),
+            direct(&["[::1]:3000", "127.0.0.1:3000"]),
+        ),
+        (
+            to("app.localhost.", 3000),
             direct(&["[::1]:3000", "127.0.0.1:3000"]),
         ),
         (to("192.168.1.20", 8080), direct(&["192.168.1.20:8080"])),
@@ -106,84 +112,76 @@ async fn a_name_that_rebinds_to_metadata_is_refused_at_connect() {
     );
 }
 
-fn through(upstream: &Upstream, host: Host, port: u16) -> Route {
-    Route::Through {
+fn named(upstream: &Upstream, name: &str, port: u16) -> Route {
+    Route::ThroughNamed {
         upstream: upstream.clone(),
-        to: Destination { host, port },
+        to: to(name, port),
     }
 }
 
-fn name(text: &str) -> Host {
-    Host::Name(text.to_owned())
-}
-
-fn ip(text: &str) -> Host {
-    Host::Ip(text.parse().unwrap())
+fn at(upstream: &Upstream, addresses: &[&str]) -> Route {
+    Route::ThroughAt {
+        upstream: upstream.clone(),
+        addresses: addresses.iter().map(|a| a.parse().unwrap()).collect(),
+    }
 }
 
 // Covers: a user's own proxy carries the browser's connections, chosen by
-// port as HTTPS_PROXY or HTTP_PROXY (either for another port), with its
-// credentials; an address is passed on as one; a `socks5://` proxy gets an
-// address rho looked up and checked, a `socks5h://` one the name; NO_PROXY
-// hosts and networks and loopback connect directly, as in Chrome; refused
-// addresses are refused before any proxy sees them.
+// port as HTTPS_PROXY or HTTP_PROXY (either for another port); an address
+// is passed on as one; a `socks5://` proxy gets every address rho looked
+// up and checked, a `socks5h://` one the name; NO_PROXY hosts and networks
+// and loopback (`*.localhost` too, with or without the trailing dot)
+// connect directly, as in Chrome; refused addresses are refused before any
+// proxy sees them.
 // Owner: browser connection routing (user proxies)
 #[tokio::test]
 async fn a_users_proxy_carries_connections_rho_cannot_check() {
     let corporate = Matcher::builder()
         .http("http://proxy.corp:3128")
-        .https("http://alice:s3cret@proxy.corp:3129")
+        .https("http://proxy.corp:3129")
         .no("intranet.corp, 10.0.0.0/8, 2001:db8::/32")
         .build();
     let https_only = Matcher::builder().https("http://proxy.corp:3129").build();
-    let socks5 = Matcher::builder().all("socks5://bob:pw@socks.corp").build();
+    let socks5 = Matcher::builder().all("socks5://socks.corp").build();
     let socks5h = Matcher::builder().all("socks5h://socks.corp:1081").build();
-    let plain = Upstream::Http {
+    let for_http = Upstream::Http {
         address: "proxy.corp:3128".to_owned(),
-        authorization: None,
     };
-    let signed_in = Upstream::Http {
+    let for_https = Upstream::Http {
         address: "proxy.corp:3129".to_owned(),
-        authorization: Some("Basic YWxpY2U6czNjcmV0".to_owned()),
-    };
-    let unsigned = Upstream::Http {
-        address: "proxy.corp:3129".to_owned(),
-        authorization: None,
     };
     let socks = Upstream::Socks5 {
         address: "socks.corp:1080".to_owned(),
-        credentials: Some(("bob".to_owned(), "pw".to_owned())),
     };
     let socks_h = Upstream::Socks5 {
         address: "socks.corp:1081".to_owned(),
-        credentials: None,
     };
     let cases = [
         (
             &corporate,
             to("example.com", 80),
-            through(&plain, name("example.com"), 80),
+            named(&for_http, "example.com", 80),
         ),
         (
             &corporate,
             to("example.com", 443),
-            through(&signed_in, name("example.com"), 443),
+            named(&for_https, "example.com", 443),
         ),
         // The proxy looks the name up, so rho does not refuse it.
         (
             &corporate,
             to("metadata.test", 80),
-            through(&plain, name("metadata.test"), 80),
+            named(&for_http, "metadata.test", 80),
         ),
         (
             &corporate,
             to("203.0.113.9", 443),
-            through(&signed_in, ip("203.0.113.9"), 443),
+            at(&for_https, &["203.0.113.9:443"]),
         ),
         (
             &corporate,
             to("2001:db9::1", 443),
-            through(&signed_in, ip("2001:db9::1"), 443),
+            at(&for_https, &["[2001:db9::1]:443"]),
         ),
         (
             &corporate,
@@ -193,6 +191,11 @@ async fn a_users_proxy_carries_connections_rho_cannot_check() {
         (
             &corporate,
             to("localhost", 3000),
+            direct(&["[::1]:3000", "127.0.0.1:3000"]),
+        ),
+        (
+            &corporate,
+            to("app.localhost.", 3000),
             direct(&["[::1]:3000", "127.0.0.1:3000"]),
         ),
         (
@@ -214,12 +217,12 @@ async fn a_users_proxy_carries_connections_rho_cannot_check() {
         (
             &https_only,
             to("example.com", 8443),
-            through(&unsigned, name("example.com"), 8443),
+            named(&for_https, "example.com", 8443),
         ),
         (
             &socks5,
-            to("example.com", 443),
-            through(&socks, ip("93.184.215.14"), 443),
+            to("dual.test", 443),
+            at(&socks, &["[2001:db9::5]:443", "93.184.215.14:443"]),
         ),
         (
             &socks5,
@@ -229,7 +232,7 @@ async fn a_users_proxy_carries_connections_rho_cannot_check() {
         (
             &socks5h,
             to("metadata.test", 80),
-            through(&socks_h, name("metadata.test"), 80),
+            named(&socks_h, "metadata.test", 80),
         ),
     ];
     let resolve = |name: &str| match name {
@@ -242,9 +245,10 @@ async fn a_users_proxy_carries_connections_rho_cannot_check() {
     }
 }
 
-// Covers: a proxy rho cannot connect through is refused when the browser's
-// options are built rather than failing each page, also when NO_PROXY
-// covers a common host.
+// Covers: a proxy rho cannot connect through, or one with credentials,
+// which other accounts could borrow through rho's proxy, is refused when
+// the browser's options are built rather than failing each page, also when
+// NO_PROXY covers a common host.
 // Owner: browser connection routing (user proxies)
 #[test]
 fn an_unusable_proxy_is_refused_up_front() {
@@ -262,6 +266,16 @@ fn an_unusable_proxy_is_refused_up_front() {
                 .https("https://proxy.corp:443")
                 .no("example.com")
                 .build(),
+            false,
+        ),
+        (
+            Matcher::builder()
+                .https("http://alice:s3cret@proxy.corp:3129")
+                .build(),
+            false,
+        ),
+        (
+            Matcher::builder().all("socks5://bob:pw@socks.corp").build(),
             false,
         ),
         (

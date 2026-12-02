@@ -9,11 +9,15 @@
 //! Windows the system's proxy settings, as reqwest reads them. Connections
 //! that use it are opened through it, after the check of any address rho
 //! has: one the browser named, or for a `socks5://` proxy, the name's
-//! address, which rho looks up as curl does. An `http://` or `socks5h://`
-//! proxy looks names up itself. Loopback never goes through it, as Chrome
+//! addresses, which rho looks up as curl does. An `http://` or `socks5h://`
+//! proxy is given the name and looks it up itself, so rho does not check
+//! where such a proxy connects. Loopback never goes through it, as Chrome
 //! never sends loopback through a proxy.
+//!
+//! A proxy with credentials is refused: rho's proxy cannot tell the browser
+//! from another account on the machine, which could borrow them.
 
-use super::navigation::is_link_local_or_metadata;
+use super::navigation::{is_link_local_or_metadata, is_localhost};
 use crate::tools::web::ssrf;
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use rho_browser::proxy::upstream::Upstream;
@@ -53,7 +57,23 @@ fn user_proxies(proxies: Matcher) -> Result<Matcher, String> {
 async fn open(destination: &Destination, proxies: &Matcher) -> io::Result<TcpStream> {
     match route(destination, proxies).await? {
         Route::Direct(addresses) => rho_browser::proxy::connect_first(&addresses).await,
-        Route::Through { upstream, to } => upstream.connect(&to).await,
+        Route::ThroughAt {
+            upstream,
+            addresses,
+        } => {
+            rho_browser::proxy::race(&addresses, move |address| {
+                let upstream = upstream.clone();
+                async move {
+                    let to = Destination {
+                        host: Host::Ip(address.ip()),
+                        port: address.port(),
+                    };
+                    upstream.connect(&to).await
+                }
+            })
+            .await
+        }
+        Route::ThroughNamed { upstream, to } => upstream.connect(&to).await,
         Route::Refused(reason) => Err(io::Error::new(io::ErrorKind::PermissionDenied, reason)),
     }
 }
@@ -63,9 +83,14 @@ async fn open(destination: &Destination, proxies: &Matcher) -> io::Result<TcpStr
 pub(super) enum Route {
     /// To these addresses, which passed the check.
     Direct(Vec<SocketAddr>),
-    /// Through the user's proxy, asking it for `to`: an address that passed
-    /// the check, or a name the proxy looks up.
-    Through { upstream: Upstream, to: Destination },
+    /// Through the user's proxy, asking it for the first of these addresses
+    /// that answers; they passed the check.
+    ThroughAt {
+        upstream: Upstream,
+        addresses: Vec<SocketAddr>,
+    },
+    /// Through the user's proxy, asking it for a name, which it looks up.
+    ThroughNamed { upstream: Upstream, to: Destination },
     /// Not at all, for this reason.
     Refused(String),
 }
@@ -127,21 +152,18 @@ pub(super) async fn route(destination: &Destination, proxies: &Matcher) -> io::R
                 looks_up_names: true,
             }),
             Named::Name(name),
-        ) => Route::Through {
+        ) => Route::ThroughNamed {
             upstream,
             to: Destination {
                 host: Host::Name(name.to_owned()),
                 port,
             },
         },
-        (Some(UserProxy { upstream, .. }), Named::Ip(ip)) => Route::Through {
+        (Some(UserProxy { upstream, .. }), Named::Ip(ip)) => Route::ThroughAt {
             upstream,
-            to: Destination {
-                host: Host::Ip(ip),
-                port,
-            },
+            addresses: vec![SocketAddr::new(ip, port)],
         },
-        // A `socks5://` proxy is given an address, which rho looks up and
+        // A `socks5://` proxy is given addresses, which rho looks up and
         // checks, as curl and reqwest do.
         (
             Some(UserProxy {
@@ -150,12 +172,9 @@ pub(super) async fn route(destination: &Destination, proxies: &Matcher) -> io::R
             }),
             Named::Name(name),
         ) => match route_to(named, &look_up(name).await?, port) {
-            Route::Direct(addresses) => Route::Through {
+            Route::Direct(addresses) => Route::ThroughAt {
                 upstream,
-                to: Destination {
-                    host: Host::Ip(addresses[0].ip()),
-                    port,
-                },
+                addresses,
             },
             refused => refused,
         },
@@ -189,11 +208,6 @@ fn route_to(named: Named<'_>, addresses: &[IpAddr], port: u16) -> Route {
                 .collect(),
         ),
     }
-}
-
-/// Chrome takes these to this machine.
-fn is_localhost(name: &str) -> bool {
-    name == "localhost" || name.ends_with(".localhost")
 }
 
 /// The user's proxy for `named` on `port`, if any. The proxy sees only a
@@ -238,27 +252,21 @@ impl UserProxy {
             },
             (None, _) => return Err(format!("the proxy {uri} names no host")),
         };
-        let credentials = || {
-            intercept
-                .raw_auth()
-                .map(|(user, password)| (user.to_owned(), password.to_owned()))
-        };
+        if intercept.basic_auth().is_some() || intercept.raw_auth().is_some() {
+            return Err(format!(
+                "the browser cannot connect through the proxy {uri}, because its URL holds a \
+                 user name and password: rho's browser proxy can be reached by other accounts on \
+                 this machine, which could borrow them. Use a proxy without credentials, or add \
+                 the hosts the browser needs to NO_PROXY"
+            ));
+        }
         match uri.scheme_str() {
             Some("http") => Ok(Self {
-                upstream: Upstream::Http {
-                    address,
-                    authorization: intercept
-                        .basic_auth()
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_owned),
-                },
+                upstream: Upstream::Http { address },
                 looks_up_names: true,
             }),
             Some(scheme @ ("socks5" | "socks5h")) => Ok(Self {
-                upstream: Upstream::Socks5 {
-                    address,
-                    credentials: credentials(),
-                },
+                upstream: Upstream::Socks5 { address },
                 looks_up_names: scheme == "socks5h",
             }),
             _ => Err(format!(
@@ -273,26 +281,26 @@ impl UserProxy {
 
 /// Why the browser could not connect, for a page that failed with
 /// `net::ERR_SOCKS_CONNECTION_FAILED`, which Chrome reports for every
-/// connection rho's proxy did not make. It asks again about `host` on
-/// `port`, the URL's: a refusal or a name that does not resolve is said
-/// outright; anything else may have been a page it redirected to.
+/// connection rho's proxy did not make. The failed attempt left no reason
+/// behind, so this asks again about `host` on `port`, the URL's, and says
+/// what it finds now: the name may have changed since, or the failure may
+/// have been a page it redirected to.
 pub(crate) async fn explain(host: &str, port: u16) -> String {
     let destination = Destination {
         host: Host::Name(host.to_owned()),
         port,
     };
+    let unexplained = "the browser could not connect to it, or to a page it redirected to";
     match route(&destination, &Matcher::from_system()).await {
-        Ok(Route::Refused(reason)) => reason,
+        Ok(Route::Refused(reason)) => format!("{unexplained}; asked again, rho finds {reason}"),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            format!("{host} did not resolve")
+            format!("{unexplained}; asked again, {host} does not resolve")
         }
-        Ok(Route::Through { upstream, .. }) => format!(
+        Ok(Route::ThroughAt { upstream, .. } | Route::ThroughNamed { upstream, .. }) => format!(
             "the proxy at {} did not connect to it, or to a page it redirected to",
             upstream.address()
         ),
-        Ok(Route::Direct(_)) | Err(_) => {
-            "the browser could not connect to it, or to a page it redirected to".to_owned()
-        }
+        Ok(Route::Direct(_)) | Err(_) => unexplained.to_owned(),
     }
 }
 

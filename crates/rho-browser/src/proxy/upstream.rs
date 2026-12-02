@@ -7,39 +7,26 @@ use std::io;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// A proxy to connect through.
-#[derive(Clone, PartialEq, Eq)]
+/// A proxy to connect through. It is never given credentials: rho's proxy,
+/// which other accounts on the machine can reach, would lend them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Upstream {
     /// An HTTP proxy, asked to `CONNECT`.
     Http {
         /// The proxy's `host:port`.
         address: String,
-        /// The `Proxy-Authorization` header's value, if it needs one.
-        authorization: Option<String>,
     },
     /// A SOCKS5 proxy.
     Socks5 {
         /// The proxy's `host:port`.
         address: String,
-        /// The user name and password, if it needs them.
-        credentials: Option<(String, String)>,
     },
-}
-
-impl std::fmt::Debug for Upstream {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Leaves the credentials out, as they are secret.
-        match self {
-            Self::Http { address, .. } => f.debug_tuple("Http").field(address).finish(),
-            Self::Socks5 { address, .. } => f.debug_tuple("Socks5").field(address).finish(),
-        }
-    }
 }
 
 impl Upstream {
     pub fn address(&self) -> &str {
         match self {
-            Self::Http { address, .. } | Self::Socks5 { address, .. } => address,
+            Self::Http { address } | Self::Socks5 { address } => address,
         }
     }
 
@@ -47,14 +34,13 @@ impl Upstream {
     /// refuses it gives an error of kind
     /// [`io::ErrorKind::PermissionDenied`].
     pub async fn connect(&self, destination: &Destination) -> io::Result<TcpStream> {
-        let mut stream = TcpStream::connect(self.address()).await?;
+        // The proxy's own addresses are raced too, so one it cannot be
+        // reached at does not hold up every connection through it.
+        let addresses: Vec<_> = tokio::net::lookup_host(self.address()).await?.collect();
+        let mut stream = super::connect_first(&addresses).await?;
         match self {
-            Self::Http { authorization, .. } => {
-                http_connect(&mut stream, destination, authorization.as_deref()).await?;
-            }
-            Self::Socks5 { credentials, .. } => {
-                socks5_connect(&mut stream, destination, credentials.as_ref()).await?;
-            }
+            Self::Http { .. } => http_connect(&mut stream, destination).await?,
+            Self::Socks5 { .. } => socks5_connect(&mut stream, destination).await?,
         }
         Ok(stream)
     }
@@ -65,20 +51,12 @@ impl Upstream {
 /// which reqwest uses for rho's own requests through the same proxies.
 const CONNECT_ANSWER_LIMIT: usize = 8 * 1024;
 
-async fn http_connect(
-    stream: &mut TcpStream,
-    destination: &Destination,
-    authorization: Option<&str>,
-) -> io::Result<()> {
+async fn http_connect(stream: &mut TcpStream, destination: &Destination) -> io::Result<()> {
     let target = match &destination.host {
         Host::Ip(std::net::IpAddr::V6(ip)) => format!("[{ip}]:{}", destination.port),
         host => format!("{host}:{}", destination.port),
     };
-    let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
-    if let Some(authorization) = authorization {
-        request.push_str(&format!("Proxy-Authorization: {authorization}\r\n"));
-    }
-    request.push_str("\r\n");
+    let request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
     stream.write_all(request.as_bytes()).await?;
     // Read a byte at a time, so nothing past the headers, which belongs to
     // the tunnel, is consumed.
@@ -106,49 +84,17 @@ async fn http_connect(
 }
 
 const NO_AUTHENTICATION: u8 = 0;
-const PASSWORD: u8 = 2;
-const PASSWORD_VERSION: u8 = 1;
 
-async fn socks5_connect(
-    stream: &mut TcpStream,
-    destination: &Destination,
-    credentials: Option<&(String, String)>,
-) -> io::Result<()> {
-    let greeting: &[u8] = match credentials {
-        Some(_) => &[super::VERSION, 2, NO_AUTHENTICATION, PASSWORD],
-        None => &[super::VERSION, 1, NO_AUTHENTICATION],
-    };
-    stream.write_all(greeting).await?;
+async fn socks5_connect(stream: &mut TcpStream, destination: &Destination) -> io::Result<()> {
+    stream
+        .write_all(&[super::VERSION, 1, NO_AUTHENTICATION])
+        .await?;
     let [_version, method] = read_array(stream).await?;
-    match (method, credentials) {
-        (NO_AUTHENTICATION, _) => {}
-        (PASSWORD, Some((user, password))) => {
-            let mut login = vec![PASSWORD_VERSION];
-            for field in [user, password] {
-                let length = u8::try_from(field.len()).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "a SOCKS5 user name or password is longer than 255 bytes",
-                    )
-                })?;
-                login.push(length);
-                login.extend_from_slice(field.as_bytes());
-            }
-            stream.write_all(&login).await?;
-            let [_version, status] = read_array(stream).await?;
-            if status != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "the SOCKS5 proxy refused the user name and password",
-                ));
-            }
-        }
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the SOCKS5 proxy accepts none of the ways to sign in that rho offers",
-            ))
-        }
+    if method != NO_AUTHENTICATION {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the SOCKS5 proxy wants a user name and password, which rho's browser does not send",
+        ));
     }
     let mut request = vec![super::VERSION, super::CONNECT, 0];
     match &destination.host {

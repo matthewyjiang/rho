@@ -78,7 +78,7 @@ pub enum ManagerError {
     Install(#[from] InstallError),
     /// The proxy the browser connects through could not start.
     #[error("could not start the browser's proxy: {0}")]
-    Proxy(std::io::Error),
+    Proxy(#[source] std::io::Error),
     #[error("could not create a browser profile in {}: {source}", path.display())]
     Profile {
         path: PathBuf,

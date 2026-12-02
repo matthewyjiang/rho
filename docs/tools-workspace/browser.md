@@ -84,8 +84,10 @@ IPv6 unique-local), so the agent can check a local dev server.
 
 It never connects to link-local addresses (169.254.0.0/16 and `fe80::/10`)
 or a cloud provider's metadata address (169.254.169.254, `fd00:ec2::254` and
-100.100.100.200), where a cloud machine's credentials can be read. Two checks
-hold this:
+100.100.100.200), where a cloud machine's credentials can be read. The one
+exception is a host name sent to [your own proxy](#your-own-proxy) when it
+is an `http://` or `socks5h://` proxy, which looks the name up itself, so
+where it connects is up to it. Two checks hold this:
 
 - **Every page and frame.** The browser checks each one before loading it,
   not just the URL the agent typed: a redirect, a history step, a link the
@@ -98,7 +100,8 @@ hold this:
   Chrome hands it each host name instead of looking the name up itself, so
   rho's lookup is the only one and the address it checked is the one it
   connects to. A name whose DNS answer changes between lookups, as in a DNS
-  rebinding attack, cannot slip a refused address past the check. A refused
+  rebinding attack, cannot slip a refused address past the check, except
+  through a proxy of yours that looks names up itself. A refused
   connection fails with `net::ERR_SOCKS_CONNECTION_FAILED`, and `navigate`
   says why.
 
@@ -120,13 +123,17 @@ connects through yours:
   and hosts in `NO_PROXY` connect directly, after rho's check.
 - **What it cannot do.** Every connection through an HTTP proxy is a
   `CONNECT`, including to plain `http` sites; a proxy that allows `CONNECT`
-  only to port 443, as Squid does by default, refuses the rest. Proxy
-  credentials are sent as Basic auth from the variable's URL; NTLM and
-  Negotiate are not supported. Proxy auto-config (PAC) files and the macOS
-  list of proxy exceptions are not read.
+  only to port 443, as Squid does by default, refuses the rest. A proxy
+  that asks for a password is not supported: NTLM and Negotiate are not, and
+  credentials in the variable's URL are refused, as below. Proxy
+  auto-config (PAC) files and the macOS list of proxy exceptions are not
+  read.
 - **What stops the browser.** A proxy with another scheme, such as
-  `https://` or `socks4://`, stops the browser from starting, with an error
-  that names it.
+  `https://` or `socks4://`, or with a user name and password in its URL,
+  stops the browser from starting, with an error that names it. rho's proxy
+  takes connections from any account on the machine, as Chrome cannot sign
+  in to it, so it never holds your credentials. `rho browser install` still
+  downloads the browser first.
 
 Installing the browser, choosing another one, and running it without the
 sandbox: [Configuration](/configuration#browser).

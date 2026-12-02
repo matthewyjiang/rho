@@ -7,7 +7,8 @@
 //! The browser checks every page and frame load with [`check`] before it is
 //! sent (see [`rho_browser::guard`]), which explains a refused page clearly.
 //! What holds it is [`super::connect`]: every connection goes through rho,
-//! which connects only to the addresses it checked.
+//! which connects only to the addresses it checked, except a name it hands
+//! to a proxy of the user's that looks names up itself.
 
 use crate::tools::web::ssrf;
 use rho_browser::guard::NavigationCheck;
@@ -23,7 +24,8 @@ pub(crate) fn check() -> NavigationCheck {
 /// `Ok` if the browser may load `url`, or why not. A host name is looked up
 /// and refused if any address it has is refused, as `fetch_content` does.
 /// A name whose answer changes before the browser connects is caught there
-/// (see [`super::connect`]).
+/// (see [`super::connect`]), unless an `http://` or `socks5h://` proxy of
+/// the user's looks it up instead.
 pub(crate) async fn allowed(url: &str) -> Result<(), String> {
     // Only network loads reach the check, and only http(s) has a host to
     // check; Chrome itself refuses a web page's links to `file:`.
@@ -38,9 +40,7 @@ pub(crate) async fn allowed(url: &str) -> Result<(), String> {
         Some(Host::Ipv4(address)) => vec![IpAddr::V4(address)],
         Some(Host::Ipv6(address)) => vec![IpAddr::V6(address)],
         // Chrome sends these to this machine without asking DNS.
-        Some(Host::Domain(name)) if name == "localhost" || name.ends_with(".localhost") => {
-            return Ok(())
-        }
+        Some(Host::Domain(name)) if is_localhost(name) => return Ok(()),
         // A name that does not resolve fails in the browser as well.
         Some(Host::Domain(name)) => ssrf::resolve_host(name).await.unwrap_or_default(),
     };
@@ -51,6 +51,13 @@ pub(crate) async fn allowed(url: &str) -> Result<(), String> {
         Some(address) => Err(refusal(&url, address)),
         None => Ok(()),
     }
+}
+
+/// Whether Chrome takes `name` to this machine without asking DNS:
+/// `localhost` and its subdomains, also written with the root's dot.
+pub(super) fn is_localhost(name: &str) -> bool {
+    let name = name.strip_suffix('.').unwrap_or(name);
+    name == "localhost" || name.ends_with(".localhost")
 }
 
 /// Whether `ip` is link-local, or a cloud provider's metadata address, also

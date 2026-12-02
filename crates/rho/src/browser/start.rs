@@ -31,22 +31,30 @@ pub(crate) fn download_client() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
-/// The manager's options for `config`. Profiles go under `runtime_dir`, which
-/// only this user can read. Fails when the user's proxy settings name a
-/// proxy the browser cannot connect through.
-pub(crate) fn manager_options(
+/// The browser `config` names, or the pinned build, which `client`
+/// downloads under `rho_home`.
+pub(crate) fn executable(
     config: &BrowserConfig,
     rho_home: &Path,
-    runtime_dir: &Path,
     client: reqwest::Client,
-) -> Result<ManagerOptions, String> {
-    let executable = match &config.executable {
+) -> Executable {
+    match &config.executable {
         Some(path) => Executable::Path(path.clone()),
         None => Executable::Pinned {
             install: Install::new(rho_home.join("browser")),
             client,
         },
-    };
+    }
+}
+
+/// The manager's options for `config`, running `executable`. Profiles go
+/// under `runtime_dir`, which only this user can read. Fails when the user's
+/// proxy settings name a proxy the browser cannot connect through.
+pub(crate) fn manager_options(
+    config: &BrowserConfig,
+    runtime_dir: &Path,
+    executable: Executable,
+) -> Result<ManagerOptions, String> {
     let sandbox = match config.sandbox {
         Some(false) => Sandbox::Disabled,
         Some(true) | None => Sandbox::Enabled,

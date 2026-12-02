@@ -437,7 +437,7 @@ async fn every_connection_goes_through_the_proxy() {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn the_proxy_does_the_only_lookup() {
     let profile = tempfile::tempdir().unwrap();
-    let (browser, _proxy, _destinations) = proxied(
+    let (browser, _proxy, mut destinations) = proxied(
         &profile,
         |host| host == "rebind.test",
         &["--host-resolver-rules=MAP rebind.test 127.0.0.1"],
@@ -456,11 +456,16 @@ async fn the_proxy_does_the_only_lookup() {
         )
         .await;
 
+    // The proxy was asked for the name, not the address Chrome's own
+    // rules give it, and refusing it left Chrome no way around.
     assert_eq!(
-        loaded,
-        Err(LoadError::Failed(
-            "net::ERR_SOCKS_CONNECTION_FAILED".to_owned()
-        ))
+        (loaded, destinations.try_recv()),
+        (
+            Err(LoadError::Failed(
+                "net::ERR_SOCKS_CONNECTION_FAILED".to_owned()
+            )),
+            Ok(format!("rebind.test {}", server.port()))
+        )
     );
     within(browser.close()).await.expect("the exit status");
 }

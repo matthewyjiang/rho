@@ -153,9 +153,9 @@ async fn http_proxy(status: &'static str) -> (String, mpsc::UnboundedReceiver<St
     (address, requests)
 }
 
-// Covers: an HTTP proxy is asked to CONNECT to the destination, with its
-// credentials when it has them, and its refusal reads as one; the tunnel
-// starts right after the proxy's headers.
+// Covers: an HTTP proxy is asked to CONNECT to the destination, an IPv6
+// address in brackets, and its refusal reads as one; the tunnel starts
+// right after the proxy's headers.
 // Owner: upstream proxy client (HTTP)
 #[tokio::test]
 async fn connects_through_an_http_proxy() {
@@ -170,39 +170,32 @@ async fn connects_through_an_http_proxy() {
     let cases = [
         (
             "200 Connection established",
-            None,
             &to,
             "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
             Ok(()),
         ),
         (
             "200 OK",
-            Some("Basic YTpi"),
             &to_v6,
-            "CONNECT [::1]:8080 HTTP/1.1\r\nHost: [::1]:8080\r\nProxy-Authorization: Basic YTpi\r\n\r\n",
+            "CONNECT [::1]:8080 HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n",
             Ok(()),
         ),
         (
             "407 Proxy Authentication Required",
-            None,
             &to,
             "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
             Err(io::ErrorKind::PermissionDenied),
         ),
         (
             "502 Bad Gateway",
-            None,
             &to,
             "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
             Err(io::ErrorKind::Other),
         ),
     ];
-    for (status, authorization, destination, request, expected) in cases {
+    for (status, destination, request, expected) in cases {
         let (address, mut requests) = http_proxy(status).await;
-        let upstream = Upstream::Http {
-            address,
-            authorization: authorization.map(str::to_owned),
-        };
+        let upstream = Upstream::Http { address };
         let connected = upstream.connect(destination).await;
         assert_eq!(requests.recv().await.as_deref(), Some(request));
         match connected {
@@ -224,7 +217,6 @@ async fn connects_through_a_socks5_proxy() {
     let (proxy, mut destinations) = proxy(echo().await, None).await;
     let upstream = Upstream::Socks5 {
         address: proxy.address().to_string(),
-        credentials: Some(("user".to_owned(), "pass".to_owned())),
     };
     let to = Destination {
         host: Host::Name("example.com".to_owned()),
@@ -235,47 +227,35 @@ async fn connects_through_a_socks5_proxy() {
     assert_eq!(destinations.recv().await, Some(to));
 }
 
-// Covers: a SOCKS5 proxy that asks for a password gets the user name and
-// password, and one that rejects them refuses the connection.
+// Covers: a SOCKS5 proxy that wants a password refuses the connection,
+// as rho sends no credentials, rather than being sent a request.
 // Owner: upstream proxy client (SOCKS5)
 #[tokio::test]
-async fn signs_in_to_a_socks5_proxy_that_asks() {
-    for (status, expected) in [(0u8, Ok(())), (1, Err(io::ErrorKind::PermissionDenied))] {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut greeting = [0; 4];
-            stream.read_exact(&mut greeting).await.unwrap();
-            stream.write_all(&[5, 2]).await.unwrap();
-            let mut login = vec![0; 1 + 1 + 4 + 1 + 4];
-            stream.read_exact(&mut login).await.unwrap();
-            stream.write_all(&[1, status]).await.unwrap();
-            if status == 0 {
-                let mut request = vec![0; 4 + 1 + 11 + 2];
-                stream.read_exact(&mut request).await.unwrap();
-                stream
-                    .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
-                    .await
-                    .unwrap();
-            }
-            (greeting, login)
-        });
-        let upstream = Upstream::Socks5 {
-            address,
-            credentials: Some(("user".to_owned(), "pass".to_owned())),
-        };
-        let to = Destination {
-            host: Host::Name("example.com".to_owned()),
-            port: 443,
-        };
-        let connected = upstream.connect(&to).await.map(drop).map_err(|e| e.kind());
-        let (greeting, login) = server.await.unwrap();
-        assert_eq!(
-            (connected, greeting, login),
-            (expected, [5, 2, 0, 2], b"\x01\x04user\x04pass".to_vec())
-        );
-    }
+async fn a_socks5_proxy_that_wants_a_password_refuses() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut greeting = [0; 3];
+        stream.read_exact(&mut greeting).await.unwrap();
+        stream.write_all(&[5, 2]).await.unwrap();
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).await.unwrap();
+        (greeting, rest)
+    });
+    let to = Destination {
+        host: Host::Name("example.com".to_owned()),
+        port: 443,
+    };
+    let connected = Upstream::Socks5 { address }
+        .connect(&to)
+        .await
+        .map(drop)
+        .map_err(|error| error.kind());
+    assert_eq!(
+        (connected, server.await.unwrap()),
+        (Err(io::ErrorKind::PermissionDenied), ([5, 1, 0], vec![]))
+    );
 }
 
 // Covers: addresses are tried with IPv6 and IPv4 alternating, starting
