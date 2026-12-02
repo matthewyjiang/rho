@@ -79,6 +79,15 @@ CI still holds that exception, and that the version never goes down, comparing e
 python3 scripts/check_protocol_compat.py --baseline-ref origin/daemon-v3 --unstable-only
 ```
 
+#### Keeping protocol changes mergeable
+
+Pull requests that add methods, fields, or errors to different parts of the protocol merge cleanly in either order, with no regeneration, as long as each follows these rules. Two that add methods to the same part, such as two session methods, still meet at that part's end of the `protocol!` table, `Service`, and `ServiceCall`.
+
+- In `rho-protocol`'s `server*.rs` modules, `declared.rs`, and `crates/rho/src/app/daemon_host/mod.rs`, import `methods` items through the glob (`use crate::methods::*;`, `use rho_protocol::methods::*;`), not in a list: rustfmt rewraps a whole list to fit one new name. The crate root re-exports them one per line, in name order, in `root_methods.rs`.
+- A new error code takes an unused code from -32000 to -32099 at random, not the next one: pick it with `shuf -i 32000-32099 -n 1`, not by hand, and draw again if it is taken. It goes in at its name in `ErrorCode` and in the [error table](/protocol#errors). A test holds the order and the range and refuses retired codes. Two pull requests that draw the same code still merge cleanly, so the compiler refuses the second code only on the merged `main`; the rest of these rules make conflicts rare, not every clean merge a passing one.
+- Add to a sorted list, such as `NEEDS_ANSWER` in `declared.rs` or the open enums' cases in `schema_tests.rs`, at the item's place, not at the end; tests hold both in order. Write a dispatch test's requests with `numbered`, which numbers them, rather than writing request ids.
+- Leave `schema/protocol.json` as the example prints it. A test holds its layout as well as its content, so a merge of two pull requests that each regenerated it needs no regeneration.
+
 ### Changing the A2UI core
 
 `crates/rho-a2ui` is rho's [A2UI](https://a2ui.org) v1.0 core. It loads and validates catalogs, applies an agent's messages to surfaces on the renderer side, and compiles and decompiles A2UI Express, the compact notation a model writes a surface in. It is released and published on its own as `rho-a2ui`, so clients such as rho-ui can use it without the rest of rho. Its [README](https://github.com/matthewyjiang/rho/blob/main/crates/rho-a2ui/README.md) lists what it holds.

@@ -11,43 +11,9 @@
 
 use std::{future::Future, sync::Arc};
 
+use crate::methods::*;
 use crate::{
     forward::{ConfigWatch, Forwarders, ModelWatch},
-    methods::{
-        ConfigGet, ConfigGetParams, ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema,
-        ConfigSetParams, ConfigSetResponse, ConfigTableGetParams, ConfigTableGetResponse,
-        ConfigTableSetParams, ConfigTableSetResponse, HooksFileGetParams, HooksFileGetResponse,
-        HooksFileSetParams, HooksFileSetResponse, HooksListParams, HooksListResponse,
-        McpListParams, McpListResponse, ModelListMethod, ModelListParams, ModelRefreshParams,
-        ModelRefreshResponse, CONFIG_GET, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
-        CONFIG_TABLE_GET, CONFIG_TABLE_SET, HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, MCP_LIST,
-        MODEL_LIST, MODEL_REFRESH,
-    },
-    methods::{
-        HooksConfigGetParams, HooksConfigGetResponse, HooksConfigSetParams, HooksConfigSetResponse,
-        HOOKS_CONFIG_GET, HOOKS_CONFIG_SET,
-    },
-    methods::{
-        McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse,
-        McpProbeParams, McpProbeResponse, McpSecretDeleteParams, McpSecretDeleteResponse,
-        McpSecretSetParams, McpSecretSetResponse, MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_PROBE,
-        MCP_SECRET_DELETE, MCP_SECRET_SET,
-    },
-    methods::{
-        PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
-        PluginsRemoveParams, PluginsRemoveResponse, PluginsSetEnabledParams,
-        PluginsSetEnabledResponse, PluginsUpdateParams, PluginsUpdateResponse, PLUGINS_INSTALL,
-        PLUGINS_LIST, PLUGINS_REMOVE, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
-    },
-    methods::{
-        SyncCompareParams, SyncCompareResponse, SyncExportParams, SyncExportResponse,
-        SyncRecipientParams, SyncRecipientResponse, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
-    },
-    methods::{
-        SyncDiscardParams, SyncDiscardResponse, SyncImportKeysParams, SyncImportKeysResponse,
-        SyncRevertParams, SyncRevertResponse, SyncStatusParams, SyncStatusResponse, SYNC_DISCARD,
-        SYNC_IMPORT_KEYS, SYNC_REVERT, SYNC_STATUS,
-    },
     server_codec::{encode_result, unsupported},
     server_outbox::Responder,
     RpcError,

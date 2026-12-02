@@ -17383,74 +17383,14 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "errors": {
-    "-32000": {
-      "name": "HandshakeRequired"
-    },
-    "-32001": {
+    "-32034": {
       "data": {
-        "$ref": "#/$defs/VersionMismatch"
+        "$ref": "#/$defs/AgentNotForSessions"
       },
-      "name": "VersionMismatch"
+      "name": "AgentNotForSessions"
     },
-    "-32003": {
-      "name": "SessionNotFound"
-    },
-    "-32004": {
-      "name": "SessionBusy"
-    },
-    "-32005": {
-      "name": "NotSteerable"
-    },
-    "-32006": {
-      "name": "SteerRefused"
-    },
-    "-32007": {
-      "name": "DaemonStopping"
-    },
-    "-32008": {
-      "name": "SessionOpenFailed"
-    },
-    "-32009": {
-      "data": {
-        "$ref": "#/$defs/TurnOutcome"
-      },
-      "name": "TurnEnded"
-    },
-    "-32011": {
-      "name": "InputNotOpen"
-    },
-    "-32012": {
-      "name": "SessionInUse"
-    },
-    "-32013": {
-      "data": {
-        "$ref": "#/$defs/EnvironmentOverride"
-      },
-      "name": "EnvironmentOverride"
-    },
-    "-32014": {
-      "name": "KeyRefused"
-    },
-    "-32015": {
-      "name": "CredentialStoreUnavailable"
-    },
-    "-32016": {
-      "name": "SessionNotLoaded"
-    },
-    "-32017": {
-      "name": "LoginBusy"
-    },
-    "-32018": {
-      "name": "LoginNotFound"
-    },
-    "-32019": {
-      "name": "SignInRequired"
-    },
-    "-32020": {
-      "data": {
-        "$ref": "#/$defs/ProjectTrustMismatch"
-      },
-      "name": "ProjectTrustMismatch"
+    "-32023": {
+      "name": "CapabilityRequired"
     },
     "-32021": {
       "name": "ConfigConflict"
@@ -17458,38 +17398,14 @@
     "-32022": {
       "name": "ConfigInvalid"
     },
-    "-32023": {
-      "name": "CapabilityRequired"
-    },
-    "-32024": {
-      "name": "PluginNotFound"
-    },
-    "-32025": {
-      "data": {
-        "$ref": "#/$defs/PluginConflict"
-      },
-      "name": "PluginExists"
-    },
-    "-32026": {
-      "name": "PluginUntrusted"
-    },
-    "-32027": {
-      "name": "PluginInvalid"
-    },
-    "-32028": {
-      "name": "PluginFetchFailed"
-    },
-    "-32029": {
-      "name": "SealRecipientGone"
-    },
-    "-32030": {
-      "name": "SyncNotFound"
-    },
     "-32031": {
       "name": "ConversationMoved"
     },
-    "-32032": {
-      "name": "NotDriver"
+    "-32015": {
+      "name": "CredentialStoreUnavailable"
+    },
+    "-32007": {
+      "name": "DaemonStopping"
     },
     "-32033": {
       "data": {
@@ -17497,26 +17413,110 @@
       },
       "name": "EngineUnsupported"
     },
-    "-32034": {
+    "-32013": {
       "data": {
-        "$ref": "#/$defs/AgentNotForSessions"
+        "$ref": "#/$defs/EnvironmentOverride"
       },
-      "name": "AgentNotForSessions"
+      "name": "EnvironmentOverride"
     },
-    "-32600": {
-      "name": "InvalidRequest"
+    "-32000": {
+      "name": "HandshakeRequired"
     },
-    "-32601": {
-      "name": "MethodNotFound"
-    },
-    "-32602": {
-      "name": "InvalidParams"
+    "-32011": {
+      "name": "InputNotOpen"
     },
     "-32603": {
       "name": "InternalError"
     },
+    "-32602": {
+      "name": "InvalidParams"
+    },
+    "-32600": {
+      "name": "InvalidRequest"
+    },
+    "-32014": {
+      "name": "KeyRefused"
+    },
+    "-32017": {
+      "name": "LoginBusy"
+    },
+    "-32018": {
+      "name": "LoginNotFound"
+    },
+    "-32601": {
+      "name": "MethodNotFound"
+    },
+    "-32032": {
+      "name": "NotDriver"
+    },
+    "-32005": {
+      "name": "NotSteerable"
+    },
     "-32700": {
       "name": "ParseError"
+    },
+    "-32025": {
+      "data": {
+        "$ref": "#/$defs/PluginConflict"
+      },
+      "name": "PluginExists"
+    },
+    "-32028": {
+      "name": "PluginFetchFailed"
+    },
+    "-32027": {
+      "name": "PluginInvalid"
+    },
+    "-32024": {
+      "name": "PluginNotFound"
+    },
+    "-32026": {
+      "name": "PluginUntrusted"
+    },
+    "-32020": {
+      "data": {
+        "$ref": "#/$defs/ProjectTrustMismatch"
+      },
+      "name": "ProjectTrustMismatch"
+    },
+    "-32029": {
+      "name": "SealRecipientGone"
+    },
+    "-32004": {
+      "name": "SessionBusy"
+    },
+    "-32012": {
+      "name": "SessionInUse"
+    },
+    "-32003": {
+      "name": "SessionNotFound"
+    },
+    "-32016": {
+      "name": "SessionNotLoaded"
+    },
+    "-32008": {
+      "name": "SessionOpenFailed"
+    },
+    "-32019": {
+      "name": "SignInRequired"
+    },
+    "-32006": {
+      "name": "SteerRefused"
+    },
+    "-32030": {
+      "name": "SyncNotFound"
+    },
+    "-32009": {
+      "data": {
+        "$ref": "#/$defs/TurnOutcome"
+      },
+      "name": "TurnEnded"
+    },
+    "-32001": {
+      "data": {
+        "$ref": "#/$defs/VersionMismatch"
+      },
+      "name": "VersionMismatch"
     }
   },
   "methods": {

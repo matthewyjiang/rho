@@ -3,14 +3,7 @@ use serde_json::json;
 use tokio::io::{duplex, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use super::*;
-use crate::{
-    methods::{
-        BrowserWatchId, DetachReason, JobList, Seq, SessionEvent, SessionId, Status, DAEMON_STATUS,
-        JOB_LIST, SESSION_DETACHED, SESSION_EVENT,
-    },
-    ClientInfo, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus,
-    JobListParams, JobListResponse, ProtocolVersion, RestartCost, StatusParams, VersionFix,
-};
+use crate::{ProtocolVersion, RestartCost, VersionFix};
 
 fn client_hello() -> ClientHello {
     ClientHello::frontend(ClientInfo {

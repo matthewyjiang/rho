@@ -8,15 +8,8 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{
-    methods::{
-        BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB,
-        CONFIG_TABLE_SET, HELLO, HOOKS_CONFIG_SET, HOOKS_FILE_SET, MCP_CONFIG_SET, MCP_PROBE,
-        SESSION_ANSWER, SESSION_HOLD, SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
-    },
-    ClientCapability, ClientInfo, ClientRole, ErrorCode, HelloParams, ProtocolVersion, RpcError,
-    SessionSetup, Surfaces,
-};
+use crate::methods::*;
+use crate::{ErrorCode, ProtocolVersion, RpcError};
 
 /// The role and capabilities an accepted hello declared, which hold until
 /// its connection ends.
@@ -117,10 +110,10 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
     }
 }
 
-/// The capability `method` needs, if it needs one. A new method that acts
-/// for a person, as an answer does, belongs here.
+/// The capability `method` needs, if it needs one: `answer` for each method
+/// in [`NEEDS_ANSWER`]. A new method that acts for a person, as an answer
+/// does, belongs there.
 ///
-/// Answering, holding and acting on a surface are gated.
 /// `rho/session/answer_question` needs none: an agent's session answers
 /// through it a question asked by a session it started, never an approval,
 /// and the daemon checks that against its job records. Nor does
@@ -128,55 +121,55 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// any session answers a question of a session its caller may drive: it
 /// never reaches an approval either.
 ///
-/// So are the methods that could pull a secret out or send it elsewhere; a
-/// model driving session control must not do either through the protocol:
-///
-/// - exporting sealed secrets, which hands saved keys to whoever made the
-///   recipient key, and comparing them, which tells whether a guessed
-///   secret is right;
-/// - writing a config table, because a put can point a provider profile's
-///   `base_url` somewhere new while the provider's saved key stays, and the
-///   next session sends that key there;
-/// - writing MCP servers, because a put may keep a server's secret while
-///   pointing the server elsewhere, and the revision of a put that fills a
-///   guessed secret tells whether the guess was right.
-///
-/// So is writing a hook (`rho/hooks/config/set`, or the whole user's file
-/// with `rho/hooks/file/set`): a hook runs a command with
-/// the user's authority, outside any sandbox, whenever its event fires, so
-/// a model must not add one for itself.
-///
-/// So is driving a session's browser (`rho/browser/input`, `navigate`,
-/// `tab`, `control` and `close`), which acts for the person watching it;
-/// watching stays open.
-///
-/// Reading the tables, the MCP servers, and the hooks stays open. An agent
-/// connection may still change settings (`rho/config/set` and the other
-/// settings methods) and reconfigure a session (`rho/session/configure`): agents
-/// legitimately tune the sessions they run. A role is declared, not
-/// authenticated, so a gate keeps a client to its part; it stops no process
-/// that opens the socket or reads the credential store or `config.toml`
-/// itself. Custom per-method permissions may come after the beta (#1810).
+/// Reading what a gated method writes stays open. An agent connection may
+/// still change settings (`rho/config/set` and the other settings methods)
+/// and reconfigure a session (`rho/session/configure`): agents legitimately
+/// tune the sessions they run. A role is declared, not authenticated, so a
+/// gate keeps a client to its part; it stops no process that opens the
+/// socket or reads the credential store or `config.toml` itself. Custom
+/// per-method permissions may come after the beta (#1810).
 fn needed_by(method: &str) -> Option<ClientCapability> {
-    match method {
-        SESSION_ANSWER
-        | SESSION_HOLD
-        | SESSION_SURFACE_ACTION
-        | SYNC_EXPORT
-        | SYNC_COMPARE
-        | CONFIG_TABLE_SET
-        | MCP_CONFIG_SET
-        | MCP_PROBE
-        | HOOKS_CONFIG_SET
-        | HOOKS_FILE_SET
-        | BROWSER_INPUT
-        | BROWSER_NAVIGATE
-        | BROWSER_TAB
-        | BROWSER_CONTROL
-        | BROWSER_CLOSE => Some(ClientCapability::Answer),
-        _ => None,
-    }
+    NEEDS_ANSWER
+        .contains(&method)
+        .then_some(ClientCapability::Answer)
 }
+
+/// The methods [`needed_by`] gates behind `answer`, in name order, one per
+/// line, so two changes that each add one do not touch the same line. Each
+/// acts for a person, or could pull a secret out or send it elsewhere, which
+/// a model driving session control must not do through the protocol. A
+/// comment gives the reason for the entries under it, up to the next
+/// comment; an entry whose reason differs from its neighbours' gets its own.
+const NEEDS_ANSWER: &[&str] = &[
+    // Driving a session's browser acts for the person watching it; watching
+    // stays open.
+    BROWSER_CLOSE,
+    BROWSER_CONTROL,
+    BROWSER_INPUT,
+    BROWSER_NAVIGATE,
+    BROWSER_TAB,
+    // A put can point a provider profile's `base_url` somewhere new while
+    // its saved key stays, and the next session sends the key there.
+    CONFIG_TABLE_SET,
+    // A hook runs a command with the user's authority, outside any sandbox,
+    // whenever its event fires, so a model must not add one for itself.
+    HOOKS_CONFIG_SET,
+    HOOKS_FILE_SET,
+    // A put may keep a server's secret while pointing the server elsewhere,
+    // and the revision of a put that fills a guessed secret tells whether
+    // the guess was right. A probe starts a saved server with its stored
+    // secrets.
+    MCP_CONFIG_SET,
+    MCP_PROBE,
+    // An approval or a plan approval waits for a person.
+    SESSION_ANSWER,
+    SESSION_HOLD,
+    SESSION_SURFACE_ACTION,
+    // Exporting hands saved keys to whoever made the recipient key, and
+    // comparing tells whether a guessed secret is right.
+    SYNC_COMPARE,
+    SYNC_EXPORT,
+];
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {
@@ -192,3 +185,7 @@ fn capability_name(capability: ClientCapability) -> &'static str {
         ClientCapability::Answer => "answer",
     }
 }
+
+#[cfg(test)]
+#[path = "declared_tests.rs"]
+mod tests;

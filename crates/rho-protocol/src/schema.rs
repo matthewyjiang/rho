@@ -2,7 +2,7 @@
 //! and result, every notification's params, and every error code, at
 //! [`PROTOCOL_VERSION`].
 //!
-//! `schema/protocol.json` in this crate is [`document`], committed so that
+//! `schema/protocol.json` in this crate is [`document_text`], committed so that
 //! clients in other languages can generate types from it; a test fails when
 //! it is stale. Regenerate it with:
 //!
@@ -17,6 +17,7 @@
 //! wire needs the minor to rise.
 
 use schemars::{generate::SchemaSettings, JsonSchema, SchemaGenerator};
+use serde::{ser::SerializeMap, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -35,6 +36,84 @@ const OTHER: &str = "x-rho-other";
 /// `errors` by wire code.
 pub fn document() -> Value {
     generate(SchemaSettings::draft2020_12())
+}
+
+/// [`document`] as `schema/protocol.json` holds it: pretty JSON, each
+/// object's members in name order, whatever order `serde_json` keeps them
+/// in for this build, except `errors`, whose members follow their errors'
+/// names rather than their codes. A new code is taken at random
+/// ([`crate::ErrorCode`]), so in code order it would mostly land last, where
+/// two pull requests that each add one touch the same lines.
+pub fn document_text() -> String {
+    let document = document();
+    let mut text = serde_json::to_string_pretty(&Document(
+        document.as_object().expect("the document is an object"),
+    ))
+    .expect("a JSON value always serializes");
+    text.push('\n');
+    text
+}
+
+/// The document's top level: its members as [`Sorted`] does, except
+/// `errors`, as [`ErrorsByName`] does.
+struct Document<'a>(&'a Map<String, Value>);
+
+impl Serialize for Document<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut members: Vec<_> = self.0.iter().collect();
+        members.sort_by_key(|(name, _)| *name);
+        let mut map = serializer.serialize_map(Some(members.len()))?;
+        for (name, value) in members {
+            if name == "errors" {
+                map.serialize_entry(name, &ErrorsByName(value))?;
+            } else {
+                map.serialize_entry(name, &Sorted(value))?;
+            }
+        }
+        map.end()
+    }
+}
+
+/// A value with each object's members in name order, whatever order
+/// `serde_json` keeps them in for this build: its `preserve_order` feature,
+/// which another crate of the build may turn on, keeps insertion order.
+/// [`crate::BuildId`] sorts its own canonical form the same way.
+struct Sorted<'a>(&'a Value);
+
+impl Serialize for Sorted<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Object(members) => {
+                let mut members: Vec<_> = members.iter().collect();
+                members.sort_by_key(|(name, _)| *name);
+                let mut map = serializer.serialize_map(Some(members.len()))?;
+                for (name, value) in members {
+                    map.serialize_entry(name, &Sorted(value))?;
+                }
+                map.end()
+            }
+            Value::Array(items) => serializer.collect_seq(items.iter().map(Sorted)),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+                self.0.serialize(serializer)
+            }
+        }
+    }
+}
+
+/// The `errors` object, its members in the order of their errors' names.
+struct ErrorsByName<'a>(&'a Value);
+
+impl Serialize for ErrorsByName<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let errors = self.0.as_object().expect("`errors` is an object");
+        let mut errors: Vec<_> = errors.iter().collect();
+        errors.sort_by_key(|(_, error)| error["name"].as_str());
+        let mut map = serializer.serialize_map(Some(errors.len()))?;
+        for (code, error) in errors {
+            map.serialize_entry(code, &Sorted(error))?;
+        }
+        map.end()
+    }
 }
 
 /// The document as `settings` describe the types. Their default contract is

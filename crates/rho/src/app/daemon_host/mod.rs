@@ -27,43 +27,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::DaemonStatusAnswer;
+use rho_protocol::methods::*;
 use rho_protocol::{
-    AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse, AuthListParams,
-    AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginParams,
-    AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, BuildId, ClientInfo, ConfigGetParams,
-    ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema, ConfigSetParams, ConfigSetResponse,
-    ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
-    ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksConfigGetParams,
-    HooksConfigGetResponse, HooksConfigSetParams, HooksConfigSetResponse, HooksFileGetParams,
-    HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
-    HooksListResponse, JobListResponse, JobWatch, LoginStream, McpConfigGetParams,
-    McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
-    McpProbeParams, McpProbeResponse, McpSecretDeleteParams, McpSecretDeleteResponse,
-    McpSecretSetParams, McpSecretSetResponse, ModelListParams, ModelRefreshParams,
-    ModelRefreshResponse, ModelWatch, PendingUpgrade, ProtocolVersion, ReplaceParams,
-    ReplaceResponse, RestartCost, RpcError, Service, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
-    SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-    SessionMarkResponse, SessionNewResponse, SessionObserveParams, SessionOwnedParams,
-    SessionOwnedResponse, SessionPromptAnswer, SessionPromptParams, SessionPromptSentParams,
-    SessionPromptSentResponse, SessionRenameParams, SessionRenameResponse, SessionSearchParams,
-    SessionSearchResponse, SessionSteerParams, SessionSteerResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, SessionUnsteerParams, SessionUnsteerResponse, SettingsService,
-    Subscription, WorktreePruneParams, WorktreePruneResponse, PROTOCOL_VERSION,
-};
-use rho_protocol::{
-    PluginsInstallParams, PluginsInstallResponse, PluginsListParams, PluginsListResponse,
-    PluginsRemoveParams, PluginsRemoveResponse, PluginsSetEnabledParams, PluginsSetEnabledResponse,
-    PluginsUpdateParams, PluginsUpdateResponse,
-};
-use rho_protocol::{
-    SyncCompareParams, SyncCompareResponse, SyncDiscardParams, SyncDiscardResponse,
-    SyncExportParams, SyncExportResponse, SyncImportKeysParams, SyncImportKeysResponse,
-    SyncRecipientParams, SyncRecipientResponse, SyncRevertParams, SyncRevertResponse,
-    SyncStatusParams, SyncStatusResponse,
+    BuildId, ConfigWatch, JobWatch, LoginStream, ModelWatch, ProtocolVersion, RestartCost,
+    RpcError, Service, SettingsService, Subscription, PROTOCOL_VERSION,
 };
 use rho_providers::credentials::CredentialStoreBackend;
 

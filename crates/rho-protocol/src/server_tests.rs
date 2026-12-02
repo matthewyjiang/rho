@@ -18,37 +18,12 @@ use crate::{
         NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
         NotificationSubject, NotificationTone, NotificationUrgency,
     },
-    jsonrpc, login_relay,
-    methods::{
-        AuthLoginFinishedParams, AuthLoginPromptParams, ClientEnvironment, DaemonStoppingParams,
-        DetachReason, JobListQueried, JobState, LoginId, LoginOutcome, LoginPrompt, ModelChoice,
-        ModelList, ModelListKind, ModelListParams, ModelListRefresh, ModelOptions, ModelRef,
-        ModelRefreshOutcome, PermissionMode, PermissionModeOptions, Replay, Seq, SessionAttach,
-        SessionAttachParams, SessionDetachedParams, SessionEvent, SessionEventEnvelope,
-        SessionEventParams, SessionId, SessionOptions, StreamId, AUTH_LOGIN_FINISHED,
-        AUTH_LOGIN_PROMPT, CONFIG_CHANGED, CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_STATUS,
-        DAEMON_STOP, DAEMON_STOPPING, HOOKS_CONFIG_SET, HOOKS_FILE_SET, MCP_CONFIG_SET, MCP_PROBE,
-        MODEL_CHANGED, MODEL_LIST, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_DETACHED,
-        SESSION_EVENT, SESSION_FORK, SESSION_HOLD, SESSION_LIST, SESSION_NEW, SESSION_PROMPT,
-        SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
-    },
-    methods::{
-        BrowserFrameParams, BrowserInput, BrowserInputParams, BrowserInputResponse,
-        BrowserViewport, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, BROWSER_CLOSE,
-        BROWSER_CONTROL, BROWSER_FRAME, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
-        BROWSER_TAB, BROWSER_WATCH,
-    },
-    methods::{CONFIG_GET, HELLO, SESSION_DETACH},
-    serve_connection, subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client,
-    ClientRole, ConfigChangedParams, ConfigGetParams, ConfigGetResponse, ConfigNamespace,
-    ConfigRevision, ConfigWatch, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
-    DaemonNotification, FrameError, HelloParams, HelloResponse, JobChangedParams, JobId, JobKind,
-    JobListQuery, JobSummary, JobWatch, LoginRelay, MessageReader, ModelWatch, Notifications,
-    ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey, SettingValue,
-    StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch, CLOSE_GRACE,
+    jsonrpc, login_relay, serve_connection, subscription, BrowserFrameSender, BrowserFrames,
+    BuildSkew, Client, ConfigWatch, DaemonNotification, ErrorCode, FrameError, JobWatch,
+    LoginRelay, Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published,
+    Publisher, RequestId, Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE,
     PROTOCOL_VERSION,
 };
-use crate::{ErrorCode, Message, Response};
 
 /// Failure bound for each response a test waits for. The tests synchronize
 /// on the responses themselves, never on time.
@@ -274,8 +249,37 @@ fn request_with_params(id: i64, method: &str, params: serde_json::Value) -> Stri
     serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
 }
 
-/// `Ok(())` for a success, `Err(code)` for an error, per response line.
-type Outcome = (Option<RequestId>, Result<(), Option<ErrorCode>>);
+/// The id and what it answered, per response line.
+type Outcome = (Option<RequestId>, Answered);
+
+/// What one request's response says: `Ok(())` for a success, `Err(code)`
+/// for an error.
+type Answered = Result<(), Option<ErrorCode>>;
+
+/// A refusal of a method the connection did not declare `answer` for.
+const CAPABILITY_REQUIRED: Answered = Err(Some(ErrorCode::CapabilityRequired));
+
+/// A dispatch case of a connection of `role` that declares `capabilities`
+/// in its hello, which has id 1 and succeeds, then sends each request in
+/// order, numbered from 2, so a case lists methods rather than ids and a
+/// request added to it renumbers nothing.
+fn numbered<'a>(
+    name: &'a str,
+    role: &str,
+    capabilities: &[&str],
+    requests: Vec<(&str, Option<serde_json::Value>, Answered)>,
+) -> (&'a str, Vec<String>, Vec<Outcome>) {
+    let mut lines = vec![hello_as(1, PROTOCOL_VERSION, role, capabilities)];
+    let mut outcomes = vec![(Some(RequestId::Number(1)), Ok(()))];
+    for (id, (method, params, outcome)) in (2..).zip(requests) {
+        lines.push(match params {
+            Some(params) => request_with_params(id, method, params),
+            None => request_line(id, method),
+        });
+        outcomes.push((Some(RequestId::Number(id)), outcome));
+    }
+    (name, lines, outcomes)
+}
 
 async fn send_lines<W: AsyncWrite + Unpin>(write: &mut W, lines: &[String]) {
     for line in lines {
@@ -431,56 +435,41 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(2), Err(Some(ErrorCode::SessionNotFound))),
             ],
         ),
-        (
-            "an agent's connection may not answer, hold, export or compare secrets, write MCP servers or hooks, or probe a server, and keeps its other methods",
-            // The double serves no sync method, so a recipient request that
-            // passes the gate is refused by the service.
+        numbered(
+            "an agent's connection may not call a method that needs `answer`, and keeps its other methods",
+            "agent",
+            &[],
+            // Refusals at the gate are answered in read order; the one request
+            // that passes it goes last, since a service call answers whenever
+            // it completes. The double serves no sync method, so it refuses
+            // the recipient request that the gate lets through.
             vec![
-                hello_as(1, PROTOCOL_VERSION, "agent", &[]),
-                request_line(2, SESSION_ANSWER),
-                request_line(3, SESSION_HOLD),
-                request_line(4, SYNC_EXPORT),
-                request_line(5, SYNC_COMPARE),
-                request_line(6, MCP_CONFIG_SET),
-                request_line(7, MCP_PROBE),
-                request_line(8, HOOKS_CONFIG_SET),
-                request_line(9, HOOKS_FILE_SET),
-                request_line(10, DAEMON_STATUS),
-                request_line(11, SYNC_RECIPIENT),
-            ],
-            vec![
-                (id(1), Ok(())),
-                (id(2), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(4), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(5), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(6), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(7), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(8), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(9), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(10), Ok(())),
-                (id(11), Err(Some(ErrorCode::MethodNotFound))),
+                (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
+                (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
+                (MCP_CONFIG_SET, None, CAPABILITY_REQUIRED),
+                (MCP_PROBE, None, CAPABILITY_REQUIRED),
+                (SESSION_ANSWER, None, CAPABILITY_REQUIRED),
+                (SESSION_HOLD, None, CAPABILITY_REQUIRED),
+                (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
+                (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
+                (SYNC_RECIPIENT, None, Err(Some(ErrorCode::MethodNotFound))),
             ],
         ),
-        (
+        numbered(
             "an agent's connection may not drive a session's browser, and may watch it",
+            "agent",
+            &[],
             vec![
-                hello_as(1, PROTOCOL_VERSION, "agent", &[]),
-                request_line(2, BROWSER_INPUT),
-                request_line(3, BROWSER_NAVIGATE),
-                request_line(4, BROWSER_TAB),
-                request_line(5, BROWSER_CONTROL),
-                request_line(6, BROWSER_CLOSE),
-                request_with_params(7, BROWSER_WATCH, watch_params()),
-            ],
-            vec![
-                (id(1), Ok(())),
-                (id(2), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(4), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(5), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(6), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(7), Err(Some(ErrorCode::MethodNotFound))),
+                (BROWSER_CLOSE, None, CAPABILITY_REQUIRED),
+                (BROWSER_CONTROL, None, CAPABILITY_REQUIRED),
+                (BROWSER_INPUT, None, CAPABILITY_REQUIRED),
+                (BROWSER_NAVIGATE, None, CAPABILITY_REQUIRED),
+                (BROWSER_TAB, None, CAPABILITY_REQUIRED),
+                (
+                    BROWSER_WATCH,
+                    Some(watch_params()),
+                    Err(Some(ErrorCode::MethodNotFound)),
+                ),
             ],
         ),
         (
