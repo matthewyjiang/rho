@@ -60,7 +60,7 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
         &format!("{config}{MCP_SERVERS}"),
     );
     let user_hooks = sandbox.isolated.rho_home().join("hooks.toml");
-    let project_hooks = sandbox.workspace.join(".rho/hooks.toml");
+    let project_hooks = sandbox.workspace.join(".rho").join("hooks.toml");
     write(&user_hooks, USER_HOOKS);
     write(&project_hooks, PROJECT_HOOKS);
     write(&sandbox.workspace.join("fmt"), "#!/bin/sh\n");
@@ -130,8 +130,10 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
                 .collect::<Vec<_>>(),
         );
     }
+    // The daemon's home is the `RHO_HOME` it was given; the workspace is
+    // canonical, without its verbatim prefix on Windows.
     let user = (
-        plain_canonical(&user_hooks),
+        user_hooks.clone(),
         HooksFileScope::User,
         HooksFileStatus::Loaded,
         vec![("user:log".to_owned(), HookStatus::Active)],

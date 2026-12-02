@@ -21,8 +21,9 @@ use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
 
 /// The user's hooks file under `rho_home`, then, given `project_root`, the
 /// project's, loaded only under `trust` as a session loads it. Each is
-/// listed whether or not it exists, by the path people write: the daemon's
-/// `RHO_HOME` is canonical, so verbatim (`\\?\C:\…`) on Windows.
+/// listed whether or not it exists, by the path people write: a project
+/// root comes from a canonical workspace, so verbatim (`\\?\C:\…`) on
+/// Windows.
 pub(crate) fn configured_files(
     rho_home: Option<&Path>,
     project_root: Option<&Path>,

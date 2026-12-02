@@ -202,7 +202,7 @@ impl HooksFileRead {
     /// The `.rho/hooks.toml` of the project at `root`, loaded under `trust`.
     pub(super) fn project(root: &Path, trust: ProjectTrust) -> Self {
         Self::read(
-            root.join(".rho/hooks.toml"),
+            root.join(".rho").join("hooks.toml"),
             HookSource::Project,
             Some(root),
             trust,
