@@ -11,12 +11,14 @@ use super::opt_in::{self, Uploads};
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
 use super::tabs::{execution, Node, OpenTab};
 use super::text;
+use crate::browser::view::Placed;
 use crate::browser::VIEWPORT;
 use rho_browser::cdp::dom::GetContentQuads;
 use rho_browser::cdp::input::{
     DispatchMouseEvent, InsertText, Modifiers, MouseButton, MouseEventKind,
 };
 use rho_browser::tab::{Effect, LoadError, Viewport, Watch};
+use rho_protocol::{BrowserRect, BrowserViewport};
 use rho_sdk::tool::ToolError;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -93,31 +95,47 @@ impl Pointer {
     }
 }
 
+/// What an action did, for the reply, and where the element it acted on
+/// by ref was just before it acted, for a client to outline.
+#[derive(Debug)]
+pub(super) struct Done {
+    pub(super) text: String,
+    pub(super) placed: Option<Placed>,
+}
+
+impl From<String> for Done {
+    fn from(text: String) -> Self {
+        Self { text, placed: None }
+    }
+}
+
 /// Does `act` on `open`'s page and says what it did.
-pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<String, ToolError> {
+pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<Done, ToolError> {
     match act {
         Act::Point {
             pointer,
             target,
             modifiers,
         } => point(open, *pointer, target, *modifiers).await,
-        Act::Type(text) => type_text(open, text).await,
+        Act::Type(text) => type_text(open, text).await.map(Done::from),
         Act::Key {
             text,
             chords,
             repeat,
-        } => press_keys(open, text, chords, *repeat).await,
-        Act::FormInput { element, value } => form_input(open, element, value).await,
+        } => press_keys(open, text, chords, *repeat)
+            .await
+            .map(Done::from),
+        Act::FormInput { element, value } => form_input(open, element, value).await.map(Done::from),
         Act::Script(script) => {
             let watch = open.watch();
             let value = opt_in::run_script(open, script).await?;
-            settle(open, watch, value).await
+            settle(open, watch, value).await.map(Done::from)
         }
         Act::Upload { element, files } => {
             let node = open.node(element).await?;
             let watch = open.watch();
             let done = opt_in::upload(open, &node, files).await?;
-            settle(open, watch, done).await
+            settle(open, watch, done).await.map(Done::from)
         }
     }
 }
@@ -302,10 +320,18 @@ async fn point(
     pointer: Pointer,
     target: &Target,
     modifiers: Modifiers,
-) -> Result<String, ToolError> {
-    let (x, y) = match target {
-        Target::Point { x, y } => (f64::from(*x), f64::from(*y)),
-        Target::Ref(element) => element_point(open, element).await?,
+) -> Result<Done, ToolError> {
+    let ((x, y), placed) = match target {
+        Target::Point { x, y } => ((f64::from(*x), f64::from(*y)), None),
+        Target::Ref(element) => {
+            let drawn = element_box(open, element).await?;
+            let placed = Placed {
+                element: element.clone(),
+                rect: drawn.rect(),
+                viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
+            };
+            (drawn.center(), Some(placed))
+        }
     };
     let watch = open.watch();
     let mouse = |kind, button, click_count| DispatchMouseEvent {
@@ -335,7 +361,8 @@ async fn point(
         Target::Ref(element) => format!("element {element}"),
         Target::Point { x, y } => format!("({x}, {y})"),
     };
-    settle(open, watch, pointer.done(&what)).await
+    let text = settle(open, watch, pointer.done(&what)).await?;
+    Ok(Done { text, placed })
 }
 
 /// Types `text` at the page's focus.
@@ -399,19 +426,20 @@ async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<
     settle(open, watch, format!("Set {element} to {shown}.")).await
 }
 
-/// The point to click `element` at: the center of the part of its box in
-/// the viewport, once scrolled into view, if nothing covers it there.
-async fn element_point(open: &mut OpenTab, element: &str) -> Result<(f64, f64), ToolError> {
+/// The part of `element`'s box in the viewport, once scrolled into view,
+/// whose center a click lands on, if nothing covers it there.
+async fn element_box(open: &mut OpenTab, element: &str) -> Result<Visible, ToolError> {
     let node = open.node(element).await?;
     open.scroll_into_view(&node).await?;
-    let (x, y) = drawn_center(open, &node).await?;
+    let drawn = drawn_box(open, &node).await?;
+    let (x, y) = drawn.center();
     let cover = open
         .call_on(&node, UNCOVERED, vec![json!(x), json!(y)])
         .await?;
     let cover: Option<Cover> = serde_json::from_value(cover)
         .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
     match cover {
-        None => Ok((x, y)),
+        None => Ok(drawn),
         Some(cover) => Err(execution(format!(
             "{element} is covered by {} at ({x:.0}, {y:.0}), which would get the click instead. Close or move what covers it, or click by coordinate.",
             cover.describe()
@@ -419,8 +447,8 @@ async fn element_point(open: &mut OpenTab, element: &str) -> Result<(f64, f64), 
     }
 }
 
-/// The center of the part of `node`'s box in the viewport.
-async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), ToolError> {
+/// The part of `node`'s box in the viewport.
+async fn drawn_box(open: &OpenTab, node: &Node<'_>) -> Result<Visible, ToolError> {
     let quads = open
         .on_node(&GetContentQuads {
             backend_node_id: node.id,
@@ -429,7 +457,7 @@ async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), Too
         // A node the page does not draw has no box.
         .map(|quads| quads.quads)
         .unwrap_or_default();
-    visible_center(&quads, VIEWPORT).ok_or_else(|| {
+    visible_box(&quads, VIEWPORT).ok_or_else(|| {
         execution(format!(
             "{} is not visible in the viewport, so it cannot be clicked: it may be hidden or have no size. Use read_page or screenshot to find what to click.",
             node.name
@@ -437,10 +465,41 @@ async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), Too
     })
 }
 
-/// The center of the first of `quads`, each four corners as `x, y` pairs,
-/// whose part within `viewport` is at least a pixel each way, so the point
-/// is on the element.
-fn visible_center(quads: &[[f64; 8]], viewport: Viewport) -> Option<(f64, f64)> {
+/// The part within the viewport of an element's box, in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Visible {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Visible {
+    /// Its center, where a click lands.
+    fn center(self) -> (f64, f64) {
+        (
+            (self.left + self.right) / 2.0,
+            (self.top + self.bottom) / 2.0,
+        )
+    }
+
+    /// It rounded out to whole pixels. It lies within the viewport, so
+    /// each edge fits a `u32`.
+    fn rect(self) -> BrowserRect {
+        let (left, top) = (self.left.floor(), self.top.floor());
+        BrowserRect::new(
+            left as u32,
+            top as u32,
+            (self.right.ceil() - left) as u32,
+            (self.bottom.ceil() - top) as u32,
+        )
+    }
+}
+
+/// The part within `viewport` of the first of `quads`, each four corners
+/// as `x, y` pairs, that is at least a pixel each way, so its center is on
+/// the element.
+fn visible_box(quads: &[[f64; 8]], viewport: Viewport) -> Option<Visible> {
     let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
     quads.iter().find_map(|quad| {
         let xs = [quad[0], quad[2], quad[4], quad[6]];
@@ -457,8 +516,12 @@ fn visible_center(quads: &[[f64; 8]], viewport: Viewport) -> Option<(f64, f64)> 
             .copied()
             .fold(f64::NEG_INFINITY, f64::max)
             .min(height);
-        (right - left >= 1.0 && bottom - top >= 1.0)
-            .then(|| ((left + right) / 2.0, (top + bottom) / 2.0))
+        (right - left >= 1.0 && bottom - top >= 1.0).then_some(Visible {
+            left,
+            top,
+            right,
+            bottom,
+        })
     })
 }
 

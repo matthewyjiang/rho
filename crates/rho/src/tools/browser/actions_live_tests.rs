@@ -196,6 +196,78 @@ async fn a_click_lands_on_its_target_or_fails() {
     fixture.close().await;
 }
 
+/// Buttons at known places: one at fractional pixels, one far below the
+/// viewport, and one fixed hanging off its right edge, which no scroll
+/// moves.
+const PLACES: &str = r##"<title>start</title>
+<style>button { position: absolute; box-sizing: border-box; border: 0; padding: 0; }</style>
+<button id="at" style="left: 10.5px; top: 20.25px; width: 100px; height: 30px">at</button>
+<button id="far" style="left: 40px; top: 2000px; width: 50px; height: 20px">far</button>
+<button id="edge" style="position: fixed; left: 1200px; top: 100px; width: 200px; height: 40px">edge</button>"##;
+
+// Covers: a click or hover by ref says where its element was in the
+// viewport just before it acted: the part inside the viewport, rounded out
+// to whole CSS pixels, after scrolling it into view; a click by coordinate
+// says nothing. Otherwise a client outlines the wrong place, a box the
+// page scrolled away, or one past the frame's edge.
+// Owner: browser page actions, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_click_by_ref_says_where_its_element_was() {
+    let mut fixture = Fixture::new(PLACES).await;
+    let mut refs = Vec::new();
+    let mut placed = Vec::new();
+    let mut far = [0.0, 0.0];
+    for (selector, pointer) in [
+        ("#at", Pointer::Left),
+        ("#at", Pointer::Hover),
+        ("#far", Pointer::Left),
+        ("#edge", Pointer::Left),
+    ] {
+        fixture.reload().await;
+        let element = fixture.refer(selector).await;
+        let target = Target::Ref(element.clone());
+        let done = point(&mut fixture.open, pointer, &target, Modifiers::NONE)
+            .await
+            .unwrap();
+        refs.push(element);
+        placed.push(done.placed);
+        if selector == "#far" {
+            // Where the page put it once the click scrolled to it.
+            let at = fixture
+                .read("(r => [r.left, r.top])(document.getElementById('far').getBoundingClientRect())")
+                .await;
+            far = serde_json::from_value(at).unwrap();
+        }
+    }
+    fixture.reload().await;
+    let at = Target::Point { x: 20, y: 30 };
+    let by_point = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE)
+        .await
+        .unwrap()
+        .placed;
+
+    let expected = [
+        BrowserRect::new(10, 20, 101, 31),
+        BrowserRect::new(10, 20, 101, 31),
+        // Whole pixels here, so the rounding leaves it as it is.
+        BrowserRect::new(far[0] as u32, far[1] as u32, 50, 20),
+        BrowserRect::new(1200, 100, 80, 40),
+    ]
+    .into_iter()
+    .zip(refs)
+    .map(|(rect, element)| {
+        Some(Placed {
+            element,
+            rect,
+            viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
+        })
+    })
+    .collect::<Vec<_>>();
+    assert_eq!((placed, by_point), (expected, None));
+    fixture.close().await;
+}
+
 const FIELDS: &str = r##"<title>start</title>
 <form action="/next"><input id="field" name="q"></form>"##;
 
@@ -436,7 +508,7 @@ async fn a_script_runs_in_the_page_and_says_what_it_returned() {
     let mut outcomes = Vec::new();
     for (script, _) in &cases {
         let done = run(&mut fixture.open, &Act::Script((*script).to_owned())).await;
-        outcomes.push((*script, script_outcome(done)));
+        outcomes.push((*script, script_outcome(done.map(|done| done.text))));
     }
 
     let expected: Vec<_> = cases

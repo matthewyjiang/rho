@@ -98,5 +98,6 @@ async fn capture(open: &OpenTab, clip: Option<Clip>, caption: String) -> Result<
             data: shot.data,
             bytes,
         }),
+        placed: None,
     })
 }

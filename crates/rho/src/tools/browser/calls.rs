@@ -1,13 +1,14 @@
 //! Each browser tool as an SDK tool: its input parsed before the browser
 //! starts, then one function per tool on the session's tabs.
 
+use super::actions::{self, Done};
 use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{actions, reads, view};
+use super::{reads, view};
 use crate::browser::config::BrowserConfig;
-use crate::browser::view::acted_on;
+use crate::browser::view::{acted_on, Placed};
 use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
 use rho_browser::tab::{LoadError, Step};
@@ -102,12 +103,13 @@ impl Tool for BrowserTool {
             let mut held = self.tabs.hold().await?;
             let before = held.tabs.current().map(str::to_owned);
             let reply = self.run(&mut held, request, &context).await;
+            let placed = reply.as_ref().ok().and_then(|reply| reply.placed.clone());
             let tabs = &held.tabs;
             let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
             held.show_tabs().await;
             after_notices(reply, held.person_drove, held.lost_tabs).map(|output| match card_tab {
                 Some(tab) => {
-                    let metadata = acted_on(output.presentation().clone(), &tab);
+                    let metadata = acted_on(output.presentation().clone(), &tab, placed.as_ref());
                     output.metadata(metadata)
                 }
                 None => output,
@@ -210,6 +212,8 @@ impl BrowserTool {
 pub(super) struct Reply {
     pub(super) text: String,
     pub(super) image: Option<Image>,
+    /// Where the element a click or hover by ref acted on was.
+    pub(super) placed: Option<Placed>,
 }
 
 /// A captured image, base64 for the model and decoded for the transcript.
@@ -223,6 +227,7 @@ impl Reply {
         Self {
             text: text.into(),
             image: None,
+            placed: None,
         }
     }
 
@@ -329,17 +334,17 @@ async fn acted(
     tabs: &mut Tabs,
     context: &Context,
     tab_id: Option<&str>,
-    done: Result<String, ToolError>,
+    done: Result<Done, ToolError>,
 ) -> Result<Reply, ToolError> {
     // A tab that closed has no dialogs left to tell of.
     let Ok(open) = tabs.get(tab_id) else {
-        return done.map(Reply::text);
+        return done.map(|done| Reply::text(done.text));
     };
     let id = open.id.clone();
     let dialogs = text::dialogs(&open.take_dialogs());
-    let mut text = match (done, dialogs) {
-        (Ok(text), None) => text,
-        (Ok(text), Some(dialogs)) => format!("{text}\n\n{dialogs}"),
+    let (mut text, placed) = match (done, dialogs) {
+        (Ok(done), None) => (done.text, done.placed),
+        (Ok(done), Some(dialogs)) => (format!("{}\n\n{dialogs}", done.text), done.placed),
         (Err(error), None) => return Err(error),
         (Err(error), Some(dialogs)) => {
             let message = format!("{}\n\n{dialogs}", error.message());
@@ -347,7 +352,10 @@ async fn acted(
         }
     };
     with_tab_context(tabs, context, &id, &mut text).await;
-    Ok(Reply::text(text))
+    Ok(Reply {
+        placed,
+        ..Reply::text(text)
+    })
 }
 
 /// Appends to `text` the tabs pages in `context` opened since the last

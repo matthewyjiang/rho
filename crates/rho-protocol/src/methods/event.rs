@@ -557,6 +557,19 @@ pub enum ToolContent {
     Browser {
         tab: String,
     },
+    /// The element a finished click or hover by ref acted on, and where it
+    /// was in the tab's viewport just before: a client outlines it over the
+    /// tab's frames. It follows the call's [`Self::Browser`]. A call by
+    /// coordinate, one that failed, any other browser call, and a replay of
+    /// a saved call, have none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold BrowserElement into ToolContent::Browser as an optional `element` field.
+    ///
+    /// `Browser` is a struct variant, so a new field on it is a major
+    /// change; until then the element comes as its own item.
+    BrowserElement(super::BrowserElement),
     /// The subagent a finished `agent` call started, whether it still runs
     /// or not, as long as the daemon knows the run: a replay after a daemon
     /// restart leaves it out, and so does a call that failed.

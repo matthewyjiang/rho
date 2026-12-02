@@ -177,6 +177,12 @@ fn every_session_event_round_trips_through_its_wire_form() {
                     ToolContent::Browser {
                         tab: "tab-2".into(),
                     },
+                    ToolContent::BrowserElement(crate::BrowserElement::new(
+                        "tab-2",
+                        "ref_12",
+                        crate::BrowserRect::new(10, 20, 300, 40),
+                        crate::BrowserViewport::new(1280, 800),
+                    )),
                 ]),
                 locations: Some(vec![Location {
                     path: "a.rs".into(),
@@ -196,6 +202,13 @@ fn every_session_event_round_trips_through_its_wire_form() {
                     {"type": "image", "mime_type": "image/png", "data": "aGk="},
                     {"type": "diff", "path": "a.rs", "new_text": "fn a() {}"},
                     {"type": "browser", "tab": "tab-2"},
+                    {
+                        "type": "browser_element",
+                        "tab": "tab-2",
+                        "element": "ref_12",
+                        "rect": {"x": 10, "y": 20, "width": 300, "height": 40},
+                        "viewport": {"width": 1280, "height": 800},
+                    },
                 ],
                 "locations": [{"path": "a.rs", "line": 3}],
             }),

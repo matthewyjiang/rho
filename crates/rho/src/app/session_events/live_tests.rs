@@ -29,7 +29,7 @@ use crate::{
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
-    browser::view::acted_on,
+    browser::view::{acted_on, Placed},
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     tools::{
         mcp::exported_name::McpToolNames,
@@ -179,8 +179,9 @@ fn a_live_turn_streams_its_prompt_text_and_calls() {
 // generically), late progress cannot reopen a finished call, an edit shows
 // whole-file diffs and points at its first changed line, output the tool
 // marked failed closes the call failed with that output, a browser call's
-// result names the tab it acted on, and a failed run closes only the calls
-// still open.
+// result names the tab it acted on, and after it the element it acted on
+// by ref with where it was, and a failed run closes only the calls still
+// open.
 // Owner: session event live mapping
 #[test]
 fn tool_results_open_complete_cards_and_never_reopen() {
@@ -295,10 +296,11 @@ fn tool_results_open_complete_cards_and_never_reopen() {
                 started("call-1", ToolMetadata::new()),
                 finished(
                     "call-1",
-                    ToolCompletion::Completed(
-                        ToolOutput::text("clicked")
-                            .metadata(acted_on(ToolMetadata::new(), "tab-2")),
-                    ),
+                    ToolCompletion::Completed(ToolOutput::text("clicked").metadata(acted_on(
+                        ToolMetadata::new(),
+                        "tab-2",
+                        None,
+                    ))),
                 ),
             ],
             vec![
@@ -311,6 +313,44 @@ fn tool_results_open_complete_cards_and_never_reopen() {
                         ToolContent::Browser {
                             tab: "tab-2".into(),
                         },
+                    ],
+                ),
+            ],
+        ),
+        (
+            "a browser call that acted on an element by ref",
+            vec![
+                proposed("call-1", "ls"),
+                started("call-1", ToolMetadata::new()),
+                finished(
+                    "call-1",
+                    ToolCompletion::Completed(ToolOutput::text("clicked").metadata(acted_on(
+                        ToolMetadata::new(),
+                        "tab-2",
+                        Some(&Placed {
+                            element: "ref_12".into(),
+                            rect: rho_protocol::BrowserRect::new(10, 20, 300, 40),
+                            viewport: rho_protocol::BrowserViewport::new(1280, 800),
+                        }),
+                    ))),
+                ),
+            ],
+            vec![
+                opened("call-1", "ls"),
+                updated(
+                    "call-1",
+                    ToolStatus::Completed,
+                    vec![
+                        text("clicked"),
+                        ToolContent::Browser {
+                            tab: "tab-2".into(),
+                        },
+                        ToolContent::BrowserElement(rho_protocol::BrowserElement::new(
+                            "tab-2",
+                            "ref_12",
+                            rho_protocol::BrowserRect::new(10, 20, 300, 40),
+                            rho_protocol::BrowserViewport::new(1280, 800),
+                        )),
                     ],
                 ),
             ],
