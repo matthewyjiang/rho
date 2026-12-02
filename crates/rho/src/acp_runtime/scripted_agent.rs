@@ -136,7 +136,11 @@ impl Record {
 
     fn write_journal(&mut self, entry: &Value) {
         if let Some(journal) = self.journal.as_mut() {
-            writeln!(journal, "{entry}").expect("write scripted agent journal");
+            // One write per line: `writeln!` would write a JSON value in
+            // pieces, which a reader of the journal can see half done.
+            journal
+                .write_all(format!("{entry}\n").as_bytes())
+                .expect("write scripted agent journal");
         }
     }
 }
