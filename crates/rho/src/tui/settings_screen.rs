@@ -428,6 +428,31 @@ impl App {
         }
     }
 
+    /// Saves `model`, chosen on setup's model step, as the conversation
+    /// model while none is set up, so new sessions and the next launch run
+    /// on it; one setup opened over on demand (`RHO_FIRST_RUN`) stays.
+    pub(super) fn save_setup_model(&mut self, model: &rho_protocol::ModelRef) {
+        let key = SettingKey::new(rho_protocol::methods::CONVERSATION_MODEL);
+        let Some(settings) = &self.daemon_settings else {
+            self.insert_entry(&Entry::Error(
+                "could not save the model: the settings are not loaded; choose it again in /config"
+                    .into(),
+            ));
+            return;
+        };
+        if settings.value(SettingsNamespace::Agent, &key).is_some() {
+            return;
+        }
+        let change = SettingChange::Set {
+            key,
+            value: SettingValue::Model(rho_protocol::ModelSelection::Rho {
+                provider: model.provider.clone(),
+                model: model.model.clone(),
+            }),
+        };
+        self.send_settings(SettingsNamespace::Agent, vec![change], "the model");
+    }
+
     /// Sends `changes` as one write; `false` once the TUI cannot.
     pub(super) fn send_settings(
         &mut self,

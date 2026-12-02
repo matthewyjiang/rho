@@ -47,7 +47,7 @@ Most providers expose a refreshable API model list after authentication. The [da
 
 ## First run
 
-The first launch on a fresh machine opens a full-screen setup instead of a session. There is no history to read and no model you chose yet, so the composer, hints, and statusline stay out of the way until you have both:
+A launch with no conversation model set up opens a full-screen setup instead of a session. That covers a fresh machine, and a `config.toml` that never named a `[model]`, which earlier versions read as OpenAI's `gpt-5.5`. There is no model you chose yet, so the composer, hints, and statusline stay out of the way until you have one:
 
 ```mermaid
 flowchart LR
@@ -72,9 +72,9 @@ Welcome. Two steps and you are ready to work.
 Esc to skip setup
 ```
 
-Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. Choosing a model ends setup and hands off to a normal session.
+Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. Choosing a model ends setup and hands off to a normal session. While no model is set up, it also saves the choice as `[model]` in `config.toml`, so new sessions and later launches run on it.
 
-Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc leaves setup at any point.
+Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc leaves setup at any point. Nothing is saved then, so the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
 
 ## Signed-out sessions
 

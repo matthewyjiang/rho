@@ -21,7 +21,8 @@ use crate::app::session_runtime::CurrentModel;
 
 /// `current` and the models a session on it may switch to: every model in
 /// `available`, plus `current` when no catalog lists it so it stays
-/// selectable, favorites first in the TUI picker's order.
+/// selectable, favorites first in the TUI picker's order. A draft on a
+/// machine with no model set up has an empty `current`, which is no choice.
 ///
 /// A current alias (`mistral-medium-latest`) takes the place of the row its
 /// model is listed under, keeping that row's label, so `current` is always
@@ -35,9 +36,10 @@ pub(super) fn model_options(
     mut available: Vec<ModelCatalogEntry>,
 ) -> wire::ModelOptions {
     let identity = ModelIds::new(&current.provider, &current.model);
-    if !available
-        .iter()
-        .any(|entry| identity.is(&entry.provider, &entry.model))
+    if current.names_a_model()
+        && !available
+            .iter()
+            .any(|entry| identity.is(&entry.provider, &entry.model))
     {
         available.push(ModelCatalogEntry {
             provider: current.provider.clone(),

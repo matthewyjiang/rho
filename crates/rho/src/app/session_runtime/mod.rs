@@ -153,6 +153,15 @@ pub(crate) struct CurrentModel {
     pub(crate) auth: String,
 }
 
+impl CurrentModel {
+    /// Whether this names a model: a session not opened yet on a machine
+    /// with no conversation model set up names none, as
+    /// [`crate::config::Config::conversation_model`] reads it.
+    pub(crate) fn names_a_model(&self) -> bool {
+        !self.provider.is_empty() && !self.model.is_empty()
+    }
+}
+
 /// A session opened new or reopened (see `open.rs`), and the state it
 /// starts from.
 struct OpenedSession {

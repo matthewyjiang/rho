@@ -334,8 +334,6 @@ struct PreparedStartup {
 async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let config_path = cli.config.clone();
     let config_repository = ConfigRepository::new(config_path.clone());
-    // Ask before loading; loading writes the default config when none exists.
-    let first_run = detect_first_run(&config_repository);
     let mut config = config_repository.load()?;
     // Register every [providers.custom.*] name before refresh, pickers, and /model.
     config.providers.activate()?;
@@ -456,6 +454,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     } else {
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault
     };
+    let first_run = if role == AgentRole::InteractiveRoot {
+        detect_first_run(&bound_agent)
+    } else {
+        None
+    };
     // The bound agent's own config, which may pin a model and reasoning,
     // replaces the launch config; an agent on another runtime keeps it.
     let config = bound_agent.rho_config().cloned().unwrap_or(config);
@@ -575,24 +578,10 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     // No thread overlay here: `prepare_startup` already installed these hosts
     // process-wide. An overlay would additionally hide later `/login` additions
     // from every spawned task, since thread-locals do not follow `tokio::spawn`.
-    let sdk_options = SdkBootstrapOptions::from_config(&startup.config, &startup.cwd)?;
-    let credentials = rho_providers::auth::provider_credentials::ApplicationCredentialSource::new(
-        Arc::new(AppCredentialStore),
-    );
-    let provider_result = startup
-        .config
-        .providers
-        .require_endpoint_login(&startup.config.provider)
-        .and_then(|()| {
-            rho_providers::providers::build_sdk_provider_with_source(
-                sdk_options.provider,
-                &credentials,
-            )
-        });
-    let missing_auth_error = match provider_result {
-        Ok(_) => None,
-        Err(error) if is_interactive_startup_unavailable_error(&error) => Some(error.to_string()),
-        Err(error) => return Err(error.into()),
+    // With no model set up there is no provider to try; setup opens.
+    let missing_auth_error = match startup.config.conversation_model() {
+        Some(_) => interactive_auth_unavailable(&startup.config, &startup.cwd)?,
+        None => None,
     };
     interactive::run(interactive::Startup {
         keyring_notice: startup.keyring_notice,
@@ -613,6 +602,35 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
         added_dirs: startup.added_dirs,
     })
     .await
+}
+
+/// Why the conversation model's provider cannot be built yet, as when it
+/// has no credentials, which the TUI shows while it still starts; any
+/// other failure stops startup.
+fn interactive_auth_unavailable(
+    config: &crate::config::Config,
+    cwd: &std::path::Path,
+) -> anyhow::Result<Option<String>> {
+    let sdk_options = SdkBootstrapOptions::from_config(config, cwd)?;
+    let credentials = rho_providers::auth::provider_credentials::ApplicationCredentialSource::new(
+        Arc::new(AppCredentialStore),
+    );
+    let provider_result = config
+        .providers
+        .require_endpoint_login(&config.provider)
+        .and_then(|()| {
+            rho_providers::providers::build_sdk_provider_with_source(
+                sdk_options.provider,
+                &credentials,
+            )
+        });
+    match provider_result {
+        Ok(_) => Ok(None),
+        Err(error) if is_interactive_startup_unavailable_error(&error) => {
+            Ok(Some(error.to_string()))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn run_credential_store_command(
@@ -707,18 +725,18 @@ fn parse_first_run_override(value: &str) -> Option<SetupEntry> {
 }
 
 /// The setup entry for this launch: the override when it is set, otherwise
-/// [`SetupEntry::Auto`] when Rho is about to create the config file.
-///
-/// Call this before loading the config, because loading writes the defaults.
-fn detect_first_run(repository: &ConfigRepository) -> Option<SetupEntry> {
+/// [`SetupEntry::Auto`] when `bound` runs on Rho with no model, as on a
+/// machine where nobody chose a conversation model. An agent on another
+/// runtime runs its own model.
+fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEntry> {
     if let Ok(value) = std::env::var(FIRST_RUN_OVERRIDE_VAR) {
         if let Some(entry) = parse_first_run_override(&value) {
             return Some(entry);
         }
     }
-    repository
-        .configured_path()
-        .is_ok_and(|path| !path.exists())
+    bound
+        .rho_config()
+        .is_some_and(|config| config.conversation_model().is_none())
         .then_some(SetupEntry::Auto)
 }
 

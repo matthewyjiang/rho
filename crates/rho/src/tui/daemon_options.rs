@@ -252,15 +252,20 @@ impl App {
         Ok(())
     }
 
-    /// Whether a daemon session's first launch has a model to choose: its
-    /// own, signed in, or another auth's. Its picker always lists the
-    /// current model, so an empty picker cannot say there is none.
+    /// Whether a daemon session's first launch has a model to choose: one
+    /// offered besides its own, or its own when it names one, signed in.
     pub(super) fn daemon_setup_can_choose_model(&self) -> bool {
-        self.setup_state().signed_in
-            || self
-                .daemon_options
-                .as_ref()
-                .is_some_and(|options| options.model.available.len() > 1)
+        let Some(options) = &self.daemon_options else {
+            return self.setup_state().signed_in;
+        };
+        let current = &options.model.current;
+        let names_one = !current.provider.is_empty() && !current.model.is_empty();
+        options
+            .model
+            .available
+            .iter()
+            .any(|choice| choice.model != *current)
+            || (names_one && self.setup_state().signed_in)
     }
 
     /// The model picker over the models the daemon offers: pins, scope and
@@ -327,6 +332,7 @@ impl App {
                     return Ok(());
                 }
                 let asked = self.daemon_option_requests.len();
+                let chosen = model.clone();
                 self.configure_daemon(SessionChange::Model {
                     model,
                     auth: None,
@@ -337,6 +343,9 @@ impl App {
                 // step open under its error. One the daemon then refuses
                 // shows as an error row in the session.
                 if self.daemon_option_requests.len() > asked {
+                    if self.setup_step() == Some(super::setup_screen::SetupStep::ChooseModel) {
+                        self.save_setup_model(&chosen);
+                    }
                     self.finish_setup_screen();
                 }
                 Ok(())

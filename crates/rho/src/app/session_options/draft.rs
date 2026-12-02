@@ -396,6 +396,20 @@ impl DraftOptions {
         options
     }
 
+    /// The model someone chose or carried here, for a setup's `model`;
+    /// `None` while the draft runs on the one its config names.
+    pub(crate) fn picked_model(&self) -> Option<wire::SetupModel> {
+        (self.origins.model.from != SettingOrigin::Config && self.current.names_a_model()).then(
+            || {
+                wire::SetupModel::new(wire::ModelRef {
+                    provider: self.current.provider.clone(),
+                    model: self.current.model.clone(),
+                })
+                .with_auth(self.current.auth.clone())
+            },
+        )
+    }
+
     /// Whether the person switched the model before the session opened,
     /// so the switch tells them which prompt file it runs on, as one
     /// later in the session does.
