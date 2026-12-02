@@ -6,7 +6,7 @@ use super::schema::Action;
 use super::tabs::{execution, Held, SessionTabs};
 use super::text::{self, Destination, READ_LIMIT};
 use super::{reads, view};
-use crate::browser::navigation;
+use crate::browser::{connect, navigation};
 use rho_browser::tab::{LoadError, Step};
 use rho_sdk::model::{ImageContent, ToolSpec};
 use rho_sdk::tool::{
@@ -222,7 +222,16 @@ async fn navigate(
         Destination::Reload => (open.go(Step::Reload).await, "the reloaded page".to_owned()),
     };
     let dialogs = text::dialogs(&open.take_dialogs());
-    loaded.map_err(|error| navigation_failed(&target, error, dialogs.as_deref()))?;
+    let unconnected = match (&loaded, destination) {
+        (Err(LoadError::Failed(reason)), Destination::Url(url)) if reason == UNCONNECTED => {
+            match (url.host_str(), url.port_or_known_default()) {
+                (Some(host), Some(port)) => Some(connect::explain(host, port).await),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    loaded.map_err(|error| navigation_failed(&target, error, unconnected, dialogs.as_deref()))?;
     let id = open.id.clone();
     let url = match open.url().await {
         url if url.is_empty() => target,
@@ -241,7 +250,18 @@ async fn navigate(
     Ok(Reply::text(text))
 }
 
-fn navigation_failed(target: &str, error: LoadError, dialogs: Option<&str>) -> ToolError {
+/// What Chrome reports for a page whose connection rho's proxy did not
+/// make, whatever the reason.
+const UNCONNECTED: &str = "net::ERR_SOCKS_CONNECTION_FAILED";
+
+/// Why navigating to `target` failed. `unconnected` says why the browser
+/// could not connect, when that is why.
+fn navigation_failed(
+    target: &str,
+    error: LoadError,
+    unconnected: Option<String>,
+    dialogs: Option<&str>,
+) -> ToolError {
     let mut message = match error {
         LoadError::TimedOut(limit) => format!(
             "Navigation to {target} timed out after {} s, and its loading was stopped. Use screenshot or read_page to see what loaded.",
@@ -251,6 +271,11 @@ fn navigation_failed(target: &str, error: LoadError, dialogs: Option<&str>) -> T
         LoadError::Failed(reason) if reason == "net::ERR_BLOCKED_BY_CLIENT" => format!(
             "Navigation to {target} was refused: it led to a link-local or cloud-metadata address, which the browser does not load."
         ),
+        // rho's proxy did not make a connection the page needed.
+        LoadError::Failed(reason) if reason == UNCONNECTED => match unconnected {
+            Some(why) => format!("Navigation to {target} failed: {why}."),
+            None => format!("Navigation to {target} failed: the browser could not connect."),
+        },
         LoadError::Failed(reason) => format!("Navigation to {target} failed: {reason}."),
         LoadError::NoHistory(_) | LoadError::Closed | LoadError::Cdp(_) => {
             format!("Navigation to {target} failed: {error}.")

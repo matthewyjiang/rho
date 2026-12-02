@@ -13,7 +13,8 @@
 //! it.
 //!
 //! [`guard::install`] has the browser check every page and frame load
-//! before it is sent.
+//! before it is sent. [`proxy::Proxy`] carries every connection the browser
+//! makes, so the caller looks each host up once and decides where it goes.
 //!
 //! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
 //! loads to be ready to read.
@@ -38,6 +39,7 @@ mod launch;
 pub mod manager;
 mod pipe;
 mod process;
+pub mod proxy;
 pub mod tab;
 
 pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};

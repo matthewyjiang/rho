@@ -8,6 +8,8 @@
 mod absent;
 pub(crate) mod config;
 #[cfg(feature = "browser")]
+pub(crate) mod connect;
+#[cfg(feature = "browser")]
 pub(crate) mod navigation;
 #[cfg(feature = "browser")]
 mod service;

@@ -67,6 +67,15 @@ rewrites `src/install/pin.rs`.
   could explain that exit. A browser that could not be run, or that hung,
   is not diagnosed, so its error lists no problems. The manager never
   retries without the sandbox.
+- **Every load checked.** `ManagerOptions::navigation` decides, before the
+  request is sent, whether each page and frame may load, in every tab
+  (`guard`).
+- **Every connection through the caller.** Each browser makes all its
+  connections through a SOCKS5 server on 127.0.0.1, at a new port per
+  launch, which opens each with `ManagerOptions::connect` (`proxy`). Chrome
+  hands it host names, not addresses, so the caller does the only lookup.
+  `proxy::upstream` connects through a proxy of the user's own, and
+  `proxy::connect_first` races a host's addresses as RFC 8305 does.
 
 ## The pipe on each platform
 

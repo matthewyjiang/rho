@@ -148,7 +148,8 @@ windows-sys = { version = "0.61", features = [
 default = ["bundled-sqlite", "browser"]
 # The daemon's browser and `rho browser install`. Without it, rho still reads
 # `[browser]` config but has no browser.
-browser = ["dep:rho-browser"]
+# The browser reads the user's proxy settings as reqwest does.
+browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-proxy-system"]
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 # Cargo reads profiles only from the root package. Workspace builds use the

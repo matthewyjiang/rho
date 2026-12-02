@@ -5,8 +5,10 @@ use pretty_assertions::assert_eq;
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::target;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport};
-use rho_browser::{guard, Browser, LaunchOptions};
+use rho_browser::{guard, proxy, Browser, LaunchOptions};
+use std::collections::BTreeSet;
 use std::time::Duration;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 const NEEDS_BROWSER: &str = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE";
 
@@ -316,4 +318,154 @@ async fn serve(respond: fn(&str) -> String) -> std::net::SocketAddr {
         }
     });
     address
+}
+
+/// A browser whose connections all go through a proxy that refuses the
+/// hosts `refused` names, connects the rest directly, and reports every
+/// destination it is asked for.
+async fn proxied(
+    profile: &tempfile::TempDir,
+    refused: fn(&str) -> bool,
+    extra_args: &[&str],
+) -> (Browser, proxy::Proxy, UnboundedReceiver<String>) {
+    let (asked, destinations) = unbounded_channel();
+    let connect: proxy::Connect = std::sync::Arc::new(move |destination: proxy::Destination| {
+        let asked = asked.clone();
+        Box::pin(async move {
+            let host = destination.host.to_string();
+            let _ = asked.send(format!("{host} {}", destination.port));
+            if refused(&host) {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            let host = host.trim_matches(['[', ']']).to_owned();
+            tokio::net::TcpStream::connect((host, destination.port)).await
+        })
+    });
+    let proxy = proxy::Proxy::start(connect).await.unwrap();
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE").expect(NEEDS_BROWSER);
+    let mut options = LaunchOptions::new(executable, profile.path());
+    options.extra_args = proxy.switches();
+    options
+        .extra_args
+        .extend(extra_args.iter().map(|arg| (*arg).to_owned()));
+    let browser = Browser::launch(&options)
+        .await
+        .expect("the browser should start");
+    (browser, proxy, destinations)
+}
+
+async fn blank_tab(browser: &Browser) -> Tab {
+    let connection = browser.connection();
+    let context = within(connection.call(&target::CreateBrowserContext {}))
+        .await
+        .unwrap()
+        .browser_context_id;
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    within(Tab::open(connection, &context, viewport))
+        .await
+        .unwrap()
+}
+
+// Covers: the browser makes every connection through the proxy, including
+// a page on loopback, a WebSocket, a fetch and an image, and link-local
+// addresses, which Chrome would otherwise connect to directly, written in
+// any of the forms a URL allows.
+// Owner: browser proxy routing, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn every_connection_goes_through_the_proxy() {
+    let profile = tempfile::tempdir().unwrap();
+    let (browser, _proxy, mut destinations) = proxied(
+        &profile,
+        // Chrome sends an IP literal as a name, an IPv6 one without
+        // brackets.
+        |host| {
+            ["169.254.", "fe80:", "::ffff:"]
+                .iter()
+                .any(|refused| host.starts_with(refused))
+        },
+        &[],
+    )
+    .await;
+    let tab = blank_tab(&browser).await;
+    let server = serve(|_| {
+        let page = "<script>new WebSocket('ws://169.254.169.254:81/socket');\
+                    fetch('http://169.254.169.254/latest/').catch(() => {});\
+                    fetch('http://2852039166:82/').catch(() => {});</script>\
+                    <img src=\"http://[::ffff:169.254.169.254]:83/pixel\">\
+                    <img src=\"http://[fe80::1]/pixel\">";
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{page}",
+            page.len()
+        )
+    })
+    .await;
+
+    tab.load(&format!("http://{server}/"), Duration::from_secs(30))
+        .await
+        .unwrap();
+    let expected = BTreeSet::from([
+        format!("127.0.0.1 {}", server.port()),
+        "169.254.169.254 80".to_owned(),
+        "169.254.169.254 81".to_owned(),
+        // Written as a number, and as an IPv4-mapped IPv6 address: Chrome
+        // hands both on in their canonical forms.
+        "169.254.169.254 82".to_owned(),
+        "::ffff:a9fe:a9fe 83".to_owned(),
+        "fe80::1 80".to_owned(),
+    ]);
+    let mut seen = BTreeSet::new();
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        while !expected.is_subset(&seen) {
+            seen.insert(destinations.recv().await.unwrap());
+        }
+    })
+    .await;
+
+    assert_eq!((waited.is_ok(), seen), (true, expected));
+    within(browser.close()).await.expect("the exit status");
+}
+
+// Covers: the browser hands a host name to the proxy instead of looking it
+// up, so the proxy's lookup is the only one: a name the proxy refuses does
+// not load, though Chrome's own resolver would have found the server.
+// Owner: browser proxy routing, end to end (DNS rebinding)
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn the_proxy_does_the_only_lookup() {
+    let profile = tempfile::tempdir().unwrap();
+    let (browser, _proxy, mut destinations) = proxied(
+        &profile,
+        |host| host == "rebind.test",
+        &["--host-resolver-rules=MAP rebind.test 127.0.0.1"],
+    )
+    .await;
+    let tab = blank_tab(&browser).await;
+    let server = serve(|_| {
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 2\r\n\r\nok".to_owned()
+    })
+    .await;
+
+    let loaded = tab
+        .load(
+            &format!("http://rebind.test:{}/", server.port()),
+            Duration::from_secs(30),
+        )
+        .await;
+
+    // The proxy was asked for the name, not the address Chrome's own
+    // rules give it, and refusing it left Chrome no way around.
+    assert_eq!(
+        (loaded, destinations.try_recv()),
+        (
+            Err(LoadError::Failed(
+                "net::ERR_SOCKS_CONNECTION_FAILED".to_owned()
+            )),
+            Ok(format!("rebind.test {}", server.port()))
+        )
+    );
+    within(browser.close()).await.expect("the exit status");
 }
