@@ -39,6 +39,11 @@ browses pays for one tool's schema.
 The tools take an optional `tab_id`, such as `tab-2`, and use the current tab
 without one.
 
+A tab a page opens, such as from a link with `target="_blank"`, a middle
+click or `window.open`, becomes one of the session's tabs. The reply to the
+call that opened it, or the next `list_tabs`, names it, and the current tab
+stays current until the agent switches.
+
 ## Reading a page
 
 `read_page` is the usual way in. With no `filter` it lists the elements in the
@@ -96,7 +101,8 @@ When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's
 earlier tabs and references are gone.
 
-Each session may have 10 tabs open. A load gives up after 30 seconds and
+Each session may have 10 tabs open. A tab a page opens past that is closed,
+and the reply says so. A load gives up after 30 seconds and
 stops loading, so the tab shows what had loaded by then. Any other call to
 the browser gives up after 10 seconds.
 

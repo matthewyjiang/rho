@@ -2,6 +2,7 @@
 //! capped, and tab lists in the words of Anthropic's browser toolset, which
 //! current models know.
 
+use super::tabs::{Opened, TAB_LIMIT};
 use rho_browser::cdp::page::DialogKind;
 use rho_browser::tab::Dialogs;
 use url::Url;
@@ -136,6 +137,32 @@ pub(super) fn tab_list(tabs: &[TabLine], current: Option<&str>) -> String {
         }
     }
     text
+}
+
+/// What became of the tabs pages opened, if they opened any.
+pub(super) fn opened(opened: &Opened) -> Option<String> {
+    let mut lines = Vec::new();
+    match opened.taken.as_slice() {
+        [] => {}
+        [id] => lines.push(format!(
+            "The page opened a new tab, {id}; use switch_tab to work in it."
+        )),
+        ids => lines.push(format!(
+            "The page opened new tabs, {}; use switch_tab to work in one.",
+            ids.join(", ")
+        )),
+    }
+    let closed = match opened.closed {
+        0 => None,
+        1 => Some("another tab, which was".to_owned()),
+        count => Some(format!("{count} more tabs, which were")),
+    };
+    if let Some(closed) = closed {
+        lines.push(format!(
+            "The page opened {closed} closed: this session has {TAB_LIMIT} tabs open, the most it may. Close one with close_tab first."
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The footer a call that changed the tabs ends with.

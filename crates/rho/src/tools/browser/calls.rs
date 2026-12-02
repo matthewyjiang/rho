@@ -7,6 +7,7 @@ use super::tabs::{execution, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
 use super::{actions, reads, view};
 use crate::browser::{connect, navigation};
+use rho_browser::manager::Context;
 use rho_browser::tab::{LoadError, Step};
 use rho_sdk::model::{ImageContent, ToolSpec};
 use rho_sdk::tool::{
@@ -129,7 +130,7 @@ impl BrowserTool {
                 let target = NetworkTarget::PageAction(open.url().await);
                 authorize(context, target, self.action).await?;
                 let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
-                acted(tabs, tab_id.as_deref(), done).await
+                acted(tabs, &held.context, tab_id.as_deref(), done).await
             }
             TabsRequest::NewTab => {
                 let id = tabs.open(&held.context).await?.id.clone();
@@ -140,9 +141,14 @@ impl BrowserTool {
                 )))
             }
             TabsRequest::ListTabs => {
+                let opened = text::opened(&tabs.take_in(&held.context).await);
                 let lines = tabs.lines().await;
                 tabs.note_shown(&lines);
-                Ok(Reply::text(text::tab_list(&lines, tabs.current())))
+                let list = text::tab_list(&lines, tabs.current());
+                Ok(Reply::text(match opened {
+                    Some(opened) => format!("{opened}\n\n{list}"),
+                    None => list,
+                }))
             }
             TabsRequest::SwitchTab { tab_id } => {
                 tabs.switch(&tab_id)?;
@@ -152,7 +158,7 @@ impl BrowserTool {
                 tabs.close(&tab_id).await?;
                 let mut text = format!("Closed tab {tab_id}");
                 if let Some(current) = tabs.current().map(str::to_owned) {
-                    with_tab_context(tabs, &current, &mut text).await;
+                    with_tab_context(tabs, &held.context, &current, &mut text).await;
                 }
                 Ok(Reply::text(text))
             }
@@ -253,7 +259,7 @@ async fn navigate(
         text.push_str("\n\n");
         text.push_str(&dialogs);
     }
-    with_tab_context(tabs, &id, &mut text).await;
+    with_tab_context(tabs, &held.context, &id, &mut text).await;
     Ok(Reply::text(text))
 }
 
@@ -262,6 +268,7 @@ async fn navigate(
 /// if it changed, such as when the action navigated.
 async fn acted(
     tabs: &mut Tabs,
+    context: &Context,
     tab_id: Option<&str>,
     done: Result<String, ToolError>,
 ) -> Result<Reply, ToolError> {
@@ -280,13 +287,18 @@ async fn acted(
             return Err(ToolError::new(error.kind(), message));
         }
     };
-    with_tab_context(tabs, &id, &mut text).await;
+    with_tab_context(tabs, context, &id, &mut text).await;
     Ok(Reply::text(text))
 }
 
-/// Appends the tab list to `text`, as seen from tab `id`, when the model
-/// has not seen it as it is now.
-async fn with_tab_context(tabs: &mut Tabs, id: &str, text: &mut String) {
+/// Appends to `text` the tabs pages in `context` opened since the last
+/// look, and the tab list, as seen from tab `id`, when the model has not
+/// seen it as it is now.
+async fn with_tab_context(tabs: &mut Tabs, context: &Context, id: &str, text: &mut String) {
+    if let Some(opened) = text::opened(&tabs.take_in(context).await) {
+        text.push_str("\n\n");
+        text.push_str(&opened);
+    }
     let lines = tabs.lines().await;
     if tabs.note_shown(&lines) {
         text.push_str("\n\n");

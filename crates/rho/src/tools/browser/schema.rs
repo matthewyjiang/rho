@@ -164,7 +164,7 @@ impl Action {
                 "Wait duration seconds, 0 to {WAIT_SECONDS}, such as for a page to update."
             ),
             Self::NewTab => "Open a blank tab and make it the current tab.".to_owned(),
-            Self::ListTabs => "List the open tabs.".to_owned(),
+            Self::ListTabs => "List the open tabs, including any a page opened.".to_owned(),
             Self::SwitchTab => "Make tab_id the current tab.".to_owned(),
             Self::CloseTab => "Close tab_id.".to_owned(),
         }

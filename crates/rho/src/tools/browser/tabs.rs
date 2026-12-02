@@ -15,8 +15,9 @@ use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::runtime::{
     CallArgument, CallFunctionOn, Evaluate, ExecutionContextId, ReleaseObject,
 };
+use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
-use rho_browser::cdp::{BackendNodeId, BrowserContextId};
+use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -62,6 +63,9 @@ pub(super) struct Tabs {
     /// finds the tabs gone with the old one.
     context: Option<BrowserContextId>,
     open: Vec<OpenTab>,
+    /// The tabs the session closed that the browser may still list for a
+    /// moment: `Target.closeTarget` answers before the tab is gone.
+    closing: Vec<TargetId>,
     current: Option<String>,
     opened: usize,
     /// The tab list the model was last shown, so a call shows it again only
@@ -76,6 +80,29 @@ pub(super) struct OpenTab {
     /// The isolated world rho's own scripts run in, and the document it
     /// belongs to.
     world: Option<(String, ExecutionContextId)>,
+}
+
+/// The tabs pages opened that [`Tabs::take_in`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Opened {
+    /// The ids of those the session took in.
+    pub(super) taken: Vec<String>,
+    /// How many it closed, having no room for them.
+    pub(super) closed: usize,
+}
+
+/// The pages among `listed` in `context` that are not `tracked`: tabs
+/// pages there opened, which the session does not know yet.
+fn opened_pages<'a>(
+    listed: &'a [TargetInfo],
+    context: &'a BrowserContextId,
+    tracked: &'a [&TargetId],
+) -> impl Iterator<Item = &'a TargetInfo> {
+    listed.iter().filter(move |target| {
+        target.kind == "page"
+            && target.browser_context_id.as_ref() == Some(context)
+            && !tracked.contains(&&target.target_id)
+    })
 }
 
 /// A call's hold on the session's context and tabs.
@@ -179,6 +206,50 @@ impl Tabs {
         Ok(self.open.last_mut().expect("just pushed"))
     }
 
+    /// Takes in the tabs pages in `context` opened since the last look, such
+    /// as by a link with `target="_blank"`, a middle click or
+    /// `window.open`, while the session has room for them, and closes the
+    /// rest. The current tab stays current.
+    pub(super) async fn take_in(&mut self, context: &Context) -> Opened {
+        let mut opened = Opened::default();
+        // Nothing to take in is all a failed look can tell.
+        let Ok(targets) = answer(context.connection().call(&GetTargets {})).await else {
+            return opened;
+        };
+        let listed = targets.target_infos;
+        self.closing
+            .retain(|closing| listed.iter().any(|target| target.target_id == *closing));
+        let tracked: Vec<&TargetId> = self
+            .open
+            .iter()
+            .map(|open| open.tab.page().target_id())
+            .chain(&self.closing)
+            .collect();
+        let new: Vec<TargetId> = opened_pages(&listed, context.id(), &tracked)
+            .map(|target| target.target_id.clone())
+            .collect();
+        for target in new {
+            if self.open.len() >= TAB_LIMIT {
+                // A tab the page closed itself is closed all the same.
+                let _ = answer(context.connection().call(&CloseTarget {
+                    target_id: target.clone(),
+                }))
+                .await;
+                self.closing.push(target);
+                opened.closed += 1;
+                continue;
+            }
+            // A tab the page closed before it could be taken in is gone.
+            if let Ok(tab) = answer(Tab::adopt(context.connection(), &target, VIEWPORT)).await {
+                self.opened += 1;
+                let id = format!("tab-{}", self.opened);
+                self.open.push(OpenTab::new(id.clone(), tab));
+                opened.taken.push(id);
+            }
+        }
+        opened
+    }
+
     /// Makes tab `id` current.
     pub(super) fn switch(&mut self, id: &str) -> Result<(), ToolError> {
         self.get(Some(id))?;
@@ -200,6 +271,7 @@ impl Tabs {
         }
         // A tab the browser already closed is closed all the same.
         let _ = answer(closed.tab.close()).await;
+        self.closing.push(closed.tab.page().target_id().clone());
         Ok(())
     }
 
@@ -473,3 +545,11 @@ async fn within_limit<T>(
 pub(super) fn execution(message: impl Into<String>) -> ToolError {
     ToolError::new(ToolErrorKind::Execution, message)
 }
+
+#[cfg(test)]
+#[path = "tabs_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "tabs_live_tests.rs"]
+mod live_tests;
