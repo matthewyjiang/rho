@@ -3,6 +3,7 @@
 //! Agent-specific argv, configuration, permission policy, and extension answers
 //! belong to the owning runtime, never to this driver.
 
+pub(crate) mod agent_tools;
 mod asks;
 mod driver;
 mod elicitation;

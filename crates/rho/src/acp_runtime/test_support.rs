@@ -97,6 +97,10 @@ impl AcpAgentPolicy for TestPolicy {
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
     }
+    /// The fake names the tool an ask is for in `_meta.tool`.
+    fn agent_tool<'a>(&self, request: &'a RequestPermissionRequest) -> Option<&'a str> {
+        request.tool_call.meta.as_ref()?.get("tool")?.as_str()
+    }
     fn leave_plan(&mut self, _to: crate::permission::PermissionMode) -> bool {
         match self.plan_exit_to.take() {
             Some(mode) => {

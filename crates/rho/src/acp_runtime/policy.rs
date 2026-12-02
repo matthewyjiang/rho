@@ -56,6 +56,14 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
         Vec::new()
     }
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
+    /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
+    /// name the server lists, that `request` asks to run, read the way this
+    /// agent names MCP tools. The driver approves an ask for a tool the run
+    /// serves without [`Self::decide_permission`]: the tools' owner decides
+    /// each call as it runs. `None` leaves every ask to the policy.
+    fn agent_tool<'a>(&self, _request: &'a RequestPermissionRequest) -> Option<&'a str> {
+        None
+    }
     /// The person approved the plan of a [`Asking::PlanExit`] ask into
     /// `to`, the mode it named, and the agent is about to hear so: the
     /// policy now fences `to`, which [`Self::session_mode`] then names.

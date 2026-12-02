@@ -63,6 +63,9 @@ pub(super) struct AgentFeatures {
     /// The agent resumes a session it set up earlier, in another process
     /// too (`sessionCapabilities.resume`).
     pub(super) resume: bool,
+    /// The agent takes an MCP server carried over this connection
+    /// (`mcpCapabilities.acp`).
+    pub(super) mcp_over_acp: bool,
 }
 
 /// What a session set up with, new or resumed: the modes and config
@@ -126,6 +129,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
             .session_capabilities
             .resume
             .is_some(),
+        mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
     })
 }
 

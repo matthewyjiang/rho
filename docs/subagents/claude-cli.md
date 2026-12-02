@@ -158,6 +158,8 @@ Everything Claude-specific travels in `session/new` `_meta`:
 | `claudeCode.options.promptSuggestions` | `false`: Rho never shows Claude's predicted follow-up prompt |
 | `claudeCode.options.persistSession` | Delegated runs leave it unset, so the session can be resumed. Rho's own one-shot calls, such as a Claude Code advisor, set `false` and leave no session behind |
 
+Rho also sets `MCP_TOOL_TIMEOUT` to the largest value Claude Code accepts, about 24.8 days, so a call to a tool Rho serves Claude over the ACP connection (MCP-over-ACP, server `rho`) waits as long as the tool runs, as Rho's own tool calls do, instead of failing at Claude's default of 60 s.
+
 The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the prompt's stop reason, not the exit code.
 
 Rho does not check sign-in before a run. A signed-out or expired login fails the run at the prompt with `Authentication required`; run `/login claude-code`.

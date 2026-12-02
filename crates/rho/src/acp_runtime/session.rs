@@ -141,6 +141,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             sink,
             person: request.overrides.person.as_ref(),
         },
+        request.overrides.agent_tools.clone(),
     );
     tokio::pin!(driver);
     // Observe leader exit alongside the protocol: a descendant can inherit
@@ -278,6 +279,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
                     sink: &mut sink,
                     person: request.overrides.person.as_ref(),
                 },
+                request.overrides.agent_tools.clone(),
             )
             .await
         }

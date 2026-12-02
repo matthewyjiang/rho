@@ -1,7 +1,8 @@
 use super::*;
 use crate::acp_runtime::person::Attendance;
-use agent_client_protocol::v1::schema::UsageUpdate;
+use agent_client_protocol::v1::schema::{ToolCallUpdate, ToolCallUpdateFields, UsageUpdate};
 use pretty_assertions::assert_eq;
+use std::ffi::OsString;
 
 fn shape(system_prompt: PromptPolicy, persistence: SessionPersistence) -> ClaudeSessionShape {
     ClaudeSessionShape {
@@ -148,10 +149,12 @@ fn usage_meta_yields_rate_limit_and_resolved_model() {
 
 // Covers: a model pin reaches the adapter's highest-priority model source, so
 // a `model` in the user's Claude settings cannot replace it; an inherited model
-// leaves the user's choice alone.
+// leaves the user's choice alone. Either way, Claude waits on a call to Rho's
+// tools as long as the call takes, not its default 60 s.
 // Owner: Claude ACP policy (spawn contract).
 #[test]
 fn model_pin_outranks_claude_settings() {
+    let unbounded_mcp: (OsString, OsString) = ("MCP_TOOL_TIMEOUT".into(), "2147483647".into());
     let dir = tempfile::tempdir().unwrap();
     let env_for = |model: Option<&str>| {
         let mut shape = shape(
@@ -166,6 +169,43 @@ fn model_pin_outranks_claude_settings() {
     };
     assert_eq!(
         (env_for(Some("haiku")), env_for(None)),
-        (vec![("ANTHROPIC_MODEL".into(), "haiku".into())], vec![])
+        (
+            vec![
+                ("ANTHROPIC_MODEL".into(), "haiku".into()),
+                unbounded_mcp.clone()
+            ],
+            vec![unbounded_mcp]
+        )
     );
+}
+
+// Covers: a permission ask names the Rho tool it is for only when Claude
+// names a tool of Rho's own server; a built-in tool, another server's tool
+// and an ask with no tool name name none.
+// Owner: Claude ACP policy (served tools).
+#[test]
+fn asks_name_only_rho_served_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = ClaudeAcpPolicy::headless(
+        shape(
+            PromptPolicy::Extend(String::new()),
+            SessionPersistence::Keep,
+        ),
+        dir.path().into(),
+    );
+    let ask = |meta: serde_json::Value| {
+        RequestPermissionRequest::new(
+            "s",
+            ToolCallUpdate::new("t", ToolCallUpdateFields::new()).meta(meta.as_object().cloned()),
+            vec![],
+        )
+    };
+    let named = [
+        json!({"claudeCode": {"toolName": "mcp__rho__questionnaire"}}),
+        json!({"claudeCode": {"toolName": "Bash"}}),
+        json!({"claudeCode": {"toolName": "mcp__rhoish__x"}}),
+        json!({}),
+    ]
+    .map(|meta| policy.agent_tool(&ask(meta)).map(str::to_owned));
+    assert_eq!(named, [Some("questionnaire".to_owned()), None, None, None]);
 }
