@@ -53,6 +53,13 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `mcp__rho__rho`), a call that returns at once, and ends its own card of it
   `completed`, with the text `the agent's own result`, as the next message
   after the call's reply. It replies `rho-claude-ui-done`.
+- `session_tools_agent.json`: `session_tools.json`'s setup. Its one turn
+  announces a call of the served `agent` (tool call `toolu_rho_agent`,
+  titled and named `mcp__rho__agent`), calls it to start the built-in
+  `default` agent with a prompt the fake model plays as a `bash` call of
+  `cat gate` (a FIFO the test writes once the turn ended, so the subagent
+  outlives the turn), ends its own card of the call `completed` with the
+  text `the agent's own result`, and replies `rho-claude-agent-done`.
 - `session_tools_background.json`: `session_tools.json`'s setup, advertising
   steering and `sessionCapabilities.resume`. Its first process's turn says
   `starting the work`, calls the served `process` to start `true` (tool call

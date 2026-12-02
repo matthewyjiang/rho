@@ -135,12 +135,32 @@ fn replay(
 }
 
 /// Publishes to `feed` what a journal's `events` showed, as the live
-/// stream mapped them. A journal a dying daemon cut off leaves its calls
-/// running, which this closes.
+/// stream mapped them, but for the terminals of the processes served
+/// `process` starts ran ([`without_terminals`]). A journal a dying daemon
+/// cut off leaves its calls running, which this closes.
 pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
     let mut mapped = ExternalEvents::default();
-    feed.publish(events.iter().flat_map(|event| mapped.map(event)));
+    feed.publish(
+        events
+            .iter()
+            .flat_map(|event| mapped.map(event))
+            .map(without_terminals),
+    );
     feed.publish(mapped.cut_short());
+}
+
+/// `event` without the terminals it shows. A journal is read only as the
+/// session loads, or while nothing has it loaded, and the processes its
+/// served calls started ended with the load that ran them, so none of
+/// those terminals has output to send: a Rho session's replay shows a
+/// process's terminal only while it runs (`session_events/replay.rs`).
+fn without_terminals(mut event: wire::SessionEvent) -> wire::SessionEvent {
+    if let wire::SessionEvent::ToolCall(update) = &mut event {
+        if let Some(content) = &mut update.content {
+            content.retain(|content| !matches!(content, wire::ToolContent::Terminal { .. }));
+        }
+    }
+    event
 }
 
 #[cfg(test)]

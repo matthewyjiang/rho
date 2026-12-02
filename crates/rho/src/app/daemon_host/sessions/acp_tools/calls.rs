@@ -6,7 +6,7 @@
 //! card in the run's journal as it runs (see `cards.rs`), and counts as in
 //! flight until it ends ([`CallsInFlight`]).
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use futures_util::future::BoxFuture;
 use rho_sdk::{
@@ -19,7 +19,7 @@ use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use super::cards::CallCard;
+use super::cards::{CallCard, CardScope};
 use crate::acp_runtime::agent_tools::{AgentToolCall, AgentTools};
 
 /// What a served call hands the turn.
@@ -124,9 +124,8 @@ pub(super) struct TurnCalls {
     listed: Arc<[Tool]>,
     /// The tools, whose start metadata draws each call's first card.
     tools: ToolsByName,
-    /// The session's working directory, which the cards' titles show paths
-    /// relative to.
-    cwd: PathBuf,
+    /// What the calls' cards draw with.
+    scope: CardScope,
     /// The turn's host as it stands: the turn swaps it when its mode
     /// changes, as when the agent leaves plan mode. A call runs on the one
     /// it started on.
@@ -140,7 +139,7 @@ impl TurnCalls {
     pub(super) fn new(
         listed: Arc<[Tool]>,
         tools: ToolsByName,
-        cwd: PathBuf,
+        scope: CardScope,
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
         in_flight: CallsInFlight,
@@ -148,7 +147,7 @@ impl TurnCalls {
         Self {
             listed,
             tools,
-            cwd,
+            scope,
             host,
             asks,
             in_flight,
@@ -178,13 +177,14 @@ impl AgentTools for TurnCalls {
             cards,
         } = call;
         // The card's key, the agent's own id for the call, so the input
-        // requests it opens name the call's card.
+        // requests it opens name the call's card. The tool runs under it
+        // too, so the work it starts names the call the card links.
         let id = ToolCallId::from_string(cards.key().to_string()).unwrap_or_default();
         let arguments = Value::Object(arguments);
         // Drawn before the call can ask anything, which names its card.
         let card = CallCard::start(
             cards,
-            self.cwd.clone(),
+            self.scope.clone(),
             id.clone(),
             &name,
             &arguments,

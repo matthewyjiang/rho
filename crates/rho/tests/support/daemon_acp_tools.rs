@@ -15,8 +15,8 @@ use rho_protocol::{
     AgentRuntime, AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client,
     ClientEnvironment, DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode,
     ProtocolVersion, SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId,
-    SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
+    SessionSetup, SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate,
+    ToolContent, ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
 };
 
 use super::{
@@ -537,6 +537,95 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
                 true,
                 false,
             ),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The subagent the last update of call `toolu_rho_agent` among `events`
+/// that shows one names.
+fn linked_subagent<'a>(events: impl IntoIterator<Item = &'a SessionEvent>) -> Option<SubagentRef> {
+    let id = ToolCallId::new("toolu_rho_agent");
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            SessionEvent::ToolCall(update) if update.id == id => update
+                .content
+                .iter()
+                .flatten()
+                .find_map(|content| match content {
+                    ToolContent::Subagent(subagent) => Some(subagent.clone()),
+                    _ => None,
+                }),
+            _ => None,
+        })
+        .last()
+}
+
+// Covers: a Claude Code session's served `agent` call ends showing the
+// subagent it started, with the run's own session and titled by its task,
+// as a Rho session's `agent` call does, under the agent's tool call id,
+// which is the id the served tool started the run under; a reopen after a
+// daemon restart replays the same subagent from the session's journal.
+// Kills: served cards that link nothing (`CallCard::finished` without its
+// link), and a served call run under an id of its own rather than the
+// agent's (`ToolHostCall::new(..)` without `.with_id(id)` in
+// `acp_tools/calls.rs`), whose run no card's id finds.
+// Owner: daemon sessions on an external runtime (served calls' cards).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_served_agent_call_links_its_subagent_live_and_on_replay() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_tools_agent.json");
+    sandbox.set_permission_mode("bypass");
+    // The subagent's `cat gate` blocks reading it until the test writes it.
+    let gate = gate(&sandbox);
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+
+    prompt(&client, &session, "Delegate.", &environment).await;
+    live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    // The subagent ends once the gate is written, after the turn, so the
+    // daemon's kill leaves nothing of it reading the gate.
+    std::fs::write(&gate, "go\n").expect("the subagent reads the gate");
+    live.read_until(|event| match event {
+        SessionEvent::Background { work } => work
+            .iter()
+            .any(|work| work.status == BackgroundStatus::Completed),
+        _ => false,
+    })
+    .await;
+    let shown = linked_subagent(live.leave().await.iter().map(|(_, event)| event));
+    // Killed, as a crash would: the next daemon reopens the session from
+    // its file and its journal.
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let _client = sandbox.start_daemon("tool-call").await;
+    let on_replay = linked_subagent(&replayed(&sandbox, &session).await);
+
+    assert_eq!(
+        (
+            state,
+            shown
+                .as_ref()
+                .map(|subagent| (subagent.session.is_some(), subagent.title.clone())),
+            on_replay,
+        ),
+        (
+            JobState::Completed,
+            Some((
+                true,
+                // The subagent's title is its first model turn's text: in
+                // the `tool-call` fixture mode, the call it makes.
+                Some(
+                    r#"{"id":"wait","name":"bash","arguments":{"command":"cat gate"}}"#.to_owned()
+                ),
+            )),
+            shown.clone(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -68,7 +68,7 @@ use crate::{
         policy::AppPolicy,
         sdk_config::WorkspaceOptions,
         session_assembly::{ApprovalInputs, SessionApproval},
-        session_events::runtime_model,
+        session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
@@ -93,6 +93,7 @@ mod cards;
 
 pub(super) use calls::{CallsInFlight, ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
+use cards::CardScope;
 
 /// What a definition's own tools let its agent reach beyond the session,
 /// which bounds what rho serves it.
@@ -333,7 +334,12 @@ impl ToolsSetup<'_> {
         let workspace = WorkspaceOptions { root: cwd.clone() }
             .build_workspace(&AddedDirs::default())
             .map_err(|error| format!("could not open the session's workspace: {error}"));
+        let cards = CardScope {
+            cwd: cwd.clone(),
+            links: LinkSources::new(set.processes().cloned(), set.subagents().cloned()),
+        };
         Some(ServedTools {
+            cards,
             set,
             served,
             listed,
@@ -421,6 +427,8 @@ pub(super) struct ServedTools {
     by_name: ToolsByName,
     session: SessionId,
     cwd: PathBuf,
+    /// What its calls' cards draw with.
+    cards: CardScope,
     /// The workspace calls run in, or why the session has none.
     workspace: Result<Workspace, String>,
     /// The session's config, whatever mode it names.
@@ -504,7 +512,7 @@ impl ServedTools {
         let calls = TurnCalls::new(
             Arc::clone(&self.listed),
             Arc::clone(&self.by_name),
-            self.cwd.clone(),
+            self.cards.clone(),
             host,
             asks,
             self.calls.clone(),
