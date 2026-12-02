@@ -127,7 +127,7 @@ impl Held<'_> {
     pub(super) async fn show_tabs(&self) {
         let lines = self.tabs.lines().await;
         let current = self.tabs.current().map(str::to_owned);
-        self.browser.show(|view| {
+        self.browser.show_in(self.context.id(), |view| {
             view.tabs = lines
                 .into_iter()
                 .map(|line| ViewTab {
@@ -142,22 +142,30 @@ impl Held<'_> {
     }
 }
 
-/// Tells `browser`'s clients that tab `id` is loading, `url` when it is a
-/// new one rather than the page again or a step through its history.
-pub(super) fn show_loading(browser: &SessionBrowser, id: &str, url: Option<&str>) {
-    browser.show(|view| match view.tabs.iter_mut().find(|tab| tab.id == id) {
-        Some(tab) => {
-            if let Some(url) = url {
-                url.clone_into(&mut tab.url);
+/// Tells `browser`'s clients that tab `id` of `context` is loading, `url`
+/// when it is a new one rather than the page again or a step through its
+/// history.
+pub(super) fn show_loading(
+    browser: &SessionBrowser,
+    context: &BrowserContextId,
+    id: &str,
+    url: Option<&str>,
+) {
+    browser.show_in(context, |view| {
+        match view.tabs.iter_mut().find(|tab| tab.id == id) {
+            Some(tab) => {
+                if let Some(url) = url {
+                    url.clone_into(&mut tab.url);
+                }
+                tab.loading = true;
             }
-            tab.loading = true;
+            None => view.tabs.push(ViewTab {
+                id: id.to_owned(),
+                title: String::new(),
+                url: url.unwrap_or_default().to_owned(),
+                loading: true,
+            }),
         }
-        None => view.tabs.push(ViewTab {
-            id: id.to_owned(),
-            title: String::new(),
-            url: url.unwrap_or_default().to_owned(),
-            loading: true,
-        }),
     });
 }
 

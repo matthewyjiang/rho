@@ -229,6 +229,8 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
         .build()
         .unwrap();
     let session = runtime.session(SessionOptions::default()).await.unwrap();
+    // Keeps the browser from its idle unload while the calls run.
+    let held = browser.context().await.unwrap();
     let mut run = session.start(UserInput::text("browse")).await.unwrap();
     let mut cards = Vec::new();
     while let Some(event) = run.next_event().await {
@@ -242,6 +244,7 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
     }
     run.outcome().await.unwrap();
     let browsed = view.borrow_and_update().clone();
+    drop(held);
     // Nothing holds the browser now, so it closes once idle.
     let unloaded = until(&mut view, BrowserState::Unloaded).await;
     let context = browser.context().await.unwrap();

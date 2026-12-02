@@ -34,9 +34,10 @@ fn told(session: &LoadedSession) -> Vec<wire::SessionBrowser> {
 }
 
 // Covers: each change a session's browser tools make to its browser view
-// reaches the session's clients as a browser event, and a session whose
-// browser never started tells them nothing. Without it, a client would
-// never learn of the browser at all.
+// reaches the session's clients as a browser event, a session whose
+// browser never started tells them nothing, and one whose first start
+// failed tells them so rather than leaving them at `starting`. Without it,
+// a client would never learn of the browser at all.
 // Owner: daemon session browser reporting.
 #[tokio::test]
 async fn a_sessions_browser_changes_reach_its_clients() {
@@ -55,6 +56,9 @@ async fn a_sessions_browser_changes_reach_its_clients() {
 
     browser.show(|view| view.state = BrowserState::Starting);
     until(|| told(&session).len() == 1, "the start should be told").await;
+    // The first start failed.
+    browser.show(|view| view.state = BrowserState::NotStarted);
+    until(|| told(&session).len() == 2, "the failure should be told").await;
     browser.show(|view| {
         view.state = BrowserState::Running;
         view.tabs.push(ViewTab {
@@ -65,7 +69,7 @@ async fn a_sessions_browser_changes_reach_its_clients() {
         });
         view.current = Some("tab-1".into());
     });
-    until(|| told(&session).len() == 2, "the tab should be told").await;
+    until(|| told(&session).len() == 3, "the tab should be told").await;
 
     assert_eq!(
         (before, told(&session)),
@@ -74,6 +78,12 @@ async fn a_sessions_browser_changes_reach_its_clients() {
             vec![
                 wire::SessionBrowser::new(
                     wire::BrowserState::Starting,
+                    Vec::new(),
+                    None,
+                    wire::BrowserDriver::Agent,
+                ),
+                wire::SessionBrowser::new(
+                    wire::BrowserState::NotStarted,
                     Vec::new(),
                     None,
                     wire::BrowserDriver::Agent,

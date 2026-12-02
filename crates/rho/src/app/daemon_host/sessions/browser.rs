@@ -21,14 +21,17 @@ pub(super) fn watch_browser(session: &Arc<LoadedSession>) {
 /// view ends with the session and its tools. Holds the session weakly, so
 /// it never keeps one loaded.
 async fn watch(session: Weak<LoadedSession>, mut view: tokio::sync::watch::Receiver<BrowserView>) {
+    let mut told = false;
     loop {
         let shown = view.borrow_and_update().clone();
-        // A session whose browser tools never ran has nothing to show.
-        if shown.state != BrowserState::NotStarted {
+        // A session whose browser tools never ran has nothing to show; one
+        // whose first start failed tells it never started after all.
+        if told || shown.state != BrowserState::NotStarted {
             let Some(session) = session.upgrade() else {
                 return;
             };
             session.feed.update_browser(wire_browser(shown));
+            told = true;
         }
         if view.changed().await.is_err() {
             return;

@@ -1,7 +1,7 @@
 //! Each browser tool as an SDK tool: its input parsed before the browser
 //! starts, then one function per tool on the session's tabs.
 
-use super::inputs::{CardTab, Request, TabsRequest};
+use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
@@ -72,14 +72,10 @@ impl Tool for BrowserTool {
             }
             let card_tab = request.card_tab();
             let mut held = self.tabs.hold().await?;
+            let before = held.tabs.current().map(str::to_owned);
             let reply = self.run(&mut held, request, &context).await;
             let tabs = &held.tabs;
-            let card_tab = match card_tab {
-                CardTab::Named(id) => Some(id),
-                CardTab::Current => tabs.current().map(str::to_owned),
-                CardTab::Nothing => None,
-            }
-            .filter(|id| tabs.has(id));
+            let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
             held.show_tabs().await;
             after_lost_tabs(reply, held.lost_tabs).map(|output| match card_tab {
                 Some(tab) => {
@@ -253,7 +249,7 @@ async fn navigate(
         Destination::Url(url) => Some(url.as_str()),
         Destination::Back | Destination::Forward | Destination::Reload => None,
     };
-    show_loading(browser, &open.id, new_url);
+    show_loading(browser, held.context.id(), &open.id, new_url);
     let (loaded, target) = match destination {
         Destination::Url(url) => (open.load(url.as_str()).await, url.to_string()),
         Destination::Back => (open.go(Step::Back).await, "the previous page".to_owned()),

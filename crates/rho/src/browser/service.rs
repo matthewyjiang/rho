@@ -136,18 +136,14 @@ impl SessionBrowser {
         if before != BrowserState::Running {
             self.show(|view| view.state = BrowserState::Starting);
         }
+        let mut starting = Starting {
+            view: &self.view,
+            before: Some(before),
+        };
         let context = self.open_context().await;
-        match &context {
-            Ok(context) => {
-                self.show(|view| view.state = BrowserState::Running);
-                self.watch(context);
-            }
-            // Unless the browser's close was told meanwhile.
-            Err(_) => self.show(|view| {
-                if view.state == BrowserState::Starting {
-                    view.state = before;
-                }
-            }),
+        if let Ok(context) = &context {
+            starting.before = None;
+            self.running(context);
         }
         context
     }
@@ -183,10 +179,27 @@ impl SessionBrowser {
         });
     }
 
-    /// Starts waiting on the browser of `context`, unless a watcher waits
-    /// on it already, to tell the session's clients when it closes.
-    fn watch(&self, context: &Context) {
+    /// Changes the session's [`BrowserView`] as [`Self::show`] does, as
+    /// long as the browser of `context` has not closed: a call that read
+    /// its tabs before the close cannot list them after it.
+    pub(crate) fn show_in(
+        &self,
+        context: &BrowserContextId,
+        change: impl FnOnce(&mut BrowserView),
+    ) {
+        let watched = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
+        if watched.as_ref() == Some(context) {
+            self.show(change);
+        }
+    }
+
+    /// Tells the session's clients the browser of `context` runs, and
+    /// starts waiting on it, unless a watcher waits on it already, to tell
+    /// them when it closes. Under the watcher's lock, so the close of the
+    /// context this one replaced cannot overwrite it.
+    fn running(&self, context: &Context) {
         let mut watched = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
+        self.show(|view| view.state = BrowserState::Running);
         if watched.as_ref() == Some(context.id()) {
             return;
         }
@@ -224,14 +237,12 @@ async fn watch_close(
     watched: Arc<Mutex<Option<BrowserContextId>>>,
 ) {
     let reason = connection.wait_closed().await;
-    {
-        let mut watched = watched.lock().unwrap_or_else(PoisonError::into_inner);
-        // A later call moved the session to another context.
-        if watched.as_ref() != Some(&context) {
-            return;
-        }
-        *watched = None;
+    let mut watched = watched.lock().unwrap_or_else(PoisonError::into_inner);
+    // A later call moved the session to another context.
+    if watched.as_ref() != Some(&context) {
+        return;
     }
+    *watched = None;
     let state = closed_state(&reason);
     tracing::debug!(%reason, ?state, "a session's browser closed");
     if let Some(view) = view.upgrade() {
@@ -239,6 +250,30 @@ async fn watch_close(
             state,
             ..BrowserView::default()
         });
+    }
+}
+
+/// A [`SessionBrowser::context`] call starting the browser. Unless it got
+/// the context, it puts the state from before back as it ends, failed or
+/// dropped, as when its tool call was cancelled; unless the browser's
+/// close was told meanwhile.
+struct Starting<'a> {
+    view: &'a watch::Sender<BrowserView>,
+    /// The state to put back; `None` once the call got the context.
+    before: Option<BrowserState>,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        if let Some(before) = self.before {
+            self.view.send_if_modified(|view| {
+                let starting = view.state == BrowserState::Starting;
+                if starting {
+                    view.state = before;
+                }
+                starting && before != BrowserState::Starting
+            });
+        }
     }
 }
 

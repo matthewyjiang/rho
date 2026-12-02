@@ -72,14 +72,37 @@ pub(super) enum TabsRequest {
 }
 
 /// The tab a call's card links to.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CardTab {
     /// The tab the call names.
     Named(String),
-    /// The current tab once the call ran: the one it acted on, opened, or
-    /// switched to.
+    /// The tab that was current as the call started, which it acted on, or
+    /// the one it opened when there was none.
+    ActedOn,
+    /// The current tab once the call ran: the one it opened or switched to.
     Current,
     /// None, for a call about the tab list or one that closes a tab.
     Nothing,
+}
+
+impl CardTab {
+    /// The tab to link, given the current tab `before` the call ran and
+    /// `after` it, as long as the session still `has` it: a call whose tab
+    /// closed, as a popup that closed itself on a click, links none.
+    pub(super) fn linked(
+        self,
+        before: Option<&str>,
+        after: Option<&str>,
+        has: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        match self {
+            Self::Named(id) => Some(id),
+            Self::ActedOn => before.or(after).map(str::to_owned),
+            Self::Current => after.map(str::to_owned),
+            Self::Nothing => None,
+        }
+        .filter(|id| has(id))
+    }
 }
 
 impl TabsRequest {
@@ -94,7 +117,7 @@ impl TabsRequest {
             | Self::Zoom { tab_id, .. }
             | Self::Scroll { tab_id, .. }
             | Self::ScrollTo { tab_id, .. }
-            | Self::Act { tab_id, .. } => tab_id.clone().map_or(CardTab::Current, CardTab::Named),
+            | Self::Act { tab_id, .. } => tab_id.clone().map_or(CardTab::ActedOn, CardTab::Named),
             Self::NewTab | Self::SwitchTab { .. } => CardTab::Current,
             Self::ListTabs | Self::CloseTab { .. } => CardTab::Nothing,
         }
@@ -497,3 +520,7 @@ fn point(x: i64, y: i64) -> Result<(u32, u32), ToolError> {
         )))
     }
 }
+
+#[cfg(test)]
+#[path = "inputs_tests.rs"]
+mod tests;
