@@ -267,6 +267,16 @@ impl RunArtifactSink {
         }
     }
 
+    /// Shows the run back in line for a slot it gave back.
+    pub(crate) fn mark_queued(&mut self) {
+        if self.status.state.is_terminal() {
+            return;
+        }
+        self.status.state = RunState::Queued;
+        self.status.last_activity = Some("waiting for a slot".into());
+        self.publish();
+    }
+
     pub(crate) fn mark_running(&mut self, activity: impl Into<String>) {
         if self.status.state.is_terminal() {
             return;

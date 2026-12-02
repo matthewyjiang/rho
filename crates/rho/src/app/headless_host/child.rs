@@ -18,6 +18,7 @@ use super::{run_prompt, HeadlessView, ParentQuestions, PromptEnd, RunReporter, S
 use crate::{
     app::{
         agent_binding::{narrower_permission_mode, BoundAgent},
+        agent_concurrency::RunSlot,
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         session_runtime::{
             subagent_session, HostCapabilities, LeftOut, NodeSession, QuestionSupport, RunShape,
@@ -117,6 +118,8 @@ pub(crate) struct ChildRun {
     pub(crate) persistence: SessionPersistence,
     /// The parent that answers the child's questions, when one listens.
     pub(crate) questions: Option<ParentQuestions>,
+    /// The child's slot, its runtime's model request gate.
+    pub(crate) slot: Arc<RunSlot>,
     /// The parent the child posts notices to, when one listens.
     pub(crate) notices: Option<Arc<dyn NoticePoster>>,
     pub(crate) steering_slot: Option<SteeringSlot>,
@@ -144,6 +147,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         role,
         persistence,
         questions,
+        slot,
         notices,
         steering_slot,
         cancellation,
@@ -240,6 +244,9 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             },
             environment,
             parent_notices: notices,
+            // The child takes its slot again before a request it makes
+            // after giving it back for a question.
+            model_requests: Some(slot),
             ..HostCapabilities::unattended(approvals)
         },
         run: RunShape {

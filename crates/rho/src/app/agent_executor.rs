@@ -13,7 +13,7 @@ use {
 
 use super::{
     agent_binding::{AgentBinder, AgentInvocation, AgentRole, Launch},
-    agent_concurrency::{AgentConcurrency, QueueWatch},
+    agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentQuestions},
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
@@ -615,6 +615,8 @@ impl AgentExecutor {
         let persisted_output = output_file.clone();
         let approvals = self.approvals.clone();
         let task_steering_slot = steering_slot.clone();
+        let task_concurrency = self.concurrency.clone();
+        let task_queue = queue.clone();
 
         let task_status_tx = status_tx.clone();
         let title_output = output_file.clone();
@@ -626,7 +628,7 @@ impl AgentExecutor {
             // take Claude capacity first so queued Claude work cannot occupy
             // global permits while waiting on the nested pool; Rho takes only
             // the global pool. Dropping the guard returns every held permit.
-            let Some(_runtime_permits) = queued.acquire(&task_cancellation).await else {
+            let Some(runtime_permits) = queued.acquire(&task_cancellation).await else {
                 let mut stopped = task_status_tx.borrow().clone();
                 stopped.state = RunState::Stopped;
                 stopped.last_activity = Some("cancelled before execution".into());
@@ -695,6 +697,8 @@ impl AgentExecutor {
                 }
                 Launch::Rho(bound) => {
                     let agent_id = bound.id().to_string();
+                    let slot =
+                        Arc::new(RunSlot::new(runtime_permits, &task_concurrency, task_queue));
                     let questions = parent_answers_questions.then(|| ParentQuestions {
                         bridge: host_input,
                         asker: ChildAsker {
@@ -702,6 +706,7 @@ impl AgentExecutor {
                             agent_id: agent_id.clone(),
                             session: Some(session.id().clone()),
                         },
+                        slot: Arc::clone(&slot),
                     });
                     let notices = notice_target.map(|parent_session_id| {
                         Arc::new(DelegatedNoticePoster {
@@ -711,7 +716,7 @@ impl AgentExecutor {
                             notices,
                         }) as Arc<dyn NoticePoster>
                     });
-                    headless_host::run_child(ChildRun {
+                    let ran = headless_host::run_child(ChildRun {
                         bound,
                         config_path,
                         cwd,
@@ -720,6 +725,7 @@ impl AgentExecutor {
                         role,
                         persistence,
                         questions,
+                        slot: Arc::clone(&slot),
                         notices,
                         steering_slot: task_steering_slot,
                         cancellation: task_cancellation,
@@ -732,7 +738,11 @@ impl AgentExecutor {
                         environment,
                         events,
                     })
-                    .await
+                    .await;
+                    // Explicitly: the runtime's tasks may hold the slot past
+                    // the run's end.
+                    slot.release();
+                    ran
                 }
             }
         });

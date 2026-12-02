@@ -14,7 +14,7 @@ use rho_protocol::{
     StartedSessionDefaults,
 };
 
-use super::sessions::{settled_job, Follower, Sandbox};
+use super::sessions::{answer, blue, settled_job, Follower, Sandbox};
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
 /// workspace.
@@ -265,6 +265,93 @@ async fn a_started_sessions_model_request_waits_for_a_slot() {
                 position: 1,
             }),
             JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a subagent waiting for an answer to its question gives its slot
+// back, so with a one-slot budget another started session runs meanwhile;
+// once answered, the subagent waits first in line for the slot that session
+// holds, its job queued with its place, and both sessions complete.
+// Owner: daemon shared agent budget, subagent questions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_waiting_for_an_answer_gives_its_slot_back() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let [asking, other] = [
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+    ];
+    let ask = serde_json::json!({
+        "id": "ask",
+        "name": "questionnaire",
+        "arguments": {
+            "questions": [{
+                "id": "color",
+                "question": "Which color?",
+                "choices": ["Red", "Blue"],
+            }],
+        },
+    });
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": ask.to_string()},
+    });
+
+    sandbox.prompt_tool_call(&client, &asking, &delegate).await;
+    let request = sandbox
+        .poll_until("the subagent to ask", async || {
+            job_of(&client, &asking)
+                .await
+                .live?
+                .inputs
+                .first()
+                .map(|input| input.id)
+        })
+        .await;
+    sandbox.prompt_tool_call(&client, &other, &blocked()).await;
+    sandbox
+        .poll_until("the other session to take the slot", async || {
+            (job_of(&client, &other).await.state == JobState::Running).then_some(())
+        })
+        .await;
+    answer(&client, &asking, request, blue()).await.unwrap();
+    let requeued = sandbox
+        .poll_until("the answered subagent to wait for the slot", async || {
+            let jobs = client
+                .request::<JobList>(&JobListParams {})
+                .await
+                .unwrap()
+                .jobs;
+            let turn = jobs
+                .iter()
+                .find(|job| job.session.as_ref() == Some(&asking))?;
+            let subagent = jobs
+                .iter()
+                .find(|job| job.parent.as_ref() == Some(&turn.id))?;
+            (subagent.state == JobState::Queued).then_some(subagent.queue)
+        })
+        .await;
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    let ended = [
+        settled_job(&sandbox, &client, &other).await.state,
+        settled_job(&sandbox, &client, &asking).await.state,
+    ];
+
+    assert_eq!(
+        (requeued, ended),
+        (
+            Some(QueuePlace {
+                budget: Budget::AgentConcurrency,
+                limit: 1,
+                position: 1,
+            }),
+            [JobState::Completed, JobState::Completed],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

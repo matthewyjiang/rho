@@ -8,7 +8,7 @@
 //! whose parent listens forwards its questions there; any other question
 //! was declined by the turn already.
 
-use std::{collections::HashMap, future::Future, pin::Pin};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::{SessionEvent as WireEvent, TurnOutcome};
@@ -16,11 +16,15 @@ use rho_sdk::{
     CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
     UserInput,
 };
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::{
+    mpsc::{self, UnboundedReceiver, UnboundedSender},
+    watch,
+};
 
 use super::RunReporter;
 use crate::{
     app::{
+        agent_concurrency::{RunSlot, SlotWait},
         automation_protocol::JsonlStream,
         session_commands::{CommandSet, Hosting},
         session_events::LiveEvents,
@@ -146,6 +150,7 @@ impl<'a> HeadlessView<'a> {
         let mut heartbeat = tokio::time::interval(REPORT_HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut asked = ParentAsks::default();
+        let mut slot_wait = self.parent.as_ref().map(|parent| parent.slot.wait());
         loop {
             tokio::select! {
                 biased;
@@ -153,6 +158,14 @@ impl<'a> HeadlessView<'a> {
                     asked.tokens.remove(&id);
                     let _ = control.send(TurnControl::AnswerQuestion { id, answer });
                 }
+                changed = next_change(&mut slot_wait) => match changed {
+                    Some(wait) => {
+                        if let Some(reporter) = self.reporter.as_deref_mut() {
+                            reporter.show_slot_wait(wait);
+                        }
+                    }
+                    None => slot_wait = None,
+                },
                 event = events.recv() => {
                     let Some(event) = event else {
                         break;
@@ -375,12 +388,27 @@ impl<'a> TurnView for HeadlessView<'a> {
     }
 }
 
+/// The next value `watched` takes; `None` once its sender is gone, and never
+/// ready without one.
+async fn next_change(watched: &mut Option<watch::Receiver<SlotWait>>) -> Option<SlotWait> {
+    match watched {
+        Some(receiver) => receiver
+            .changed()
+            .await
+            .ok()
+            .map(|()| *receiver.borrow_and_update()),
+        None => std::future::pending().await,
+    }
+}
+
 /// The parent session a delegated child's questions go to, through the
 /// bridge its TUI listens on.
 pub(crate) struct ParentQuestions {
     pub(crate) bridge: SubagentHostInputBridge,
     /// The child, as the parent names who asks.
     pub(crate) asker: ChildAsker,
+    /// The child's slot, given back while its questions are open.
+    pub(crate) slot: Arc<RunSlot>,
 }
 
 type Answer = Result<HostInputResponse, HostInputRefusal>;
@@ -400,8 +428,10 @@ impl ParentAsks {
         self.tokens.insert(id.clone(), token.clone());
         let bridge = parent.bridge.clone();
         let asker = parent.asker.clone();
+        let asking = parent.slot.asking();
         self.pending.push(Box::pin(async move {
             let answered = bridge.request(asker, request, &token).await;
+            drop(asking);
             let answer = answered.map_err(|error| match error {
                 rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
                 error => {

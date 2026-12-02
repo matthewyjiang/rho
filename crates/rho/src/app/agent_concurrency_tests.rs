@@ -478,3 +478,23 @@ async fn raising_total_restores_nested_claude_cap() {
     assert_eq!(pool.available_claude(), 2);
     assert_eq!(pool.available_total(), 10);
 }
+
+// Covers: runs that rejoin the line after giving their slot back wait ahead
+// of runs yet to start, and among themselves in the order they rejoined.
+// Owner: delegated agent concurrency
+#[tokio::test]
+async fn rejoined_runs_go_first_in_the_order_they_rejoined() {
+    let pool = AgentConcurrency::new(limits(1, 1));
+    let _held = acquire(&pool, CapacityClass::Rho, &RunCancellation::new())
+        .await
+        .expect("a free slot");
+    let unstarted = pool.join(CapacityClass::Rho);
+    let [first, second] = [QueueWatch::default(), QueueWatch::default()];
+    let _first = pool.rejoin(&first);
+    let _second = pool.rejoin(&second);
+
+    let positions =
+        [unstarted.watch(), first, second].map(|watch| watch.place().map(|place| place.position));
+
+    assert_eq!(positions, [Some(3), Some(1), Some(2)]);
+}

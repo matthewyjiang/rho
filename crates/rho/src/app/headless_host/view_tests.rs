@@ -26,6 +26,7 @@ use tokio::{sync::Semaphore, time::timeout};
 use super::{HeadlessView, ParentQuestions};
 use crate::{
     app::{
+        agent_concurrency::holding_the_only_slot,
         session_runtime::{
             unattended_runtime_on, QuestionSupport, SessionRuntime, Turn, TurnOutcome,
         },
@@ -232,6 +233,7 @@ fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
             agent_id: "worker".into(),
             session: None,
         },
+        slot: holding_the_only_slot().1,
     }
 }
 

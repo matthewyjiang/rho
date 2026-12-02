@@ -20,12 +20,10 @@
 //! classifier, the advisor) go ungated.
 //!
 //! A turn holds a slot only while it waits on no other job, or for one
-//! request, which waits on no job. A subagent run, though, holds its slot
-//! for its whole run, even while it waits for an answer to its question; a
-//! session that started it and would answer through `sessions answer` may
-//! then wait for that very slot, until a person answers or the question
-//! expires. An idle starter's wake turn waited the same way before turns
-//! took slots for their requests.
+//! request, which waits on no job. A subagent run gives its slot back while
+//! it waits for an answer to its question, and takes one again before its
+//! next request (`agent_concurrency::RunSlot`), so the session that would
+//! answer it through `sessions answer` can take the slot to do so.
 
 use std::{
     convert::Infallible,

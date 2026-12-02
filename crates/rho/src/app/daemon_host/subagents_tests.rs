@@ -24,14 +24,15 @@ fn status(state: RunState) -> RunStatus {
     }
 }
 
-// Covers: a subagent job starts when its run has capacity, ends as its run
-// ends (with the run's error when it failed), and a run stopped while the
-// daemon stops is interrupted rather than cancelled; a job already where
-// its run is takes no event.
+// Covers: a subagent job starts when its run has capacity, is requeued
+// while a run that gave its slot back waits for one and runs once it has
+// it, ends as its run ends (with the run's error when it failed), and a run
+// stopped while the daemon stops is interrupted rather than cancelled; a job
+// already where its run is takes no event.
 // Owner: daemon subagent jobs.
 #[test]
 fn a_subagent_job_follows_its_run() {
-    use JobState::{Queued, Running};
+    use JobState::{Queued, Requeued, Running};
     use TurnEnd::{Cancelled, Completed, Failed, Interrupted};
     let failed = RunStatus {
         error: Some("provider refused the request".into()),
@@ -53,6 +54,20 @@ fn a_subagent_job_follows_its_run() {
             Some(JobEvent::Admitted),
         ),
         (Running, status(RunState::Running), false, None),
+        (
+            Running,
+            status(RunState::Queued),
+            false,
+            Some(JobEvent::SlotWanted),
+        ),
+        (Requeued, status(RunState::Queued), false, None),
+        (
+            Requeued,
+            status(RunState::Running),
+            false,
+            Some(JobEvent::Admitted),
+        ),
+        (Requeued, status(RunState::Ok), false, ended(Completed)),
         (Running, status(RunState::Ok), false, ended(Completed)),
         (
             Running,
