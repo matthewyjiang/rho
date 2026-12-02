@@ -14,19 +14,22 @@ fn v2_session(workspace: &Workspace) -> (AcpServer, String) {
 /// [`v2_session`] for a host advertising `capabilities`.
 fn v2_session_with(workspace: &Workspace, capabilities: Value) -> (AcpServer, String) {
     let command = AcpServer::command(&workspace.home, "tool-call", &workspace.project);
-    v2_session_from(workspace, capabilities, command)
+    v2_session_from(workspace, capabilities, command, "bypass")
 }
 
-/// [`v2_session_with`], `rho acp` running as `command`.
+/// [`v2_session_with`], `rho acp` running as `command`, its sessions in
+/// permission mode `mode`.
 fn v2_session_from(
     workspace: &Workspace,
     capabilities: Value,
     mut command: Command,
+    mode: &str,
 ) -> (AcpServer, String) {
     let config = workspace.home.config_path.clone();
-    let settings = std::fs::read_to_string(&config)
-        .unwrap()
-        .replace("permission_mode = \"plan\"", "permission_mode = \"bypass\"");
+    let settings = std::fs::read_to_string(&config).unwrap().replace(
+        "permission_mode = \"plan\"",
+        &format!("permission_mode = \"{mode}\""),
+    );
     std::fs::write(config, settings).unwrap();
     let mut server = AcpServer::from_command(&mut command);
     let initialize = json!({
@@ -516,7 +519,7 @@ fn v2_started_session_is_a_child_session() {
     // The title agent's provider skips the automation fixture; the TUI
     // fixture answers its request instead.
     command.env("RHO_TUI_TEST_MODE", "matrix");
-    let (mut server, parent) = v2_session_from(&workspace, json!({}), command);
+    let (mut server, parent) = v2_session_from(&workspace, json!({}), command, "bypass");
     // The child waits until the test saw it running.
     let go = workspace.project.join("go");
     let task = json!({
@@ -675,5 +678,253 @@ fn v2_started_session_is_followed_again_once_prompted() {
             vec!["running".to_owned(), "idle end_turn".to_owned()],
         ),
         "prompted child traffic: {log:#?}"
+    );
+}
+
+/// What shows a started child got the host's answer: a file the approved
+/// command made, or the answers its question's result carries.
+enum Proof {
+    Ran(&'static str),
+    Answered(Value),
+}
+
+/// The answers of the question call `id` of `session`, as its result says.
+fn answers(log: &[Value], session: &str, id: &str) -> Option<Value> {
+    log.iter()
+        .filter(|message| on(message) == Some(session))
+        .map(update)
+        .filter(|update| update["toolCallId"] == id && update["status"] == "completed")
+        .find_map(|update| update["content"][0]["content"]["text"].as_str())
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .map(|result| result["answers"].clone())
+}
+
+/// Sends `call` as `parent`'s prompt `id`, so its `sessions` call starts a
+/// child, and returns what the agent sent until `stop` holds, answering
+/// `parent`'s own requests as [`answer`] does.
+fn start_asking(
+    server: &mut AcpServer,
+    parent: &str,
+    call: &Value,
+    stop: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    let prompt = json!({
+        "sessionId": parent,
+        "prompt": [{"type": "text", "text": call.to_string()}],
+    });
+    server.send(
+        &json!({"jsonrpc": "2.0", "id": "start", "method": "session/prompt", "params": prompt}),
+    );
+    let mut log: Vec<Value> = Vec::new();
+    while !stop(&log) {
+        let message = server.recv("the started session's request");
+        if message["params"]["sessionId"] == parent {
+            answer(server, &message);
+        }
+        log.push(message);
+    }
+    log
+}
+
+/// Answers `message` if it asks the host: an approval allowed once, the
+/// colour question with `Blue`.
+fn answer(server: &mut AcpServer, message: &Value) {
+    let answer = match message["method"].as_str() {
+        Some("session/request_permission") => {
+            json!({"outcome": {"outcome": "selected", "optionId": "allow_once"}})
+        }
+        Some("elicitation/create") => json!({"action": "accept", "content": {"color": "Blue"}}),
+        _ => return,
+    };
+    server.send(&json!({"jsonrpc": "2.0", "id": message["id"], "result": answer}));
+}
+
+// Covers: a started session waits for a person, so its approval and its
+// question are put to the host under the child's own `sessionId`, after
+// the host has the call they name, and the host's answer reaches it: the
+// approved command runs, the question gets the host's answers, and the
+// child finishes. Before, a v2 host never saw either.
+// Owner: ACP v2 child sessions, over the real stdio server and daemon
+#[test]
+fn v2_started_session_asks_the_host_as_the_child() {
+    let cases = [
+        (
+            "approval",
+            "supervised",
+            json!({}),
+            json!({"id": "w", "name": "bash", "arguments": {"command": "touch approved"}}),
+            "session/request_permission",
+            Proof::Ran("approved"),
+        ),
+        (
+            "question",
+            "bypass",
+            json!({"elicitation": {"form": {}}}),
+            json!({"id": "ask", "name": "questionnaire", "arguments": {"questions": [{
+                "id": "color", "question": "Which color?", "choices": ["Red", "Blue"],
+            }]}}),
+            "elicitation/create",
+            Proof::Answered(json!([{"id": "color", "answer": "Blue"}])),
+        ),
+    ];
+    for (case, mode, capabilities, task, asks, proof) in cases {
+        let workspace = Workspace::new();
+        let command = AcpServer::command(&workspace.home, "tool-call", &workspace.project);
+        let (mut server, parent) = v2_session_from(&workspace, capabilities, command, mode);
+        let call = json!({
+            "id": "start",
+            "name": "sessions",
+            "arguments": {"action": "new", "workspace": workspace.project, "prompt": task.to_string()},
+        });
+        let mut log = start_asking(&mut server, &parent, &call, |log| {
+            log.last().is_some_and(|message| {
+                message["method"] == asks && message["params"]["sessionId"] != parent.as_str()
+            })
+        });
+        let child = announced(&log, &parent).expect("the child is announced before it asks");
+        let asked = log.last().unwrap().clone();
+        let id = task["id"].as_str().unwrap();
+        let card_at = log.iter().position(|message| {
+            on(message) == Some(child.as_str()) && update(message)["toolCallId"] == id
+        });
+        answer(&mut server, &asked);
+        while !idle(&log, &parent, &child) {
+            log.push(server.recv("the child's end"));
+        }
+        let proved = match proof {
+            Proof::Ran(file) => workspace.project.join(file).exists(),
+            Proof::Answered(expected) => answers(&log, &child, id) == Some(expected),
+        };
+
+        assert_eq!(
+            (
+                asked["params"]["sessionId"].clone(),
+                before(card_at, Some(log.iter().position(|m| m == &asked).unwrap())),
+                states(&log, &child).last().cloned(),
+                proved,
+            ),
+            (json!(child), true, Some("idle end_turn".to_owned()), true),
+            "{case} traffic: {log:#?}"
+        );
+    }
+}
+
+// Covers: a started child still waiting on the host's approval when the
+// host goes away is asked again under its own `sessionId` once the parent
+// resumes, with or without replay, only after the resume's response, as
+// the parent's own requests are; the answer reaches the child.
+// Owner: ACP v2 child sessions, over the real stdio server and daemon
+#[test]
+fn v2_resumed_parent_asks_its_started_childs_open_approval() {
+    let replays = [
+        ("current", json!({})),
+        ("replayed", json!({"replayFrom": {"type": "start"}})),
+    ];
+    for (case, replay) in replays {
+        let workspace = Workspace::new();
+        let command = AcpServer::command(&workspace.home, "tool-call", &workspace.project);
+        let (mut server, parent) = v2_session_from(&workspace, json!({}), command, "supervised");
+        let task = json!({"id": "w", "name": "bash", "arguments": {"command": "touch approved"}});
+        let call = json!({
+            "id": "start",
+            "name": "sessions",
+            "arguments": {"action": "new", "workspace": workspace.project, "prompt": task.to_string()},
+        });
+        let log = start_asking(&mut server, &parent, &call, |log| {
+            log.last().is_some_and(|message| {
+                message["method"] == "session/request_permission"
+                    && message["params"]["sessionId"] != parent.as_str()
+            })
+        });
+        let child = announced(&log, &parent).expect("the child is announced before it asks");
+        drop(server);
+
+        let mut server = AcpServer::spawn(&workspace.home, "tool-call", &workspace.project);
+        let initialize = json!({
+            "protocolVersion": 2,
+            "info": {"name": "subagent-tests", "version": "0"},
+            "capabilities": {},
+        });
+        server.request("initialize", initialize).0.unwrap();
+        let mut resume = json!({"sessionId": parent, "cwd": workspace.project});
+        resume
+            .as_object_mut()
+            .unwrap()
+            .extend(replay.as_object().unwrap().clone());
+        // Any request before the response fails this.
+        let (resumed, _) = server.request_notifications("session/resume", resume);
+        resumed.unwrap();
+        let mut after: Vec<Value> = Vec::new();
+        while !(idle(&after, &parent, &child) && workspace.project.join("approved").exists()) {
+            let message = server.recv(&format!("the child's approval after a {case} resume"));
+            answer(&mut server, &message);
+            after.push(message);
+        }
+        let asked: Vec<Value> = after
+            .iter()
+            .filter(|message| message["method"] == "session/request_permission")
+            .map(|message| message["params"]["sessionId"].clone())
+            .collect();
+
+        assert_eq!(
+            (asked, states(&after, &child).last().cloned()),
+            (vec![json!(child)], Some("idle end_turn".to_owned())),
+            "{case} resume traffic: {after:#?}"
+        );
+    }
+}
+
+// Covers: asking the host a started child's question leaves its timeout
+// running: a host that never answers sees the question withdrawn, and the
+// child carries on with its fallback answers rather than waiting forever.
+// Owner: ACP v2 child sessions, over the real stdio server and daemon
+#[test]
+fn v2_started_childs_unanswered_question_still_times_out() {
+    let workspace = Workspace::new();
+    let config = &workspace.home.config_path;
+    let settings = std::fs::read_to_string(config).unwrap();
+    // The question must reach the host before it times out. Receipt
+    // (2026-12-02, 8 local runs): the prompt to the ask took 64-74 ms, the
+    // child's start included; 3 s leaves loaded CI shards about 40 times
+    // that.
+    let timeout = "[questionnaire]\ntimeout_seconds = 3\n";
+    std::fs::write(config, format!("{settings}\n{timeout}")).unwrap();
+    let command = AcpServer::command(&workspace.home, "tool-call", &workspace.project);
+    let forms = json!({"elicitation": {"form": {}}});
+    let (mut server, parent) = v2_session_from(&workspace, forms, command, "bypass");
+    let task = json!({"id": "ask", "name": "questionnaire", "arguments": {"questions": [{
+        "id": "color", "question": "Which color?", "choices": ["Red", "Blue"],
+        "if_unanswered": "blue",
+    }]}});
+    let call = json!({
+        "id": "start",
+        "name": "sessions",
+        "arguments": {"action": "new", "workspace": workspace.project, "prompt": task.to_string()},
+    });
+    let mut log = start_asking(&mut server, &parent, &call, |log| {
+        log.last()
+            .is_some_and(|message| message["method"] == "elicitation/create")
+    });
+    let child = announced(&log, &parent).expect("the child is announced before it asks");
+    let asked = log.last().unwrap()["id"].clone();
+    while !idle(&log, &parent, &child) {
+        log.push(server.recv("the child's question to time out"));
+    }
+    let withdrawn = log.iter().any(|message| {
+        message["method"] == "$/cancel_request" && message["params"]["requestId"] == asked
+    });
+
+    assert_eq!(
+        (
+            withdrawn,
+            answers(&log, &child, "ask"),
+            states(&log, &child).last().cloned(),
+        ),
+        (
+            true,
+            Some(json!([{"id": "color", "answer": "Blue"}])),
+            Some("idle end_turn".to_owned()),
+        ),
+        "timed out question traffic: {log:#?}"
     );
 }

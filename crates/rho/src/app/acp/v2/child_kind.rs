@@ -40,6 +40,17 @@ impl ChildKind {
         }
     }
 
+    /// Whether the host is asked its approvals and questions under the
+    /// child: a started session waits for a person, while a subagent's
+    /// questions are its parent's requests, put to the host under the
+    /// child from there.
+    pub(super) fn asks_host(self) -> bool {
+        match self {
+            Self::Subagent => false,
+            Self::Started => true,
+        }
+    }
+
     /// Whether its own session's title is the parent's title for it: a
     /// subagent's is its run's, which the background list carries.
     pub(super) fn mirrors_title(self) -> bool {

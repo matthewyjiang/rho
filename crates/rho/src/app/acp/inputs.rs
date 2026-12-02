@@ -58,6 +58,54 @@ pub(super) struct InputContext {
     /// the host.
     pub(super) asks: Asks,
     pub(super) cancels: TurnCancels,
+    pub(super) timeouts: QuestionTimeouts,
+    pub(super) asking: Asking,
+}
+
+/// When a session's requests may be put to the host: at once, or once an
+/// [`AskGate`] opens, as a resumed parent's started children wait for the
+/// host to have the resume's response. A request resolved meanwhile is
+/// never asked.
+#[derive(Clone)]
+pub(super) struct Asking(Option<watch::Receiver<bool>>);
+
+/// Lets the requests of an [`Asking::after`] through.
+pub(super) struct AskGate(watch::Sender<bool>);
+
+impl Asking {
+    pub(super) fn now() -> Self {
+        Self(None)
+    }
+
+    /// Asking once the returned gate opens, or is dropped, as by a resume
+    /// that failed before it answered.
+    pub(super) fn after() -> (AskGate, Self) {
+        let (gate, asking) = watch::channel(false);
+        (AskGate(gate), Self(Some(asking)))
+    }
+
+    async fn ready(&self) {
+        if let Some(asking) = &self.0 {
+            let _ = asking.clone().wait_for(|open| *open).await;
+        }
+    }
+}
+
+impl AskGate {
+    pub(super) fn open(self) {
+        self.0.send_replace(true);
+    }
+}
+
+/// What asking the host a question does to its timeout.
+#[derive(Clone, Copy)]
+pub(super) enum QuestionTimeouts {
+    /// Stops it for good: a person may take longer to fill a form than the
+    /// timeout allows, in a session the host opened.
+    Hold,
+    /// Leaves it running: the question falls back to its default answers
+    /// on time, whether the host's person answers or not.
+    Keep,
 }
 
 /// Counts a session's input tasks until each is gone. A task that is
@@ -149,8 +197,18 @@ impl Inputs {
         self.open.insert(id, task);
     }
 
+    /// Puts every request of `requests`, the ones open as an attach or
+    /// observe began, to the host, and withdraws the rest: a skipped replay
+    /// did not say how the others were resolved.
+    pub(super) fn reconcile(&mut self, requests: Vec<InputRequest>, context: &InputContext) {
+        self.retain(&requests);
+        for request in requests {
+            self.open(request, context);
+        }
+    }
+
     /// Withdraws every open request but those of `requests`.
-    pub(super) fn retain(&mut self, requests: &[InputRequest]) {
+    fn retain(&mut self, requests: &[InputRequest]) {
         self.open.retain(|id, task| {
             let open = requests.iter().any(|request| request.id == *id);
             if !open {
@@ -184,6 +242,7 @@ impl Drop for Inputs {
 
 /// Puts `request`, opened at `asked`, to the host and sends its answer.
 async fn ask(request: InputRequest, context: InputContext, asked: CancelMark) {
+    context.asking.ready().await;
     let mut shown = match &request.ask {
         Ask::PlanApproval(ask) => Some(ShownPlan::new(
             context.port.as_ref(),
@@ -264,9 +323,11 @@ async fn host_answer(
             let Forms::Available(dialect) = features.forms else {
                 return Ok(None);
             };
-            // A person may take longer to fill a form than the request's
-            // timeout allows; holding it waits for them.
-            if request.timeout.is_some() {
+            let held = match context.timeouts {
+                QuestionTimeouts::Hold => request.timeout.is_some(),
+                QuestionTimeouts::Keep => false,
+            };
+            if held {
                 if let Err(unsent) = hold(context, request.id).await {
                     tracing::debug!(?unsent, "could not hold an input request");
                 }
