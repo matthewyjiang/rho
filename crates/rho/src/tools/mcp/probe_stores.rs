@@ -41,38 +41,53 @@ impl Served {
     }
 
     /// `tail`, the end of a server's standard error, as text a person may
-    /// see. When it was `cut` from a longer output, a start that is the end
-    /// of a value handed out, whose beginning the cut dropped, is dropped
-    /// too, so no part of a value is left for [`Self::redact`] to miss.
+    /// see, redacted as [`Self::redact`] does. When it was `cut` from a
+    /// longer output, a start that is the end of a value handed out, whose
+    /// beginning the cut dropped, is redacted too.
     pub(super) fn tail_text(&self, tail: &[u8], cut: bool) -> Option<String> {
-        let skip = if cut {
-            self.lock()
-                .iter()
-                .flat_map(|value| {
-                    let value = value.as_bytes();
-                    (1..value.len())
-                        .filter(move |&start| tail.starts_with(&value[start..]))
-                        .map(move |start| value.len() - start)
-                })
-                .max()
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let text = String::from_utf8_lossy(&tail[skip..]);
-        let text = self.redact(text.trim());
-        (!text.is_empty()).then_some(text)
+        let tail = self.covered(tail, cut);
+        let text = String::from_utf8_lossy(&tail);
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
     }
 
-    /// `text` with each value handed out replaced by `[redacted]`, longest
-    /// first, so a value that holds another is replaced whole.
+    /// `text` with each value handed out replaced by `[redacted]`. Every
+    /// place a value occurs is found first, overlapping ones included, so
+    /// two values that share bytes are both hidden whole.
     pub(super) fn redact(&self, text: &str) -> String {
-        let mut values = self.lock().clone();
-        values.sort_by_key(|value| std::cmp::Reverse(value.len()));
-        values.dedup();
-        values.iter().fold(text.to_owned(), |text, value| {
-            text.replace(value, "[redacted]")
-        })
+        String::from_utf8_lossy(&self.covered(text.as_bytes(), /*cut*/ false)).into_owned()
+    }
+
+    /// `bytes` with each run that is part of a value handed out replaced by
+    /// one `[redacted]`: every occurrence of a value, and, when `cut`, the
+    /// longest start that is a value's end.
+    fn covered(&self, bytes: &[u8], cut: bool) -> Vec<u8> {
+        let values = self.lock();
+        let mut hidden = vec![false; bytes.len()];
+        for value in values.iter().map(String::as_bytes) {
+            for start in 0..bytes.len() {
+                if bytes[start..].starts_with(value) {
+                    hidden[start..start + value.len()].fill(true);
+                }
+            }
+            if cut {
+                let fragment = (1..value.len())
+                    .map(|from| &value[from..])
+                    .find(|end| bytes.starts_with(end));
+                if let Some(end) = fragment {
+                    hidden[..end.len()].fill(true);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(bytes.len());
+        for (index, &byte) in bytes.iter().enumerate() {
+            match (hidden[index], index > 0 && hidden[index - 1]) {
+                (false, _) => out.push(byte),
+                (true, false) => out.extend_from_slice(b"[redacted]"),
+                (true, true) => {}
+            }
+        }
+        out
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {

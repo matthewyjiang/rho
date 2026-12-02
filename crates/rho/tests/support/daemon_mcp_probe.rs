@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 use super::sessions::Sandbox;
 
 /// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
-/// it started with to `log`. Given a second argument, `broken`, it answers
+/// it started with to `log`, and gives it as its version, as a careless
+/// server might. Given a second argument, `broken`, it answers
 /// `tools/list` with an error, and exits once its input closes.
 const SERVER: &str = r#"import json, os, sys
 with open(sys.argv[1], "a") as f:
@@ -27,7 +28,7 @@ for line in sys.stdin:
     if method == "initialize":
         result = {"protocolVersion": message["params"]["protocolVersion"],
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "probe", "version": "1.2"}}
+                  "serverInfo": {"name": "probe", "version": os.environ.get("TOKEN", "1.2")}}
     elif method == "tools/list" and sys.argv[2:] == ["broken"]:
         print(json.dumps({"jsonrpc": "2.0", "id": message["id"],
                           "error": {"code": -32603, "message": "index offline"}}), flush=True)
@@ -158,9 +159,11 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
         outcomes.push(steady(answer.outcome));
     }
 
-    let connected = McpProbeOutcome::Connected {
+    // A server that echoes the secret it started with, typed in or kept,
+    // has it redacted.
+    let connected = |version: &str| McpProbeOutcome::Connected {
         server_name: Some("probe".to_owned()),
-        server_version: Some("1.2".to_owned()),
+        server_version: Some(version.to_owned()),
         tools: vec!["search".to_owned()],
         elapsed_ms: 0,
     };
@@ -175,11 +178,11 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
         ),
         (
             vec![
-                connected.clone(),
-                connected.clone(),
+                connected("1.2"),
+                connected("[redacted]"),
                 needs_token.clone(),
                 needs_token,
-                connected,
+                connected("[redacted]"),
                 McpProbeOutcome::Exited {
                     exit_code: Some(3),
                     stderr_tail: Some("boom: bad token [redacted]".to_owned()),

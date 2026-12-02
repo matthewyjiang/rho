@@ -103,17 +103,24 @@ pub(crate) async fn probe(
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         ConnectResult::Ready(connected) => {
+            // A server may echo a value it started with in what it says
+            // about itself.
             let (server_name, server_version) = connected
                 .session
                 .peer_info()
                 .and_then(|info| info.server_info.clone())
-                .map(|server| (Some(server.name), Some(server.version)))
+                .map(|server| {
+                    (
+                        Some(served.redact(&server.name)),
+                        Some(served.redact(&server.version)),
+                    )
+                })
                 .unwrap_or_default();
             let tools = connected
                 .discovered
                 .definitions
                 .iter()
-                .map(|(name, _)| name.clone())
+                .map(|(name, _)| served.redact(name))
                 .collect();
             session::close_session(connected.session).await;
             watch.finish().await;
