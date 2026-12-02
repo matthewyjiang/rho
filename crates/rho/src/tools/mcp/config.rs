@@ -368,6 +368,27 @@ impl McpTransport {
         }
     }
 
+    /// The values the server's config gives it by name: a stdio server's
+    /// `env`, a Streamable HTTP server's `headers`.
+    pub(crate) fn literal_values(&self) -> &BTreeMap<String, String> {
+        match self {
+            Self::Stdio { env, .. } => env,
+            Self::StreamableHttp { headers, .. } => headers,
+        }
+    }
+
+    /// The environment variables the server reads, by the name it gets
+    /// each under: a stdio server's `env_from_env`, a Streamable HTTP
+    /// server's `headers_from_env`.
+    pub(crate) fn variables_read(&self) -> &BTreeMap<String, String> {
+        match self {
+            Self::Stdio { env_from_env, .. } => env_from_env,
+            Self::StreamableHttp {
+                headers_from_env, ..
+            } => headers_from_env,
+        }
+    }
+
     /// Where each of [`Self::secret_names`] goes: a stdio server's
     /// variables, a Streamable HTTP server's headers.
     pub(crate) const fn secret_kind(&self) -> rho_protocol::McpSecretKind {
