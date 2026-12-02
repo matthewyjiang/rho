@@ -1,0 +1,126 @@
+name: workspace tests
+
+# One OS's workspace test suite, called by ci.yml once per OS so each OS
+# builds and tests on its own: a slow or failing build on one OS never holds
+# back another's tests. One job compiles the tests into a nextest archive and
+# the shard jobs run parts of it in parallel. The suite is CPU-bound (about
+# 950 test-seconds on Linux's 4 cores), so the shards cut its wall time
+# roughly by the shard count, and none of them compiles anything.
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      shards:
+        # JSON list of shard numbers, e.g. '[1, 2, 3]'.
+        type: string
+        required: true
+      all-targets:
+        # Windows and macOS also build and test examples and benches.
+        type: boolean
+        default: false
+      clippy:
+        type: boolean
+        default: false
+      docs-proof-plate:
+        # Needs a Unix PTY and the debug rho the test build leaves.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Same as ci.yml's env: called workflows do not inherit the caller's.
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  build:
+    name: build
+    runs-on: ${{ inputs.os }}
+    outputs:
+      archive: ${{ steps.archive.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-${{ inputs.os }}
+          # Pull requests restore main's cache. Saving one per pull request
+          # pushed the repository past its 10 GB cache limit and evicted it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run Clippy
+        if: inputs.clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Build the workspace tests
+        id: archive
+        # A Clippy failure still leaves the tests running.
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo nextest archive --workspace ${{ inputs.all-targets && '--all-targets' || '' }}
+          --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
+      - name: Upload the test archive
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nextest-archive-${{ inputs.os }}
+          path: nextest-archive.tar.zst
+          retention-days: 1
+          # Already zstd-compressed.
+          compression-level: 0
+      - name: Check docs TUI proof plate
+        # The archive build left debug/rho fresh; see --reuse-build in the script.
+        if: inputs.docs-proof-plate
+        run: bash scripts/check_docs_ui_demo.sh --check --reuse-build
+
+  test:
+    name: tests ${{ matrix.shard }}/${{ strategy.job-total }}
+    needs: build
+    # Runs after a failed Clippy too, as long as the tests compiled.
+    if: ${{ !cancelled() && needs.build.outputs.archive == 'success' }}
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    steps:
+      # Tests read fixtures from the source tree.
+      - uses: actions/checkout@v7
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@v8
+        with:
+          name: nextest-archive-${{ inputs.os }}
+      - name: Run workspace tests
+        # Includes the native PTY suite (tui_pty_native): startup, multiline
+        # Unicode paste, navigation and clean exit, through portable-pty's
+        # ConPTY backend on Windows. Nextest runs every test in its own
+        # process; doctests run in ci.yml's quality job. The archive extracts
+        # into this checkout, so target/ sits where the build put it and the
+        # CARGO_BIN_EXE_rho path compiled into the tests resolves. Hash
+        # partitions split Linux's suite into 81/84/83 s shards where slice
+        # partitions gave 110/78/53 s.
+        shell: bash
+        env:
+          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
+        run: >-
+          cargo nextest run --archive-file nextest-archive.tar.zst
+          --workspace-remap . --extract-to . --extract-overwrite
+          --partition hash:${{ matrix.shard }}/${{ strategy.job-total }} --no-fail-fast
+      - name: Upload native PTY failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-pty-${{ inputs.os }}-${{ matrix.shard }}-artifacts
+          path: ${{ runner.temp }}/rho-pty-native-artifacts/
+          if-no-files-found: ignore

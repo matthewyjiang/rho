@@ -304,7 +304,7 @@ Detect drift without writing:
 bash scripts/check_docs_ui_demo.sh --check
 ```
 
-The CI quality job and `python3 scripts/validate.py full` run the check. The generator needs a Unix PTY and a debug build because `RHO_TUI_TEST_MODE=matrix` is debug-only. Load-volatile fragments (tool durations and statusline usage) are pinned in the SVG. The header package version is pinned at capture input via `RHO_TUI_DISPLAY_VERSION` so release bumps do not force a regen.
+The CI Linux workspace build and `python3 scripts/validate.py full` run the check. The generator needs a Unix PTY and a debug build because `RHO_TUI_TEST_MODE=matrix` is debug-only. Load-volatile fragments (tool durations and statusline usage) are pinned in the SVG. The header package version is pinned at capture input via `RHO_TUI_DISPLAY_VERSION` so release bumps do not force a regen.
 
 ### Environment isolation
 
