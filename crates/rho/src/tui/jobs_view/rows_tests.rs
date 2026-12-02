@@ -2,10 +2,11 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    JobId, JobKind, JobLive, JobState, JobSummary, JobUsage, ModelRef, SessionId, SessionWorktree,
+    AgentRuntime, ChildInfo, ChildRole, JobId, JobKind, JobLive, JobState, JobSummary, JobUsage,
+    ModelRef, SessionId, SessionWorktree,
 };
 
-use super::{groups, Status};
+use super::{groups, ChildAgent, Status};
 
 fn job(id: &str, kind: JobKind, state: JobState, workspace: &str) -> JobSummary {
     JobSummary {
@@ -274,5 +275,90 @@ fn a_worktree_session_lists_under_its_project_with_its_branch() {
                 ),
             ],
         )]
+    );
+}
+
+// Covers: a child's row leads with the agent it runs as, by its runtime's
+// name for a runtime's own session agent, with the runtime after any other
+// agent that is not on rho's own loop, and not at all for rho's default
+// agent; it shows the child's title, kept once the child ends, until a live
+// title replaces it. The filter finds a child by its agent or runtime. A
+// child whose agent the daemon does not know shows none.
+// Owner: jobs view (pure selection).
+#[test]
+fn a_child_row_shows_its_agent_and_title() {
+    let child_of = |id: &str, info: ChildInfo| JobSummary {
+        child: Some(info),
+        ..child(id, "root", JobState::Running, "/work/a")
+    };
+    let jobs = [
+        JobSummary {
+            live: Some(live(Some("Fix the parser"))),
+            ..job("root", JobKind::Session, JobState::Running, "/work/a")
+        },
+        child_of(
+            "review",
+            ChildInfo::new(ChildRole::Delegated)
+                .running_as("reviewer", AgentRuntime::Rho)
+                .titled("Review the parser diff"),
+        ),
+        JobSummary {
+            kind: JobKind::Session,
+            live: Some(live(Some("Port the tokenizer to logos"))),
+            ..child_of(
+                "port",
+                ChildInfo::new(ChildRole::Started)
+                    .running_as("claude-cli", AgentRuntime::ClaudeCli)
+                    .titled("Port the tokenizer"),
+            )
+        },
+        child_of(
+            "plan",
+            ChildInfo::new(ChildRole::Delegated)
+                .running_as("planner", AgentRuntime::ClaudeCli)
+                .titled("Plan the lexer"),
+        ),
+        JobSummary {
+            kind: JobKind::Session,
+            ..child_of(
+                "kept",
+                ChildInfo::new(ChildRole::Started)
+                    .running_as("default", AgentRuntime::Rho)
+                    .titled("Bench the parser"),
+            )
+        },
+        child_of(
+            "newer",
+            ChildInfo::new(ChildRole::Delegated).running_as("helper", AgentRuntime::Unknown),
+        ),
+        child_of("old", ChildInfo::new(ChildRole::Started)),
+    ];
+    let shown = |filter: &str| -> Vec<(Option<String>, String)> {
+        groups(&jobs, filter)
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .map(|row| (row.agent.as_ref().and_then(ChildAgent::label), row.title))
+            .collect()
+    };
+    let shown_as = |agent: Option<&str>, title: &str| (agent.map(str::to_owned), title.to_owned());
+    let port = shown_as(Some("Claude Code"), "Port the tokenizer to logos");
+    let plan = shown_as(Some("planner (Claude Code)"), "Plan the lexer");
+    let review = shown_as(Some("reviewer"), "Review the parser diff");
+
+    assert_eq!(
+        (shown(""), shown("claude code"), shown("reviewer")),
+        (
+            vec![
+                shown_as(None, "Fix the parser"),
+                review.clone(),
+                port.clone(),
+                plan.clone(),
+                shown_as(None, "Bench the parser"),
+                shown_as(Some("helper (another runtime)"), "subagent newer"),
+                shown_as(None, "subagent old"),
+            ],
+            vec![port, plan],
+            vec![review],
+        )
     );
 }

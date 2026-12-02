@@ -44,7 +44,7 @@ use crate::{
 
 mod rows;
 
-use rows::{groups, needs_input, Group, Row, Status};
+use rows::{groups, needs_input, ChildAgent, Group, Row, Status};
 
 const BROWSE_FOOTER: &str =
     "↑↓ · Enter attach · m message · c cancel · n new · / filter · Tab next ask · Esc close";
@@ -739,14 +739,23 @@ fn row_line(row: &Row, selected: bool, width: usize) -> Line<'static> {
         Theme::text()
     };
     let lead = format!(" {marker} {:<11} ", row.status.label());
+    // A child leads with its agent, which names it as much as its title.
+    let agent = row
+        .agent
+        .as_ref()
+        .and_then(ChildAgent::label)
+        .map(|agent| format!("{agent}  "))
+        .unwrap_or_default();
     let facts: String = row.facts.iter().map(|fact| format!(" · {fact}")).collect();
-    let used = super::display_width(&lead) + super::display_width(&facts);
-    let title = truncate_one_line(
-        &format!("{nesting}{}", row.title),
-        width.saturating_sub(used).max(1),
-    );
+    let used = [&lead, &nesting, &agent, &facts]
+        .into_iter()
+        .map(|text| super::display_width(text))
+        .sum::<usize>();
+    let title = truncate_one_line(&row.title, width.saturating_sub(used).max(1));
     Line::from(vec![
         Span::styled(lead, status_style),
+        Span::styled(nesting, title_style),
+        Span::styled(agent, Theme::text_strong()),
         Span::styled(title, title_style),
         Span::styled(facts, Theme::dim()),
     ])

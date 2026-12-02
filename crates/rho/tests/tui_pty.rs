@@ -1467,6 +1467,13 @@ fn daemon_jobs_view_starts_a_session_in_a_worktree() {
     assert_pass("daemon_jobs_view_worktree");
 }
 
+// Covers: `/jobs` lists a session's subagent by its agent and title.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
+    assert_pass("daemon_jobs_view_child");
+}
+
 // Covers: a prompt sent while a restarted daemon connects the session's MCP
 // servers again is held, as at startup, and runs once they have.
 // Owner: interactive TUI as a daemon client

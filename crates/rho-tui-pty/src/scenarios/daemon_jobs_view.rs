@@ -138,6 +138,43 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
+// Covers: `/jobs` lists a subagent a session started under it led by the
+// agent it runs as, then its title, as the agent rail names it.
+// Owner: interactive TUI as a daemon client
+pub(super) const CHILD_SCENARIO: Scenario = Scenario::new(
+    "daemon_jobs_view_child",
+    "List a session's subagent in /jobs by its agent and title",
+    DEFAULT_SIZE,
+    CHILD_STEPS,
+    /*smoke*/ false,
+)
+.with_setup(super::daemon_resume::write_daemon_config)
+.with_env(ENV);
+
+const CHILD_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    // The worker's task, `fixture delay`, runs for 30 seconds; the fixture
+    // titles its run.
+    Step::Phase("start_subagent"),
+    Step::SubmitText("fixture subagent rail"),
+    Step::WaitText {
+        text: "subagent rail fixture dispatched",
+        timeout: STREAM,
+    },
+    Step::Custom(super::subagent_rail::wait_for_worker_row),
+    Step::Phase("open"),
+    Step::SubmitText("/jobs"),
+    Step::WaitText {
+        text: "└ worker  Fixture run title",
+        timeout: SETTLE,
+    },
+    Step::ExitCommand,
+];
+
 // Covers: from `/jobs`, Tab while starting a session opts it into a git
 // worktree of its own (#1673): the session starts, and its row shows the
 // branch the daemon made for it, under this project.
