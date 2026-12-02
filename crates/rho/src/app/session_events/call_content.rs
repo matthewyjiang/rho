@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use rho_protocol::ToolContent;
+use rho_protocol::{ToolContent, ToolStatus};
 use rho_sdk::{tool::ToolProgress, ToolCompletion};
 
 use super::{output_content, text_content};
@@ -57,4 +57,15 @@ pub(crate) fn finished_content(
             .unwrap_or_default(),
     );
     content
+}
+
+/// How a call that ended with `result` ended, as its card's update says.
+pub(super) fn finished_status(result: &ToolCompletion) -> ToolStatus {
+    match result {
+        ToolCompletion::Completed(output) if !output.is_failure() => ToolStatus::Completed,
+        // A failed output, a failure, a tool that does not exist, and a
+        // result a newer SDK adds (`ToolCompletion` is non_exhaustive),
+        // which cannot be shown as success.
+        _ => ToolStatus::Failed,
+    }
 }

@@ -16,7 +16,7 @@ use rho_sdk::{
 };
 
 use super::{
-    call_content::{finished_content, progress_content, progress_surface},
+    call_content::{finished_content, finished_status, progress_content, progress_surface},
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
@@ -182,7 +182,10 @@ impl LiveEvents {
             workspace,
             tools.todo_state(),
             tools.mcp_report().tool_names(),
-            tools::CallLinks::new(tools.processes().cloned(), tools.subagents().cloned()),
+            tools::CallLinks::new(tools::LinkSources::new(
+                tools.processes().cloned(),
+                tools.subagents().cloned(),
+            )),
             configured_window,
         )
     }
@@ -194,7 +197,7 @@ impl LiveEvents {
             workspace,
             TodoState::default(),
             McpToolNames::default(),
-            tools::CallLinks::new(/*processes*/ None, /*subagents*/ None),
+            tools::CallLinks::new(tools::LinkSources::default()),
             /*configured_window*/ None,
         )
     }
@@ -558,10 +561,7 @@ impl LiveEvents {
                 let content = finished_content(result, &self.workspace, reported);
                 let mut finished =
                     finished_update(result, &self.workspace, shown.presentation, content);
-                let text = result.output().map(|output| output.content());
-                let linked = self
-                    .call_links
-                    .finished(call_id.as_str(), finished.status, text);
+                let linked = self.call_links.finished(call_id.as_str(), result);
                 finished.content.extend(linked);
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
@@ -845,15 +845,8 @@ fn finished_update(
     display: Presentation,
     content: Vec<ToolContent>,
 ) -> CallUpdate {
-    let status = match result {
-        ToolCompletion::Completed(output) if !output.is_failure() => ToolStatus::Completed,
-        // A failed output, a failure, a tool that does not exist, and a
-        // result a newer SDK adds (`ToolCompletion` is non_exhaustive),
-        // which cannot be shown as success.
-        _ => ToolStatus::Failed,
-    };
     CallUpdate {
-        status,
+        status: finished_status(result),
         content,
         locations: result
             .output()

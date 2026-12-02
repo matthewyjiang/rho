@@ -165,6 +165,16 @@ impl CallCards {
             card,
         });
     }
+
+    /// The cards of the agent's tool call `key`, drawn into `events`, for
+    /// a test of what a served call draws without a run.
+    #[cfg(test)]
+    pub(crate) fn for_test(key: &str, events: mpsc::UnboundedSender<AgentEvent>) -> Self {
+        Self {
+            key: ToolCallId::new(key.to_owned()),
+            events,
+        }
+    }
 }
 
 /// What both of a run's transports call the tools through.

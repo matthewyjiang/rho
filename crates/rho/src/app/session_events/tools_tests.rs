@@ -7,7 +7,7 @@ use rho_protocol::{
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use serde_json::json;
 
-use super::{finished_locations, kind, saved_session, started_locations, CallLinks};
+use super::{finished_locations, kind, saved_session, started_locations, CallLinks, LinkSources};
 use crate::app::subagent_manager::SubagentManager;
 use crate::tools::process::{ProcessLimits, ProcessManager};
 
@@ -222,9 +222,16 @@ async fn a_finished_call_links_what_it_started() {
         let call = format!("{name}-{status:?}");
         processes.record_starter(&process, &call);
         subagents.record_starter("run", &call);
-        let mut starts = CallLinks::new(Some(processes.clone()), Some(subagents.clone()));
+        let mut starts = CallLinks::new(LinkSources::new(
+            Some(processes.clone()),
+            Some(subagents.clone()),
+        ));
         starts.started(&call, name, arguments);
-        assert_eq!(starts.finished(&call, status, None), expected, "{call}");
+        assert_eq!(
+            starts.finished(&call, &ended(status, "")),
+            expected,
+            "{call}"
+        );
     }
 }
 
@@ -280,12 +287,12 @@ fn a_finished_sessions_call_names_its_session() {
         ),
     ];
     for (case, arguments, status, text, expected) in cases {
-        let mut calls = CallLinks::new(/*processes*/ None, /*subagents*/ None);
+        let mut calls = CallLinks::new(LinkSources::default());
         // A provider that reuses an id: the earlier call's link is dropped.
         calls.started(case, "sessions", Some(&prompt));
         calls.started(case, "sessions", Some(arguments));
         assert_eq!(
-            calls.finished(case, status, Some(text)),
+            calls.finished(case, &ended(status, text)),
             expected,
             "live {case}"
         );
@@ -297,4 +304,13 @@ fn a_finished_sessions_call_names_its_session() {
             "replay {case}"
         );
     }
+}
+
+/// A call's result `text`, ended as `status` says.
+fn ended(status: ToolStatus, text: &str) -> rho_sdk::ToolCompletion {
+    let output = rho_sdk::tool::ToolOutput::text(text);
+    rho_sdk::ToolCompletion::Completed(match status {
+        ToolStatus::Completed => output,
+        _ => output.failed(),
+    })
 }

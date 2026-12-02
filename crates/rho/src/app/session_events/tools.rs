@@ -10,7 +10,10 @@ use std::{
 use rho_protocol::{
     Location, SessionCall, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus,
 };
-use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
+use rho_sdk::{
+    tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput},
+    ToolCompletion,
+};
 use rho_tools::{
     apply_patch::{parse_patch, Hunk},
     EditFormat,
@@ -18,6 +21,7 @@ use rho_tools::{
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::call_content::finished_status;
 use crate::{
     app::subagent_manager::SubagentManager,
     session::tree::SubagentLink,
@@ -212,74 +216,71 @@ fn session_content(text: &str, call: SessionCall) -> Option<ToolContent> {
     ))
 }
 
-/// The calls of a run under way that link what they started or acted on,
-/// by provider id, so each shows it once it finishes: a `process` start
-/// its process's terminal, an `agent` call its subagent, and a `sessions`
-/// call that names one session that session.
-pub(super) struct CallLinks {
-    processes: Option<ProcessManager>,
-    subagents: Option<SubagentManager>,
-    started: HashMap<String, Link>,
-}
-
-/// What a call links.
-#[derive(Clone, Copy)]
-enum Link {
+/// What a call links once it finishes: the work it started or the session
+/// it acted on. Decided alike for every call rho runs live, a Rho session's
+/// own ([`CallLinks`]) and one rho serves an agent on another runtime (the
+/// daemon's served tools), so a client reads both alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// A `process` start: its process's terminal.
     Process,
+    /// An `agent` call: the subagent it started.
     Subagent,
     /// A `sessions` call naming one session, which it did to as it says.
     Session(SessionCall),
 }
 
-impl CallLinks {
-    /// For a session whose background processes are `processes` and whose
-    /// subagents are `subagents`.
-    pub(super) fn new(
+impl Link {
+    /// What a call to tool `name` with `arguments` links, if anything: only
+    /// a `process` start, an `agent` call, or a `sessions` call that names
+    /// one session does.
+    pub(crate) fn of(name: &str, arguments: Option<&Value>) -> Option<Self> {
+        if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
+            Some(Self::Process)
+        } else if starts_subagent(name) {
+            Some(Self::Subagent)
+        } else if name == SESSIONS_TOOL {
+            arguments.and_then(session_call).map(Self::Session)
+        } else {
+            None
+        }
+    }
+}
+
+/// What a session's call links resolve against: its background processes
+/// and its subagents, where it has them.
+#[derive(Clone, Default)]
+pub(crate) struct LinkSources {
+    processes: Option<ProcessManager>,
+    subagents: Option<SubagentManager>,
+}
+
+impl LinkSources {
+    pub(crate) fn new(
         processes: Option<ProcessManager>,
         subagents: Option<SubagentManager>,
     ) -> Self {
         Self {
             processes,
             subagents,
-            started: HashMap::new(),
         }
     }
 
-    /// Call `id` to tool `name` with `arguments` started; only a `process`
-    /// start, an `agent` call, or a `sessions` call that names one session
-    /// counts.
-    pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
-        // A provider may reuse an id: the earlier call's link is not this one's.
-        self.started.remove(id);
-        let link = if arguments.is_some_and(|arguments| starts_process(name, arguments)) {
-            Link::Process
-        } else if starts_subagent(name) {
-            Link::Subagent
-        } else if name == SESSIONS_TOOL {
-            let Some(call) = arguments.and_then(session_call) else {
-                return;
-            };
-            Link::Session(call)
-        } else {
-            return;
-        };
-        self.started.insert(id.to_owned(), link);
-    }
-
-    /// What call `id`, now finished as `status` with result `text`, links:
+    /// What call `id`, which links `link` and ended with `result`, shows:
     /// its process's terminal, while it runs, whatever the call reported,
     /// as a replay shows it; its subagent, only when it succeeded, since a
     /// failed `agent` call started no run, and one another call with the
     /// same id started is not its own; or the session its result names,
     /// only when it succeeded.
-    pub(super) fn finished(
-        &mut self,
+    pub(crate) fn content(
+        &self,
+        link: Link,
         id: &str,
-        status: ToolStatus,
-        text: Option<&str>,
+        result: &ToolCompletion,
     ) -> Option<ToolContent> {
-        let succeeded = status == ToolStatus::Completed;
-        match self.started.remove(id)? {
+        let succeeded = finished_status(result) == ToolStatus::Completed;
+        let text = result.output().map(ToolOutput::content);
+        match link {
             Link::Process => {
                 let processes = self.processes.as_ref()?;
                 terminal(Some(processes), &processes.process_started_by(id)?)
@@ -291,6 +292,40 @@ impl CallLinks {
             Link::Session(call) if succeeded => session_content(text?, call),
             Link::Subagent | Link::Session(_) => None,
         }
+    }
+}
+
+/// The calls of a run under way that link what they started or acted on,
+/// by provider id, so each shows it once it finishes ([`Link`]).
+pub(super) struct CallLinks {
+    sources: LinkSources,
+    started: HashMap<String, Link>,
+}
+
+impl CallLinks {
+    /// For a session whose call links resolve against `sources`.
+    pub(super) fn new(sources: LinkSources) -> Self {
+        Self {
+            sources,
+            started: HashMap::new(),
+        }
+    }
+
+    /// Call `id` to tool `name` with `arguments` started; only one that
+    /// links something ([`Link::of`]) counts.
+    pub(super) fn started(&mut self, id: &str, name: &str, arguments: Option<&Value>) {
+        // A provider may reuse an id: the earlier call's link is not this one's.
+        self.started.remove(id);
+        if let Some(link) = Link::of(name, arguments) {
+            self.started.insert(id.to_owned(), link);
+        }
+    }
+
+    /// What call `id`, now finished as `status` with result `text`, links
+    /// ([`LinkSources::content`]).
+    pub(super) fn finished(&mut self, id: &str, result: &ToolCompletion) -> Option<ToolContent> {
+        let link = self.started.remove(id)?;
+        self.sources.content(link, id, result)
     }
 
     /// The run ended: its calls that did not finish never will.

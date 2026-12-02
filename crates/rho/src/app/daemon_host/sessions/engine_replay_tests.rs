@@ -92,3 +92,56 @@ fn a_replay_closes_the_calls_a_cut_off_journal_left_running() {
         ]
     );
 }
+
+// Covers: a replayed journal shows what a served call showed besides its
+// card as it went out live, but for the terminal of the process a served
+// `process` start ran, which ended with the load that ran it: a Rho
+// session's replay shows a process's terminal only while it runs.
+// Kills: `publish_journal` without `without_terminals` (a client follows a
+// terminal whose process is gone).
+// Owner: daemon session observe (engine replay).
+#[test]
+fn a_replayed_journal_shows_no_terminal_of_a_served_process() {
+    let status = RunStatus {
+        state: RunState::Ok,
+        ..RunStatus::default()
+    };
+    let card = ToolCard::new(
+        ToolCardStatus::Running,
+        ToolFamily::FileCommand,
+        ToolHeader::shell("$", Some("cargo test".into())),
+    );
+    let started = wire::ToolContent::Text {
+        text: "process_id: p1".into(),
+    };
+    let events = [
+        AttachmentEvent::ToolStarted {
+            key: Some("call-1".into()),
+            card,
+        },
+        AttachmentEvent::ToolContent {
+            key: "call-1".into(),
+            content: vec![
+                started.clone(),
+                wire::ToolContent::Terminal {
+                    process: "p1".into(),
+                },
+            ],
+        },
+    ];
+    let shown: Vec<_> = replay(
+        &status,
+        &events,
+        wire::PermissionMode::Bypass,
+        /*ended*/ None,
+    )
+    .buffered_for_tests()
+    .into_iter()
+    .filter_map(|event| match event {
+        wire::SessionEvent::ToolCall(update) => update.content.clone(),
+        _ => None,
+    })
+    .collect();
+
+    assert_eq!(shown, vec![vec![started]]);
+}

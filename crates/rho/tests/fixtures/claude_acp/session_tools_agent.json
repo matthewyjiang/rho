@@ -1,0 +1,111 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_rho_agent",
+          "title": "mcp__rho__agent",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {
+            "agent_id": "default",
+            "prompt": "{\"id\":\"wait\",\"name\":\"bash\",\"arguments\":{\"command\":\"cat gate\"}}"
+          },
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__agent"
+            }
+          }
+        }
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_agent",
+          "requestId": "agent",
+          "method": "tools/call",
+          "params": {
+            "name": "agent",
+            "arguments": {
+              "agent_id": "default",
+              "prompt": "{\"id\":\"wait\",\"name\":\"bash\",\"arguments\":{\"command\":\"cat gate\"}}"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "toolu_rho_agent",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "the agent's own result"
+              }
+            }
+          ],
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__agent"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-agent-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}
