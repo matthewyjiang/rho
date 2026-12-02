@@ -230,8 +230,10 @@ async fn long_poll_observes_output_without_missed_wakeup() {
         let manager = manager.clone();
         let id = started.process_id.clone();
         tokio::spawn(async move {
+            // A hang guard, not a latency check: windows-latest has taken
+            // over 5 s to start PowerShell on a freshly booted test shard.
             manager
-                .poll(&id, Some(0), Duration::from_secs(5))
+                .poll(&id, Some(0), Duration::from_secs(30))
                 .await
                 .unwrap()
         })
