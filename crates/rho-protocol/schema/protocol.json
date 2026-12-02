@@ -16598,6 +16598,11 @@
           "type": "string"
         },
         {
+          "const": "browser",
+          "description": "One of the browser tools, which drive the session's browser: every\none of them, from `navigate` and `left_click` to `wait`. A daemon\nbefore 3.10 sends `web` or `default` for them.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

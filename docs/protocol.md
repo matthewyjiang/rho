@@ -393,7 +393,7 @@ An item's `outcome` is one of `update`, `question`, `action_requested`, `running
 
 A `tool_call`'s `display` is the card Rho's TUI draws for the call, so every frontend can draw the same one. Its types are the `display` module of `rho-protocol`; in the schema, `Presentation` and the types it uses. A `display` is one of:
 
-- `card`: a card with a status (`running`, `ok`, `error`, or `interrupted`), a header, facts under it, and a body of lines, code, search hits, or diff rows.
+- `card`: a card with a status (`running`, `ok`, `error`, or `interrupted`), a header, facts under it, and a body of lines, code, search hits, or diff rows. Its `family` names the kind of tool that made it, which picks the color of the header's verb: `file_command`, `file_diff`, `web`, `skill`, `form`, `agent`, `browser`, or `default`. Every browser tool's card has `browser`, so a client can tell a browser call by it rather than by the tool's name; a daemon before 3.10 sends `web` or `default` for them. Read a family you don't know as `default`.
 - `summary_card`: a card drawn collapsed to its facts until expanded.
 - `message`: a notification, such as an agent's report.
 

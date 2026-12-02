@@ -79,6 +79,8 @@ enum ToolKind {
     /// A tool on an MCP server. The identity comes from the session's
     /// registered names, since a capped exported name cannot be decoded.
     Mcp(McpToolIdentity),
+    /// One of the browser tools, such as `navigate` or `wait`.
+    Browser,
     Other,
 }
 
@@ -114,6 +116,7 @@ impl ToolKind {
             "workflow" => Self::Workflow,
             crate::tools::code_mode::CODEMODE_TOOL_NAME => Self::Codemode,
             crate::tools::code_mode::TOOL_SEARCH_NAME => Self::ToolSearch,
+            name if crate::tools::is_browser_tool(name) => Self::Browser,
             // Includes saved calls to the removed hashline `edit` tool, which
             // replay as generic cards.
             _ => Self::Other,
@@ -161,6 +164,7 @@ impl ToolKind {
             | Self::Codemode
             | Self::ToolSearch
             | Self::Mcp(_)
+            | Self::Browser
             | Self::Other => {
                 if arguments_len < PREVIEW_FULL_PARSE_LIMIT {
                     0

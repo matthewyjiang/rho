@@ -83,6 +83,18 @@ pub(crate) fn canonical_tool_names() -> &'static [&'static str] {
     NAMES.as_slice()
 }
 
+/// Whether `name` is one of the browser tools, which a build without the
+/// `browser` feature has none of.
+pub(crate) fn is_browser_tool(name: &str) -> bool {
+    #[cfg(feature = "browser")]
+    return browser::tool_names().any(|tool| tool == name);
+    #[cfg(not(feature = "browser"))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 /// Returns whether a canonical built-in tool can mutate workspace or run state.
 pub(crate) fn canonical_tool_is_mutating(name: &str) -> Option<bool> {
     match name {
