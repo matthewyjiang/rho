@@ -2082,3 +2082,166 @@ async fn followed_job_list_answers_then_forwards_changed_jobs() {
         )))
     );
 }
+
+/// Records which connection took a session's browser over, and which
+/// connections left.
+#[derive(Default)]
+struct ControlService {
+    heard: Mutex<Vec<(&'static str, crate::ConnectionId)>>,
+}
+
+impl Service for ControlService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    async fn control_browser_from(
+        &self,
+        connection: crate::ConnectionId,
+        _: crate::methods::BrowserControlParams,
+    ) -> Result<crate::methods::BrowserControlResponse, RpcError> {
+        self.heard.lock().unwrap().push(("control", connection));
+        Ok(crate::methods::BrowserControlResponse::default())
+    }
+
+    fn left_connection(&self, connection: crate::ConnectionId) {
+        self.heard.lock().unwrap().push(("left", connection));
+    }
+}
+
+impl SettingsService for ControlService {}
+
+/// Counts the connections that left, overriding only [`Service::left`].
+#[derive(Default)]
+struct LeftService {
+    left: Mutex<usize>,
+}
+
+impl Service for LeftService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn left(&self) {
+        *self.left.lock().unwrap() += 1;
+    }
+}
+
+impl SettingsService for LeftService {}
+
+fn take_over(id: i64) -> String {
+    request_with_params(
+        id,
+        BROWSER_CONTROL,
+        serde_json::json!({"session": "s", "driver": "user"}),
+    )
+}
+
+// Covers: a person's browser control reaches the service with the
+// connection that sent it, and that connection's leaving names the same
+// connection, each connection its own; a service that overrides only
+// `left` still hears every connection leave. Otherwise a browser a person
+// took over stays theirs after their client is gone, and the agent waits
+// on it for good.
+// Owner: protocol server connection identity.
+#[tokio::test]
+async fn a_connection_that_took_a_browser_over_is_named_when_it_leaves() {
+    let service = Arc::new(ControlService::default());
+    let mut first = Peer::connect(Arc::clone(&service));
+    let mut second = Peer::connect(Arc::clone(&service));
+    for peer in [&mut first, &mut second] {
+        peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+        peer.send(take_over(2)).await;
+        peer.take(2).await;
+    }
+    first.close_input().await;
+    first.remaining().await;
+    second.close_input().await;
+    second.remaining().await;
+    let counting = Arc::new(LeftService::default());
+    let mut counted = Peer::connect(Arc::clone(&counting));
+    counted.send(hello_line(1, PROTOCOL_VERSION)).await;
+    counted.take(1).await;
+    counted.close_input().await;
+    counted.remaining().await;
+
+    let heard = service.heard.lock().unwrap().clone();
+    let [("control", a), ("control", b), ("left", left_a), ("left", left_b)] = heard[..] else {
+        panic!("heard {heard:?}");
+    };
+    assert_eq!(
+        (a != b, left_a, left_b, *counting.left.lock().unwrap()),
+        (true, a, b, 1)
+    );
+}
+
+/// Holds each browser takeover until `release` is notified, then records
+/// it; records each connection that left.
+#[derive(Default)]
+struct HeldControlService {
+    release: Notify,
+    heard: Mutex<Vec<&'static str>>,
+}
+
+impl Service for HeldControlService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    async fn control_browser_from(
+        &self,
+        _: crate::ConnectionId,
+        _: crate::methods::BrowserControlParams,
+    ) -> Result<crate::methods::BrowserControlResponse, RpcError> {
+        self.release.notified().await;
+        self.heard.lock().unwrap().push("control");
+        Ok(crate::methods::BrowserControlResponse::default())
+    }
+
+    fn left_connection(&self, _: crate::ConnectionId) {
+        self.heard.lock().unwrap().push("left");
+    }
+}
+
+impl SettingsService for HeldControlService {}
+
+// Covers: a browser takeover a client sent just before it closed reaches
+// the service before the client's leaving does, even when the takeover is
+// still running as the connection stops reading. Otherwise the daemon
+// hands the browser to a connection that already left, and nothing ever
+// gives it back to the agent.
+// Owner: protocol server connection identity.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_sent_before_closing_is_heard_before_the_leaving() {
+    let service = Arc::new(HeldControlService::default());
+    let mut peer = Peer::connect(Arc::clone(&service));
+    peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+    peer.take(1).await;
+    peer.send(take_over(2)).await;
+    peer.close_input().await;
+    // Paused time moves only once every task waits: the reader has seen
+    // the input end, and the takeover waits on its release.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    service.release.notify_one();
+    peer.remaining().await;
+
+    assert_eq!(*service.heard.lock().unwrap(), ["control", "left"]);
+}

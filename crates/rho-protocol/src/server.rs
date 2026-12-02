@@ -8,7 +8,7 @@ use crate::methods::*;
 use crate::{
     forward::JobWatch, login_relay::LoginStream, server_codec::unsupported,
     server_settings::SettingsService, subscription::Subscription, BrowserFrames, BuildId,
-    ProtocolVersion, RestartCost, RpcError,
+    ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -53,6 +53,22 @@ pub trait Service: SettingsService + Send + Sync {
     /// [`Self::hello`], it lets an implementor count its connected clients.
     /// It must return without waiting. Does nothing unless overridden.
     fn left(&self) {}
+
+    /// Called as [`Self::left`] is, with the connection that left, which
+    /// may have taken a session's browser over with
+    /// [`Self::control_browser_from`]. Calls [`Self::left`] unless
+    /// overridden; an override should call it too.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): pass the connection to `left` and remove `left_connection`.
+    ///
+    /// A new parameter on `left` would break every implementor, so this
+    /// method carries the connection until the next major.
+    fn left_connection(&self, connection: ConnectionId) {
+        let _ = connection;
+        self.left();
+    }
 
     /// Called when the handshake refuses a client newer than the daemon,
     /// which speaks `client`. Returns what restarting the daemon would cost
@@ -814,6 +830,27 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<BrowserTabResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BROWSER_TAB)
+    }
+
+    /// Handles `rho/browser/control` as [`Self::control_browser`] does,
+    /// from `connection`: a browser a person took over goes back to the
+    /// agent once the connection that took it leaves
+    /// ([`Self::left_connection`]). Calls [`Self::control_browser`] unless
+    /// overridden. The connection calls this, not that.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): pass the connection to `control_browser` and remove `control_browser_from`.
+    ///
+    /// A new parameter on `control_browser` would break every implementor,
+    /// so this method carries the connection until the next major.
+    fn control_browser_from(
+        &self,
+        connection: ConnectionId,
+        params: BrowserControlParams,
+    ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
+        let _ = connection;
+        self.control_browser(params)
     }
 
     /// Handles `rho/browser/control`: hand the browser to a person or back

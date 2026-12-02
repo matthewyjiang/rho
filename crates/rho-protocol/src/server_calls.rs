@@ -10,6 +10,7 @@ use crate::{
     server::Service,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
+    server_connection::ConnectionId,
     server_sync::SyncCall,
     ErrorCode, RpcError,
 };
@@ -317,8 +318,12 @@ impl ServiceCall {
         matches!(self, Self::Browser(call) if call.drives())
     }
 
-    /// Runs the call, returning its answer.
-    pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
+    /// Runs the call, which connection `from` sent, returning its answer.
+    pub(crate) async fn run<Svc: Service>(
+        self,
+        service: &Svc,
+        from: ConnectionId,
+    ) -> Result<Value, RpcError> {
         match self {
             Self::Status => encode_result::<StatusAnswered>(&service.answer_status().await),
             Self::Stop => {
@@ -535,7 +540,7 @@ impl ServiceCall {
                 encode_result::<ModelRefresh>(&service.refresh_models(params).await?)
             }
             Self::Sync(call) => call.run(service).await,
-            Self::Browser(call) => call.run(service).await,
+            Self::Browser(call) => call.run(service, from).await,
         }
     }
 }
