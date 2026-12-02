@@ -1,37 +1,39 @@
-# Claude Code as a delegated runtime
+# Claude Code as a runtime
 
 Parent: [Agents and delegation](/subagents).
 
-Rho can hand a delegated agent to Claude Code instead of running Rho's own loop. The parent stays in Rho. The child uses Claude Code's harness and the user's Claude subscription. Model choice and runtime choice stay separate: picking an Anthropic model on the Rho runtime is not the same as `runtime: claude-cli`.
+Rho can run an agent on Claude Code instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Claude Code's harness runs the turns on the user's Claude subscription, and Rho shows the run, attaches to it, and cancels it. Model choice and runtime choice stay separate: picking an Anthropic model on the Rho runtime is not the same as `runtime: claude-cli`.
 
 Rho speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) over stdio to [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp), the ACP adapter for the Claude Agent SDK. The adapter bundles its own Claude Code CLI, so a separate `claude` install is not needed.
 
 ```mermaid
-flowchart LR
+flowchart TD
     parent[Rho parent session] --> agentTool[agent tool]
-    agentTool --> claude[claude-agent-acp child]
+    client[Rho client or sessions tool] --> session[daemon session, runtime claude-cli]
+    agentTool --> claude[claude-agent-acp]
+    session --> claude
     claude --> sub[Claude subscription credential]
-    claude --> attach["/attach view / completion"]
 ```
 
 ## Subscription workaround
 
 Anthropic does not allow third-party clients to sign in with Claude.ai Free/Pro/Max credentials or to route those plans through their own API stacks. Rho's Anthropic provider path is API-key billing only.
 
-`runtime: claude-cli` is the supported **indirect** way to spend a Claude subscription from a Rho session: Rho stays the parent orchestrator, and Claude Code (through `claude-agent-acp`) owns sign-in, the child loop, and plan usage. Rho never sees or stores the subscription token. This is not a substitute for Anthropic API access inside Rho's own runtime, and it is not a root-session Claude Code mode.
+`runtime: claude-cli` is the supported **indirect** way to spend a Claude subscription from Rho: Claude Code (through `claude-agent-acp`) owns sign-in, the agent loop, and plan usage, whether it runs a delegated child or a daemon session. Rho never sees or stores the subscription token. This is not a substitute for Anthropic API access inside Rho's own runtime.
 
 ## When this is useful
 
-Use `runtime: claude-cli` when you want that subscription-backed child while the main session stays on Rho:
+Use `runtime: claude-cli` when you want that subscription-backed agent inside Rho:
 
 - Use a Claude Pro/Max plan on planning, review, or research without making Claude Code the root harness
 - Keep Rho as the orchestrator (fan-out, attach, cancel, session tree) while Claude owns the child loop and credential
 - Reuse Claude Code tool names and permission behaviour for a bounded child task
 - Open the full Claude transcript later with `claude-agent-acp --cli --resume <session-id>` after Rho finishes the run
+- Work with Claude Code in a daemon session of its own that you follow and answer from any Rho client, with some of Rho's tools served to it
 
 Skip this feature when you only need "a subagent on Opus" through Rho's normal provider path (API key or another provider). Set `model:` / `provider:` on a `runtime: rho` agent instead. You do not need Claude Code for that.
 
-Claude-cli agents run through the `agent` tool. A [daemon session](/daemon#external-agent-sessions) on Claude Code, which resumes the Claude session each turn, runs as rho's built-in `claude-cli` agent instead; that id is reserved. The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
+Your own `runtime: claude-cli` definitions run as delegated agents, through the `agent` tool; a daemon session picks Claude Code by runtime instead (see [Daemon sessions](#daemon-sessions)). The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
 
 ## How to use it
 
@@ -110,7 +112,13 @@ flowchart TD
 
    `/limits` probes Claude Code `/usage` through a PTY when you are signed in (Claude still owns the token) and falls back to last-observed windows if that probe fails.
 
-## Quick checklist
+## Daemon sessions
+
+A [daemon session](/daemon#external-agent-sessions) can run on Claude Code: name `claude-cli` as the `runtime` in [`rho/session/new`](/protocol#session-runtimes), or in the `sessions` tool's `new`. Install the adapter and sign in as in steps 1 and 2 above; no definition is needed. The session runs as Rho's built-in `claude-cli` agent, whose `tools:` are `Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash`, `WebSearch`, `WebFetch` and `TodoWrite`. That id is reserved, and naming one of your own `runtime: claude-cli` agents as a session's `agent` is refused. Each turn is one run of the adapter: the first turn starts a Claude session, and every later turn resumes it, after a daemon restart too, so Claude keeps the conversation. Messages to a running turn are refused rather than steered.
+
+Unlike a delegated run, every Claude Code daemon session is served some of Rho's own tools (see [Execution details](#execution-details)). A session you open yourself is also attended: Claude's asks reach you, and Supervised is offered (see [Permission modes](#permission-modes)). [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions) covers the rest: its instructions, modes and models, and what only Rho's own loop does.
+
+## Quick checklist for delegated runs
 
 | Step | Command or field |
 | --- | --- |
@@ -118,7 +126,7 @@ flowchart TD
 | Sign in | `/login claude-code` |
 | Define | `runtime: claude-cli` + Claude `tools:` / `model:` |
 | Permission mode | Plan or Bypass. Auto / Allow edits only with proven no-prompt `tools:` for that Rho class and `inherit_claude_config: false`. Unknown names fail closed |
-| Launch | Rho parent `agent` tool, or a [daemon session](/daemon#external-agent-sessions) |
+| Launch | Rho parent `agent` tool |
 | Inspect | `/attach`, `/agents`, `/limits` |
 | Messaging | `agents` action `message`; steered into the running turn |
 | Full Claude transcript | `claude-agent-acp --cli --resume <session-id>` |
@@ -146,7 +154,7 @@ Everything Claude-specific travels in `session/new` `_meta`:
 
 | Field | Behaviour |
 | --- | --- |
-| `systemPrompt` | The agent definition body plus the delegated-child communication contract. `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
+| `systemPrompt` | For a delegated run, the agent definition body plus the delegated-child communication contract; for a daemon session, the instructions Rho adds for the session, always as `{ "append": ... }` and only when the session starts ([later changes](/daemon#external-agent-sessions) go ahead of the next prompt). `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
 | `claudeCode.options.tools` | Built-in allowlist: the base Claude tool names from `tools:`. A specifier such as `Bash(git *)` still lists `Bash`. An empty list still restricts, so ambient tools are not inherited |
 | `claudeCode.options.allowedTools` | Every declared entry from `tools:` (bare names such as `Read` and patterns such as `Bash(git *)`); these run without asking. `Task` and `Agent` are never listed |
 | `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho |
@@ -156,7 +164,7 @@ Everything Claude-specific travels in `session/new` `_meta`:
 | `claudeCode.options.model` | From the agent `model:` field when set, passed through unchanged. Rho also sets `ANTHROPIC_MODEL` to it, because the adapter otherwise takes the session model from your Claude `settings.model`. Omitted when the definition inherits Claude's model. Parent provider/model updates do not overwrite Claude agents |
 | `claudeCode.options.effort` | From agent `reasoning:` when set (`low`, `medium`, `high`, `xhigh`, `max`). Omitted when unset so Claude keeps its default |
 | `claudeCode.options.promptSuggestions` | `false`: Rho never shows Claude's predicted follow-up prompt |
-| `claudeCode.options.persistSession` | Delegated runs leave it unset, so the session can be resumed. Rho's own one-shot calls, such as a Claude Code advisor, set `false` and leave no session behind |
+| `claudeCode.options.persistSession` | Delegated runs and daemon sessions leave it unset, so the session can be resumed. Rho's own one-shot calls, such as a Claude Code advisor, set `false` and leave no session behind |
 
 Rho also sets `MCP_TOOL_TIMEOUT` to the largest value Claude Code accepts, about 24.8 days, so a call to a tool Rho serves Claude over the ACP connection (MCP-over-ACP, server `rho`) waits as long as the tool runs, as Rho's own tool calls do, instead of failing at Claude's default of 60 s.
 

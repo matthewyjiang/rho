@@ -112,7 +112,7 @@ Successful login normally stores credentials only. It does not switch the active
 
 ### Claude Code runtime sign-in
 
-Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthropic API-key provider](/providers/anthropic). Anthropic does not allow third-party clients to use Claude.ai subscription credentials on their own API stacks, so Rho cannot put a Pro/Max plan on the normal Anthropic provider path. `runtime: claude-cli` is the indirect workaround: delegate a child to Claude Code through the `claude-agent-acp` adapter; Claude Code owns sign-in and plan usage (see [subscription workaround and how to use it](/subagents/claude-cli)). Install `claude-agent-acp` first ([installation](/installation#claude-code-binary-optional)). It bundles the Claude Code CLI, and Rho runs that CLI as `claude-agent-acp --cli`. The sign-in is shared with any other Claude Code install.
+Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthropic API-key provider](/providers/anthropic). Anthropic does not allow third-party clients to use Claude.ai subscription credentials on their own API stacks, so Rho cannot put a Pro/Max plan on the normal Anthropic provider path. `runtime: claude-cli` is the indirect workaround: run a delegated agent or a [daemon session](/daemon#external-agent-sessions) on Claude Code through the `claude-agent-acp` adapter; Claude Code owns sign-in and plan usage (see [subscription workaround and how to use it](/subagents/claude-cli)). Install `claude-agent-acp` first ([installation](/installation#claude-code-binary-optional)). It bundles the Claude Code CLI, and Rho runs that CLI as `claude-agent-acp --cli`. The sign-in is shared with any other Claude Code install.
 
 - `/login claude-code` (or **Anthropic** → **Claude Code (delegation only)** in the picker) asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai`. Rho suspends its TUI for that process and resumes when it exits. Cancel the confirmation to stay in Rho. After the handoff, the Claude prompt has no cancel key; stop that process from another terminal or close that prompt if you need to get out.
 - Claude Code runs the sign-in UI, stores the subscription credential, and remains the owner of that state. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
@@ -122,7 +122,7 @@ Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthr
 
 ### Antigravity runtime sign-in
 
-Google Antigravity is a **runtime**, not a Rho provider. Agent definitions with `runtime: antigravity` delegate to `agy acp`, which needs the `agy` CLI 1.5.0 or later on `PATH` ([installation](/installation#antigravity-cli-optional)).
+Google Antigravity is a **runtime**, not a Rho provider. Delegated agents with `runtime: antigravity`, and [daemon sessions](/daemon#external-agent-sessions) on Antigravity, run `agy acp`, which needs the `agy` CLI 1.5.0 or later on `PATH` ([installation](/installation#antigravity-cli-optional)).
 
 - `/login antigravity` (or **Google** → **Antigravity (delegation only)** in the picker) suspends the TUI and runs `agy acp --login`, agy's own Google sign-in. It prints a link and accepts the pasted code or final page address, so it also works over SSH. `rho login antigravity` runs the same command.
 - The sign-in is agy's and is shared with the agy CLI. Rho never sees or stores the token and never writes a Rho credential-store entry for it.

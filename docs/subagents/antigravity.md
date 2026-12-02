@@ -1,28 +1,30 @@
-# Google Antigravity as a delegated runtime
+# Google Antigravity as a runtime
 
 Parent: [Agents and delegation](/subagents).
 
-Rho can hand a delegated agent to Google Antigravity's `agy` CLI instead of running Rho's own loop. The parent stays in Rho. The child uses Antigravity's harness, Gemini models, and agy's own Google sign-in. Model choice and runtime choice stay separate: `runtime: antigravity` is not a Rho provider.
+Rho can run an agent on Google Antigravity's `agy` CLI instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Antigravity's harness runs the turns on Gemini models with agy's own Google sign-in, and Rho shows the run, attaches to it, and cancels it. Model choice and runtime choice stay separate: `runtime: antigravity` is not a Rho provider.
 
 Requires agy 1.5.0 or later. Rho speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to `agy acp` over stdio.
 
 ```mermaid
-flowchart LR
+flowchart TD
     parent[Rho parent session] --> agentTool[agent tool]
-    agentTool --> agy[agy acp child]
+    client[Rho client or sessions tool] --> session[daemon session, runtime antigravity]
+    agentTool --> agy[agy acp]
+    session --> agy
     agy --> sub[agy Google sign-in]
-    agy --> attach["/attach view / completion"]
 ```
 
 ## When this is useful
 
-Use `runtime: antigravity` when you want a Gemini-backed Antigravity child while the main session stays on Rho:
+Use `runtime: antigravity` when you want a Gemini-backed Antigravity agent inside Rho:
 
 - Keep Rho as the orchestrator (fan-out, attach, cancel, session tree) while Antigravity owns the child loop and sign-in
 - Give the child a closed tool allow list that agy itself enforces, and run it as a read-and-plan child (Plan) or a worker (Bypass)
 - Steer a running child with follow-up messages, delivered as its next turn
+- Work with Antigravity in a daemon session of its own that you follow from any Rho client
 
-Antigravity agents run through the `agent` tool. A [daemon session](/daemon#external-agent-sessions) on Antigravity, which resumes the agy session each turn, runs as rho's built-in `antigravity` agent instead; that id is reserved. The interactive root and `rho run` root cannot bind `runtime: antigravity`.
+Your own `runtime: antigravity` definitions run as delegated agents, through the `agent` tool; a daemon session picks Antigravity by runtime instead (see [Daemon sessions](#daemon-sessions)). The interactive root and `rho run` root cannot bind `runtime: antigravity`.
 
 ## How to use it
 
@@ -74,6 +76,10 @@ flowchart TD
 
 5. **Watch and cancel** with `/attach` in the TUI or a click on the run's activity-rail row. `agents` action `message` queues plain text for a running child; Rho sends it as the next `session/prompt` once the current turn ends.
 
+## Daemon sessions
+
+A [daemon session](/daemon#external-agent-sessions) can run on Antigravity: name `antigravity` as the `runtime` in [`rho/session/new`](/protocol#session-runtimes), or in the `sessions` tool's `new`. Install agy and sign in as in steps 1 and 2 above; no definition is needed. The session runs as Rho's built-in `antigravity` agent, whose `tools:` are `read_file`, `write_file`, `edit_file`, `run_command` and `search_web`. That id is reserved, and naming one of your own `runtime: antigravity` agents as a session's `agent` is refused. Each turn is one run of `agy acp`: the first turn starts an agy session, and every later turn resumes it, after a daemon restart too, so agy keeps the conversation. The [permission modes](#permission-modes) below apply to it as to a delegated run, so a session whose mode is Auto, Allow edits, or Supervised fails to open. Rho serves it none of its own tools. [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions) covers the rest: its instructions, modes and models, and what only Rho's own loop does.
+
 ## Permission modes
 
 Each run writes an agy custom agent whose `tools:` is the run's allow list, and starts agy with it. agy enforces the list: a tool outside it does not exist for the model.
@@ -90,7 +96,7 @@ agy falls back to its default agent, with every built-in, when it cannot find th
 
 agy's `default` mode also honors your agy `toolPermission` setting, which can approve every tool without asking Rho. So Rho runs `agy acp --cli_dir_name rho`, which reads settings from `~/.gemini/antigravity-cli/rho/` instead of your `~/.gemini/antigravity-cli/settings.json`, while keeping your sign-in. Project and shared Antigravity configuration under `~/.gemini/config/` still applies: hooks and MCP servers run, and a command a project permission already allows never reaches Rho as a request, even in Plan.
 
-## Quick checklist
+## Quick checklist for delegated runs
 
 | Step | Command or field |
 | --- | --- |
@@ -99,7 +105,7 @@ agy's `default` mode also honors your agy `toolPermission` setting, which can ap
 | Check | `/doctor` or `rho doctor` (`agy` row), `/info` |
 | Define | `runtime: antigravity` + `tools:` + optional `model:` |
 | Permission mode | Plan or Bypass only |
-| Launch | Rho parent `agent` tool, or a [daemon session](/daemon#external-agent-sessions) |
+| Launch | Rho parent `agent` tool |
 | Messaging | `agents` action `message`; delivered as the next turn |
 | Inspect | `/attach` |
 
@@ -111,6 +117,6 @@ Rho never calls ACP `authenticate` during a run. A signed-out agy fails `session
 
 In a [daemon](/daemon#environment) session, Rho finds `agy` on the `PATH` of the client you prompted from and runs it with that client's whole environment, credentials included.
 
-Cancel sends `session/cancel`. Rho always terminates `agy acp` after the last turn. The ACP session id is recorded but there is no resume command.
+Cancel sends `session/cancel`. Rho always terminates `agy acp` after the last turn. A delegated run records the ACP session id, but there is no resume command; a daemon session resumes it itself on its next turn.
 
 Workflow plans freeze the resolved `agy` executable and the kept tools. Plans made for the earlier `agy_acp_server` runtime refuse to resume; plan them again.
