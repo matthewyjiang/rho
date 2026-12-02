@@ -10457,6 +10457,37 @@
           "type": "object"
         },
         {
+          "description": "The models the runtime's agent offered the last new session rho\nopened on it, by a run or a [`super::MODEL_REFRESH`] probe, which\nmay have changed since. `default` is the one a new session opens on, as it\nwas then.",
+          "properties": {
+            "default": {
+              "$ref": "#/$defs/ModelRef"
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/ModelChoice"
+              },
+              "type": "array"
+            },
+            "seen_at": {
+              "description": "When they were seen, in Unix seconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "const": "last_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "models",
+            "default",
+            "seen_at"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The daemon does not know them before a session on the runtime runs,\nwhich then opens on the runtime's own default.",
           "properties": {
             "source": {

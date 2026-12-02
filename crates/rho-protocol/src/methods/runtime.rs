@@ -118,6 +118,16 @@ pub enum RuntimeModels {
         /// The one a new session opens on.
         default: ModelRef,
     },
+    /// The models the runtime's agent offered the last new session rho
+    /// opened on it, by a run or a [`super::MODEL_REFRESH`] probe, which
+    /// may have changed since. `default` is the one a new session opens on, as it
+    /// was then.
+    LastSeen {
+        models: Vec<ModelChoice>,
+        default: ModelRef,
+        /// When they were seen, in Unix seconds.
+        seen_at: u64,
+    },
     /// The daemon does not know them before a session on the runtime runs,
     /// which then opens on the runtime's own default.
     Unlisted,

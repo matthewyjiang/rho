@@ -7,18 +7,18 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure, SessionFork,
-        SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew, SessionNewQueried,
-        SessionPrompt, SessionSteer, SessionTree,
+        JobList, ModelRefresh, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure,
+        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew,
+        SessionNewQueried, SessionPrompt, SessionSteer, SessionTree,
     },
     AgentRuntime, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
     ContentBlock, EngineUnsupported, ErrorCode, InputAnswer, InputRequest, JobListParams, JobState,
-    ModelRef, Operation, PermissionMode, ReasoningLevel, RuntimeListParams, RuntimeModels,
-    SessionAnswerParams, SessionCancelParams, SessionCapability, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionForkParams, SessionHooksReloadParams, SessionId,
-    SessionInspectParams, SessionMcpReloadParams, SessionNewParams, SessionNewQuery,
-    SessionPromptParams, SessionReport, SessionSetup, SessionSteerParams, SessionTreeParams,
-    ToolCallId, TurnErrorKind, TurnOutcome,
+    ModelChoice, ModelRef, ModelRefreshParams, Operation, PermissionMode, ReasoningLevel,
+    RuntimeListParams, RuntimeModels, SessionAnswerParams, SessionCancelParams, SessionCapability,
+    SessionChange, SessionConfigureParams, SessionEvent, SessionForkParams,
+    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionMcpReloadParams,
+    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionReport, SessionSetup,
+    SessionSteerParams, SessionTreeParams, ToolCallId, TurnErrorKind, TurnOutcome,
 };
 
 use super::sessions::{
@@ -1102,4 +1102,97 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
             (AgentRuntime::Antigravity, true, "unlisted".into(), None),
         ]
     );
+}
+
+/// How a daemon comes to know agy's models.
+#[derive(Debug)]
+enum LearnsAgyModels {
+    /// A session on Antigravity runs a turn.
+    Turn,
+    /// A client asks for a full `rho/model/refresh`.
+    Refresh,
+}
+
+// Covers: the runtime list offers Antigravity's models once agy has shown
+// them, by a session's turn or by a full model refresh that asks agy, the
+// default the one agy opened on; before either, unlisted.
+// Owner: the agy model cache (antigravity_runtime/models.rs) and the refresh
+// that probes it (daemon_host/models.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_the_models_agy_last_showed() {
+    let agy = |model: &str| ModelRef {
+        provider: "antigravity".to_owned(),
+        model: model.to_owned(),
+    };
+    let seen = RuntimeModels::LastSeen {
+        models: vec![
+            ModelChoice {
+                model: agy("gemini-4-argon"),
+                label: "Gemini 4 Argon".to_owned(),
+            },
+            ModelChoice {
+                model: agy("gemini-3.8-flash"),
+                label: "Gemini 3.8 Flash".to_owned(),
+            },
+        ],
+        default: agy("gemini-4-argon"),
+        // Seen at some time after the epoch.
+        seen_at: 1,
+    };
+    for learns in [LearnsAgyModels::Turn, LearnsAgyModels::Refresh] {
+        let sandbox = Sandbox::new();
+        let environment = fake_antigravity_playing(&sandbox, "session.json");
+        let client = sandbox.start_daemon("tool-call").await;
+        let antigravity_models = || async {
+            let listed = client
+                .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+                .await
+                .unwrap();
+            let models = listed
+                .runtimes
+                .into_iter()
+                .find(|runtime| runtime.runtime == AgentRuntime::Antigravity)
+                .unwrap()
+                .models;
+            // When it was seen is the daemon's clock's; that it was is ours.
+            match models {
+                RuntimeModels::LastSeen {
+                    models,
+                    default,
+                    seen_at,
+                } => RuntimeModels::LastSeen {
+                    models,
+                    default,
+                    seen_at: u64::from(seen_at > 0),
+                },
+                other => other,
+            }
+        };
+
+        let before = antigravity_models().await;
+        match learns {
+            LearnsAgyModels::Turn => {
+                let session = new_agent_session(&sandbox, &client, environment.clone()).await;
+                prompt(&client, &session, "Hello.", &environment).await;
+                settled_job(&sandbox, &client, &session).await;
+            }
+            LearnsAgyModels::Refresh => {
+                client
+                    .request::<ModelRefresh>(&ModelRefreshParams {
+                        environment: environment.clone(),
+                        only: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        let after = antigravity_models().await;
+
+        assert_eq!(
+            (before, after),
+            (RuntimeModels::Unlisted, seen.clone()),
+            "{learns:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

@@ -5,7 +5,9 @@
 //! Rho's models are `rho/model/list`'s. Claude Code's are the list rho
 //! ships, the CLI's default first, as `rho/model/list`'s `claude_cli`
 //! offers them for a model setting. Antigravity lists its models only in a
-//! session's config options, so they are unlisted here.
+//! session's config options, so they are the ones its last new session
+//! offered, by a run or a `rho/model/refresh` probe, and unlisted before
+//! one ([`crate::antigravity_runtime::models`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -69,8 +71,45 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                 default: runtime_ref(runtime, runtime_model(None)),
             }
         }
-        AgentRuntime::Antigravity => wire::RuntimeModels::Unlisted,
+        AgentRuntime::Antigravity => match crate::antigravity_runtime::models::last_seen() {
+            Some(seen) => wire::RuntimeModels::LastSeen {
+                models: seen
+                    .models
+                    .into_iter()
+                    .map(|model| ModelChoice {
+                        model: runtime_ref(runtime, &model.model),
+                        label: model.name,
+                    })
+                    .collect(),
+                default: runtime_ref(runtime, &seen.default),
+                seen_at: seen.seen_at,
+            },
+            None => wire::RuntimeModels::Unlisted,
+        },
     }
+}
+
+/// Reads again the models of each runtime that lists them as last seen,
+/// whose program `ambient`'s machine has, for a full `rho/model/refresh`.
+/// A failure is logged and leaves the models last seen, as a provider's
+/// failed list leaves the others.
+pub(super) async fn refresh_models(ambient: &Ambient) {
+    let refreshes = AgentRuntime::ALL.into_iter().map(|runtime| async move {
+        match runtime {
+            // Rho's are the provider lists the refresh fetches; Claude
+            // Code's ship with rho.
+            AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
+            AgentRuntime::Antigravity => {
+                if unavailable(runtime, ambient).is_some() {
+                    return;
+                }
+                if let Err(error) = crate::antigravity_runtime::models::probe(ambient).await {
+                    tracing::warn!("could not list antigravity's models: {error}");
+                }
+            }
+        }
+    });
+    futures_util::future::join_all(refreshes).await;
 }
 
 /// `model` of `runtime` as a session on it names it.
@@ -78,7 +117,7 @@ fn runtime_ref(runtime: AgentRuntime, model: &str) -> ModelRef {
     ModelRef {
         provider: runtime
             .model_provider()
-            .expect("only an agent's runtime has a static list")
+            .expect("only an agent's runtime lists its models here")
             .to_owned(),
         model: model.to_owned(),
     }

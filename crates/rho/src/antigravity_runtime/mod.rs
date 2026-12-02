@@ -17,6 +17,7 @@ pub(crate) mod agent_file;
 pub(crate) mod auth;
 pub(crate) mod executable;
 pub(crate) mod fence;
+pub(crate) mod models;
 pub(crate) mod policy;
 pub(crate) mod session;
 

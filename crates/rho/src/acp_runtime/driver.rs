@@ -186,12 +186,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = bounded(
-                            "session/new",
-                            cx.build_session_from(NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
-                                .block_task()
-                                .start_session(),
-                        ) => setup?,
+                        setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers), &policy) => setup?,
                     };
                     (session, SetUpBy::New(response))
                 }
