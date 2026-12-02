@@ -68,9 +68,9 @@ enum Mode {
     ReadFile,
     ReadPath,
     WritePath,
-    /// A prompt that is a JSON tool call makes that call, then replies with
-    /// its result; a prompt that is not JSON, such as a host follow-up, gets
-    /// the fixed response.
+    /// A prompt that is a JSON tool call, or an array of them, makes those
+    /// calls in one response, then replies with the last result; a prompt
+    /// that is not JSON, such as a host follow-up, gets the fixed response.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -201,11 +201,8 @@ impl AutomationFixtureProvider {
                         .expect("tool-call fixture needs a user message");
                     // Plain text is a host follow-up; JSON must be a valid call.
                     match serde_json::from_str::<serde_json::Value>(text) {
-                        Ok(call) => {
-                            let call: ToolCall = serde_json::from_value(call)
-                                .expect("tool-call fixture JSON must be a tool call");
-                            completed_tool_call(&call.id, &call.name, call.arguments)
-                        }
+                        Ok(serde_json::Value::Array(calls)) => completed_tool_calls(calls),
+                        Ok(call) => completed_tool_calls(vec![call]),
                         Err(_) => completed(fixed_response()),
                     }
                 }
@@ -281,6 +278,20 @@ fn completed_tool_call(
     Ok(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
         ToolCall::new(id.into(), name.into(), arguments),
     )]))
+}
+
+/// A response making each of `calls`, tool calls as JSON, in order.
+fn completed_tool_calls(calls: Vec<serde_json::Value>) -> Result<ModelResponse, ProviderError> {
+    Ok(ModelResponse::Assistant(
+        calls
+            .into_iter()
+            .map(|call| {
+                let call: ToolCall = serde_json::from_value(call)
+                    .expect("tool-call fixture JSON must be a tool call");
+                ContentBlock::ToolCall(call)
+            })
+            .collect(),
+    ))
 }
 
 fn last_tool_result(request: &ModelRequest<'_>) -> Result<String, ProviderError> {

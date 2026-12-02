@@ -535,6 +535,46 @@ async fn rejected_boundary_restores_terminal_results() {
     );
 }
 
+// Covers: started sessions' notices a boundary reserved and then put back
+// come before those that arrived while it held them, in the order they
+// first came, and a newer notice of a session that arrived meanwhile
+// stands in for the one put back. A miss reorders or repeats what the
+// parent is told.
+// Owner: shared CLI/daemon delivery receipts.
+#[tokio::test]
+async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
+    let mut fixture = Fixture::new().await;
+    let tell = |session: &str, title: Option<&str>| {
+        fixture
+            .peers
+            .expect_for_tests(session)
+            .tell_ended(title.map(str::to_owned), PeerTurnEnd::Cancelled);
+    };
+    tell("first", None);
+    tell("second", None);
+
+    let reserved = fixture.host.collect();
+    tell("second", Some("newer"));
+    tell("third", None);
+    drop(reserved);
+
+    let peers: Vec<(String, Option<String>)> = fixture
+        .peers
+        .take()
+        .notices
+        .into_iter()
+        .map(|notice| (notice.session, notice.title))
+        .collect();
+    assert_eq!(
+        peers,
+        vec![
+            ("first".to_owned(), None),
+            ("second".to_owned(), Some("newer".to_owned())),
+            ("third".to_owned(), None),
+        ]
+    );
+}
+
 // Covers: ending the event pump immediately after input commits must still
 // reap its receipt, or the next prompt would receive the same result again.
 // Owner: shared CLI/daemon delivery receipts.
