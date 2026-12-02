@@ -20,6 +20,13 @@ on:
         # Windows and macOS also build and test examples and benches.
         type: boolean
         default: false
+      clippy:
+        type: boolean
+        default: false
+      docs-proof-plate:
+        # Needs a Unix PTY and the debug rho the test build leaves.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +40,8 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
+    outputs:
+      archive: ${{ steps.archive.outcome }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -49,12 +58,11 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Run Clippy
-        # Lints the macOS-only code Linux's Clippy never compiles.
-        if: runner.os == 'macOS'
+        if: inputs.clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Build the workspace tests
         id: archive
-        # A macOS-only Clippy failure still leaves main's macOS tests running.
+        # A Clippy failure still leaves the tests running.
         if: ${{ !cancelled() }}
         run: >-
           cargo nextest archive --workspace ${{ inputs.all-targets && '--all-targets' || '' }}
@@ -70,14 +78,14 @@ jobs:
           compression-level: 0
       - name: Check docs TUI proof plate
         # The archive build left debug/rho fresh; see --reuse-build in the script.
-        if: runner.os == 'Linux'
+        if: inputs.docs-proof-plate
         run: bash scripts/check_docs_ui_demo.sh --check --reuse-build
 
   test:
     name: tests ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: build
-    # Runs after a failed macOS Clippy too; with no archive it fails to download.
-    if: ${{ !cancelled() }}
+    # Runs after a failed Clippy too, as long as the tests compiled.
+    if: ${{ !cancelled() && needs.build.outputs.archive == 'success' }}
     runs-on: ${{ inputs.os }}
     strategy:
       fail-fast: false

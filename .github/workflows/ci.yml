@@ -176,6 +176,7 @@ jobs:
     with:
       os: ubuntu-latest
       shards: '[1, 2, 3]'
+      docs-proof-plate: true
 
   windows:
     name: Windows workspace
@@ -199,6 +200,8 @@ jobs:
       os: macos-latest
       shards: '[1, 2]'
       all-targets: true
+      # Lints the macOS-only code Linux's Clippy never compiles.
+      clippy: true
 
   package:
     name: release package checks
@@ -254,27 +257,3 @@ jobs:
             echo "application crate contains repository-only files" >&2
             exit 1
           fi
-
-  prune-caches:
-    name: prune superseded caches
-    # Each Cargo.lock or toolchain change saves a new cache under a new key,
-    # and the old one stayed until the 10 GB repository limit evicted it:
-    # main held two or three caches for most jobs. Keep the newest per job.
-    if: github.ref == 'refs/heads/main' && !cancelled()
-    needs: [quality, sdk-features, msrv, linux, windows, macos, package]
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Delete all but the newest rust-cache entry per job
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        # rust-cache keys end in -<environment hash>-<lockfile hash>; the
-        # rest names the job and OS.
-        run: |
-          gh cache list --ref refs/heads/main --key v0-rust- --limit 100 \
-            --sort created_at --order desc --json id,key \
-            --jq '.[] | "\(.id) \(.key | sub("-[^-]+-[^-]+$"; ""))"' |
-            awk 'seen[$2]++ { print $1 }' |
-            xargs -r -n1 gh cache delete
