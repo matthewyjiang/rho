@@ -172,8 +172,8 @@ jobs:
       - name: Validate MSRV
         run: ${{ matrix.command }}
 
-  # The workspace tests, one build-then-shards chain per OS
-  # (workspace-tests.yml).
+  # The Linux and Windows workspace tests, one build-then-shards chain per
+  # OS (workspace-tests.yml).
   linux:
     name: Linux workspace
     uses: ./.github/workflows/workspace-tests.yml
@@ -195,17 +195,43 @@ jobs:
   # macOS runs only on pushes: GitHub allows an account 5 concurrent macOS
   # jobs, shared with rho-ui, and its arm64 runner shortage dropped pull
   # request macOS jobs. A macOS-only break turns main red and gets a fix PR.
+  # One job rather than build-then-shards: shards need three macOS runners
+  # per push instead of one, and nobody waits on this job in a pull request.
+  # The shards of main run 46925289744 waited 15 min and never got a runner.
   macos:
     name: macOS workspace
     needs: changes
     if: github.event_name == 'push' && needs.changes.outputs.platform == 'true'
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: macos-latest
-      shards: '[1, 2]'
-      all-targets: true
-      # Lints the macOS-only code Linux's Clippy never compiles.
-      clippy: true
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-macos-latest
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run Clippy
+        # Lints the macOS-only code Linux's Clippy never compiles.
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Compile and test the workspace
+        # A Clippy failure still leaves the tests running.
+        if: ${{ !cancelled() }}
+        env:
+          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
+        run: cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-fail-fast
+      - name: Upload native PTY failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-pty-macos-latest-artifacts
+          path: ${{ runner.temp }}/rho-pty-native-artifacts/
+          if-no-files-found: ignore
 
   package:
     name: release package checks
