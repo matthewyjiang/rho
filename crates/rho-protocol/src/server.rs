@@ -40,10 +40,10 @@ use crate::{
         SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams,
         SessionMcpReloadResponse, SessionMcpResourceParams, SessionMcpResourceResponse,
         SessionNewParams, SessionNewResponse, SessionObserveParams, SessionOwnedParams,
-        SessionProcessesParams, SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams,
-        SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-        SessionPullRequestLinkParams, SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionOwnedResponse, SessionProcessesParams, SessionProcessesResponse,
+        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
+        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
+        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionRewindParams,
@@ -662,7 +662,7 @@ pub trait Service: SettingsService + Send + Sync {
     fn list_owned_sessions(
         &self,
         params: SessionOwnedParams,
-    ) -> impl Future<Output = Result<SessionListResponse, RpcError>> + Send {
+    ) -> impl Future<Output = Result<SessionOwnedResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_OWNED)
     }

@@ -240,17 +240,18 @@ impl ChildInfo {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ChildRole {
-    /// A subagent its parent session's `agent` tool started: its result
-    /// returns into the turn that started it, nobody attends it, and its
-    /// session is owned, deleted with the parent's
-    /// ([`super::SESSION_OWNED`] lists it).
+    /// A subagent the `agent` tool of its parent, a session or another
+    /// subagent, started: its result returns into the turn that started it,
+    /// nobody attends it, and its session is owned, deleted with the
+    /// parent's ([`super::SESSION_OWNED`] lists it).
     Delegated,
     /// A session its parent session started with session control, the
     /// `sessions` tool: kept and listed on its own, it can be prompted
     /// again, and its parent is told when a turn it started ends.
     Started,
-    /// An agent node of the workflow run its parent drives: owned, as a
-    /// [`Self::Delegated`] child is.
+    /// An agent node of the workflow run its parent drives. Its session
+    /// belongs to the workflow run, so no session owns it and
+    /// [`super::SESSION_OWNED`] never lists it.
     WorkflowNode,
     /// A role a newer daemon sends that this crate does not know. Reading
     /// it leniently keeps the rest of the job list usable; daemons never

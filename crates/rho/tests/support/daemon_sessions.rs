@@ -19,7 +19,7 @@ use rho_protocol::{
     ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock,
     Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode,
     IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind, JobListParams,
-    JobState, JobSummary, Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq,
+    JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay, Resolution, RpcError, Seq,
     SessionActivity, SessionAnswerParams, SessionAttachParams, SessionAttachResponse,
     SessionCancelParams, SessionDetachParams, SessionDetachedParams, SessionEvent,
     SessionEventParams, SessionHoldParams, SessionId, SessionNewParams, SessionOwnedParams, SessionPromptAnswer,
@@ -1032,6 +1032,19 @@ enum Ending {
     Kill,
 }
 
+/// The sessions `session` owns, as `rho/session/owned` lists them, and what
+/// each is to it.
+async fn owned_sessions(client: &Client, session: &SessionId) -> Vec<(SessionId, OwnedAs)> {
+    client
+        .request::<SessionOwned>(&SessionOwnedParams::new(session.clone()))
+        .await
+        .expect("the session's owned sessions list")
+        .sessions
+        .into_iter()
+        .map(|owned| (owned.session.summary.session, owned.owned_as))
+        .collect()
+}
+
 // Covers: a subagent a daemon session starts runs in the daemon and is
 // listed as a child job of the session's job, delegated, in the session's
 // workspace, completed once it finished, with the session it saved its
@@ -1055,14 +1068,7 @@ async fn a_subagent_is_a_child_job_of_its_session() {
         job.parent.as_ref() == Some(&parent.id)
     })
     .await;
-    let owned = client
-        .request::<SessionOwned>(&SessionOwnedParams::new(session.clone()))
-        .await
-        .expect("the session's owned sessions list")
-        .sessions
-        .into_iter()
-        .map(|summary| summary.session)
-        .collect::<Vec<_>>();
+    let owned = owned_sessions(&client, &session).await;
     assert_eq!(
         (
             (parent.state, parent.child),
@@ -1082,7 +1088,12 @@ async fn a_subagent_is_a_child_job_of_its_session() {
             sandbox.workspace.clone(),
             None,
             None,
-            child.session.clone().into_iter().collect::<Vec<_>>(),
+            child
+                .session
+                .clone()
+                .map(|session| (session, OwnedAs::Subagent))
+                .into_iter()
+                .collect::<Vec<_>>(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1923,7 +1934,8 @@ fn delegated(events: &[(Seq, SessionEvent)]) -> Option<SubagentRef> {
 // the session's workspace, not the daemon's directory, and is listed as a
 // child job of the session's job, completed once the run succeeded; each of
 // its agent nodes is a subagent job whose parent is the workflow job, a
-// workflow node; the run's drive is nobody's child.
+// workflow node, whose session the session does not own; the run's drive is
+// nobody's child.
 // Owner: daemon workflow jobs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workflow_run_is_a_child_job_of_its_session() {
@@ -1954,7 +1966,11 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     assert_eq!(
         (
             (parent.state, workflow.kind, workflow.state, workflow.error),
-            (workflow.child, node.child.map(|child| child.role)),
+            (
+                workflow.child,
+                node.child.map(|child| child.role),
+                owned_sessions(&client, &session).await,
+            ),
             (node.kind, node.state, node.error),
             (workflow.workspace, node.workspace),
         ),
@@ -1965,7 +1981,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
                 JobState::Completed,
                 None
             ),
-            (None, Some(ChildRole::WorkflowNode)),
+            (None, Some(ChildRole::WorkflowNode), Vec::new()),
             (JobKind::Subagent, JobState::Completed, None),
             (sandbox.workspace.clone(), sandbox.workspace.clone()),
         ),

@@ -34,7 +34,9 @@ pub const SESSION_LIST_DETAILED: &str = "rho/session/list_detailed";
 /// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_SEARCH: &str = "rho/session/search";
 /// List the sessions one saved session owns, which [`SESSION_LIST`] leaves
-/// out, newest first, a page at a time: see [`SessionOwnedParams`].
+/// out, newest first, a page at a time: see [`SessionOwnedParams`]. A
+/// daemon from before this method answers
+/// [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_OWNED: &str = "rho/session/owned";
 /// Set a saved session's title.
 pub const SESSION_RENAME: &str = "rho/session/rename";
@@ -62,17 +64,19 @@ pub struct SessionListParams {
 }
 
 /// Params of [`SESSION_OWNED`]: the sessions `session` owns, whose files
-/// deleting it deletes: its subagents', its workflow nodes' and its forks',
-/// in any workspace, but not theirs, nor the sessions it started through
-/// session control, which [`SESSION_LIST`] lists. A client lists a parent's
-/// children with it once their jobs are no longer listed. The answer is a
-/// [`SessionListResponse`], paged as [`SESSION_LIST`]'s; a `session`
-/// nothing is saved under is [`crate::ErrorCode::SessionNotFound`].
+/// deleting it deletes: its subagents' and its forks', in any workspace and
+/// whether or not that workspace still exists, but not theirs, nor the
+/// sessions it started through session control, which [`SESSION_LIST`]
+/// lists. A workflow node's session belongs to its workflow run, not to the
+/// session that started the run, so no session owns it. A client lists a
+/// parent's children with it once their jobs are no longer listed. The
+/// answer is a [`SessionOwnedResponse`], paged as [`SESSION_LIST`]'s; a
+/// `session` nothing is saved under is [`crate::ErrorCode::SessionNotFound`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionOwnedParams {
     pub session: SessionId,
-    /// The [`SessionListResponse::next_cursor`] of the page before; absent
+    /// The [`SessionOwnedResponse::next_cursor`] of the page before; absent
     /// for the first page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -92,6 +96,63 @@ impl SessionOwnedParams {
     }
 }
 
+/// Result of [`SESSION_OWNED`]: a page of the sessions a session owns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionOwnedResponse {
+    pub sessions: Vec<OwnedSession>,
+    /// The cursor of the next page, as [`SessionListResponse::next_cursor`];
+    /// absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+impl SessionOwnedResponse {
+    /// Builds it from each of its fields.
+    pub fn new(sessions: Vec<OwnedSession>, next_cursor: Option<String>) -> Self {
+        Self {
+            sessions,
+            next_cursor,
+        }
+    }
+}
+
+/// One session [`SESSION_OWNED`] lists, and what it is to its owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct OwnedSession {
+    /// The session as [`SESSION_LIST_DETAILED`] shows it.
+    pub session: DetailedSessionSummary,
+    pub owned_as: OwnedAs,
+}
+
+impl OwnedSession {
+    /// Builds it from each of its fields.
+    pub fn new(session: DetailedSessionSummary, owned_as: OwnedAs) -> Self {
+        Self { session, owned_as }
+    }
+}
+
+/// What a session [`SESSION_OWNED`] lists is to the session that owns it.
+/// Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OwnedAs {
+    /// A subagent its owner's `agent` tool ran, which a job described it
+    /// as [`super::ChildRole::Delegated`] while the daemon listed it.
+    Subagent,
+    /// A fork of its owner, a side conversation a client opened beside it
+    /// ([`super::SESSION_FORK`]).
+    Fork,
+    /// A kind a newer daemon sends that this crate does not know, or a
+    /// session saved by a newer Rho; daemons never send it for a session
+    /// this one saved.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 /// Result of [`SESSION_LIST`]. Following `next_cursor` never lists a session
 /// twice, nor skips one when others are deleted between pages; a session
 /// saved during the walk moves ahead of the cursor and is missed, so list
@@ -106,7 +167,8 @@ pub struct SessionListResponse {
 
 /// One session, as [`SESSION_LIST`] reports it. Only sessions with a saved
 /// prompt whose workspace still exists are listed, and not those a program
-/// ran: `rho run`'s, subagents', and workflow nodes'.
+/// ran: `rho run`'s, subagents', and workflow nodes'. [`SESSION_OWNED`]
+/// lists a session's subagents' and forks'.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSummary {
     pub session: SessionId,

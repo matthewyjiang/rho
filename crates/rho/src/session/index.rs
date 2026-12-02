@@ -21,7 +21,7 @@ mod connection;
 pub(super) use connection::{open_index, sync_committed_writes};
 #[path = "index_list.rs"]
 mod list;
-pub(super) use list::{list_all_sessions, summaries_matching_id_prefix};
+pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;

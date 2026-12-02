@@ -46,7 +46,7 @@ use rho_protocol::{
     SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams, SessionDeleteResponse,
     SessionForkParams, SessionForkResponse, SessionHoldParams, SessionHoldResponse,
     SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionMarkParams,
-    SessionMarkResponse, SessionNewResponse, SessionObserveParams, SessionOwnedParams, SessionPromptAnswer,
+    SessionMarkResponse, SessionNewResponse, SessionObserveParams, SessionOwnedParams, SessionOwnedResponse, SessionPromptAnswer,
     SessionPromptParams, SessionPromptSentParams, SessionPromptSentResponse, SessionRenameParams,
     SessionRenameResponse, SessionSearchParams, SessionSearchResponse, SessionSteerParams,
     SessionSteerResponse, SessionSurfaceActionParams, SessionSurfaceActionResponse,
@@ -737,7 +737,7 @@ impl Service for DaemonHost {
     async fn list_owned_sessions(
         &self,
         params: SessionOwnedParams,
-    ) -> Result<SessionListResponse, RpcError> {
+    ) -> Result<SessionOwnedResponse, RpcError> {
         self.sessions.list_owned(params).await
     }
 

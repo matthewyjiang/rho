@@ -257,11 +257,12 @@ pub use methods::{
     ConfiguredMcpServer, McpListParams, McpListResponse, McpServerSource, McpTransport, MCP_LIST,
 };
 pub use methods::{
-    DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,
-    SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse, SessionListParams,
-    SessionListResponse, SessionOwnedParams, SessionRenameParams, SessionRenameResponse,
-    SessionSearchHit, SessionSearchParams, SessionSearchResponse, SessionSummary, SESSION_DELETE,
-    SESSION_LIST, SESSION_LIST_DETAILED, SESSION_OWNED, SESSION_RENAME, SESSION_SEARCH,
+    DeleteWork, DetailedSessionSummary, ExcerptRole, OwnedAs, OwnedSession, SearchExcerpt,
+    SearchLocation, SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse,
+    SessionListParams, SessionListResponse, SessionOwnedParams, SessionOwnedResponse,
+    SessionRenameParams, SessionRenameResponse, SessionSearchHit, SessionSearchParams,
+    SessionSearchResponse, SessionSummary, SESSION_DELETE, SESSION_LIST, SESSION_LIST_DETAILED,
+    SESSION_OWNED, SESSION_RENAME, SESSION_SEARCH,
 };
 pub use methods::{
     HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse, HOOKS_LIST,

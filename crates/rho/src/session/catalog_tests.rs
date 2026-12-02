@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
-use super::{list_in_root, owned_in_root, page, Cursor, DEFAULT_PAGE_SIZE};
+use super::{list_in_root, listable, owned_in_root, page, Cursor, DEFAULT_PAGE_SIZE};
 use crate::session::{
     layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -72,7 +72,7 @@ fn following_cursors_lists_each_resumable_session_once() {
         let after = cursor
             .as_deref()
             .map(|cursor| Cursor::parse(cursor).unwrap());
-        let next = page(store.clone(), after.as_ref(), DEFAULT_PAGE_SIZE);
+        let next = page(store.clone(), listable, after.as_ref(), DEFAULT_PAGE_SIZE);
         pages += 1;
         listed.extend(
             next.sessions
@@ -175,22 +175,9 @@ fn a_workspace_lists_by_its_canonical_path() {
     );
 }
 
-/// A session saved as `id` in `cwd` under `root`, from `origin`, owned by
-/// `parent` or started by `started_by`, with one user message, so it is
-/// listed when its listing shows it.
-fn saved_child(
-    root: &Path,
-    cwd: &Path,
-    id: &str,
-    origin: SessionOrigin,
-    parent: Option<&SessionTarget>,
-    started_by: Option<&str>,
-) {
-    let provenance = SessionProvenance {
-        origin,
-        parent: parent.cloned(),
-        started_by: started_by.map(str::to_owned),
-    };
+/// A session saved as `id` in `cwd` under `root` with `provenance` and one
+/// user message, so it is listed when its listing shows it.
+fn saved(root: &Path, cwd: &Path, id: &str, provenance: SessionProvenance) {
     let saved = StoredSession::create_with_id_in_root(root, cwd, id, None, provenance).unwrap();
     saved
         .append_message(&Message::user_text("list me"))
@@ -198,65 +185,61 @@ fn saved_child(
 }
 
 // Covers: a session's owned sessions list as its subagents' and forks', in
-// any workspace, but not theirs, nor sessions it started, which person
-// lists show; an owner nothing is saved under is refused by name.
+// any workspace, even one since removed, but not theirs, nor sessions it
+// started, which person lists show; an owner nothing is saved under is
+// none.
 // Owner: session catalog (owned listing)
 #[test]
 fn an_owner_lists_the_sessions_it_owns_and_no_others() {
     let root = tempfile::tempdir().unwrap();
-    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (here, there, gone) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
     let here = crate::paths::canonicalize(here.path()).unwrap();
     let there = crate::paths::canonicalize(there.path()).unwrap();
+    let gone_dir = crate::paths::canonicalize(gone.path()).unwrap();
     let owner = SessionTarget::new("owner", &here);
-    saved_child(
-        root.path(),
-        &here,
-        "owner",
-        SessionOrigin::Daemon,
-        None,
-        None,
-    );
-    saved_child(
+    let subagent = SessionTarget::new("subagent", &here);
+    let owned_by = |origin, parent: &SessionTarget| SessionProvenance {
+        origin,
+        parent: Some(parent.clone()),
+        started_by: None,
+    };
+    saved(root.path(), &here, "owner", SessionOrigin::Daemon.into());
+    saved(
         root.path(),
         &here,
         "subagent",
-        SessionOrigin::Subagent,
-        Some(&owner),
-        None,
+        owned_by(SessionOrigin::Subagent, &owner),
     );
-    saved_child(
+    saved(
         root.path(),
         &there,
         "fork",
-        SessionOrigin::Fork,
-        Some(&owner),
-        None,
+        owned_by(SessionOrigin::Fork, &owner),
     );
-    let subagent = SessionTarget::new("subagent", &here);
-    saved_child(
+    saved(
+        root.path(),
+        &gone_dir,
+        "worktree",
+        owned_by(SessionOrigin::Subagent, &owner),
+    );
+    saved(
         root.path(),
         &here,
         "nested",
-        SessionOrigin::Subagent,
-        Some(&subagent),
-        None,
+        owned_by(SessionOrigin::Subagent, &subagent),
     );
-    saved_child(
-        root.path(),
-        &here,
-        "started",
-        SessionOrigin::Daemon,
-        None,
-        Some("owner"),
-    );
-    saved_child(
-        root.path(),
-        &here,
-        "other",
-        SessionOrigin::Daemon,
-        None,
-        None,
-    );
+    let started = SessionProvenance {
+        origin: SessionOrigin::Daemon,
+        parent: None,
+        started_by: Some("owner".to_owned()),
+    };
+    saved(root.path(), &here, "started", started);
+    saved(root.path(), &here, "other", SessionOrigin::Daemon.into());
+    drop(gone);
 
     let mut owned = owned_in_root(root.path(), "owner", None, DEFAULT_PAGE_SIZE)
         .unwrap()
@@ -273,7 +256,8 @@ fn an_owner_lists_the_sessions_it_owns_and_no_others() {
         (
             vec![
                 ("fork".to_owned(), there.clone()),
-                ("subagent".to_owned(), here.clone())
+                ("subagent".to_owned(), here.clone()),
+                ("worktree".to_owned(), gone_dir.clone()),
             ],
             None
         )

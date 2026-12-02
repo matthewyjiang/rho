@@ -1661,7 +1661,7 @@
       "anyOf": [
         {
           "const": "delegated",
-          "description": "A subagent its parent session's `agent` tool started: its result\nreturns into the turn that started it, nobody attends it, and its\nsession is owned, deleted with the parent's\n([`super::SESSION_OWNED`] lists it).",
+          "description": "A subagent the `agent` tool of its parent, a session or another\nsubagent, started: its result returns into the turn that started it,\nnobody attends it, and its session is owned, deleted with the\nparent's ([`super::SESSION_OWNED`] lists it).",
           "type": "string"
         },
         {
@@ -1671,7 +1671,7 @@
         },
         {
           "const": "workflow_node",
-          "description": "An agent node of the workflow run its parent drives: owned, as a\n[`Self::Delegated`] child is.",
+          "description": "An agent node of the workflow run its parent drives. Its session\nbelongs to the workflow run, so no session owns it and\n[`super::SESSION_OWNED`] never lists it.",
           "type": "string"
         },
         {
@@ -7507,6 +7507,43 @@
         }
       ],
       "description": "What a capability would let a tool do."
+    },
+    "OwnedAs": {
+      "anyOf": [
+        {
+          "const": "subagent",
+          "description": "A subagent its owner's `agent` tool ran, which a job described it\nas [`super::ChildRole::Delegated`] while the daemon listed it.",
+          "type": "string"
+        },
+        {
+          "const": "fork",
+          "description": "A fork of its owner, a side conversation a client opened beside it\n([`super::SESSION_FORK`]).",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a session [`SESSION_OWNED`] lists is to the session that owns it.\nProtocol minors may add kinds."
+    },
+    "OwnedSession": {
+      "description": "One session [`SESSION_OWNED`] lists, and what it is to its owner.",
+      "properties": {
+        "owned_as": {
+          "$ref": "#/$defs/OwnedAs"
+        },
+        "session": {
+          "$ref": "#/$defs/DetailedSessionSummary",
+          "description": "The session as [`SESSION_LIST_DETAILED`] shows it."
+        }
+      },
+      "required": [
+        "session",
+        "owned_as"
+      ],
+      "type": "object"
     },
     "PathScope": {
       "anyOf": [
@@ -13344,10 +13381,10 @@
       "type": "object"
     },
     "SessionOwnedParams": {
-      "description": "Params of [`SESSION_OWNED`]: the sessions `session` owns, whose files\ndeleting it deletes: its subagents', its workflow nodes' and its forks',\nin any workspace, but not theirs, nor the sessions it started through\nsession control, which [`SESSION_LIST`] lists. A client lists a parent's\nchildren with it once their jobs are no longer listed. The answer is a\n[`SessionListResponse`], paged as [`SESSION_LIST`]'s; a `session`\nnothing is saved under is [`crate::ErrorCode::SessionNotFound`].",
+      "description": "Params of [`SESSION_OWNED`]: the sessions `session` owns, whose files\ndeleting it deletes: its subagents' and its forks', in any workspace and\nwhether or not that workspace still exists, but not theirs, nor the\nsessions it started through session control, which [`SESSION_LIST`]\nlists. A workflow node's session belongs to its workflow run, not to the\nsession that started the run, so no session owns it. A client lists a\nparent's children with it once their jobs are no longer listed. The\nanswer is a [`SessionOwnedResponse`], paged as [`SESSION_LIST`]'s; a\n`session` nothing is saved under is [`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "cursor": {
-          "description": "The [`SessionListResponse::next_cursor`] of the page before; absent\nfor the first page.",
+          "description": "The [`SessionOwnedResponse::next_cursor`] of the page before; absent\nfor the first page.",
           "type": [
             "string",
             "null"
@@ -13368,6 +13405,28 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "SessionOwnedResponse": {
+      "description": "Result of [`SESSION_OWNED`]: a page of the sessions a session owns.",
+      "properties": {
+        "next_cursor": {
+          "description": "The cursor of the next page, as [`SessionListResponse::next_cursor`];\nabsent on the last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/OwnedSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions"
       ],
       "type": "object"
     },
@@ -14317,7 +14376,7 @@
       "type": "object"
     },
     "SessionSummary": {
-      "description": "One session, as [`SESSION_LIST`] reports it. Only sessions with a saved\nprompt whose workspace still exists are listed, and not those a program\nran: `rho run`'s, subagents', and workflow nodes'.",
+      "description": "One session, as [`SESSION_LIST`] reports it. Only sessions with a saved\nprompt whose workspace still exists are listed, and not those a program\nran: `rho run`'s, subagents', and workflow nodes'. [`SESSION_OWNED`]\nlists a session's subagents' and forks'.",
       "properties": {
         "added_dirs": {
           "description": "The directories the session added beside its workspace, as last\nsaved, those since removed left out.",
@@ -17633,7 +17692,7 @@
         "$ref": "#/$defs/SessionOwnedParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionListResponse"
+        "$ref": "#/$defs/SessionOwnedResponse"
       }
     },
     "rho/session/processes": {

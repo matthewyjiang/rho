@@ -4,7 +4,7 @@
 //! map its summaries to their own wire. [`owned`] pages the sessions one
 //! session owns, which those lists leave out, the same way.
 
-use std::{borrow::Cow, cmp::Ordering, collections::HashSet, num::NonZeroUsize, path::Path};
+use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
 
 use super::{index, session_root, Session, SessionListing, SessionSummary, SessionTarget};
 
@@ -57,9 +57,10 @@ pub(crate) fn list(
 }
 
 /// The page of at most `limit` of the sessions session `owner` owns after
-/// `cursor`, newest first: its subagents', its workflow nodes' and its
-/// forks', whose files deleting it deletes, but not theirs; `None` when
-/// nothing is saved as `owner`. Blocking, as [`list`] is.
+/// `cursor`, newest first: its subagents' and its forks', whose files
+/// deleting it deletes, but not theirs; `None` when nothing is saved as
+/// `owner`. Unlike [`list`], it keeps those whose workspace is gone, which a
+/// delete of the owner still deletes. Blocking, as [`list`] is.
 pub(crate) fn owned(
     owner: &str,
     cursor: Option<&str>,
@@ -81,20 +82,14 @@ fn owned_in_root(
     else {
         return Ok(None);
     };
-    let children: HashSet<SessionTarget> =
-        index::child_sessions(root, &SessionTarget::new(owner, cwd))
-            .map_err(CatalogError::Store)?
-            .into_iter()
-            .collect();
-    let mut summaries =
-        Session::list_all_in_root(root, SessionListing::Everything).map_err(CatalogError::Store)?;
-    summaries.retain(|summary| {
-        children.contains(&SessionTarget::new(
-            summary.id.as_str(),
-            summary.cwd.as_path(),
-        ))
-    });
-    Ok(Some(page(summaries, after.as_ref(), limit)))
+    let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
+        .map_err(CatalogError::Store)?;
+    Ok(Some(page(
+        children,
+        SessionSummary::has_messages,
+        after.as_ref(),
+        limit,
+    )))
 }
 
 /// The place `cursor`, a page's `next_cursor`, names.
@@ -116,7 +111,12 @@ fn list_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    Ok(page(saved_in_root(root, cwd)?, after.as_ref(), limit))
+    Ok(page(
+        saved_in_root(root, cwd)?,
+        listable,
+        after.as_ref(),
+        limit,
+    ))
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
@@ -159,16 +159,16 @@ fn listable(summary: &SessionSummary) -> bool {
     summary.has_messages() && summary.cwd.is_dir()
 }
 
-/// The page of at most `limit` of the [`listable`] `summaries` after
+/// The page of at most `limit` of the `summaries` it should `keep`, after
 /// `after`, newest first.
 fn page(
     mut summaries: Vec<SessionSummary>,
+    keep: fn(&SessionSummary) -> bool,
     after: Option<&Cursor<'_>>,
     limit: NonZeroUsize,
 ) -> CatalogPage {
     let limit = limit.get();
-    summaries
-        .retain(|summary| listable(summary) && after.is_none_or(|after| after.precedes(summary)));
+    summaries.retain(|summary| keep(summary) && after.is_none_or(|after| after.precedes(summary)));
     summaries.sort_by(|left, right| Cursor::at(left).cmp_list_order(&Cursor::at(right)));
     let next_cursor = summaries
         .get(limit)
