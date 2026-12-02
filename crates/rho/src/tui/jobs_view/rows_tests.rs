@@ -6,7 +6,8 @@ use rho_protocol::{
     ModelRef, SessionId, SessionWorktree,
 };
 
-use super::{groups, ChildAgent, Status};
+use super::{groups, Status};
+use crate::tui::daemon_job::ChildAgent;
 
 fn job(id: &str, kind: JobKind, state: JobState, workspace: &str) -> JobSummary {
     JobSummary {
@@ -281,9 +282,10 @@ fn a_worktree_session_lists_under_its_project_with_its_branch() {
 // Covers: a child's row leads with the agent it runs as, by its runtime's
 // name for a runtime's own session agent, with the runtime after any other
 // agent that is not on rho's own loop, and not at all for rho's default
-// agent; it shows the child's title, kept once the child ends, until a live
-// title replaces it. The filter finds a child by its agent or runtime. A
-// child whose agent the daemon does not know shows none.
+// agent; it shows the child's title, kept once the child ends, until a
+// live title that says something replaces it. The filter finds a child by
+// its agent or runtime. A child whose agent the daemon does not know shows
+// none.
 // Owner: jobs view (pure selection).
 #[test]
 fn a_child_row_shows_its_agent_and_title() {
@@ -312,12 +314,16 @@ fn a_child_row_shows_its_agent_and_title() {
                     .titled("Port the tokenizer"),
             )
         },
-        child_of(
-            "plan",
-            ChildInfo::new(ChildRole::Delegated)
-                .running_as("planner", AgentRuntime::ClaudeCli)
-                .titled("Plan the lexer"),
-        ),
+        // An empty live title names nothing.
+        JobSummary {
+            live: Some(live(Some(""))),
+            ..child_of(
+                "plan",
+                ChildInfo::new(ChildRole::Delegated)
+                    .running_as("planner", AgentRuntime::ClaudeCli)
+                    .titled("Plan the lexer"),
+            )
+        },
         JobSummary {
             kind: JobKind::Session,
             ..child_of(

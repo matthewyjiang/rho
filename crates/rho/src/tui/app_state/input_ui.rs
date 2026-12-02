@@ -87,6 +87,9 @@ pub(in crate::tui) enum PointerAction {
     /// Step the reasoning effort to the next level, like Shift+Tab, e.g.
     /// from a clicked statusline reasoning field.
     CycleReasoning,
+    /// Follow a session, as `/jobs` attaches one, e.g. from a clicked agent
+    /// rail row of a session the followed session started.
+    AttachSession(rho_protocol::SessionId),
 }
 
 impl InputUi {

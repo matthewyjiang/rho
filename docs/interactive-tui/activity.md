@@ -6,11 +6,12 @@ While a model turn, background `agent` run, or `process` job is live, Rho keeps 
 
 The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`. On narrow widths the label drops elapsed time first, then compresses.
 
-The rail shows at most two subagent rows and two process rows.
+The rail shows at most two agent rows and two process rows. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 
 | Row | Shows | Action |
 | --- | --- | --- |
 | Subagent | Role, generated title, current tool or action, elapsed | Click to attach. Hover shows `⏎ attach` and keeps the timer |
+| Started session | Agent (unless it's the default agent), title, what it's doing (`needs input` when it waits on a person, `✓ idle` once its turn ended), and how long its turn ran | Click to follow the session between turns, as `/jobs` attaches one. A draft in the composer refuses it, since following clears the composer. The row stays while the session's turn runs, and for 10 seconds after |
 | Process | Command, freshness, and elapsed. No process id | Click to peek captured output. Read-only, no stop. Hover shows `⏎ peek` |
 | Overflow | `2 more agents · /attach` or `1 more job` | Replaces the last row when more runs are live than fit |
 

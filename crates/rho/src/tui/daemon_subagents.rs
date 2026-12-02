@@ -1,7 +1,8 @@
-//! The subagent rail of a daemon session: the status of each run the
-//! daemon's jobs name (`daemon_jobs`), read from the run's artifact
+//! The subagent rows of a daemon session's agent rail: the status of each
+//! run the daemon's jobs name (`daemon_jobs`), read from the run's artifact
 //! directory, which the daemon writes under the rho home this process
 //! shares. `/attach` then opens a run's artifacts from the same directory.
+//! The sessions the session started have rows too (`daemon_started`).
 //! A finished run's cost there joins the session's subagent cost, as the
 //! in-process subagent manager's does (`app_loop.rs`).
 //!
@@ -61,8 +62,8 @@ impl SubagentRuns {
 
 impl App {
     /// Puts `jobs`, the followed session's subagent jobs worth showing at
-    /// `now` (Unix seconds), on the subagent rail. A run whose status
-    /// cannot be read has no row.
+    /// `now` (Unix seconds), on the agent rail. A run whose status cannot be
+    /// read has no row.
     pub(super) fn show_daemon_subagents(&mut self, jobs: &[&JobSummary], now: u64) {
         // One row per run: an ended job and the job following it up read
         // the same artifacts.
