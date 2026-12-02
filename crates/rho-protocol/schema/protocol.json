@@ -838,6 +838,657 @@
       ],
       "type": "object"
     },
+    "BrowserCloseParams": {
+      "description": "Params of [`BROWSER_CLOSE`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "BrowserCloseResponse": {
+      "description": "Result of [`BROWSER_CLOSE`].",
+      "type": "object"
+    },
+    "BrowserControlParams": {
+      "description": "Params of [`BROWSER_CONTROL`].",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/BrowserDriver",
+          "description": "[`BrowserDriver::User`] to take over, [`BrowserDriver::Agent`] to\nhand back."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "driver"
+      ],
+      "type": "object"
+    },
+    "BrowserControlResponse": {
+      "description": "Result of [`BROWSER_CONTROL`].",
+      "type": "object"
+    },
+    "BrowserDestination": {
+      "description": "Where [`BROWSER_NAVIGATE`] takes a tab.",
+      "oneOf": [
+        {
+          "description": "A URL as a person typed it: one without a scheme is `https`, or\n`http` for `localhost` and private network addresses.",
+          "properties": {
+            "type": {
+              "const": "url",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "forward",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "reload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BrowserDriver": {
+      "anyOf": [
+        {
+          "const": "agent",
+          "description": "The agent's browser tools; a person's input is refused.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "A person, through [`BROWSER_INPUT`]; the agent's browser tools wait.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Who drives a session's browser."
+    },
+    "BrowserFrameAckParams": {
+      "description": "Params of [`BROWSER_FRAME_ACK`].",
+      "properties": {
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "watch": {
+          "$ref": "#/$defs/BrowserWatchId"
+        }
+      },
+      "required": [
+        "watch",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "BrowserFrameAckResponse": {
+      "description": "Result of [`BROWSER_FRAME_ACK`].",
+      "type": "object"
+    },
+    "BrowserFrameParams": {
+      "description": "Params of the [`BROWSER_FRAME`] notification.",
+      "properties": {
+        "at": {
+          "description": "When the browser drew the frame, in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "description": "The image, base64-encoded.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mime": {
+          "description": "The image's type, such as `image/jpeg`.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The frame's number in its watch, from 1, which its ack names.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "watch": {
+          "$ref": "#/$defs/BrowserWatchId"
+        },
+        "width": {
+          "description": "The image's size in pixels, which shows the whole viewport.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "watch",
+        "seq",
+        "mime",
+        "data",
+        "width",
+        "height",
+        "at"
+      ],
+      "type": "object"
+    },
+    "BrowserInput": {
+      "description": "A person's input to a tab. Coordinates are CSS pixels in the viewport\n[`BROWSER_WATCH`] answered with.",
+      "oneOf": [
+        {
+          "description": "The pointer moved, or a button went down or up there.",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/BrowserMouseAction"
+            },
+            "button": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BrowserMouseButton"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The button that went down or up; none for a move."
+            },
+            "clicks": {
+              "description": "Which click of a run this is: 2 for the second of a double\nclick. 0 for a move.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "modifiers": {
+              "$ref": "#/$defs/BrowserModifiers"
+            },
+            "type": {
+              "const": "mouse",
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "action",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The wheel turned with the pointer at `(x, y)`, scrolling by\n`(dx, dy)` CSS pixels.",
+          "properties": {
+            "dx": {
+              "format": "double",
+              "type": "number"
+            },
+            "dy": {
+              "format": "double",
+              "type": "number"
+            },
+            "modifiers": {
+              "$ref": "#/$defs/BrowserModifiers"
+            },
+            "type": {
+              "const": "wheel",
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "x",
+            "y",
+            "dx",
+            "dy"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A key went down or up.",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/BrowserKeyAction"
+            },
+            "code": {
+              "description": "`KeyboardEvent.code`, such as `KeyA`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "description": "`KeyboardEvent.key`, such as `a`, `Enter` or `ArrowUp`.",
+              "type": "string"
+            },
+            "modifiers": {
+              "$ref": "#/$defs/BrowserModifiers"
+            },
+            "text": {
+              "description": "What the key types, for a key going down that types something.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "action",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text an input method composed, inserted at the focus.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BrowserInputParams": {
+      "description": "Params of [`BROWSER_INPUT`].",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/BrowserInput"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "tab",
+        "input"
+      ],
+      "type": "object"
+    },
+    "BrowserInputResponse": {
+      "description": "Result of [`BROWSER_INPUT`].",
+      "type": "object"
+    },
+    "BrowserKeyAction": {
+      "description": "Whether a key input went down or up.",
+      "enum": [
+        "down",
+        "up"
+      ],
+      "type": "string"
+    },
+    "BrowserModifiers": {
+      "description": "The modifier keys held during an input; a key not named is up.",
+      "properties": {
+        "alt": {
+          "type": "boolean"
+        },
+        "ctrl": {
+          "type": "boolean"
+        },
+        "meta": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "BrowserMouseAction": {
+      "description": "What a mouse input did.",
+      "enum": [
+        "moved",
+        "pressed",
+        "released"
+      ],
+      "type": "string"
+    },
+    "BrowserMouseButton": {
+      "enum": [
+        "left",
+        "middle",
+        "right"
+      ],
+      "type": "string"
+    },
+    "BrowserNavigateParams": {
+      "description": "Params of [`BROWSER_NAVIGATE`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/BrowserDestination"
+        }
+      },
+      "required": [
+        "session",
+        "tab",
+        "to"
+      ],
+      "type": "object"
+    },
+    "BrowserNavigateResponse": {
+      "description": "Result of [`BROWSER_NAVIGATE`]: answered once the page starts loading,\nwhich the next [`super::SessionEvent::Browser`] shows.",
+      "type": "object"
+    },
+    "BrowserState": {
+      "anyOf": [
+        {
+          "enum": [
+            "running"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "not_started",
+          "description": "No browser call came yet.",
+          "type": "string"
+        },
+        {
+          "const": "starting",
+          "description": "The browser is starting, or downloading first.",
+          "type": "string"
+        },
+        {
+          "const": "unloaded",
+          "description": "The browser closed after going unused for a while; the next browser\ncall starts it again, with none of the session's earlier tabs.",
+          "type": "string"
+        },
+        {
+          "const": "crashed",
+          "description": "The browser exited on its own; the next browser call starts it\nagain, with none of the session's earlier tabs.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a session's browser stands."
+    },
+    "BrowserTab": {
+      "description": "One of a session's tabs.",
+      "properties": {
+        "loading": {
+          "description": "Whether the tab is loading a page.",
+          "type": "boolean"
+        },
+        "tab": {
+          "description": "The tab's id, such as `tab-2`, as the agent's browser tools name it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The page's title, from the page, on one line and cut short.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The page's URL, on one line and cut short.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab",
+        "title",
+        "url",
+        "loading"
+      ],
+      "type": "object"
+    },
+    "BrowserTabAction": {
+      "description": "What [`BROWSER_TAB`] does.",
+      "oneOf": [
+        {
+          "description": "Open a blank tab and make it current, within the session's tab\nlimit.",
+          "properties": {
+            "type": {
+              "const": "new",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "tab": {
+              "type": "string"
+            },
+            "type": {
+              "const": "close",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tab"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Make a tab current, as the agent's `switch_tab` does.",
+          "properties": {
+            "tab": {
+              "type": "string"
+            },
+            "type": {
+              "const": "activate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tab"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BrowserTabParams": {
+      "description": "Params of [`BROWSER_TAB`].",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/BrowserTabAction"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "action"
+      ],
+      "type": "object"
+    },
+    "BrowserTabResponse": {
+      "description": "Result of [`BROWSER_TAB`].",
+      "properties": {
+        "opened": {
+          "description": "The tab a [`BrowserTabAction::New`] opened.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BrowserUnwatchParams": {
+      "description": "Params of [`BROWSER_UNWATCH`].",
+      "properties": {
+        "watch": {
+          "$ref": "#/$defs/BrowserWatchId"
+        }
+      },
+      "required": [
+        "watch"
+      ],
+      "type": "object"
+    },
+    "BrowserUnwatchResponse": {
+      "description": "Result of [`BROWSER_UNWATCH`].",
+      "type": "object"
+    },
+    "BrowserViewport": {
+      "description": "A size in CSS pixels.",
+      "properties": {
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "BrowserWatchId": {
+      "description": "One watch of a tab, unique across the daemon's life and unguessable, so\nonly the client that started it can name it.",
+      "type": "string"
+    },
+    "BrowserWatchParams": {
+      "description": "Params of [`BROWSER_WATCH`].",
+      "properties": {
+        "max_height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_width": {
+          "description": "The largest frame, in pixels, the client draws: the daemon scales\nframes down to fit, keeping their shape.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "tab",
+        "max_width",
+        "max_height"
+      ],
+      "type": "object"
+    },
+    "BrowserWatchResponse": {
+      "description": "Result of [`BROWSER_WATCH`].",
+      "properties": {
+        "viewport": {
+          "$ref": "#/$defs/BrowserViewport",
+          "description": "The tab's viewport in CSS pixels, which [`BROWSER_INPUT`]'s\ncoordinates are in: a frame shows all of it, at its own size."
+        },
+        "watch": {
+          "$ref": "#/$defs/BrowserWatchId"
+        }
+      },
+      "required": [
+        "watch",
+        "viewport"
+      ],
+      "type": "object"
+    },
     "Budget": {
       "anyOf": [
         {
@@ -9579,6 +10230,37 @@
       "description": "Result of [`SESSION_BACKGROUND_STOP`].",
       "type": "object"
     },
+    "SessionBrowser": {
+      "description": "A session's browser, as [`super::SessionEvent::Browser`] reports it.",
+      "properties": {
+        "current": {
+          "description": "The tab the agent's browser tools use when a call names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "driver": {
+          "$ref": "#/$defs/BrowserDriver"
+        },
+        "state": {
+          "$ref": "#/$defs/BrowserState"
+        },
+        "tabs": {
+          "description": "The session's tabs, in the order they opened.",
+          "items": {
+            "$ref": "#/$defs/BrowserTab"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "tabs",
+        "driver"
+      ],
+      "type": "object"
+    },
     "SessionCancelParams": {
       "description": "Params of [`SESSION_CANCEL`].",
       "properties": {
@@ -10745,6 +11427,23 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The session's browser changed: it started, unloaded or crashed, a\ntab opened, closed, loaded or became current, or the driver changed\n([`super::BROWSER_CONTROL`]). The whole browser, replacing the last\none this stream gave. A session whose browser tools never ran sends\nnone, and a daemon without a browser never sends it. An attach or\nobserve of a session that has used its browser replays the current\none just before the trailing [`Self::Activity`], counted in\n[`super::SessionAttachResponse::replay_events`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.\n\n`SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a\nmajor change; until then the replay carries the browser as this\nevent.",
+          "properties": {
+            "browser": {
+              "$ref": "#/$defs/SessionBrowser"
+            },
+            "type": {
+              "const": "browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "browser"
           ],
           "type": "object"
         },
@@ -14352,6 +15051,23 @@
           "type": "object"
         },
         {
+          "description": "The browser tab the call acted on, by its id, such as `tab-2`, as\nlong as the session has it: a client shows it with\n[`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]\nlists it. A call that failed before it reached a tab has none.",
+          "properties": {
+            "tab": {
+              "type": "string"
+            },
+            "type": {
+              "const": "browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tab"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/SubagentRef",
           "description": "The subagent a finished `agent` call started, whether it still runs\nor not, as long as the daemon knows the run: a replay after a daemon\nrestart leaves it out, and so does a call that failed.",
           "properties": {
@@ -15603,6 +16319,9 @@
     "-32031": {
       "name": "ConversationMoved"
     },
+    "-32032": {
+      "name": "NotDriver"
+    },
     "-32600": {
       "name": "InvalidRequest"
     },
@@ -15666,6 +16385,70 @@
       },
       "result": {
         "$ref": "#/$defs/AuthLogoutResponse"
+      }
+    },
+    "rho/browser/close": {
+      "params": {
+        "$ref": "#/$defs/BrowserCloseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserCloseResponse"
+      }
+    },
+    "rho/browser/control": {
+      "params": {
+        "$ref": "#/$defs/BrowserControlParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserControlResponse"
+      }
+    },
+    "rho/browser/frame_ack": {
+      "params": {
+        "$ref": "#/$defs/BrowserFrameAckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserFrameAckResponse"
+      }
+    },
+    "rho/browser/input": {
+      "params": {
+        "$ref": "#/$defs/BrowserInputParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserInputResponse"
+      }
+    },
+    "rho/browser/navigate": {
+      "params": {
+        "$ref": "#/$defs/BrowserNavigateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserNavigateResponse"
+      }
+    },
+    "rho/browser/tab": {
+      "params": {
+        "$ref": "#/$defs/BrowserTabParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserTabResponse"
+      }
+    },
+    "rho/browser/unwatch": {
+      "params": {
+        "$ref": "#/$defs/BrowserUnwatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserUnwatchResponse"
+      }
+    },
+    "rho/browser/watch": {
+      "params": {
+        "$ref": "#/$defs/BrowserWatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserWatchResponse"
       }
     },
     "rho/config/get": {
@@ -16286,6 +17069,11 @@
     "rho/auth/login_prompt": {
       "params": {
         "$ref": "#/$defs/AuthLoginPromptParams"
+      }
+    },
+    "rho/browser/frame": {
+      "params": {
+        "$ref": "#/$defs/BrowserFrameParams"
       }
     },
     "rho/config/changed": {

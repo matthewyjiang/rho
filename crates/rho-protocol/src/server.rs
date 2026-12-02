@@ -10,12 +10,21 @@ use tokio::{
     task::JoinSet,
 };
 
+use crate::methods::{
+    BrowserCloseParams, BrowserCloseResponse, BrowserControlParams, BrowserControlResponse,
+    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserInputParams, BrowserInputResponse,
+    BrowserNavigateParams, BrowserNavigateResponse, BrowserTabParams, BrowserTabResponse,
+    BrowserUnwatchParams, BrowserUnwatchResponse, BrowserWatchParams, BrowserWatchResponse,
+    BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
+    BROWSER_TAB, BROWSER_UNWATCH, BROWSER_WATCH,
+};
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
 use crate::methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer};
 use crate::server_codec::unsupported;
 use crate::server_outbox::{self, Outgoing};
 use crate::server_read::{read_requests, Stopped};
 use crate::server_settings::SettingsService;
+use crate::BrowserFrames;
 use crate::{
     forward::{Forwarders, JobWatch},
     login_relay::LoginStream,
@@ -759,6 +768,87 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<AuthChooseStoreResponse, RpcError>> + Send {
         let _ = params;
         unsupported(AUTH_CHOOSE_STORE)
+    }
+
+    /// Handles `rho/browser/watch`: start a screencast of the tab, which
+    /// sends its frames through the [`crate::BrowserFrameSender`] whose
+    /// [`BrowserFrames`] this returns (see [`crate::browser_frames()`]),
+    /// no more than the client's `rho/browser/frame_ack`s allow. The
+    /// connection sends the response, then forwards the frames until the
+    /// sender is gone or the connection ends, when it drops the stream: the
+    /// watch's client left, so the service should stop the screencast.
+    fn watch_browser(
+        &self,
+        params: BrowserWatchParams,
+    ) -> impl Future<Output = Result<(BrowserWatchResponse, BrowserFrames), RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_WATCH)
+    }
+
+    /// Handles `rho/browser/frame_ack`: let the watch send its next frame.
+    fn ack_browser_frame(
+        &self,
+        params: BrowserFrameAckParams,
+    ) -> impl Future<Output = Result<BrowserFrameAckResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_FRAME_ACK)
+    }
+
+    /// Handles `rho/browser/unwatch`: stop the watch's screencast and drop
+    /// its sender, which ends the connection's forwarding.
+    fn unwatch_browser(
+        &self,
+        params: BrowserUnwatchParams,
+    ) -> impl Future<Output = Result<BrowserUnwatchResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_UNWATCH)
+    }
+
+    /// Handles `rho/browser/input`: send a person's input to the tab.
+    fn browser_input(
+        &self,
+        params: BrowserInputParams,
+    ) -> impl Future<Output = Result<BrowserInputResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_INPUT)
+    }
+
+    /// Handles `rho/browser/navigate`: load a URL in the tab, or step
+    /// through its history.
+    fn navigate_browser(
+        &self,
+        params: BrowserNavigateParams,
+    ) -> impl Future<Output = Result<BrowserNavigateResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_NAVIGATE)
+    }
+
+    /// Handles `rho/browser/tab`: open, close or switch to a tab.
+    fn browser_tab(
+        &self,
+        params: BrowserTabParams,
+    ) -> impl Future<Output = Result<BrowserTabResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_TAB)
+    }
+
+    /// Handles `rho/browser/control`: hand the browser to a person or back
+    /// to the agent.
+    fn control_browser(
+        &self,
+        params: BrowserControlParams,
+    ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_CONTROL)
+    }
+
+    /// Handles `rho/browser/close`: close the session's browser context.
+    fn close_browser(
+        &self,
+        params: BrowserCloseParams,
+    ) -> impl Future<Output = Result<BrowserCloseResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_CLOSE)
     }
 }
 

@@ -9,10 +9,10 @@ use crate::{
         ToolFact, ToolFamily, ToolHeader,
     },
     methods::{
-        AnswerStop, BranchLookup, BranchPullRequest, LinkedPullRequest, ModelRef, PermissionMode,
-        PullRequestId, PullRequestLinkOrigin, PullRequestRollup, PullRequestState,
-        PullRequestSummary, SessionMark, SessionPullRequests, StartedSessionDefaults, TurnError,
-        TurnErrorKind, TurnOutcome,
+        AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState, BrowserTab,
+        LinkedPullRequest, ModelRef, PermissionMode, PullRequestId, PullRequestLinkOrigin,
+        PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser, SessionMark,
+        SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
     },
 };
 
@@ -174,6 +174,9 @@ fn every_session_event_round_trips_through_its_wire_form() {
                         new_text: "fn a() {}".into(),
                         deleted: false,
                     },
+                    ToolContent::Browser {
+                        tab: "tab-2".into(),
+                    },
                 ]),
                 locations: Some(vec![Location {
                     path: "a.rs".into(),
@@ -192,6 +195,7 @@ fn every_session_event_round_trips_through_its_wire_form() {
                     {"type": "text", "text": "ok"},
                     {"type": "image", "mime_type": "image/png", "data": "aGk="},
                     {"type": "diff", "path": "a.rs", "new_text": "fn a() {}"},
+                    {"type": "browser", "tab": "tab-2"},
                 ],
                 "locations": [{"path": "a.rs", "line": 3}],
             }),
@@ -349,6 +353,39 @@ fn every_session_event_round_trips_through_its_wire_form() {
         (
             SessionEvent::MarkChanged { mark: None },
             json!({"type": "mark_changed"}),
+        ),
+        (
+            SessionEvent::Browser {
+                browser: Box::new(SessionBrowser::new(
+                    BrowserState::Running,
+                    vec![
+                        BrowserTab::new("tab-1", "Example Domain", "https://example.com/", false),
+                        BrowserTab::new("tab-2", "", "about:blank", true),
+                    ],
+                    Some("tab-1".into()),
+                    BrowserDriver::User,
+                )),
+            },
+            json!({"type": "browser", "browser": {
+                "state": "running",
+                "tabs": [
+                    {"tab": "tab-1", "title": "Example Domain", "url": "https://example.com/", "loading": false},
+                    {"tab": "tab-2", "title": "", "url": "about:blank", "loading": true},
+                ],
+                "current": "tab-1",
+                "driver": "user",
+            }}),
+        ),
+        (
+            SessionEvent::Browser {
+                browser: Box::new(SessionBrowser::new(
+                    BrowserState::Unloaded,
+                    Vec::new(),
+                    None,
+                    BrowserDriver::Agent,
+                )),
+            },
+            json!({"type": "browser", "browser": {"state": "unloaded", "tabs": [], "driver": "agent"}}),
         ),
         (
             SessionEvent::Compaction {

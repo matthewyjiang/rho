@@ -19,7 +19,9 @@
 //!
 //! A login's forwarder is never replaced or stopped early; it ends with its
 //! login or with the connection, and dropping its stream then tells the
-//! login its client left.
+//! login its client left. A browser watch's forwarder is the same, except
+//! that the connection's end sends none of its waiting frames: a frame is
+//! worth nothing once newer ones exist, and nobody will ack it.
 //!
 //! A connection also has one forwarder per settings namespace it read, one
 //! for the models it listed, and one for the jobs it follows; see
@@ -41,13 +43,14 @@ use tokio::{
 };
 
 use crate::{
+    browser_relay::BrowserFrames,
     jsonrpc,
     login_relay::{LoginEvent, LoginStream},
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, LoginId, Notification, SessionDetachedNotification,
-        SessionDetachedParams, SessionEventEnvelope, SessionEventNotification, SessionEventParams,
-        SessionId,
+        AuthLoginPromptParams, BrowserFrameNotification, LoginId, Notification,
+        SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
+        SessionEventNotification, SessionEventParams, SessionId,
     },
     server_outbox::{Outbox, Outgoing},
     subscription::{Next, StreamEvent, Subscription},
@@ -176,6 +179,33 @@ impl Forwarders {
         ));
     }
 
+    /// Answers a browser watch with `answer`, then forwards `frames`. Once
+    /// the connection has ended, it only answers and drops the frames, so
+    /// the watch sees its client gone.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime.
+    pub(crate) fn relay_frames(
+        self: &Arc<Self>,
+        frames: BrowserFrames,
+        outbox: Outbox,
+        answer: impl FnOnce(),
+    ) {
+        let mut table = self.lock();
+        answer();
+        if !table.open {
+            return;
+        }
+        while table.tasks.try_join_next().is_some() {}
+        table.tasks.spawn(relay_frames(
+            Arc::clone(self),
+            outbox,
+            frames,
+            self.ending.subscribe(),
+        ));
+    }
+
     /// Returns once the session's forwarder, if it has one, queued every
     /// event its publisher published before the call: a response queued
     /// after this follows them. A forwarder that stops first lets it return.
@@ -232,9 +262,10 @@ impl Forwarders {
             && outbox.send(Outgoing::Notification(message, permit)).is_ok()
     }
 
-    /// Queues a login's `message`; false once the writer is gone. A login's
-    /// forwarder is never replaced, so there is no current one to check.
-    async fn send_login(&self, message: jsonrpc::Notification, outbox: &Outbox) -> bool {
+    /// Queues a login's or a browser watch's `message`; false once the
+    /// writer is gone. Their forwarders are never replaced, so there is no
+    /// current one to check.
+    async fn send_relayed(&self, message: jsonrpc::Notification, outbox: &Outbox) -> bool {
         // Never closed, so acquiring fails only if that changes.
         let Ok(permit) = Arc::clone(&self.queue).acquire_owned().await else {
             return false;
@@ -370,7 +401,7 @@ async fn relay(
 ) {
     let send = async |event| {
         let message = login_notification(&login, event);
-        forwarders.send_login(message, &outbox).await
+        forwarders.send_relayed(message, &outbox).await
     };
     loop {
         let next = tokio::select! {
@@ -387,6 +418,30 @@ async fn relay(
     }
     while let Some(event) = stream.try_next() {
         if !send(event).await {
+            return;
+        }
+    }
+}
+
+/// Writes a browser watch's frames until the watch or the connection ends.
+async fn relay_frames(
+    forwarders: Arc<Forwarders>,
+    outbox: Outbox,
+    mut frames: BrowserFrames,
+    mut ending: watch::Receiver<bool>,
+) {
+    loop {
+        let next = tokio::select! {
+            next = frames.next() => next,
+            // Never fails: the sender lives as long as `forwarders`.
+            _ = ending.wait_for(|ending| *ending) => return,
+        };
+        let Some(frame) = next else {
+            return;
+        };
+        let message = notification::<BrowserFrameNotification>(&frame)
+            .expect("browser frames hold only strings and numbers");
+        if !forwarders.send_relayed(message, &outbox).await {
             return;
         }
     }

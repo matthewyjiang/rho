@@ -219,6 +219,10 @@ error_codes! {
         /// preview did not show. Nothing was changed. Preview again
         /// ([`crate::SESSION_REWIND_PREVIEW`]) and send the new `tip`.
         ConversationMoved = -32031,
+        /// The agent drives the session's browser, so a person's input
+        /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
+        /// the browser over first with `rho/browser/control`.
+        NotDriver = -32032,
     }
 }
 

@@ -1,0 +1,626 @@
+//! A session's browser, which the daemon runs for the session's browser
+//! tools: a client watches a tab as a stream of frames, and a person may
+//! take the browser over from the agent, drive it, and hand it back.
+//!
+//! The session reports its browser with [`super::SessionEvent::Browser`]
+//! and the tab a tool call acted on with [`super::ToolContent::Browser`].
+//! Frames do not travel in the session's event stream, which a client
+//! replays: [`BROWSER_WATCH`] starts a stream of [`BROWSER_FRAME`]
+//! notifications of its own, which the daemon paces by the client's
+//! [`BROWSER_FRAME_ACK`]s.
+//!
+//! A daemon built without a browser, or from before these methods, answers
+//! each with [`crate::ErrorCode::MethodNotFound`]: the client shows no
+//! browser.
+
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::SessionId;
+
+/// Watch one of a session's tabs: the response names the watch and the
+/// viewport frames are drawn at, then [`BROWSER_FRAME`] notifications
+/// follow, each a frame of the tab as it draws. A tab that does not change
+/// sends none. The daemon sends at most [`BrowserWatchParams::FRAMES_IN_FLIGHT`]
+/// frames the client has not acked with [`BROWSER_FRAME_ACK`], so a slow
+/// link gets fewer frames rather than a queue of old ones. The watch ends
+/// with [`BROWSER_UNWATCH`], when the tab closes, or with the connection.
+/// An unknown session is [`crate::ErrorCode::SessionNotFound`]; a tab the
+/// session does not have is [`crate::ErrorCode::InvalidParams`].
+pub const BROWSER_WATCH: &str = "rho/browser/watch";
+
+/// A frame of a watched tab, which the client acks with
+/// [`BROWSER_FRAME_ACK`] once it has drawn it. Never buffered or replayed:
+/// a client that attaches late sees the next frame.
+pub const BROWSER_FRAME: &str = "rho/browser/frame";
+
+/// Ack a frame of a watch, so the daemon sends the next. Acking a frame
+/// acks those before it. An unknown watch is
+/// [`crate::ErrorCode::InvalidParams`].
+pub const BROWSER_FRAME_ACK: &str = "rho/browser/frame_ack";
+
+/// End a watch. Ending one that already ended succeeds.
+pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
+
+/// Send a person's input to one of a session's tabs: a mouse button, the
+/// wheel, a key, or text an input method composed. Only while a person
+/// drives the browser ([`BROWSER_CONTROL`]); while the agent does, it is
+/// [`crate::ErrorCode::NotDriver`].
+pub const BROWSER_INPUT: &str = "rho/browser/input";
+
+/// Load a URL in one of a session's tabs, or go back, forward or reload,
+/// as the browser's address bar and buttons do. The URL follows the
+/// `navigate` tool's rules, so one the tool refuses is
+/// [`crate::ErrorCode::InvalidParams`]. Only while a person drives the
+/// browser, as [`BROWSER_INPUT`].
+pub const BROWSER_NAVIGATE: &str = "rho/browser/navigate";
+
+/// Open, close or switch to one of a session's tabs, as the browser's tab
+/// strip does. Only while a person drives the browser, as
+/// [`BROWSER_INPUT`].
+pub const BROWSER_TAB: &str = "rho/browser/tab";
+
+/// Take the session's browser over from the agent, or hand it back. While
+/// a person drives it, the agent's browser tools wait. The change shows in
+/// the next [`super::SessionEvent::Browser`].
+pub const BROWSER_CONTROL: &str = "rho/browser/control";
+
+/// Close the session's browser: its tabs and the browser context they live
+/// in. The agent's next browser call opens a new one, and learns that the
+/// session's earlier tabs are gone.
+pub const BROWSER_CLOSE: &str = "rho/browser/close";
+
+/// A session's browser, as [`super::SessionEvent::Browser`] reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionBrowser {
+    pub state: BrowserState,
+    /// The session's tabs, in the order they opened.
+    pub tabs: Vec<BrowserTab>,
+    /// The tab the agent's browser tools use when a call names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    pub driver: BrowserDriver,
+}
+
+impl SessionBrowser {
+    /// Builds it from each of its fields.
+    pub fn new(
+        state: BrowserState,
+        tabs: Vec<BrowserTab>,
+        current: Option<String>,
+        driver: BrowserDriver,
+    ) -> Self {
+        Self {
+            state,
+            tabs,
+            current,
+            driver,
+        }
+    }
+}
+
+/// Where a session's browser stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserState {
+    /// No browser call came yet.
+    NotStarted,
+    /// The browser is starting, or downloading first.
+    Starting,
+    Running,
+    /// The browser closed after going unused for a while; the next browser
+    /// call starts it again, with none of the session's earlier tabs.
+    Unloaded,
+    /// The browser exited on its own; the next browser call starts it
+    /// again, with none of the session's earlier tabs.
+    Crashed,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// One of a session's tabs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserTab {
+    /// The tab's id, such as `tab-2`, as the agent's browser tools name it.
+    pub tab: String,
+    /// The page's title, from the page, on one line and cut short.
+    pub title: String,
+    /// The page's URL, on one line and cut short.
+    pub url: String,
+    /// Whether the tab is loading a page.
+    pub loading: bool,
+}
+
+impl BrowserTab {
+    /// Builds it from each of its fields.
+    pub fn new(
+        tab: impl Into<String>,
+        title: impl Into<String>,
+        url: impl Into<String>,
+        loading: bool,
+    ) -> Self {
+        Self {
+            tab: tab.into(),
+            title: title.into(),
+            url: url.into(),
+            loading,
+        }
+    }
+}
+
+/// Who drives a session's browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserDriver {
+    /// The agent's browser tools; a person's input is refused.
+    Agent,
+    /// A person, through [`BROWSER_INPUT`]; the agent's browser tools wait.
+    User,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// One watch of a tab, unique across the daemon's life and unguessable, so
+/// only the client that started it can name it.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct BrowserWatchId(String);
+
+impl BrowserWatchId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BrowserWatchId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// Params of [`BROWSER_WATCH`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserWatchParams {
+    pub session: SessionId,
+    pub tab: String,
+    /// The largest frame, in pixels, the client draws: the daemon scales
+    /// frames down to fit, keeping their shape.
+    pub max_width: u32,
+    pub max_height: u32,
+}
+
+impl BrowserWatchParams {
+    /// How many frames the daemon sends a watch ahead of its acks. Two
+    /// keep one frame drawing while the next travels; a client that acks
+    /// late gets fewer frames, not older ones. Without acks, Chrome's
+    /// screencast sent one frame and stopped (chrome-headless-shell 158).
+    pub const FRAMES_IN_FLIGHT: usize = 2;
+
+    /// Builds it from each of its fields.
+    pub fn new(
+        session: SessionId,
+        tab: impl Into<String>,
+        max_width: u32,
+        max_height: u32,
+    ) -> Self {
+        Self {
+            session,
+            tab: tab.into(),
+            max_width,
+            max_height,
+        }
+    }
+}
+
+/// Result of [`BROWSER_WATCH`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserWatchResponse {
+    pub watch: BrowserWatchId,
+    /// The tab's viewport in CSS pixels, which [`BROWSER_INPUT`]'s
+    /// coordinates are in: a frame shows all of it, at its own size.
+    pub viewport: BrowserViewport,
+}
+
+impl BrowserWatchResponse {
+    /// Builds it from each of its fields.
+    pub fn new(watch: BrowserWatchId, viewport: BrowserViewport) -> Self {
+        Self { watch, viewport }
+    }
+}
+
+/// A size in CSS pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserViewport {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl BrowserViewport {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+}
+
+/// Params of the [`BROWSER_FRAME`] notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserFrameParams {
+    pub watch: BrowserWatchId,
+    /// The frame's number in its watch, from 1, which its ack names.
+    pub seq: u64,
+    /// The image's type, such as `image/jpeg`.
+    pub mime: String,
+    /// The image, base64-encoded.
+    pub data: String,
+    /// The image's size in pixels, which shows the whole viewport.
+    pub width: u32,
+    pub height: u32,
+    /// When the browser drew the frame, in Unix milliseconds.
+    pub at: u64,
+}
+
+impl BrowserFrameParams {
+    /// Builds it from each of its fields.
+    pub fn new(
+        watch: BrowserWatchId,
+        seq: u64,
+        mime: impl Into<String>,
+        data: impl Into<String>,
+        width: u32,
+        height: u32,
+        at: u64,
+    ) -> Self {
+        Self {
+            watch,
+            seq,
+            mime: mime.into(),
+            data: data.into(),
+            width,
+            height,
+            at,
+        }
+    }
+}
+
+/// Params of [`BROWSER_FRAME_ACK`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserFrameAckParams {
+    pub watch: BrowserWatchId,
+    pub seq: u64,
+}
+
+impl BrowserFrameAckParams {
+    pub fn new(watch: BrowserWatchId, seq: u64) -> Self {
+        Self { watch, seq }
+    }
+}
+
+/// Result of [`BROWSER_FRAME_ACK`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserFrameAckResponse {}
+
+/// Params of [`BROWSER_UNWATCH`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserUnwatchParams {
+    pub watch: BrowserWatchId,
+}
+
+impl BrowserUnwatchParams {
+    pub fn new(watch: BrowserWatchId) -> Self {
+        Self { watch }
+    }
+}
+
+/// Result of [`BROWSER_UNWATCH`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserUnwatchResponse {}
+
+/// Params of [`BROWSER_INPUT`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserInputParams {
+    pub session: SessionId,
+    pub tab: String,
+    pub input: BrowserInput,
+}
+
+impl BrowserInputParams {
+    pub fn new(session: SessionId, tab: impl Into<String>, input: BrowserInput) -> Self {
+        Self {
+            session,
+            tab: tab.into(),
+            input,
+        }
+    }
+}
+
+/// A person's input to a tab. Coordinates are CSS pixels in the viewport
+/// [`BROWSER_WATCH`] answered with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserInput {
+    /// The pointer moved, or a button went down or up there.
+    Mouse {
+        action: BrowserMouseAction,
+        x: f64,
+        y: f64,
+        /// The button that went down or up; none for a move.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<BrowserMouseButton>,
+        /// Which click of a run this is: 2 for the second of a double
+        /// click. 0 for a move.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        clicks: u32,
+        #[serde(default, skip_serializing_if = "BrowserModifiers::is_none")]
+        modifiers: BrowserModifiers,
+    },
+    /// The wheel turned with the pointer at `(x, y)`, scrolling by
+    /// `(dx, dy)` CSS pixels.
+    Wheel {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        #[serde(default, skip_serializing_if = "BrowserModifiers::is_none")]
+        modifiers: BrowserModifiers,
+    },
+    /// A key went down or up.
+    Key {
+        action: BrowserKeyAction,
+        /// `KeyboardEvent.key`, such as `a`, `Enter` or `ArrowUp`.
+        key: String,
+        /// `KeyboardEvent.code`, such as `KeyA`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        /// What the key types, for a key going down that types something.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "BrowserModifiers::is_none")]
+        modifiers: BrowserModifiers,
+    },
+    /// Text an input method composed, inserted at the focus.
+    Text { text: String },
+}
+
+/// What a mouse input did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserMouseAction {
+    Moved,
+    Pressed,
+    Released,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserMouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+/// Whether a key input went down or up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserKeyAction {
+    Down,
+    Up,
+}
+
+/// The modifier keys held during an input; a key not named is up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserModifiers {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub alt: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ctrl: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub meta: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shift: bool,
+}
+
+impl BrowserModifiers {
+    /// None held.
+    pub const NONE: Self = Self {
+        alt: false,
+        ctrl: false,
+        meta: false,
+        shift: false,
+    };
+
+    fn is_none(&self) -> bool {
+        *self == Self::NONE
+    }
+
+    pub fn with_alt(self) -> Self {
+        Self { alt: true, ..self }
+    }
+
+    pub fn with_ctrl(self) -> Self {
+        Self { ctrl: true, ..self }
+    }
+
+    pub fn with_meta(self) -> Self {
+        Self { meta: true, ..self }
+    }
+
+    pub fn with_shift(self) -> Self {
+        Self {
+            shift: true,
+            ..self
+        }
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Result of [`BROWSER_INPUT`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserInputResponse {}
+
+/// Params of [`BROWSER_NAVIGATE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserNavigateParams {
+    pub session: SessionId,
+    pub tab: String,
+    pub to: BrowserDestination,
+}
+
+impl BrowserNavigateParams {
+    pub fn new(session: SessionId, tab: impl Into<String>, to: BrowserDestination) -> Self {
+        Self {
+            session,
+            tab: tab.into(),
+            to,
+        }
+    }
+}
+
+/// Where [`BROWSER_NAVIGATE`] takes a tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserDestination {
+    /// A URL as a person typed it: one without a scheme is `https`, or
+    /// `http` for `localhost` and private network addresses.
+    Url {
+        url: String,
+    },
+    Back,
+    Forward,
+    Reload,
+}
+
+/// Result of [`BROWSER_NAVIGATE`]: answered once the page starts loading,
+/// which the next [`super::SessionEvent::Browser`] shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserNavigateResponse {}
+
+/// Params of [`BROWSER_TAB`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserTabParams {
+    pub session: SessionId,
+    pub action: BrowserTabAction,
+}
+
+impl BrowserTabParams {
+    pub fn new(session: SessionId, action: BrowserTabAction) -> Self {
+        Self { session, action }
+    }
+}
+
+/// What [`BROWSER_TAB`] does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BrowserTabAction {
+    /// Open a blank tab and make it current, within the session's tab
+    /// limit.
+    New,
+    Close {
+        tab: String,
+    },
+    /// Make a tab current, as the agent's `switch_tab` does.
+    Activate {
+        tab: String,
+    },
+}
+
+/// Result of [`BROWSER_TAB`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserTabResponse {
+    /// The tab a [`BrowserTabAction::New`] opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+}
+
+impl BrowserTabResponse {
+    pub fn new(opened: Option<String>) -> Self {
+        Self { opened }
+    }
+}
+
+/// Params of [`BROWSER_CONTROL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserControlParams {
+    pub session: SessionId,
+    /// [`BrowserDriver::User`] to take over, [`BrowserDriver::Agent`] to
+    /// hand back.
+    pub driver: BrowserDriver,
+}
+
+impl BrowserControlParams {
+    pub fn new(session: SessionId, driver: BrowserDriver) -> Self {
+        Self { session, driver }
+    }
+}
+
+/// Result of [`BROWSER_CONTROL`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserControlResponse {}
+
+/// Params of [`BROWSER_CLOSE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserCloseParams {
+    pub session: SessionId,
+}
+
+impl BrowserCloseParams {
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
+    }
+}
+
+/// Result of [`BROWSER_CLOSE`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserCloseResponse {}
+
+#[cfg(test)]
+#[path = "browser_tests.rs"]
+mod tests;

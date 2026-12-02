@@ -93,7 +93,8 @@ impl<O: Write, E: Write> TextView<O, E> {
             | SessionEvent::Agent { .. }
             | SessionEvent::StartedSessionDefaults(_)
             | SessionEvent::PullRequests { .. }
-            | SessionEvent::MarkChanged { .. } => {}
+            | SessionEvent::MarkChanged { .. }
+            | SessionEvent::Browser { .. } => {}
             // `SessionEvent` is non-exhaustive; an event a newer daemon sends
             // is not shown.
             _ => {}

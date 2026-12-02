@@ -349,7 +349,8 @@ async fn apply(
         | SessionEvent::Background { .. }
         | SessionEvent::Activity { .. }
         | SessionEvent::Agent { .. }
-        | SessionEvent::PullRequests { .. } => return,
+        | SessionEvent::PullRequests { .. }
+        | SessionEvent::Browser { .. } => return,
         // `Unknown`, or an event a newer daemon sends.
         _ => return,
     };

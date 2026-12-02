@@ -5,8 +5,8 @@ use tokio::io::{duplex, AsyncWriteExt, ReadHalf, WriteHalf};
 use super::*;
 use crate::{
     methods::{
-        DetachReason, JobList, Seq, SessionEvent, SessionId, Status, DAEMON_STATUS, JOB_LIST,
-        SESSION_DETACHED, SESSION_EVENT,
+        BrowserWatchId, DetachReason, JobList, Seq, SessionEvent, SessionId, Status, DAEMON_STATUS,
+        JOB_LIST, SESSION_DETACHED, SESSION_EVENT,
     },
     ClientInfo, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus,
     JobListParams, JobListResponse, ProtocolVersion, RestartCost, StatusParams, VersionFix,
@@ -257,6 +257,10 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
                     "session": "s", "reason": "lagged",
                 }}),
                 json!({"jsonrpc": "2.0", "method": "rho/later/thing", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": BROWSER_FRAME, "params": {
+                    "watch": "w1", "seq": 1, "mime": "image/jpeg", "data": "aGk=",
+                    "width": 640, "height": 400, "at": 1_792_133_984_000_u64,
+                }}),
                 answer(&first),
             ],
         )
@@ -293,6 +297,15 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
             DaemonNotification::Unknown {
                 method: "rho/later/thing".into(),
             },
+            DaemonNotification::BrowserFrame(BrowserFrameParams::new(
+                BrowserWatchId::new("w1"),
+                1,
+                "image/jpeg",
+                "aGk=",
+                640,
+                400,
+                1_792_133_984_000,
+            )),
         ]
     );
     daemon.await.unwrap();

@@ -2575,6 +2575,7 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
                     | SessionEvent::Agent { .. }
                     | SessionEvent::StartedSessionDefaults(_)
                     | SessionEvent::PullRequests { .. }
+                    | SessionEvent::Browser { .. }
             )
         })
         .collect()

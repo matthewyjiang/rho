@@ -61,6 +61,7 @@ use crate::{
         PLUGINS_UPDATE,
     },
     server::Service,
+    server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
     server_sync::SyncCall,
     ErrorCode, RpcError, StatusParams, StopParams, StopResponse,
@@ -136,6 +137,7 @@ pub(crate) enum ServiceCall {
     SetConfigTable(ConfigTableSetParams),
     RefreshModels(ModelRefreshParams),
     Sync(SyncCall),
+    Browser(BrowserCall),
 }
 
 impl ServiceCall {
@@ -145,6 +147,9 @@ impl ServiceCall {
         match method {
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
+            }
+            method if method.starts_with(BrowserCall::PREFIX) => {
+                BrowserCall::decode(method, params).map(Self::Browser)
             }
             DAEMON_STATUS => decode_params::<Status>(params).map(|StatusParams {}| Self::Status),
             DAEMON_STOP => decode_params::<Stop>(params).map(|StopParams {}| Self::Stop),
@@ -298,6 +303,7 @@ impl ServiceCall {
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
+            Self::Browser(call) => call.session(),
             Self::Status
             | Self::Stop
             | Self::Restart
@@ -544,6 +550,7 @@ impl ServiceCall {
                 encode_result::<ModelRefresh>(&service.refresh_models(params).await?)
             }
             Self::Sync(call) => call.run(service).await,
+            Self::Browser(call) => call.run(service).await,
         }
     }
 }

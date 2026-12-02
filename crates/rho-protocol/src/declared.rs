@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::{
     methods::{
+        BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB,
         CONFIG_TABLE_SET, HELLO, MCP_CONFIG_SET, SESSION_ANSWER, SESSION_HOLD,
         SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
     },
@@ -140,6 +141,10 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 ///   pointing the server elsewhere, and the revision of a put that fills a
 ///   guessed secret tells whether the guess was right.
 ///
+/// So is driving a session's browser (`rho/browser/input`, `navigate`,
+/// `tab`, `control` and `close`), which acts for the person watching it;
+/// watching stays open.
+///
 /// Reading the tables and the MCP servers stays open. An agent connection
 /// may still change settings (`rho/config/set` and the other settings
 /// methods) and reconfigure a session (`rho/session/configure`): agents
@@ -155,7 +160,12 @@ fn needed_by(method: &str) -> Option<ClientCapability> {
         | SYNC_EXPORT
         | SYNC_COMPARE
         | CONFIG_TABLE_SET
-        | MCP_CONFIG_SET => Some(ClientCapability::Answer),
+        | MCP_CONFIG_SET
+        | BROWSER_INPUT
+        | BROWSER_NAVIGATE
+        | BROWSER_TAB
+        | BROWSER_CONTROL
+        | BROWSER_CLOSE => Some(ClientCapability::Answer),
         _ => None,
     }
 }

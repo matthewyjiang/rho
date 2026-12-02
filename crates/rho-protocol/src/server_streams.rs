@@ -1,16 +1,17 @@
 //! Requests that answer and then keep sending: an attach or observe, whose
 //! session's events follow its response, a login, whose prompt and end
-//! do, a watched setting or model list, whose changes do, and a job list,
-//! whose changes do when it follows them. [`crate::server`] hands each its
-//! responder and the connection's forwarders.
+//! do, a watched setting or model list, whose changes do, a job list,
+//! whose changes do when it follows them, and a browser watch, whose
+//! frames do. [`crate::server`] hands each its responder and the
+//! connection's forwarders.
 
 use std::sync::Arc;
 
 use crate::{
     forward::Forwarders,
     methods::{
-        AuthLogin, AuthLoginParams, DaemonFeature, JobList, JobListQuery, SessionAttach,
-        SessionAttachParams, SessionObserveParams,
+        AuthLogin, AuthLoginParams, BrowserWatch, BrowserWatchParams, DaemonFeature, JobList,
+        JobListQuery, SessionAttach, SessionAttachParams, SessionObserveParams,
     },
     server::Service,
     server_codec::encode_result,
@@ -30,6 +31,8 @@ pub(crate) enum StreamRequest {
     Watch(WatchRequest),
     /// `rho/job/list`: then, if it follows the list, the jobs' changes.
     Jobs(JobListQuery),
+    /// `rho/browser/watch`: then the tab's frames.
+    BrowserWatch(BrowserWatchParams),
 }
 
 /// Answers `request` through `responder`, then forwards what follows it
@@ -47,6 +50,9 @@ pub(crate) async fn serve<Svc: Service>(
             server_settings::watch(service, request, responder, forwarders).await;
         }
         StreamRequest::Jobs(query) => list_jobs(service, query, responder, forwarders).await,
+        StreamRequest::BrowserWatch(params) => {
+            watch_browser(service, params, responder, forwarders).await;
+        }
     }
 }
 
@@ -107,6 +113,29 @@ async fn login<Svc: Service>(
         Ok((login, result, stream)) => {
             let outbox = responder.outbox.clone();
             forwarders.relay_login(login, stream, outbox, move || {
+                responder.send(Ok(result));
+            });
+        }
+        Err(error) => responder.send(Err(error)),
+    }
+}
+
+/// Answers a browser watch through `responder`, then forwards the tab's
+/// frames through `forwarders`.
+async fn watch_browser<Svc: Service>(
+    service: &Svc,
+    params: BrowserWatchParams,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let started = service
+        .watch_browser(params)
+        .await
+        .and_then(|(response, frames)| Ok((encode_result::<BrowserWatch>(&response)?, frames)));
+    match started {
+        Ok((result, frames)) => {
+            let outbox = responder.outbox.clone();
+            forwarders.relay_frames(frames, outbox, move || {
                 responder.send(Ok(result));
             });
         }

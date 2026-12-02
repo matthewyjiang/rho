@@ -27,14 +27,14 @@ use crate::methods::{
     WorktreeVerdict,
 };
 use crate::methods::{
+    BrowserDriver, BrowserState, CompareState, DaemonEnding, DaemonFeature, ImportOutcome,
+    McpSecretKind, RevertOutcome, SealSuite, SecretItem, SyncItem, SyncItemState,
+};
+use crate::methods::{
     CompactionExtent, CompactionRunOutcome, CompactionRunTrigger, CompactionSkipReason,
     CompactionThreshold, CompactionTier, ContextBasis, ContextMessageKind, HookEvent, HookOutcome,
     HookStatus, HookTools, HookWarning, HooksReloadOutcome, PromptSourceKind,
     SessionMcpReloadOutcome, SessionReportData, SummaryRequestPath, ToolSchemaOrigin,
-};
-use crate::methods::{
-    CompareState, DaemonEnding, DaemonFeature, ImportOutcome, McpSecretKind, RevertOutcome,
-    SealSuite, SecretItem, SyncItem, SyncItemState,
 };
 use crate::methods::{
     HooksFileScope, HooksFileStatus, McpServerSource, McpTransport, PluginScope, PluginSource,
@@ -82,7 +82,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 129] = [
+    let cases: [(&str, bool); 131] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -408,6 +408,8 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
         ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("BrowserState", reads_as(unseen(), BrowserState::Unknown)),
+        ("BrowserDriver", reads_as(unseen(), BrowserDriver::Unknown)),
         (
             "UntrackedEffectKind",
             reads_as(unseen(), UntrackedEffectKind::Unknown),
