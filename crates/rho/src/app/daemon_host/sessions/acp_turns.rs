@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 
 use super::{
     acp_asks::{AllowedForSession, TurnAsks},
+    acp_instructions,
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
@@ -467,6 +468,7 @@ impl AcpTurns {
         let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
         let mut left_plan_for = None;
         let agent = &self.agent;
+        let artifacts = &self.artifacts;
         let allowed = &mut self.allowed;
         let run = async move {
             let mut launch = agent.launch(inputs);
@@ -475,7 +477,8 @@ impl AcpTurns {
             overrides.resume = resume;
             overrides.journal = journal;
             overrides.person = person;
-            launch.run().await
+            let unkept = acp_instructions::instruct(&mut launch, artifacts);
+            launch.run().await.map(|()| unkept)
         };
         tokio::pin!(run);
         let mut reply = None;
@@ -508,8 +511,11 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
-        ran.map_err(|error| failed(format!("{error:#}")))?;
+        let unkept = ran.map_err(|error| failed(format!("{error:#}")))?;
         let status = status.borrow().clone();
+        if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
+            unkept.keep();
+        }
         Ok((status, reply, left_plan_for))
     }
 }

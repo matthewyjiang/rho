@@ -40,6 +40,7 @@ fn prepared_run_pins_agent_mode_permissions_and_model() {
             vec![AntigravityTool::ReadFile, AntigravityTool::RunCommand],
             mode,
             PathBuf::from("/work"),
+            PromptPolicy::Extend(String::new()),
         );
         assert_eq!(
             policy.decide_permission(&execute),
@@ -93,6 +94,7 @@ fn prepare_refuses_modes_that_need_a_human() {
         vec![AntigravityTool::ReadFile],
         PermissionMode::Auto,
         PathBuf::from("/work"),
+        PromptPolicy::Extend(String::new()),
     )
     .prepare(run_dir.path());
     assert!(prepared.is_err());
@@ -100,4 +102,29 @@ fn prepare_refuses_modes_that_need_a_human() {
         !run_dir.path().join("agy").exists(),
         "no agent file is written"
     );
+}
+
+// Covers: `prepare` refuses a definition that would replace agy's system
+// prompt, which agy only appends to, where the same run extending it
+// prepares.
+// Owner: Antigravity preflight; message wording is not locked.
+#[test]
+fn prepare_refuses_replacing_agys_system_prompt() {
+    let prepared = [
+        PromptPolicy::Extend("be brief".into()),
+        PromptPolicy::Replace("be brief".into()),
+    ]
+    .map(|prompt| {
+        let run_dir = tempfile::tempdir().unwrap();
+        AntigravityAcpPolicy::new(
+            None,
+            vec![AntigravityTool::ReadFile],
+            PermissionMode::Bypass,
+            PathBuf::from("/work"),
+            prompt,
+        )
+        .prepare(run_dir.path())
+        .is_ok()
+    });
+    assert_eq!(prepared, [true, false]);
 }

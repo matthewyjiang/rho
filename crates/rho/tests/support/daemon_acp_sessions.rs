@@ -1196,3 +1196,6 @@ async fn the_runtime_list_offers_the_models_agy_last_showed() {
         );
     }
 }
+
+#[path = "daemon_acp_instructions.rs"]
+mod instructions;

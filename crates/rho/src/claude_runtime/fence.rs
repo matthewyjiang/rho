@@ -248,6 +248,15 @@ impl ClaudeFence {
         }
     }
 
+    /// Whether Claude loads the project's settings, and with them the
+    /// project's AGENTS.md (recorded against claude-agent-acp 0.114.0).
+    pub(crate) fn loads_project_settings(&self) -> bool {
+        match self.settings {
+            SettingSources::Inherited | SettingSources::Project => true,
+            SettingSources::None => false,
+        }
+    }
+
     pub(crate) fn setting_sources(&self) -> &'static [&'static str] {
         match self.settings {
             SettingSources::Inherited => &["user", "project", "local"],

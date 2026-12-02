@@ -26,8 +26,8 @@ use std::{
 /// under `run_dir`. Never mutate process environment or await another ACP
 /// request while answering a request.
 /// The driver owns process supervision, timeout budgets, rendering, and terminal
-/// writes. Extended instructions are prompt context, not a replacement of the
-/// agent's system prompt (ACP has no system-role override).
+/// writes. A policy sends the agent's instructions as its runtime takes a
+/// system prompt, in [`Self::session_meta`].
 pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn label(&self) -> RuntimeLabel;
     /// The agent's program on the `PATH` of `environment`, the one it will
@@ -44,8 +44,8 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// and the agent must stay in it: a `current_mode_update` to another mode
     /// fails the run.
     fn session_mode(&self) -> Option<SessionModeId>;
-    /// `_meta` sent with `session/new`, for vendor session parameters such as
-    /// tool filters.
+    /// `_meta` sent with `session/new` and `session/resume`, for vendor
+    /// session parameters such as tool filters and the system prompt.
     fn session_meta(&self) -> Option<Meta> {
         None
     }

@@ -6,7 +6,7 @@ use super::{
     AcpSessionRequest,
 };
 use crate::{
-    agent::{AgentRuntime, PromptPolicy},
+    agent::AgentRuntime,
     cli_runtime::{
         parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliExecutable,
         CliSessionOverrides,
@@ -129,7 +129,6 @@ pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessi
             reasoning: None,
         },
         prompt: "task".into(),
-        system_prompt: PromptPolicy::Extend(String::new()),
         output_file: dir.join("result.json"),
         cwd: dir.into(),
         cancellation: rho_tools::cancellation::RunCancellation::new(),

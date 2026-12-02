@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use super::policy::AntigravityAcpPolicy;
 use crate::{
-    acp_runtime::config_probe::probe_session_config, agent::AntigravityTool,
-    permission::PermissionMode, session_environment::Ambient,
+    acp_runtime::config_probe::probe_session_config,
+    agent::{AntigravityTool, PromptPolicy},
+    permission::PermissionMode,
+    session_environment::Ambient,
 };
 
 /// agy's model select option id.
@@ -135,6 +137,8 @@ pub(crate) async fn probe(environment: &Ambient) -> Result<(), String> {
         vec![AntigravityTool::ReadFile],
         PermissionMode::Plan,
         dir.path().to_path_buf(),
+        // A session never prompted needs no instructions.
+        PromptPolicy::Extend(String::new()),
     );
     crate::acp_runtime::AcpAgentPolicy::prepare(&mut policy, dir.path())?;
     tokio::time::timeout(PROBE_BUDGET, probe_session_config(policy, environment))

@@ -20,6 +20,7 @@ pub(crate) use model_override::ModelOverride;
 mod cli_sessions;
 pub(in crate::app) use cli_sessions::Launch;
 pub(crate) use cli_sessions::{CliRunInputs, ExternalAgent};
+pub(in crate::app) use cli_sessions::{ExternalLaunch, ResumedInstructions, SessionInstructions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentRole {

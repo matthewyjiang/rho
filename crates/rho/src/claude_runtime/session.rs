@@ -17,6 +17,7 @@ use crate::{
     subagent::RunStatus,
 };
 
+use super::fence::ClaudeFence;
 use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape, SessionPersistence};
 use crate::acp_runtime::person::Attendance;
 
@@ -64,6 +65,21 @@ pub(crate) struct ClaudeSessionRequest {
     pub(crate) environment: crate::session_environment::Ambient,
 }
 
+impl ClaudeSessionRequest {
+    /// Whether Claude reads the project's AGENTS.md files itself in this
+    /// run: only where its fence loads project settings. A run its fence
+    /// refuses fails before spawn, so its answer there is moot.
+    pub(crate) fn reads_project_instructions(&self) -> bool {
+        ClaudeFence::new(
+            self.permission_mode,
+            &self.tools,
+            self.inherit_claude_config,
+            Attendance::of(self.overrides.person.as_ref()),
+        )
+        .is_ok_and(|fence| fence.loads_project_settings())
+    }
+}
+
 /// Run one Claude session to completion, writing the subagent contract.
 pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result<()> {
     let ClaudeSessionRequest {
@@ -106,8 +122,6 @@ pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result
     let request = AcpSessionRequest {
         identity,
         prompt,
-        // The policy sends the system prompt in `_meta`; nothing to prepend.
-        system_prompt: PromptPolicy::Extend(String::new()),
         output_file,
         cwd,
         cancellation,
