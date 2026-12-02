@@ -213,7 +213,7 @@ enum WorktreeArgument {
 
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        let background_guidance = " Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish.";
+        let background_guidance = " Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish. Nobody is asked to approve a run's tool calls: one that needs approval is denied, unless in Auto the classifier allows it. Runs are hidden from the session list, deleted with this session, and cannot start agents.";
         agent_spec(
             &self.advertised,
             background_guidance,
@@ -458,6 +458,7 @@ fn agent_spec(
         .join("\n");
     let parallel_guidance =
         " Independent agent calls in the same batch run together - issue them in one turn for parallel work.";
+    let session_pointer = " For work that should outlive this turn, run in another workspace, or be handed to a person, start a session with the sessions tool instead when you have it.";
     let mut input_schema = json!({
         "type": "object",
         "properties": {
@@ -490,7 +491,7 @@ fn agent_spec(
     rho_sdk::model::ToolSpec {
         name: AGENT_TOOL.into(),
         description: format!(
-            "Delegate a substantial, self-contained task to a fresh agent.{parallel_guidance}{background_guidance}\n\nAgents:\n{summaries}"
+            "Delegate a substantial, self-contained task to a fresh agent.{parallel_guidance}{background_guidance}{session_pointer}\n\nAgents:\n{summaries}"
         ),
         input_schema,
     }
