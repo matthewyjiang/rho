@@ -161,226 +161,46 @@ mod sync_journal;
 mod tree;
 mod worktree;
 
-pub use auth::{
-    AuthKeyParams, AuthKeyResponse, AuthKind, AuthListParams, AuthListResponse, AuthLogoutParams,
-    AuthLogoutResponse, AuthStatus, AuthSummary, EnvironmentOverride, UncheckedKey,
-    UncheckedReason, AUTH_KEY, AUTH_LIST, AUTH_LOGOUT,
-};
-pub use background::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
-    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
-    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
-    SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-    SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
-};
-pub use browser::{
-    BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
-    BrowserControlResponse, BrowserDestination, BrowserDriver, BrowserFrameAckParams,
-    BrowserFrameAckResponse, BrowserFrameParams, BrowserInput, BrowserInputParams,
-    BrowserInputResponse, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
-    BrowserMouseButton, BrowserNavigateParams, BrowserNavigateResponse, BrowserState, BrowserTab,
-    BrowserTabAction, BrowserTabParams, BrowserTabResponse, BrowserUnwatchParams,
-    BrowserUnwatchResponse, BrowserViewport, BrowserWatchId, BrowserWatchParams,
-    BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME,
-    BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
-    BROWSER_WATCH,
-};
-pub use catalog::{
-    DeleteWork, DetailedSessionSummary, ExcerptRole, OwnedAs, OwnedSession, SearchExcerpt,
-    SearchLocation, SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse,
-    SessionListParams, SessionListResponse, SessionOwnedParams, SessionOwnedResponse,
-    SessionRenameParams, SessionRenameResponse, SessionSearchHit, SessionSearchParams,
-    SessionSearchResponse, SessionSummary, SESSION_DELETE, SESSION_LIST, SESSION_LIST_DETAILED,
-    SESSION_OWNED, SESSION_RENAME, SESSION_SEARCH,
-};
-pub use config::{
-    Applies, ClientName, ConfigCategory, ConfigChangedParams, ConfigError, ConfigGetParams,
-    ConfigGetResponse, ConfigLayer, ConfigNamespace, ConfigRegisterParams, ConfigRegisterResponse,
-    ConfigRevision, ConfigSchema, ConfigSchemaParams, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, FileOnlyTable, IntegerUnit, InvalidClientName, ModelRuntime, ModelSelection,
-    SettingChange, SettingChoice, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
-    ValueSource, CONFIG_CHANGED, CONFIG_GET, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
-};
-pub use config_table::{
-    ConfigTable, ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams,
-    ConfigTableSetResponse, TableChange, TableEntry, CONFIG_TABLE_GET, CONFIG_TABLE_SET,
-};
-pub use daemon::{
-    ClientCapability, ClientHello, ClientInfo, ClientRole, DaemonEnding, DaemonFeature, DaemonInfo,
-    DaemonStatus, DaemonStatusAnswer, DaemonStoppingParams, HelloAnswer, HelloParams,
-    HelloResponse, PendingUpgrade, ReplaceParams, ReplaceResponse, RestartParams, RestartResponse,
-    StatusParams, StopParams, StopResponse, DAEMON_REPLACE, DAEMON_RESTART, DAEMON_STATUS,
-    DAEMON_STOP, DAEMON_STOPPING, HELLO,
-};
-pub use event::{
-    CacheWarmProgress, CardTone, CompactionCounts, CompactionId, CompactionStatus,
-    CompactionTrigger, ContentBlock, Cursor, IdempotencyKey, Location, MessageId, PlanEntry,
-    PlanStatus, RetryReason, Seq, SessionActivity, SessionEvent, SessionRef, SteerId, StreamId,
-    ToolCallId, ToolCallUpdate, ToolContent, ToolKind, ToolStatus, TurnId,
-};
-pub use grant::{GrantAccess, GrantWorkspaces, SessionGrant};
-pub use hooks_config::{
-    HookConfigChange, HookConfigEntry, HooksConfigGetParams, HooksConfigGetResponse,
-    HooksConfigScope, HooksConfigSetParams, HooksConfigSetResponse, HOOKS_CONFIG_GET,
-    HOOKS_CONFIG_SET,
-};
-pub use hooks_file::{
-    HooksFileGetParams, HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse,
-    HOOKS_FILE_GET, HOOKS_FILE_SET,
-};
-pub use hooks_list::{
-    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse,
-    HooksProjectTrust, HOOKS_LIST,
-};
-pub use input::{
-    ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
-    InputRequest, InputRequestId, InputTimeout, Operation, PathScope, PermissionMode,
-    PlanApprovalAsk, Question, QuestionAnswer, QuestionAsk, Resolution, SecretAsk,
-    SecretDestination, SecretValue, Selection, SessionAnswerParams,
-    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
-    SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
-    SessionControlAction, SessionHoldParams, SessionHoldResponse, SESSION_ANSWER,
-    SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_HOLD,
-};
-pub use inspect::{
-    CompactionCheck, CompactionContextSize, CompactionExtent, CompactionReread, CompactionRun,
-    CompactionRunOutcome, CompactionRunTrigger, CompactionSize, CompactionSkipReason,
-    CompactionThreshold, CompactionTier, CompletedCompactions, ContextBasis, ContextMessageKind,
-    ContextMessagePart, ContextPromptPart, ContextToolResultPart, ContextToolSchemaPart,
-    HookActivityRecord, HookContract, HookEvent, HookOutcome, HookStatus, HookTools, HookWarning,
-    InvalidHooksFile, PromptSourceKind, ProviderContextBlockId, SessionCompactionReport,
-    SessionContextReport, SessionHooksReport, SessionInspectParams, SessionInspectResponse,
-    SessionProviderContextReport, SessionReport, SessionReportData, SessionReportParams,
-    SessionReportResponse, SkippedHooksFile, SummaryRequestPath, ToolSchemaOrigin, SESSION_INSPECT,
-    SESSION_REPORT,
-};
-pub use job::{
-    Budget, ChildInfo, ChildRole, FinishedJobs, JobChangedParams, JobId, JobKind, JobListParams,
-    JobListQuery, JobListResponse, JobLive, JobState, JobSummary, JobUsage, QueuePlace,
-    JOB_CHANGED, JOB_LIST,
-};
-pub use login::{
-    AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginFinishedParams, AuthLoginParams,
-    AuthLoginPromptParams, AuthLoginResponse, LoginFlow, LoginId, LoginOutcome, LoginPrompt,
-    AUTH_LOGIN, AUTH_LOGIN_CANCEL, AUTH_LOGIN_FINISHED, AUTH_LOGIN_PROMPT,
-};
-pub use mark::{NewSessionMark, SessionMark, SessionMarkParams, SessionMarkResponse, SESSION_MARK};
-pub use mcp::{
-    SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
-    SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpMode, SessionMcpParams,
-    SessionMcpPrompt, SessionMcpPromptArgument, SessionMcpResource, SessionMcpResourceContent,
-    SessionMcpResourceParams, SessionMcpResourceResponse, SessionMcpServer, SessionMcpStatus,
-    SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE,
-};
-pub use mcp::{
-    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse, SESSION_MCP_RELOAD,
-};
-pub use mcp_answer::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer, SessionMcpServerAnswer};
-pub use mcp_config::{
-    McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpSecret,
-    McpSecretKind, McpSecretSlot, McpServerChange, McpServerEntry, SecretSource, MCP_CONFIG_GET,
-    MCP_CONFIG_SET,
-};
-pub use mcp_list::{
-    ConfiguredMcpServer, McpListParams, McpListResponse, McpSeenOutcome, McpServerSeen,
-    McpServerSource, McpTransport, MCP_LIST,
-};
-pub use mcp_probe::{
-    McpProbeDraft, McpProbeOutcome, McpProbeParams, McpProbeResponse, McpProbeSecret,
-    McpProbeServer, MCP_PROBE,
-};
-pub use mcp_secret::{
-    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
-    MCP_SECRET_DELETE, MCP_SECRET_SET,
-};
-pub use models::{
-    ClaudeCliModel, ModelList, ModelListKind, ModelListParams, ModelListRefresh,
-    ModelRefreshOutcome, ModelRefreshParams, ModelRefreshResponse, ModelRefreshTarget,
-    MODEL_CHANGED, MODEL_LIST, MODEL_REFRESH,
-};
-pub use options::{
-    CommandAudience, CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef,
-    PermissionModeOptions, ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand,
-    SessionConfigureParams, SessionConfigureResponse, SessionOptions, StartedSessionDefaults,
-    SESSION_CONFIGURE,
-};
-pub use outcome::{AnswerStop, TurnError, TurnErrorKind, TurnOutcome};
-pub use plugins::{
-    Plugin, PluginConflict, PluginInstallSource, PluginScope, PluginSource, PluginStatus,
-    PluginTarget, PluginUpdate, PluginUpdateOutcome, PluginsInstallParams, PluginsInstallResponse,
-    PluginsListParams, PluginsListResponse, PluginsRemoveParams, PluginsRemoveResponse,
-    PluginsSetEnabledParams, PluginsSetEnabledResponse, PluginsUpdateParams, PluginsUpdateResponse,
-    PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_REMOVE, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
-};
-pub use process::{
-    ProcessChunk, ProcessOutput, ProcessOutputParams, ProcessState, ProcessStream, SessionProcess,
-    SessionProcessesParams, SessionProcessesResponse, SESSION_PROCESSES,
-};
-pub use pull_request::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, ListedSessionPullRequests, PullRequestId,
-    PullRequestLinkOrigin, PullRequestRead, PullRequestRollup, PullRequestState,
-    PullRequestSummary, PullRequestTarget, PullRequestTrouble, SessionPullRequestLinkParams,
-    SessionPullRequestLinkResponse, SessionPullRequestListParams, SessionPullRequestListResponse,
-    SessionPullRequestShowParams, SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
-    SessionPullRequestUnlinkResponse, SessionPullRequests, SESSION_PULL_REQUEST_LINK,
-    SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
-};
-pub use pull_request_detail::{
-    PullRequestCheck, PullRequestCheckStatus, PullRequestDetail, PullRequestMergeMethod,
-    PullRequestMergeable, PullRequestPost, PullRequestReview, PullRequestThread,
-    PullRequestThreadState, PullRequestVerdict,
-};
-pub use runtime::{
-    AgentNotForSessions, AgentRuntime, EngineUnsupported, RuntimeInfo, RuntimeListParams,
-    RuntimeListResponse, RuntimeModels, SessionCapability, SessionCapabilityStatus, RUNTIME_LIST,
-};
-pub use session::{
-    ClientEnvironment, DetachReason, ProjectTrustMismatch, PromptAuthor, Replay,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionDetachParams, SessionDetachResponse, SessionDetachedParams, SessionEventEnvelope,
-    SessionEventParams, SessionForkParams, SessionForkResponse, SessionId, SessionNewParams,
-    SessionNewQuery, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
-    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionSteerParams, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
-    SessionWorktree, UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH,
-    SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT,
-    SESSION_PROMPT_SENT, SESSION_STEER, SESSION_UNSTEER,
-};
-pub use session_hooks::{
-    HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReloadResponse, SESSION_HOOKS_RELOAD,
-};
-pub use setup::{
-    ChildThreads, IdleWake, McpServer, SecretAsks, SecretMap, SessionPart, SessionSetup, SignIn,
-    Surfaces, SystemPrompt, SystemPromptMode,
-};
-pub use store::{
-    AuthChooseStoreParams, AuthChooseStoreResponse, CredentialStoreKind, CredentialStoreStatus,
-    StoreSelectedBy, AUTH_CHOOSE_STORE,
-};
-pub use surface::{
-    SessionSurfaceActionParams, SessionSurfaceActionResponse, SESSION_SURFACE_ACTION,
-};
-pub use sync::{
-    CompareState, SealRecipient, SealSuite, SealedSecrets, SecretComparison, SecretItem,
-    SyncCompareParams, SyncCompareResponse, SyncExportParams, SyncExportResponse,
-    SyncRecipientParams, SyncRecipientResponse, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
-};
-pub use sync_journal::{
-    ImportOutcome, ImportedSecret, RevertOutcome, RevertedItem, SyncDiscardParams,
-    SyncDiscardResponse, SyncId, SyncImportKeysParams, SyncImportKeysResponse, SyncItem,
-    SyncItemState, SyncItemStatus, SyncRevertParams, SyncRevertResponse, SyncStatusParams,
-    SyncStatusResponse, SYNC_DISCARD, SYNC_IMPORT_KEYS, SYNC_REVERT, SYNC_STATUS,
-};
-pub use tree::{
-    CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,
-    RewoundFileResult, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindPreviewResponse, SessionRewindResponse, SessionTreeParams, SessionTreeResponse,
-    SessionTreeRow, TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint,
-    UntrackedEffect, UntrackedEffectKind, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
-};
-pub use worktree::{
-    WorktreePruneParams, WorktreePruneResponse, WorktreeReport, WorktreeVerdict, WORKTREE_PRUNE,
-};
+pub use auth::*;
+pub use background::*;
+pub use browser::*;
+pub use catalog::*;
+pub use config::*;
+pub use config_table::*;
+pub use daemon::*;
+pub use event::*;
+pub use grant::*;
+pub use hooks_config::*;
+pub use hooks_file::*;
+pub use hooks_list::*;
+pub use input::*;
+pub use inspect::*;
+pub use job::*;
+pub use login::*;
+pub use mark::*;
+pub use mcp::*;
+pub use mcp_answer::*;
+pub use mcp_config::*;
+pub use mcp_list::*;
+pub use mcp_probe::*;
+pub use mcp_secret::*;
+pub use models::*;
+pub use options::*;
+pub use outcome::*;
+pub use plugins::*;
+pub use process::*;
+pub use pull_request::*;
+pub use pull_request_detail::*;
+pub use runtime::*;
+pub use session::*;
+pub use session_hooks::*;
+pub use setup::*;
+pub use store::*;
+pub use surface::*;
+pub use sync::*;
+pub use sync_journal::*;
+pub use tree::*;
+pub use worktree::*;
 
 /// A request method with typed params and result.
 ///

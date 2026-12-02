@@ -57,8 +57,15 @@ error_codes! {
     ///
     /// Each variant's discriminant is its wire integer, so the compiler
     /// rejects two variants with one code. The first five are the JSON-RPC
-    /// 2.0 reserved codes. Rho-specific codes use the implementation-defined
-    /// server range from -32000 down.
+    /// 2.0 reserved codes. Rho's own codes use the implementation-defined
+    /// server range, -32000 to -32099, and follow in name order.
+    ///
+    /// A new code takes an unused integer of that range at random (`shuf -i
+    /// 32000-32099 -n 1`, negated), not the next one, and goes in at its
+    /// name: two pull requests that each take the next code and add it last
+    /// collide on both, while random codes in name order merge cleanly, and
+    /// a clash left fails to compile. A code in `RETIRED` (`error_tests.rs`)
+    /// is never taken again.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     #[non_exhaustive]
     #[repr(i64)]
@@ -77,91 +84,18 @@ error_codes! {
         InvalidParams = -32602,
         /// The daemon failed while handling a valid request.
         InternalError = -32603,
-        /// A request other than `rho/hello` arrived before the handshake
-        /// completed. Send `rho/hello` first.
-        HandshakeRequired = -32000,
-        /// `rho/hello` named an incompatible protocol version. `data` is a
-        /// [`crate::VersionMismatch`] saying which side must change and, for
-        /// a client newer than the daemon, what restarting the daemon would
-        /// cost.
-        VersionMismatch = -32001 => crate::VersionMismatch,
-        /// No saved session has that id, in any workspace.
-        SessionNotFound = -32003,
-        /// The session already has a turn running or waiting for input, or
-        /// a delete under way, or another job of the daemon's writes it, so
-        /// it cannot be reopened (#1661); a delete also refuses while a
-        /// settings change waits or applies, or background work or a run the
-        /// session started is still going. Try again once that ends.
-        SessionBusy = -32004,
-        /// No model request is taking input.
-        NotSteerable = -32005,
-        /// The running turn refused the steering input, or a request to
-        /// withdraw a steer, as when its command queue is full.
-        SteerRefused = -32006,
-        /// The daemon is stopping: it opens no new sessions and starts no
-        /// new turns, and a prompt still waiting for its turn to start when
-        /// the stop begins is answered with this.
-        DaemonStopping = -32007,
-        /// The daemon could not open the session, for example because the
-        /// config is invalid, the agent a saved session was saved as changed
-        /// or is gone, or the session is a workflow node's, which only its
-        /// workflow continues (#1661).
-        SessionOpenFailed = -32008,
-        /// The turn ended before its prompt was saved, as when a cancel
-        /// arrives before the turn begins, its time limit passes, or it
-        /// fails first, for example because the provider's credentials
-        /// could not be read. `data` is how it ended.
-        TurnEnded = -32009 => crate::TurnOutcome,
-        /// The session has no open input request with that id: another
-        /// client answered it first, or the turn withdrew it, as when the
-        /// turn was cancelled (#1660).
-        InputNotOpen = -32011,
-        /// Another rho process, such as the TUI, has the session open, or,
-        /// for a delete, a session it started, so the daemon cannot reopen
-        /// or delete it (#1661). Close it there first. Also a subagent's
-        /// session while a run of the subagent in the daemon writes it.
-        SessionInUse = -32012,
-        /// A variable in the daemon's environment holds the auth profile's
-        /// credential, or `RHO_CREDENTIAL_STORE` chooses the credential
-        /// store, and it wins over what the request would save, so saving
-        /// or deleting it would change nothing (#1662). Unset it where the
-        /// daemon starts and restart the daemon. `data` is a
-        /// [`crate::EnvironmentOverride`] naming the variable.
-        EnvironmentOverride = -32013 => crate::EnvironmentOverride,
-        /// The provider refused the API key, so the daemon saved nothing
-        /// (#1662).
-        KeyRefused = -32014,
-        /// The credential store could not be opened, read, or written, as
-        /// when the OS keyring is locked or the daemon has no session D-Bus
-        /// to reach it (#1662). `rho/daemon/status` says why, and
-        /// `rho/auth/choose_store` chooses another store.
-        CredentialStoreUnavailable = -32015,
-        /// The daemon has not loaded the session, which a request that only
-        /// changes a loaded session, such as a settings change, needs.
-        /// Attach to the session first, which loads it.
-        SessionNotLoaded = -32016,
-        /// The daemon is already signing in to that auth profile, for this
-        /// client or another (#1662). Wait for that login to finish, then
-        /// start again.
-        LoginBusy = -32017,
-        /// No login under way has that id: it already ended, or never
-        /// existed (#1662).
-        LoginNotFound = -32018,
-        /// The daemon could not open the session because its model's auth
-        /// profile has no usable credentials: none are saved or set, the
-        /// store could not read them, or the provider refused them. Sign in
-        /// (`rho/auth/login` or `rho/auth/key`), then try again.
-        SignInRequired = -32019,
-        /// The prompting client's project trust (the `RHO_TRUST_PROJECT_*`
-        /// variables in its [`crate::ClientEnvironment`]) is not the trust
-        /// the session opened with, so the daemon started no turn (#1779):
-        /// the session would run the prompt with trust this client did not
-        /// grant, or without trust it did. The session, its turns, and its
-        /// attached clients are left as they were. Open a session of the
-        /// client's own, or prompt with the session's trust. `data` is a
-        /// [`crate::ProjectTrustMismatch`] naming the variables that
-        /// differ.
-        ProjectTrustMismatch = -32020 => crate::ProjectTrustMismatch,
+        /// The agent a new or reopened session would run as is defined on
+        /// another runtime than rho's, which runs a session only as its
+        /// built-in agent: open the session with
+        /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
+        /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
+        AgentNotForSessions = -32034 => crate::AgentNotForSessions,
+        /// The method needs a [`crate::ClientCapability`] this connection's
+        /// `rho/hello` did not declare, such as `rho/session/answer` from an
+        /// agent's session control, whose role may not declare it. Nothing
+        /// was done. A connection keeps what it declared: connect again as a
+        /// client that declares the capability.
+        CapabilityRequired = -32023,
         /// The settings changed since the revision a `rho/config/set` was
         /// made against, or the table since the one a `rho/config/table/set`
         /// was, or a hooks file since the one a `rho/hooks/file/set` or
@@ -178,45 +112,6 @@ error_codes! {
         /// one by one, and for `rho/hooks/file/get` it is not UTF-8; fix it
         /// by hand.
         ConfigInvalid = -32022,
-        /// The method needs a [`crate::ClientCapability`] this connection's
-        /// `rho/hello` did not declare, such as `rho/session/answer` from an
-        /// agent's session control, whose role may not declare it. Nothing
-        /// was done. A connection keeps what it declared: connect again as a
-        /// client that declares the capability.
-        CapabilityRequired = -32023,
-        /// No plugin of that name is in the plugins roots of the scope the
-        /// request names (`rho/plugins/*`), or a git-installed plugin's
-        /// package is gone from its root.
-        PluginNotFound = -32024,
-        /// A plugin of the same name is already where an install would put
-        /// it, so the daemon installed nothing. Send the install again with
-        /// `force` to replace it. `data` is a [`crate::PluginConflict`]
-        /// naming it.
-        PluginExists = -32025 => crate::PluginConflict,
-        /// The request names a project plugin to update, and the client's
-        /// environment does not trust the project
-        /// (`RHO_TRUST_PROJECT_PLUGINS`), so the daemon fetched nothing.
-        PluginUntrusted = -32026,
-        /// What an install or update fetched or names is not a plugin
-        /// package: the path is missing or has no `plugin.json`, the
-        /// manifest is invalid, the repository has no package where the
-        /// source says, or an update would bring a package of another name.
-        /// Nothing was changed.
-        PluginInvalid = -32027,
-        /// `git` is not installed on the daemon's machine, or could not
-        /// fetch or check out the plugin's repository; the message carries
-        /// what `git` said. Nothing was changed.
-        PluginFetchFailed = -32028,
-        /// The daemon holds no private key for the sealed bundle's
-        /// recipient (`rho/sync/*`): it expired, a request already opened a
-        /// bundle sealed to it, or the daemon restarted. Nothing was opened.
-        /// Ask this daemon for a new recipient and export again.
-        SealRecipientGone = -32029,
-        /// The daemon keeps no journal for the `sync` the request names
-        /// (`rho/sync/status`, `revert`, `discard`): a later sync replaced
-        /// it, it expired, or it was fully reverted or discarded. Nothing
-        /// was changed.
-        SyncNotFound = -32030,
         /// The session's conversation moved on since the `tip` a
         /// `rho/session/rewind` request ([`crate::SESSION_REWIND`]) names,
         /// which its preview reported: a turn ended, a node was selected,
@@ -224,10 +119,15 @@ error_codes! {
         /// preview did not show. Nothing was changed. Preview again
         /// ([`crate::SESSION_REWIND_PREVIEW`]) and send the new `tip`.
         ConversationMoved = -32031,
-        /// The agent drives the session's browser, so a person's input
-        /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
-        /// the browser over first with `rho/browser/control`.
-        NotDriver = -32032,
+        /// The credential store could not be opened, read, or written, as
+        /// when the OS keyring is locked or the daemon has no session D-Bus
+        /// to reach it (#1662). `rho/daemon/status` says why, and
+        /// `rho/auth/choose_store` chooses another store.
+        CredentialStoreUnavailable = -32015,
+        /// The daemon is stopping: it opens no new sessions and starts no
+        /// new turns, and a prompt still waiting for its turn to start when
+        /// the stop begins is answered with this.
+        DaemonStopping = -32007,
         /// What runs the session cannot do what the request asks, such as a
         /// rewind of a session Claude Code runs, which keeps its own
         /// conversation. Nothing was done. `data` is a
@@ -235,12 +135,119 @@ error_codes! {
         /// [`crate::SessionEvent::Engine`] lists as unavailable with the
         /// reason the message gives.
         EngineUnsupported = -32033 => crate::EngineUnsupported,
-        /// The agent a new or reopened session would run as is defined on
-        /// another runtime than rho's, which runs a session only as its
-        /// built-in agent: open the session with
-        /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
-        /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
-        AgentNotForSessions = -32034 => crate::AgentNotForSessions,
+        /// A variable in the daemon's environment holds the auth profile's
+        /// credential, or `RHO_CREDENTIAL_STORE` chooses the credential
+        /// store, and it wins over what the request would save, so saving
+        /// or deleting it would change nothing (#1662). Unset it where the
+        /// daemon starts and restart the daemon. `data` is a
+        /// [`crate::EnvironmentOverride`] naming the variable.
+        EnvironmentOverride = -32013 => crate::EnvironmentOverride,
+        /// A request other than `rho/hello` arrived before the handshake
+        /// completed. Send `rho/hello` first.
+        HandshakeRequired = -32000,
+        /// The session has no open input request with that id: another
+        /// client answered it first, or the turn withdrew it, as when the
+        /// turn was cancelled (#1660).
+        InputNotOpen = -32011,
+        /// The provider refused the API key, so the daemon saved nothing
+        /// (#1662).
+        KeyRefused = -32014,
+        /// The daemon is already signing in to that auth profile, for this
+        /// client or another (#1662). Wait for that login to finish, then
+        /// start again.
+        LoginBusy = -32017,
+        /// No login under way has that id: it already ended, or never
+        /// existed (#1662).
+        LoginNotFound = -32018,
+        /// The agent drives the session's browser, so a person's input
+        /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
+        /// the browser over first with `rho/browser/control`.
+        NotDriver = -32032,
+        /// No model request is taking input.
+        NotSteerable = -32005,
+        /// A plugin of the same name is already where an install would put
+        /// it, so the daemon installed nothing. Send the install again with
+        /// `force` to replace it. `data` is a [`crate::PluginConflict`]
+        /// naming it.
+        PluginExists = -32025 => crate::PluginConflict,
+        /// `git` is not installed on the daemon's machine, or could not
+        /// fetch or check out the plugin's repository; the message carries
+        /// what `git` said. Nothing was changed.
+        PluginFetchFailed = -32028,
+        /// What an install or update fetched or names is not a plugin
+        /// package: the path is missing or has no `plugin.json`, the
+        /// manifest is invalid, the repository has no package where the
+        /// source says, or an update would bring a package of another name.
+        /// Nothing was changed.
+        PluginInvalid = -32027,
+        /// No plugin of that name is in the plugins roots of the scope the
+        /// request names (`rho/plugins/*`), or a git-installed plugin's
+        /// package is gone from its root.
+        PluginNotFound = -32024,
+        /// The request names a project plugin to update, and the client's
+        /// environment does not trust the project
+        /// (`RHO_TRUST_PROJECT_PLUGINS`), so the daemon fetched nothing.
+        PluginUntrusted = -32026,
+        /// The prompting client's project trust (the `RHO_TRUST_PROJECT_*`
+        /// variables in its [`crate::ClientEnvironment`]) is not the trust
+        /// the session opened with, so the daemon started no turn (#1779):
+        /// the session would run the prompt with trust this client did not
+        /// grant, or without trust it did. The session, its turns, and its
+        /// attached clients are left as they were. Open a session of the
+        /// client's own, or prompt with the session's trust. `data` is a
+        /// [`crate::ProjectTrustMismatch`] naming the variables that
+        /// differ.
+        ProjectTrustMismatch = -32020 => crate::ProjectTrustMismatch,
+        /// The daemon holds no private key for the sealed bundle's
+        /// recipient (`rho/sync/*`): it expired, a request already opened a
+        /// bundle sealed to it, or the daemon restarted. Nothing was opened.
+        /// Ask this daemon for a new recipient and export again.
+        SealRecipientGone = -32029,
+        /// The session already has a turn running or waiting for input, or
+        /// a delete under way, or another job of the daemon's writes it, so
+        /// it cannot be reopened (#1661); a delete also refuses while a
+        /// settings change waits or applies, or background work or a run the
+        /// session started is still going. Try again once that ends.
+        SessionBusy = -32004,
+        /// Another rho process, such as the TUI, has the session open, or,
+        /// for a delete, a session it started, so the daemon cannot reopen
+        /// or delete it (#1661). Close it there first. Also a subagent's
+        /// session while a run of the subagent in the daemon writes it.
+        SessionInUse = -32012,
+        /// No saved session has that id, in any workspace.
+        SessionNotFound = -32003,
+        /// The daemon has not loaded the session, which a request that only
+        /// changes a loaded session, such as a settings change, needs.
+        /// Attach to the session first, which loads it.
+        SessionNotLoaded = -32016,
+        /// The daemon could not open the session, for example because the
+        /// config is invalid, the agent a saved session was saved as changed
+        /// or is gone, or the session is a workflow node's, which only its
+        /// workflow continues (#1661).
+        SessionOpenFailed = -32008,
+        /// The daemon could not open the session because its model's auth
+        /// profile has no usable credentials: none are saved or set, the
+        /// store could not read them, or the provider refused them. Sign in
+        /// (`rho/auth/login` or `rho/auth/key`), then try again.
+        SignInRequired = -32019,
+        /// The running turn refused the steering input, or a request to
+        /// withdraw a steer, as when its command queue is full.
+        SteerRefused = -32006,
+        /// The daemon keeps no journal for the `sync` the request names
+        /// (`rho/sync/status`, `revert`, `discard`): a later sync replaced
+        /// it, it expired, or it was fully reverted or discarded. Nothing
+        /// was changed.
+        SyncNotFound = -32030,
+        /// The turn ended before its prompt was saved, as when a cancel
+        /// arrives before the turn begins, its time limit passes, or it
+        /// fails first, for example because the provider's credentials
+        /// could not be read. `data` is how it ended.
+        TurnEnded = -32009 => crate::TurnOutcome,
+        /// `rho/hello` named an incompatible protocol version. `data` is a
+        /// [`crate::VersionMismatch`] saying which side must change and, for
+        /// a client newer than the daemon, what restarting the daemon would
+        /// cost.
+        VersionMismatch = -32001 => crate::VersionMismatch,
     }
 }
 

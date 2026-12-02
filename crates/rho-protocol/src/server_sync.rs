@@ -4,13 +4,8 @@
 
 use serde_json::Value;
 
+use crate::methods::*;
 use crate::{
-    methods::{
-        SyncCompare, SyncCompareParams, SyncDiscard, SyncDiscardParams, SyncExport,
-        SyncExportParams, SyncImportKeys, SyncImportKeysParams, SyncRecipient, SyncRecipientParams,
-        SyncRevert, SyncRevertParams, SyncStatus, SyncStatusParams, SYNC_COMPARE, SYNC_DISCARD,
-        SYNC_EXPORT, SYNC_IMPORT_KEYS, SYNC_RECIPIENT, SYNC_REVERT, SYNC_STATUS,
-    },
     server::Service,
     server_codec::{decode_params, encode_result},
     ErrorCode, RpcError,

@@ -6,14 +6,8 @@
 
 use serde_json::Value;
 
+use crate::methods::*;
 use crate::{
-    methods::{
-        BrowserClose, BrowserCloseParams, BrowserControl, BrowserControlParams, BrowserFrameAck,
-        BrowserFrameAckParams, BrowserInputMethod, BrowserInputParams, BrowserNavigate,
-        BrowserNavigateParams, BrowserTabMethod, BrowserTabParams, BrowserUnwatch,
-        BrowserUnwatchParams, SessionId, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME_ACK,
-        BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
-    },
     server::Service,
     server_codec::{decode_params, encode_result},
     ErrorCode, RpcError,

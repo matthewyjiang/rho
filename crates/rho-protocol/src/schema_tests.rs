@@ -11,52 +11,26 @@ use crate::display::{
     NotificationSubject, NotificationTone, NotificationUrgency, NotificationVisibility,
     ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
 };
-use crate::methods::{AgentRuntime, RuntimeModels, SessionCapability};
-use crate::methods::{
-    AnswerStop, Applies, ApprovalSource, Ask, AuthKind, AuthStatus, BackgroundItem,
-    BackgroundStatus, BranchLookup, Budget, CardTone, ChildRole, CommandAudience, CommandKind,
-    CompactionStatus, CompactionTrigger, ConfigLayer, ConfigNamespace, ConfigTable, ContentBlock,
-    CredentialStoreKind, DefaultStyle, DetachReason, ExcerptRole, InputAsker, IntegerUnit, JobKind,
-    JobState, LoginOutcome, ModelListKind, ModelRefreshOutcome, ModelRuntime, Operation, OwnedAs,
-    PathScope, PermissionMode, PlanStatus, ProcessState, ProcessStream, PromptAuthor,
-    PullRequestCheckStatus, PullRequestLinkOrigin, PullRequestMergeMethod, PullRequestMergeable,
-    PullRequestReview, PullRequestRollup, PullRequestState, PullRequestThreadState,
-    PullRequestTrouble, PullRequestVerdict, ReasoningLevel, Resolution, RetryReason,
-    SearchLocation, Selection, SessionActivity, SessionControlAction, SessionEvent, SessionMark,
-    SessionMcpMode, SessionMcpResourceContent, SessionMcpStatus, SettingKind, StoreSelectedBy,
-    ToolContent, ToolKind, ToolStatus, TurnErrorKind, TurnOutcome, UncheckedReason, UnsteerOutcome,
-    ValueSource, WorktreeVerdict,
-};
-use crate::methods::{
-    BrowserDriver, BrowserState, CompareState, DaemonEnding, DaemonFeature, ImportOutcome,
-    McpSecretKind, RevertOutcome, SealSuite, SecretItem, SyncItem, SyncItemState,
-};
-use crate::methods::{
-    CompactionExtent, CompactionRunOutcome, CompactionRunTrigger, CompactionSkipReason,
-    CompactionThreshold, CompactionTier, ContextBasis, ContextMessageKind, HookEvent, HookOutcome,
-    HookStatus, HookTools, HookWarning, HooksReloadOutcome, PromptSourceKind,
-    SessionMcpReloadOutcome, SessionReportData, SummaryRequestPath, ToolSchemaOrigin,
-};
-use crate::methods::{
-    HooksFileScope, HooksFileStatus, HooksProjectTrust, McpProbeOutcome, McpSeenOutcome,
-    McpServerSource, McpTransport, PluginScope, PluginSource, PluginStatus, PluginUpdateOutcome,
-};
-use crate::methods::{
-    RewindAction, RewindConversation, RewoundConversation, RewoundFileResult, TreeRowContent,
-    TreeTurnEnd, UntrackedEffectKind,
-};
+use crate::methods::*;
+
+const REGENERATE: &str = "regenerate it with `cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json`";
 
 // Covers: the committed schema/protocol.json is what the wire types
-// generate, so clients that generate types from it speak the daemon's wire.
+// generate, so clients that generate types from it speak the daemon's wire,
+// laid out as the example prints it, so concurrent additions merge cleanly.
 // Owner: protocol schema.
 #[test]
 fn the_committed_schema_matches_the_wire_types() {
-    let committed: Value = serde_json::from_str(include_str!("../schema/protocol.json"))
-        .expect("schema/protocol.json is JSON");
+    let committed = include_str!("../schema/protocol.json");
+    let parsed: Value = serde_json::from_str(committed).expect("schema/protocol.json is JSON");
     assert_eq!(
-        committed,
+        parsed,
         super::document(),
-        "schema/protocol.json is stale; regenerate it with `cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json`"
+        "schema/protocol.json is stale; {REGENERATE}"
+    );
+    assert!(
+        committed.replace("\r\n", "\n") == super::document_text(),
+        "schema/protocol.json is not laid out as the example prints it; {REGENERATE}"
     );
 }
 
@@ -83,311 +57,106 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 139] = [
-        ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
+    let cases = [
+        ("AgentRuntime", reads_as(unseen(), AgentRuntime::Unknown)),
+        ("AnswerStop", reads_as(unseen(), AnswerStop::Unknown)),
+        ("Applies", reads_as(unseen(), Applies::Unknown)),
         (
-            "PromptSourceKind",
-            reads_as(unseen(), PromptSourceKind::Unknown),
+            "ApprovalSource",
+            reads_as(unseen_kind(), ApprovalSource::Unknown),
+        ),
+        ("Ask", reads_as(unseen_kind(), Ask::Unknown)),
+        ("AuthKind", reads_as(unseen(), AuthKind::Unknown)),
+        ("AuthStatus", reads_as(unseen(), AuthStatus::Unknown)),
+        (
+            "BackgroundItem",
+            reads_as(unseen_kind(), BackgroundItem::Unknown),
         ),
         (
-            "ContextMessageKind",
-            reads_as(unseen(), ContextMessageKind::Unknown),
+            "BackgroundStatus",
+            reads_as(unseen(), BackgroundStatus::Unknown),
         ),
-        ("HookStatus", reads_as(unseen(), HookStatus::Unknown)),
-        ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
         (
-            "CompactionRunTrigger",
-            reads_as(unseen(), CompactionRunTrigger::Unknown),
+            "BranchLookup",
+            reads_as(unseen_kind(), BranchLookup::Unknown),
+        ),
+        ("BrowserDriver", reads_as(unseen(), BrowserDriver::Unknown)),
+        ("BrowserState", reads_as(unseen(), BrowserState::Unknown)),
+        ("Budget", reads_as(unseen(), Budget::Unknown)),
+        ("CardTone", reads_as(unseen(), CardTone::Unknown)),
+        ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
+        ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
+        (
+            "CommandAudience",
+            reads_as(unseen(), CommandAudience::Unknown),
+        ),
+        ("CommandKind", reads_as(unseen(), CommandKind::Unknown)),
+        (
+            "CompactionExtent",
+            reads_as(unseen(), CompactionExtent::Unknown),
         ),
         (
             "CompactionRunOutcome",
             reads_as(unseen(), CompactionRunOutcome::Unknown),
         ),
         (
-            "CompactionTier",
-            reads_as(unseen(), CompactionTier::Unknown),
-        ),
-        (
-            "SummaryRequestPath",
-            reads_as(unseen(), SummaryRequestPath::Unknown),
+            "CompactionRunTrigger",
+            reads_as(unseen(), CompactionRunTrigger::Unknown),
         ),
         (
             "CompactionSkipReason",
             reads_as(unseen(), CompactionSkipReason::Unknown),
         ),
         (
-            "CompactionExtent",
-            reads_as(unseen(), CompactionExtent::Unknown),
-        ),
-        (
-            "SessionReportData",
-            reads_as(unseen_tag(), SessionReportData::Unknown),
-        ),
-        (
-            "ToolSchemaOrigin",
-            reads_as(unseen_tag(), ToolSchemaOrigin::Unknown),
-        ),
-        ("HookTools", reads_as(unseen_tag(), HookTools::Unknown)),
-        ("HookWarning", reads_as(unseen_tag(), HookWarning::Unknown)),
-        ("HookOutcome", reads_as(unseen_tag(), HookOutcome::Unknown)),
-        (
-            "HooksReloadOutcome",
-            reads_as(unseen_tag(), HooksReloadOutcome::Unknown),
-        ),
-        (
-            "SessionMcpReloadOutcome",
-            reads_as(unseen_tag(), SessionMcpReloadOutcome::Unknown),
-        ),
-        (
-            "SecretDestination",
-            reads_as(unseen_kind(), crate::SecretDestination::Unknown),
+            "CompactionStatus",
+            reads_as(unseen_tag(), CompactionStatus::Unknown),
         ),
         (
             "CompactionThreshold",
             reads_as(unseen_tag(), CompactionThreshold::Unknown),
         ),
         (
-            "SessionMcpResourceContent",
-            reads_as(unseen_tag(), SessionMcpResourceContent::Unknown),
-        ),
-        (
-            "SessionMcpMode",
-            reads_as(unseen(), SessionMcpMode::Unknown),
-        ),
-        (
-            "SessionMcpStatus",
-            reads_as(unseen(), SessionMcpStatus::Unknown),
-        ),
-        ("ProcessState", reads_as(unseen(), ProcessState::Unknown)),
-        (
-            "BackgroundItem",
-            reads_as(unseen_kind(), BackgroundItem::Unknown),
-        ),
-        ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
-        (
-            "SearchLocation",
-            reads_as(unseen_kind(), SearchLocation::Unknown),
-        ),
-        (
-            "BackgroundStatus",
-            reads_as(unseen(), BackgroundStatus::Unknown),
-        ),
-        ("ProcessStream", reads_as(unseen(), ProcessStream::Unknown)),
-        ("InputAsker", reads_as(unseen(), InputAsker::Unknown)),
-        ("JobKind", reads_as(unseen(), JobKind::Unknown)),
-        ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
-        ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
-        ("JobState", reads_as(unseen(), JobState::Unknown)),
-        ("Budget", reads_as(unseen(), Budget::Unknown)),
-        ("ToolKind", reads_as(unseen(), ToolKind::Unknown)),
-        ("ToolStatus", reads_as(unseen(), ToolStatus::Unknown)),
-        ("PlanStatus", reads_as(unseen(), PlanStatus::Unknown)),
-        ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),
-        (
-            "UnsteerOutcome",
-            reads_as(unseen(), UnsteerOutcome::Unknown),
-        ),
-        (
-            "PermissionMode",
-            reads_as(unseen(), PermissionMode::Unknown),
-        ),
-        ("Resolution", reads_as(unseen(), Resolution::Unknown)),
-        ("AnswerStop", reads_as(unseen(), AnswerStop::Unknown)),
-        ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
-        ("AgentRuntime", reads_as(unseen(), AgentRuntime::Unknown)),
-        (
-            "RuntimeModels",
-            reads_as(
-                json!({ "source": "from_a_newer_daemon", "models": [] }),
-                RuntimeModels::Unknown,
-            ),
-        ),
-        (
-            "SessionCapability",
-            reads_as(unseen(), SessionCapability::Unknown),
-        ),
-        ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
-        ("Selection", reads_as(unseen(), Selection::Unknown)),
-        (
-            "SessionControlAction",
-            reads_as(unseen(), SessionControlAction::Unknown),
-        ),
-        ("DefaultStyle", reads_as(unseen(), DefaultStyle::Unknown)),
-        ("Ask", reads_as(unseen_kind(), Ask::Unknown)),
-        (
-            "ApprovalSource",
-            reads_as(unseen_kind(), ApprovalSource::Unknown),
-        ),
-        ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
-        ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
-        (
-            "SessionEvent",
-            reads_as(unseen_tag(), SessionEvent::Unknown),
-        ),
-        (
-            "SessionActivity",
-            reads_as(unseen(), SessionActivity::Unknown),
-        ),
-        ("ToolContent", reads_as(unseen_tag(), ToolContent::Unknown)),
-        (
-            "ContentBlock",
-            reads_as(unseen_tag(), ContentBlock::Unknown),
-        ),
-        (
-            "CompactionStatus",
-            reads_as(unseen_tag(), CompactionStatus::Unknown),
+            "CompactionTier",
+            reads_as(unseen(), CompactionTier::Unknown),
         ),
         (
             "CompactionTrigger",
             reads_as(unseen(), CompactionTrigger::Unknown),
         ),
-        ("CardTone", reads_as(unseen(), CardTone::Unknown)),
-        ("RetryReason", reads_as(unseen(), RetryReason::Unknown)),
+        ("CompareState", reads_as(unseen(), CompareState::Unknown)),
+        ("ConfigLayer", reads_as(unseen(), ConfigLayer::Unknown)),
         (
-            "UncheckedReason",
-            reads_as(unseen(), UncheckedReason::Unknown),
+            "ConfigNamespace",
+            reads_as(unseen_kind(), ConfigNamespace::Unknown),
         ),
+        ("ConfigTable", reads_as(unseen(), ConfigTable::Unknown)),
         (
-            "ReasoningLevel",
-            reads_as(unseen(), ReasoningLevel::Unknown),
+            "ContentBlock",
+            reads_as(unseen_tag(), ContentBlock::Unknown),
         ),
-        ("CommandKind", reads_as(unseen(), CommandKind::Unknown)),
+        ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
-            "CommandAudience",
-            reads_as(unseen(), CommandAudience::Unknown),
+            "ContextMessageKind",
+            reads_as(unseen(), ContextMessageKind::Unknown),
         ),
-        ("AuthKind", reads_as(unseen(), AuthKind::Unknown)),
-        ("AuthStatus", reads_as(unseen(), AuthStatus::Unknown)),
         (
             "CredentialStoreKind",
             reads_as(unseen(), CredentialStoreKind::Unknown),
         ),
         (
-            "StoreSelectedBy",
-            reads_as(unseen(), StoreSelectedBy::Unknown),
+            "DaemonEnding",
+            reads_as(unseen_kind(), DaemonEnding::Unknown),
         ),
-        (
-            "LoginOutcome",
-            reads_as(unseen_tag(), LoginOutcome::Unknown),
-        ),
-        ("ToolFamily", reads_as(unseen(), ToolFamily::Unknown)),
-        (
-            "ToolCardStatus",
-            reads_as(unseen(), ToolCardStatus::Unknown),
-        ),
-        ("ToolHeader", reads_as(unseen_kind(), ToolHeader::Unknown)),
-        ("ToolFact", reads_as(unseen_kind(), ToolFact::Unknown)),
+        ("DaemonFeature", reads_as(unseen(), DaemonFeature::Unknown)),
+        ("DefaultStyle", reads_as(unseen(), DefaultStyle::Unknown)),
+        ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
-        ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
-        (
-            "NotificationDelivery",
-            reads_as(unseen(), NotificationDelivery::Unknown),
-        ),
-        (
-            "NotificationTone",
-            reads_as(unseen(), NotificationTone::Unknown),
-        ),
-        (
-            "NotificationUrgency",
-            reads_as(unseen(), NotificationUrgency::Unknown),
-        ),
-        (
-            "NotificationOutcome",
-            reads_as(unseen(), NotificationOutcome::Unknown),
-        ),
-        (
-            "NotificationSubject",
-            reads_as(unseen_kind(), NotificationSubject::Unknown),
-        ),
-        (
-            "NotificationPreview",
-            reads_as(unseen(), NotificationPreview::Unknown),
-        ),
-        (
-            "NotificationVisibility",
-            reads_as(unseen(), NotificationVisibility::Unknown),
-        ),
-        ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
-        ("IntegerUnit", reads_as(unseen(), IntegerUnit::Unknown)),
-        ("ModelRuntime", reads_as(unseen(), ModelRuntime::Unknown)),
-        ("Applies", reads_as(unseen(), Applies::Unknown)),
-        (
-            "ConfigNamespace",
-            reads_as(unseen_kind(), ConfigNamespace::Unknown),
-        ),
-        ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
-        ("ConfigLayer", reads_as(unseen(), ConfigLayer::Unknown)),
-        ("PromptAuthor", reads_as(unseen(), PromptAuthor::Unknown)),
-        (
-            "WorktreeVerdict",
-            reads_as(unseen_kind(), WorktreeVerdict::Unknown),
-        ),
-        (
-            "BranchLookup",
-            reads_as(unseen_kind(), BranchLookup::Unknown),
-        ),
-        (
-            "PullRequestLinkOrigin",
-            reads_as(unseen(), PullRequestLinkOrigin::Unknown),
-        ),
-        (
-            "PullRequestState",
-            reads_as(unseen(), PullRequestState::Unknown),
-        ),
-        (
-            "PullRequestRollup",
-            reads_as(unseen(), PullRequestRollup::Unknown),
-        ),
-        (
-            "PullRequestTrouble",
-            reads_as(unseen_kind(), PullRequestTrouble::Unknown),
-        ),
-        (
-            "PullRequestReview",
-            reads_as(unseen(), PullRequestReview::Unknown),
-        ),
-        (
-            "PullRequestMergeable",
-            reads_as(unseen(), PullRequestMergeable::Unknown),
-        ),
-        (
-            "PullRequestMergeMethod",
-            reads_as(unseen(), PullRequestMergeMethod::Unknown),
-        ),
-        (
-            "PullRequestCheckStatus",
-            reads_as(unseen(), PullRequestCheckStatus::Unknown),
-        ),
-        (
-            "PullRequestVerdict",
-            reads_as(unseen(), PullRequestVerdict::Unknown),
-        ),
-        (
-            "PullRequestThreadState",
-            reads_as(unseen(), PullRequestThreadState::Unknown),
-        ),
-        ("ModelListKind", reads_as(unseen(), ModelListKind::Unknown)),
-        ("SessionMark", reads_as(unseen_kind(), SessionMark::Unknown)),
-        (
-            "ModelRefreshOutcome",
-            reads_as(unseen_tag(), ModelRefreshOutcome::Unknown),
-        ),
-        (
-            "McpServerSource",
-            reads_as(unseen_tag(), McpServerSource::Unknown),
-        ),
-        (
-            "McpTransport",
-            reads_as(unseen_tag(), McpTransport::Unknown),
-        ),
-        (
-            "McpProbeOutcome",
-            reads_as(unseen_tag(), McpProbeOutcome::Unknown),
-        ),
-        (
-            "McpSeenOutcome",
-            reads_as(unseen_tag(), McpSeenOutcome::Unknown),
-        ),
+        ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
+        ("HookOutcome", reads_as(unseen_tag(), HookOutcome::Unknown)),
+        ("HookStatus", reads_as(unseen(), HookStatus::Unknown)),
+        ("HookTools", reads_as(unseen_tag(), HookTools::Unknown)),
+        ("HookWarning", reads_as(unseen_tag(), HookWarning::Unknown)),
         (
             "HooksFileScope",
             reads_as(unseen(), HooksFileScope::Unknown),
@@ -400,7 +169,81 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "HooksProjectTrust",
             reads_as(unseen(), HooksProjectTrust::Unknown),
         ),
-        ("ConfigTable", reads_as(unseen(), ConfigTable::Unknown)),
+        (
+            "HooksReloadOutcome",
+            reads_as(unseen_tag(), HooksReloadOutcome::Unknown),
+        ),
+        (
+            "ImportOutcome",
+            reads_as(unseen_tag(), ImportOutcome::Unknown),
+        ),
+        ("InputAsker", reads_as(unseen(), InputAsker::Unknown)),
+        ("IntegerUnit", reads_as(unseen(), IntegerUnit::Unknown)),
+        ("JobKind", reads_as(unseen(), JobKind::Unknown)),
+        ("JobState", reads_as(unseen(), JobState::Unknown)),
+        (
+            "LoginOutcome",
+            reads_as(unseen_tag(), LoginOutcome::Unknown),
+        ),
+        (
+            "McpProbeOutcome",
+            reads_as(unseen_tag(), McpProbeOutcome::Unknown),
+        ),
+        ("McpSecretKind", reads_as(unseen(), McpSecretKind::Unknown)),
+        (
+            "McpSeenOutcome",
+            reads_as(unseen_tag(), McpSeenOutcome::Unknown),
+        ),
+        (
+            "McpServerSource",
+            reads_as(unseen_tag(), McpServerSource::Unknown),
+        ),
+        (
+            "McpTransport",
+            reads_as(unseen_tag(), McpTransport::Unknown),
+        ),
+        ("ModelListKind", reads_as(unseen(), ModelListKind::Unknown)),
+        (
+            "ModelRefreshOutcome",
+            reads_as(unseen_tag(), ModelRefreshOutcome::Unknown),
+        ),
+        ("ModelRuntime", reads_as(unseen(), ModelRuntime::Unknown)),
+        (
+            "NotificationDelivery",
+            reads_as(unseen(), NotificationDelivery::Unknown),
+        ),
+        (
+            "NotificationOutcome",
+            reads_as(unseen(), NotificationOutcome::Unknown),
+        ),
+        (
+            "NotificationPreview",
+            reads_as(unseen(), NotificationPreview::Unknown),
+        ),
+        (
+            "NotificationSubject",
+            reads_as(unseen_kind(), NotificationSubject::Unknown),
+        ),
+        (
+            "NotificationTone",
+            reads_as(unseen(), NotificationTone::Unknown),
+        ),
+        (
+            "NotificationUrgency",
+            reads_as(unseen(), NotificationUrgency::Unknown),
+        ),
+        (
+            "NotificationVisibility",
+            reads_as(unseen(), NotificationVisibility::Unknown),
+        ),
+        ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
+        ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
+        ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
+        (
+            "PermissionMode",
+            reads_as(unseen(), PermissionMode::Unknown),
+        ),
+        ("PlanStatus", reads_as(unseen(), PlanStatus::Unknown)),
         ("PluginScope", reads_as(unseen(), PluginScope::Unknown)),
         (
             "PluginSource",
@@ -411,35 +254,62 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "PluginUpdateOutcome",
             reads_as(unseen_tag(), PluginUpdateOutcome::Unknown),
         ),
-        ("SealSuite", reads_as(unseen(), SealSuite::Unknown)),
-        ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
-        ("CompareState", reads_as(unseen(), CompareState::Unknown)),
-        ("SyncItem", reads_as(unseen_tag(), SyncItem::Unknown)),
+        ("ProcessState", reads_as(unseen(), ProcessState::Unknown)),
+        ("ProcessStream", reads_as(unseen(), ProcessStream::Unknown)),
+        ("PromptAuthor", reads_as(unseen(), PromptAuthor::Unknown)),
         (
-            "ImportOutcome",
-            reads_as(unseen_tag(), ImportOutcome::Unknown),
+            "PromptSourceKind",
+            reads_as(unseen(), PromptSourceKind::Unknown),
         ),
-        ("SyncItemState", reads_as(unseen(), SyncItemState::Unknown)),
-        ("McpSecretKind", reads_as(unseen(), McpSecretKind::Unknown)),
-        ("DaemonFeature", reads_as(unseen(), DaemonFeature::Unknown)),
         (
-            "DaemonEnding",
-            reads_as(unseen_kind(), DaemonEnding::Unknown),
+            "PullRequestCheckStatus",
+            reads_as(unseen(), PullRequestCheckStatus::Unknown),
         ),
+        (
+            "PullRequestLinkOrigin",
+            reads_as(unseen(), PullRequestLinkOrigin::Unknown),
+        ),
+        (
+            "PullRequestMergeMethod",
+            reads_as(unseen(), PullRequestMergeMethod::Unknown),
+        ),
+        (
+            "PullRequestMergeable",
+            reads_as(unseen(), PullRequestMergeable::Unknown),
+        ),
+        (
+            "PullRequestReview",
+            reads_as(unseen(), PullRequestReview::Unknown),
+        ),
+        (
+            "PullRequestRollup",
+            reads_as(unseen(), PullRequestRollup::Unknown),
+        ),
+        (
+            "PullRequestState",
+            reads_as(unseen(), PullRequestState::Unknown),
+        ),
+        (
+            "PullRequestThreadState",
+            reads_as(unseen(), PullRequestThreadState::Unknown),
+        ),
+        (
+            "PullRequestTrouble",
+            reads_as(unseen_kind(), PullRequestTrouble::Unknown),
+        ),
+        (
+            "PullRequestVerdict",
+            reads_as(unseen(), PullRequestVerdict::Unknown),
+        ),
+        (
+            "ReasoningLevel",
+            reads_as(unseen(), ReasoningLevel::Unknown),
+        ),
+        ("Resolution", reads_as(unseen(), Resolution::Unknown)),
+        ("RetryReason", reads_as(unseen(), RetryReason::Unknown)),
         (
             "RevertOutcome",
             reads_as(unseen_tag(), RevertOutcome::Unknown),
-        ),
-        (
-            "TreeRowContent",
-            reads_as(unseen_kind(), TreeRowContent::Unknown),
-        ),
-        ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
-        ("BrowserState", reads_as(unseen(), BrowserState::Unknown)),
-        ("BrowserDriver", reads_as(unseen(), BrowserDriver::Unknown)),
-        (
-            "UntrackedEffectKind",
-            reads_as(unseen(), UntrackedEffectKind::Unknown),
         ),
         ("RewindAction", reads_as(unseen(), RewindAction::Unknown)),
         (
@@ -447,12 +317,116 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), RewindConversation::Unknown),
         ),
         (
+            "RewoundConversation",
+            reads_as(unseen_kind(), RewoundConversation::Unknown),
+        ),
+        (
             "RewoundFileResult",
             reads_as(unseen_kind(), RewoundFileResult::Unknown),
         ),
         (
-            "RewoundConversation",
-            reads_as(unseen_kind(), RewoundConversation::Unknown),
+            "RuntimeModels",
+            reads_as(
+                json!({ "source": "from_a_newer_daemon", "models": [] }),
+                RuntimeModels::Unknown,
+            ),
+        ),
+        ("SealSuite", reads_as(unseen(), SealSuite::Unknown)),
+        (
+            "SearchLocation",
+            reads_as(unseen_kind(), SearchLocation::Unknown),
+        ),
+        (
+            "SecretDestination",
+            reads_as(unseen_kind(), crate::SecretDestination::Unknown),
+        ),
+        ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
+        ("Selection", reads_as(unseen(), Selection::Unknown)),
+        (
+            "SessionActivity",
+            reads_as(unseen(), SessionActivity::Unknown),
+        ),
+        (
+            "SessionCapability",
+            reads_as(unseen(), SessionCapability::Unknown),
+        ),
+        (
+            "SessionControlAction",
+            reads_as(unseen(), SessionControlAction::Unknown),
+        ),
+        (
+            "SessionEvent",
+            reads_as(unseen_tag(), SessionEvent::Unknown),
+        ),
+        ("SessionMark", reads_as(unseen_kind(), SessionMark::Unknown)),
+        (
+            "SessionMcpMode",
+            reads_as(unseen(), SessionMcpMode::Unknown),
+        ),
+        (
+            "SessionMcpReloadOutcome",
+            reads_as(unseen_tag(), SessionMcpReloadOutcome::Unknown),
+        ),
+        (
+            "SessionMcpResourceContent",
+            reads_as(unseen_tag(), SessionMcpResourceContent::Unknown),
+        ),
+        (
+            "SessionMcpStatus",
+            reads_as(unseen(), SessionMcpStatus::Unknown),
+        ),
+        (
+            "SessionReportData",
+            reads_as(unseen_tag(), SessionReportData::Unknown),
+        ),
+        ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        (
+            "StoreSelectedBy",
+            reads_as(unseen(), StoreSelectedBy::Unknown),
+        ),
+        (
+            "SummaryRequestPath",
+            reads_as(unseen(), SummaryRequestPath::Unknown),
+        ),
+        ("SyncItem", reads_as(unseen_tag(), SyncItem::Unknown)),
+        ("SyncItemState", reads_as(unseen(), SyncItemState::Unknown)),
+        (
+            "ToolCardStatus",
+            reads_as(unseen(), ToolCardStatus::Unknown),
+        ),
+        ("ToolContent", reads_as(unseen_tag(), ToolContent::Unknown)),
+        ("ToolFact", reads_as(unseen_kind(), ToolFact::Unknown)),
+        ("ToolFamily", reads_as(unseen(), ToolFamily::Unknown)),
+        ("ToolHeader", reads_as(unseen_kind(), ToolHeader::Unknown)),
+        ("ToolKind", reads_as(unseen(), ToolKind::Unknown)),
+        (
+            "ToolSchemaOrigin",
+            reads_as(unseen_tag(), ToolSchemaOrigin::Unknown),
+        ),
+        ("ToolStatus", reads_as(unseen(), ToolStatus::Unknown)),
+        (
+            "TreeRowContent",
+            reads_as(unseen_kind(), TreeRowContent::Unknown),
+        ),
+        ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
+        ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
+        (
+            "UncheckedReason",
+            reads_as(unseen(), UncheckedReason::Unknown),
+        ),
+        (
+            "UnsteerOutcome",
+            reads_as(unseen(), UnsteerOutcome::Unknown),
+        ),
+        (
+            "UntrackedEffectKind",
+            reads_as(unseen(), UntrackedEffectKind::Unknown),
+        ),
+        ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
+        (
+            "WorktreeVerdict",
+            reads_as(unseen_kind(), WorktreeVerdict::Unknown),
         ),
     ];
 
@@ -469,6 +443,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(open, cases.iter().map(|(name, _)| *name).collect());
+    assert!(
+        cases.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "list each case at its enum's name, so two changes that each add one merge cleanly"
+    );
     for (name, reads_unknown) in cases {
         assert!(
             reads_unknown,

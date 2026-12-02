@@ -21,11 +21,26 @@ The first request must be `rho/hello`. Any other request before it gets `Handsha
 A hello also declares what the connection is for and what it does ([#1780](https://github.com/matthewyjiang/rho/issues/1780)), which hold for the connection's life:
 
 - `role` is `frontend`, a person's client such as a terminal UI or an editor's agent host, or `agent`, session control that starts, prompts, and watches sessions for a model, as `rho mcp serve` and the `sessions` tool do.
-- `capabilities` lists what the connection does. The only one is `answer`: answering a session's approvals and questions with `rho/session/answer`, holding their timeouts with `rho/session/hold`, acting on a [surface](#surfaces) with `rho/session/surface_action`, handling saved keys with `rho/sync/export` and `rho/sync/compare` ([below](#copying-saved-keys-to-another-daemon)), writing a config table with `rho/config/table/set` ([below](#provider-profiles-aliases-and-favorites)), writing MCP servers with `rho/mcp/config/set` ([below](#copying-mcp-servers)), starting one to test it with `rho/mcp/probe` ([below](#testing-an-mcp-server)), and writing hooks with `rho/hooks/config/set` ([below](#editing-hooks-one-at-a-time)) or `rho/hooks/file/set` ([below](#the-user-s-hooks-file)). Any of these methods from a connection that did not declare it gets `CapabilityRequired`, and nothing is done.
+- `capabilities` lists what the connection does. The only one is `answer`, which these methods need; one from a connection that did not declare it gets `CapabilityRequired`, and nothing is done:
+  - `rho/browser/close`: driving a session's browser ([below](#a-session-s-browser))
+  - `rho/browser/control`: driving a session's browser ([below](#a-session-s-browser))
+  - `rho/browser/input`: driving a session's browser ([below](#a-session-s-browser))
+  - `rho/browser/navigate`: driving a session's browser ([below](#a-session-s-browser))
+  - `rho/browser/tab`: driving a session's browser ([below](#a-session-s-browser))
+  - `rho/config/table/set`: writing a config table ([below](#provider-profiles-aliases-and-favorites))
+  - `rho/hooks/config/set`: writing hooks ([below](#editing-hooks-one-at-a-time))
+  - `rho/hooks/file/set`: writing hooks ([below](#the-user-s-hooks-file))
+  - `rho/mcp/config/set`: writing MCP servers ([below](#copying-mcp-servers))
+  - `rho/mcp/probe`: starting an MCP server to test it ([below](#testing-an-mcp-server))
+  - `rho/session/answer`: answering a session's approvals and questions
+  - `rho/session/hold`: holding the timeouts of a session's approvals and questions
+  - `rho/session/surface_action`: acting on a [surface](#surfaces)
+  - `rho/sync/compare`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
+  - `rho/sync/export`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
 
 A role bounds the capabilities a hello may declare: an `agent` may not declare `answer`, and a hello that does gets `InvalidParams` and is not accepted. So an approval or a plan approval waits for a person, whichever agent drives the session. The one exception is a question, which the session that started the asking one may answer ([below](#a-session-answering-another-s-question)), and so may an agent outside any session, such as a host of `rho mcp serve` ([below](#an-agent-answering-a-question)). A role is declared, not proven. The socket is private to its user and any of that user's processes may declare any role, so this keeps a client to its part; it does not confine a process that can open the socket itself.
 
-`rho/session/answer`, `rho/session/hold`, `rho/session/surface_action`, `rho/sync/export`, `rho/sync/compare`, `rho/config/table/set`, `rho/mcp/config/set`, `rho/mcp/probe`, `rho/hooks/config/set`, and `rho/hooks/file/set` are the only methods that need a capability (`answer`, which only a person's `frontend` connection may declare). `rho/session/answer_question` needs none: it takes only a question's answers, from the session that started the asking one, which the daemon checks against its jobs ([below](#a-session-answering-another-s-question)). Nor does `rho/session/answer_question_by_agent`, which takes only a question's answers too, from an agent outside any session ([below](#an-agent-answering-a-question)). Every other method is open to both roles, and that is intended: an `agent` connection may change the daemon's settings with `rho/config/set` and the other [settings](#settings) methods, and reconfigure a session with `rho/session/configure`. Agents legitimately tune the sessions they run, and since a role is declared, not authenticated, refusing these methods would stop no process that wanted to call them. Custom per-method permissions for connections may come later, after the beta ([#1810](https://github.com/matthewyjiang/rho/issues/1810)).
+Only those methods need a capability (`answer`, which only a person's `frontend` connection may declare). `rho/session/answer_question` needs none: it takes only a question's answers, from the session that started the asking one, which the daemon checks against its jobs ([below](#a-session-answering-another-s-question)). Nor does `rho/session/answer_question_by_agent`, which takes only a question's answers too, from an agent outside any session ([below](#an-agent-answering-a-question)). Every other method is open to both roles, and that is intended: an `agent` connection may change the daemon's settings with `rho/config/set` and the other [settings](#settings) methods, and reconfigure a session with `rho/session/configure`. Agents legitimately tune the sessions they run, and since a role is declared, not authenticated, refusing these methods would stop no process that wanted to call them. Custom per-method permissions for connections may come later, after the beta ([#1810](https://github.com/matthewyjiang/rho/issues/1810)).
 
 A hello may also name the client's `build`: which wire it speaks, as an opaque string. While the protocol version stays at 0.1 until the beta, two builds of one version can speak different wires, and this tells them apart. The `rho-protocol` crate sends the hash of the schema it was built with, so two builds with the same schema have the same id; compare ids only for equality, since they have no order. When the hello names a build other than the daemon's, the daemon still accepts it, and its answer carries `skew`: requests may fail, and `skew.restart` says what restarting the daemon would cost at that moment, counted as for `VersionMismatch`, without the connecting client. A hello with no `build` gets no `skew`.
 
@@ -916,7 +931,7 @@ A session's commands run with its client's environment, not the daemon's ([#1659
 
 ## Errors
 
-Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC's own.
+Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC's own; rho's follow in name order.
 
 | Code | Name | Meaning |
 | --- | --- | --- |
@@ -925,39 +940,39 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32601 | `MethodNotFound` | The daemon does not implement the method. |
 | -32602 | `InvalidParams` | The params do not match the method's, or one is invalid, such as a `cwd` that is not a directory. |
 | -32603 | `InternalError` | The daemon failed while handling a valid request. |
-| -32000 | `HandshakeRequired` | A request other than `rho/hello` came before the handshake. |
-| -32001 | `VersionMismatch` | The protocol versions are incompatible; `data` says which side to change and, when that is the daemon, what restarting it would cost. |
-| -32003 | `SessionNotFound` | No session is saved under the id. |
-| -32004 | `SessionBusy` | The session already has a turn under way (for a prompt or a delete), a settings change waiting or applying (for a delete), a delete under way, or, for a delete, background work running or a run it started unfinished; or another job, such as a subagent run, writes the saved session a prompt, an attach, or a delete would touch. |
-| -32005 | `NotSteerable` | No model request is taking input. |
-| -32006 | `SteerRefused` | The running turn refused the steering input, or a request to withdraw a steer. |
-| -32007 | `DaemonStopping` | The daemon is stopping, or restarting in place, and starts nothing new. |
-| -32008 | `SessionOpenFailed` | The daemon could not open the session: for example, the config is invalid, the workspace does not define the agent a new session asks for, the agent a saved session was saved as, or the one `/agent:<name>` rebound it from, changed or is gone, or the session is a workflow node's, which only its workflow continues. |
-| -32009 | `TurnEnded` | The turn ended before it began; `data` is its outcome. |
-| -32011 | `InputNotOpen` | The input request is not open: another client answered it first, it timed out, or the turn withdrew it. |
-| -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. Also a subagent's session while a run of that subagent in the daemon writes it. |
-| -32013 | `EnvironmentOverride` | A variable in the asking client's environment holds the auth profile's credential, or `RHO_CREDENTIAL_STORE`, in that environment or the daemon's own, chooses the credential store, so saving or deleting one, or choosing another store, would change nothing; `data.variable` names it. |
-| -32014 | `KeyRefused` | The provider rejected the API key, and nothing was saved; the message says what failed. |
-| -32015 | `CredentialStoreUnavailable` | The credential store could not be opened, read, or written, as when the OS keyring is locked or the daemon has no session D-Bus to reach it. `rho/daemon/status` says why; `rho/auth/choose_store` chooses another store. |
-| -32016 | `SessionNotLoaded` | The daemon has not loaded the session, which a settings change needs; attach to it first. |
-| -32017 | `LoginBusy` | The daemon is already signing in to the auth profile; wait for that login to finish. |
-| -32018 | `LoginNotFound` | No login under way has the id: it ended, or never started. |
-| -32019 | `SignInRequired` | The daemon could not open the session because its model's auth profile has no usable credentials: none are saved or set, they could not be read, or the provider refused them. Sign in, then try again. A session whose setup's `sign_in` is `later` opens signed out instead. |
-| -32020 | `ProjectTrustMismatch` | The prompting client's project trust (the `RHO_TRUST_PROJECT_*` variables in its `environment`) is not the session's, so no turn started and the session is as it was. `data` names the variables only the session's trust has (`session_only`) and those only the client's has (`client_only`). Open another session, or prompt with the session's trust. |
+| -32034 | `AgentNotForSessions` | `rho/session/new` named an agent whose definition names another runtime than rho's; only that runtime's built-in agent runs a session on it. `data` is `{agent, runtime}`: open the session with `runtime` instead ([session runtimes](#session-runtimes)). |
+| -32023 | `CapabilityRequired` | The method needs a capability this connection's `rho/hello` did not declare, such as `rho/session/answer` from a connection of role `agent`. Nothing was done; a connection keeps what it declared. |
 | -32021 | `ConfigConflict` | The settings changed since the `revision` a `rho/config/set` sent, a hooks file since the one a `rho/hooks/file/set` or `rho/hooks/config/set` sent, the table since the one a `rho/config/table/set` sent, or the MCP servers since the one a `rho/mcp/config/set` sent, so nothing was written. Read them again, then resend. |
 | -32022 | `ConfigInvalid` | The settings file is not valid TOML, so the daemon cannot merge a change into it and wrote nothing. Fix it by hand; `rho/config/get` lists where it fails. For `rho/hooks/config/*`, the hooks file is not UTF-8 or valid TOML, or cannot be split into hooks by `id`, and for `rho/hooks/file/get` it is not UTF-8; fix it by hand. |
-| -32023 | `CapabilityRequired` | The method needs a capability this connection's `rho/hello` did not declare, such as `rho/session/answer` from a connection of role `agent`. Nothing was done; a connection keeps what it declared. |
-| -32024 | `PluginNotFound` | No plugin of that name is in the plugins roots of the scope the request names, or a git-installed plugin's package is gone from its root. |
-| -32025 | `PluginExists` | A plugin of the same name is where an install would put it, so nothing was installed; `data` names it (`name`, `path`). Install again with `force` to replace it. |
-| -32026 | `PluginUntrusted` | An update names a project plugin, and the client's environment does not trust the project, so nothing was fetched. |
-| -32027 | `PluginInvalid` | What an install or update fetched or names is not a plugin package: no `plugin.json`, an invalid manifest, no package where the source says, or an update that would bring a package of another name; or `rho/plugins/set_enabled` names a `rejected` plugin. Nothing was changed. |
-| -32028 | `PluginFetchFailed` | `git` is not installed on the daemon's machine, or could not fetch or check out the repository; the message carries what `git` said. Nothing was changed. |
-| -32029 | `SealRecipientGone` | The daemon holds no private key for the sealed bundle's recipient (`rho/sync/compare`, `rho/sync/import_keys`): it expired, a request already used it, or the daemon restarted. Nothing was opened; ask for a new recipient and export again. |
-| -32030 | `SyncNotFound` | The daemon keeps no journal for the `sync` named (`rho/sync/status`, `revert`, `discard`): a later sync replaced it, it expired, or it was fully reverted or discarded. Nothing was changed. |
 | -32031 | `ConversationMoved` | The session's conversation moved on since the `tip` a `rho/session/rewind` names: a turn ended, a node was selected, or a change saved a row. Nothing was changed. Preview the rewind again and send the new `tip`. |
-| -32032 | `NotDriver` | The agent drives the session's browser, so a person's `rho/browser/input`, `navigate`, or `tab` was refused. Take the browser over with `rho/browser/control` first. |
+| -32015 | `CredentialStoreUnavailable` | The credential store could not be opened, read, or written, as when the OS keyring is locked or the daemon has no session D-Bus to reach it. `rho/daemon/status` says why; `rho/auth/choose_store` chooses another store. |
+| -32007 | `DaemonStopping` | The daemon is stopping, or restarting in place, and starts nothing new. |
 | -32033 | `EngineUnsupported` | What runs the session cannot do what the request needs. The message says why; `data` is `{capability, engine}` ([what a session's runtime can do](#what-a-session-s-runtime-can-do)). |
-| -32034 | `AgentNotForSessions` | `rho/session/new` named an agent whose definition names another runtime than rho's; only that runtime's built-in agent runs a session on it. `data` is `{agent, runtime}`: open the session with `runtime` instead ([session runtimes](#session-runtimes)). |
+| -32013 | `EnvironmentOverride` | A variable in the asking client's environment holds the auth profile's credential, or `RHO_CREDENTIAL_STORE`, in that environment or the daemon's own, chooses the credential store, so saving or deleting one, or choosing another store, would change nothing; `data.variable` names it. |
+| -32000 | `HandshakeRequired` | A request other than `rho/hello` came before the handshake. |
+| -32011 | `InputNotOpen` | The input request is not open: another client answered it first, it timed out, or the turn withdrew it. |
+| -32014 | `KeyRefused` | The provider rejected the API key, and nothing was saved; the message says what failed. |
+| -32017 | `LoginBusy` | The daemon is already signing in to the auth profile; wait for that login to finish. |
+| -32018 | `LoginNotFound` | No login under way has the id: it ended, or never started. |
+| -32032 | `NotDriver` | The agent drives the session's browser, so a person's `rho/browser/input`, `navigate`, or `tab` was refused. Take the browser over with `rho/browser/control` first. |
+| -32005 | `NotSteerable` | No model request is taking input. |
+| -32025 | `PluginExists` | A plugin of the same name is where an install would put it, so nothing was installed; `data` names it (`name`, `path`). Install again with `force` to replace it. |
+| -32028 | `PluginFetchFailed` | `git` is not installed on the daemon's machine, or could not fetch or check out the repository; the message carries what `git` said. Nothing was changed. |
+| -32027 | `PluginInvalid` | What an install or update fetched or names is not a plugin package: no `plugin.json`, an invalid manifest, no package where the source says, or an update that would bring a package of another name; or `rho/plugins/set_enabled` names a `rejected` plugin. Nothing was changed. |
+| -32024 | `PluginNotFound` | No plugin of that name is in the plugins roots of the scope the request names, or a git-installed plugin's package is gone from its root. |
+| -32026 | `PluginUntrusted` | An update names a project plugin, and the client's environment does not trust the project, so nothing was fetched. |
+| -32020 | `ProjectTrustMismatch` | The prompting client's project trust (the `RHO_TRUST_PROJECT_*` variables in its `environment`) is not the session's, so no turn started and the session is as it was. `data` names the variables only the session's trust has (`session_only`) and those only the client's has (`client_only`). Open another session, or prompt with the session's trust. |
+| -32029 | `SealRecipientGone` | The daemon holds no private key for the sealed bundle's recipient (`rho/sync/compare`, `rho/sync/import_keys`): it expired, a request already used it, or the daemon restarted. Nothing was opened; ask for a new recipient and export again. |
+| -32004 | `SessionBusy` | The session already has a turn under way (for a prompt or a delete), a settings change waiting or applying (for a delete), a delete under way, or, for a delete, background work running or a run it started unfinished; or another job, such as a subagent run, writes the saved session a prompt, an attach, or a delete would touch. |
+| -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. Also a subagent's session while a run of that subagent in the daemon writes it. |
+| -32003 | `SessionNotFound` | No session is saved under the id. |
+| -32016 | `SessionNotLoaded` | The daemon has not loaded the session, which a settings change needs; attach to it first. |
+| -32008 | `SessionOpenFailed` | The daemon could not open the session: for example, the config is invalid, the workspace does not define the agent a new session asks for, the agent a saved session was saved as, or the one `/agent:<name>` rebound it from, changed or is gone, or the session is a workflow node's, which only its workflow continues. |
+| -32019 | `SignInRequired` | The daemon could not open the session because its model's auth profile has no usable credentials: none are saved or set, they could not be read, or the provider refused them. Sign in, then try again. A session whose setup's `sign_in` is `later` opens signed out instead. |
+| -32006 | `SteerRefused` | The running turn refused the steering input, or a request to withdraw a steer. |
+| -32030 | `SyncNotFound` | The daemon keeps no journal for the `sync` named (`rho/sync/status`, `revert`, `discard`): a later sync replaced it, it expired, or it was fully reverted or discarded. Nothing was changed. |
+| -32009 | `TurnEnded` | The turn ended before it began; `data` is its outcome. |
+| -32001 | `VersionMismatch` | The protocol versions are incompatible; `data` says which side to change and, when that is the daemon, what restarting it would cost. |
 
 ## Versions and compatibility
 
