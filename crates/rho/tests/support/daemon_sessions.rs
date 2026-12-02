@@ -2047,7 +2047,7 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
 // one turn, lists its own task as its child title while it waits, before
 // its run can title itself.
 // Owner: daemon child jobs.
-// Unix: the first run waits in a shell loop.
+// Unix: each run waits in a shell loop until `go` exists.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_subagent_shows_as_its_task() {
@@ -2055,53 +2055,60 @@ async fn a_queued_subagent_shows_as_its_task() {
     sandbox.set_config("bypass", "agent_concurrency = 1\n");
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
-    // Each run's prompt is a call too: the first holds the only slot until
-    // `go` exists.
-    let blocking = serde_json::json!({
-        "id": "wait",
-        "name": "bash",
-        "arguments": {"command": "while [ ! -e go ]; do sleep 0.02; done"},
-    })
-    .to_string();
-    let queued_task = serde_json::json!({
-        "id": "echo",
-        "name": "bash",
-        "arguments": {"command": "echo queued"},
-    })
-    .to_string();
-    let delegate = |id: &str, prompt: &str| {
+    // Each run's prompt is a call too, and each waits for `go`: the calls
+    // run together, so either run may take the only slot while the other
+    // queues. Their tasks differ, so a child shown as its sibling's task
+    // fails.
+    let task = |id: &str| {
+        serde_json::json!({
+            "id": id,
+            "name": "bash",
+            "arguments": {"command": "while [ ! -e go ]; do sleep 0.02; done"},
+        })
+        .to_string()
+    };
+    let delegate = |id: &str| {
         serde_json::json!({
             "id": id,
             "name": "agent",
-            "arguments": {"agent_id": "default", "prompt": prompt},
+            "arguments": {"agent_id": "default", "prompt": task(id)},
         })
     };
     // One turn calls `agent` twice; the fixture makes both calls.
-    let calls = serde_json::json!([
-        delegate("first", &blocking),
-        delegate("second", &queued_task),
-    ]);
+    let calls = serde_json::json!([delegate("first"), delegate("second")]);
     sandbox.prompt_tool_call(&client, &session, &calls).await;
-    let queued = sandbox
-        .poll_until("the second subagent to queue", async || {
-            client
+    let (queued, running) = sandbox
+        .poll_until("one subagent to run and the other to queue", async || {
+            let children: Vec<_> = client
                 .request::<JobList>(&JobListParams {})
                 .await
                 .unwrap()
                 .jobs
                 .into_iter()
-                .find(|job| job.state == JobState::Queued && job.kind == JobKind::Subagent)
-                .and_then(|job| job.child)
+                .filter(|job| job.kind == JobKind::Subagent)
+                .collect();
+            let child = |state| {
+                children
+                    .iter()
+                    .find(|job| job.state == state)
+                    .and_then(|job| job.child.clone())
+            };
+            child(JobState::Queued).zip(child(JobState::Running))
         })
         .await;
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     settled_job(&sandbox, &client, &session).await;
 
-    assert_eq!(
-        queued,
+    let shown_as = |title: String| {
         ChildInfo::new(ChildRole::Delegated)
             .running_as("default", AgentRuntime::Rho)
-            .titled(queued_task),
+            .titled(title)
+    };
+    let mut both = [queued, running];
+    both.sort_by(|a, b| a.title.cmp(&b.title));
+    assert_eq!(
+        both,
+        [shown_as(task("first")), shown_as(task("second"))],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
