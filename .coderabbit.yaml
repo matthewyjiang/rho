@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews a pull request only when someone comments `@coderabbitai review`.
+# `inheritance` keeps every other setting from the CodeRabbit app instead of schema defaults.
+inheritance: true
+reviews:
+  auto_review:
+    enabled: false
