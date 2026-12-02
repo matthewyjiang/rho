@@ -1,0 +1,473 @@
+//! The tools of rho's that a daemon session serves the agent that runs it
+//! on another runtime, over the ACP connection
+//! ([`crate::acp_runtime::agent_tools`]). Each call runs in the session as
+//! the session's own tool call would: under its permission mode and its
+//! hooks, with what needs approval and what a tool asks put to the person
+//! as the session's input requests (see `acp_asks.rs`).
+//!
+//! The tools live with the session, not the turn, as a Rho session's do:
+//! its subagents, processes and browser tabs outlive the turn that started
+//! them, and an allow for the session holds for its later turns. Each turn
+//! serves them from a tool host wired for the mode the turn runs in
+//! ([`ServedTools::turn`]), and rewired when the agent leaves plan mode
+//! mid-turn ([`TurnTools::leave_plan`]).
+//!
+//! The agent gets `questionnaire`, `process`, `agent` and `agents`,
+//! `sessions` without recall (it compacts its own context), `workflow`,
+//! `rho`, `skill`, the browser tools, the pull request links,
+//! `fetch_content` and `get_search_content`. It keeps its own files, shell,
+//! web search and plan. What needs rho's own loop (`codemode`,
+//! `tool_search`, plan exit, MCP reloads) stays out, as does what needs the
+//! daemon to wake the session (`watch_pull_request`): nothing tells the
+//! agent of its children's completions, which it reads with `agents`.
+//!
+//! No tool grants the agent more than its definition does: what reaches
+//! beyond the session is served only to a definition that gives Claude the
+//! same reach, its tools listed bare (`SERVED`). What runs any command or
+//! starts agents or sessions that do (`process`, `agent`, `agents`,
+//! `sessions`, `workflow`, the browser) needs `Bash`; `get_search_content`,
+//! which reads what the web gave, needs `WebFetch`; `fetch_content`, which
+//! also reads GitHub signed in with the session's token and clones with
+//! `git`, needs both.
+
+use std::{collections::HashSet, ffi::OsString, path::PathBuf, sync::Arc};
+
+use rho_sdk::{
+    tool::{Tool, ToolInvocationSource},
+    ApprovalRequestReceiver, ApprovalSession, SessionId, ToolHost, Workspace,
+};
+use tokio::sync::{mpsc, watch};
+
+use super::open::RunServices;
+use crate::{
+    acp_runtime::agent_tools::AgentTools,
+    added_dirs::AddedDirs,
+    agent::{AgentCapabilities, ToolCapability},
+    app::{
+        agent_binding::{BoundRuntime, ExternalAgent},
+        policy::AppPolicy,
+        sdk_config::WorkspaceOptions,
+        session_assembly::{ApprovalInputs, SessionApproval},
+        session_events::runtime_model,
+        session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
+        subagent_pool::SubagentPool,
+        workflow_cli::workflow_tool_service,
+    },
+    config::Config,
+    diagnostics::RuntimeDiagnostics,
+    hooks::HookPipeline,
+    permission::PermissionMode,
+    prompt::agent_session::ServedToolGuide,
+    session::{Session as StoredSession, SessionPersistence},
+    session_environment::SessionEnvironment,
+    tools::{
+        sdk_registry::{AppToolSet, DelegationConfig, ToolCaller, ToolSetOptions},
+        workflow_tracker::WorkflowRunTracker,
+    },
+};
+
+mod calls;
+
+pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
+use calls::{TurnCalls, TurnHost};
+
+/// The capabilities whose tools the agent is served, as far as the
+/// session's config leaves them, each with the Claude tools a definition
+/// must list, bare, for its agent to get them: none for a tool that only
+/// reaches the person or reads rho's own state and the skills rho lists.
+const SERVED: [(ToolCapability, &[&str]); 12] = [
+    (ToolCapability::Questionnaire, &[]),
+    (ToolCapability::Rho, &[]),
+    (ToolCapability::Skill, &[]),
+    (ToolCapability::PullRequests, &[]),
+    // They run any command, or start agents or sessions that do.
+    (ToolCapability::Process, &["Bash"]),
+    (ToolCapability::Agent, &["Bash"]),
+    (ToolCapability::Agents, &["Bash"]),
+    (ToolCapability::Sessions, &["Bash"]),
+    (ToolCapability::Workflow, &["Bash"]),
+    (ToolCapability::Browser, &["Bash"]),
+    // It reads what the web gave.
+    (ToolCapability::GetSearchContent, &["WebFetch"]),
+    // It reads the web, and GitHub signed in with the session's token,
+    // cloning with `git`: what `gh` and `git` do through `Bash`.
+    (ToolCapability::FetchContent, &["Bash", "WebFetch"]),
+];
+
+/// What the agent of a Claude definition with `claude_tools` is served of
+/// `available`, the host tools the session's config leaves it, on a client
+/// that shows `questions` or not: no wider grant than its definition's. A
+/// grant counts only bare: `Bash(git *)` runs some commands, not any.
+fn served_capabilities(
+    available: &AgentCapabilities,
+    questions: QuestionSupport,
+    claude_tools: &[String],
+) -> AgentCapabilities {
+    let granted = |grant: &str| claude_tools.iter().any(|tool| tool == grant);
+    AgentCapabilities::new(
+        SERVED
+            .into_iter()
+            .filter(|(_, grants)| grants.iter().all(|grant| granted(grant)))
+            .map(|(capability, _)| capability)
+            .filter(|capability| available.contains(capability))
+            .filter(|capability| match questions {
+                QuestionSupport::Available => true,
+                // A client that shows no questions gets no tool that asks
+                // them.
+                QuestionSupport::Unavailable => *capability != ToolCapability::Questionnaire,
+            })
+            .collect(),
+    )
+}
+
+/// What a session's served tools are built from as it opens.
+pub(super) struct ToolsSetup<'a> {
+    pub(super) config: Config,
+    pub(super) config_path: PathBuf,
+    pub(super) environment: SessionEnvironment,
+    /// Where the delegated agents take capacity: the session's pool.
+    pub(super) subagent_pool: SubagentPool,
+    pub(super) services: RunServices<'a>,
+    /// The host tools the session's config leaves it.
+    pub(super) available: AgentCapabilities,
+    pub(super) questions: QuestionSupport,
+}
+
+impl ToolsSetup<'_> {
+    /// The tools session `id`, saved as `file`, serves `agent`: none for an
+    /// agent whose runtime is not known to take MCP servers over its
+    /// connection.
+    pub(super) fn serve(
+        self,
+        id: &SessionId,
+        file: &StoredSession,
+        agent: &ExternalAgent,
+    ) -> Option<ServedTools> {
+        let claude_tools = match agent.agent().runtime() {
+            BoundRuntime::ClaudeCli { tools, .. } => tools.as_slice(),
+            // agy is not known to advertise `mcpCapabilities.acp`, and its
+            // fixtures do not: serving it would only tell each turn that
+            // the agent got none of the tools.
+            BoundRuntime::Antigravity { .. } => return None,
+            // Rho's loop serves its own tools.
+            BoundRuntime::Rho { .. } => return None,
+        };
+        let identity = agent.agent().artifact_identity();
+        let Self {
+            config,
+            config_path,
+            environment,
+            subagent_pool,
+            services,
+            available,
+            questions,
+        } = self;
+        let cwd = file.cwd().to_path_buf();
+        let capabilities = served_capabilities(&available, questions, claude_tools);
+        // What the `rho` tool reports the session running on.
+        let diagnostics = RuntimeDiagnostics::new(&config);
+        diagnostics.update_identity(
+            &identity.provider,
+            runtime_model(identity.model.as_deref()),
+            config.reasoning,
+        );
+        diagnostics.update_agent(&identity.agent_id, &identity.agent_fingerprint);
+        // The session's hooks gate and hear the calls, as a Rho session's.
+        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone());
+        if let Some(hooks) = &hooks {
+            diagnostics.attach_hooks(hooks);
+        }
+        let tracker = WorkflowRunTracker::new();
+        let options = ToolSetOptions::new(capabilities)
+            .caller(ToolCaller::ExternalAgent)
+            .environment(environment.clone())
+            .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .browser(crate::browser::Browsers::session(services.browsers, id))
+            .workflow_tracker(tracker.clone())
+            .delegation(DelegationConfig::new(
+                cwd.clone(),
+                config_path.clone(),
+                /*catalog*/ None,
+                subagent_pool.clone(),
+            ))
+            .workflow(workflow_tool_service(
+                cwd.clone(),
+                Some(config_path),
+                tracker,
+                subagent_pool,
+                environment.clone(),
+            ));
+        let set = AppToolSet::new(&config, diagnostics, options);
+        set.bind_session_search(id.as_str());
+        if let Some(manager) = set.subagents() {
+            manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
+        }
+        set.workflow_tracker().bind_parent_session(id.to_string());
+        let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
+        let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
+        let names = served.iter().map(|tool| tool.spec().name).collect();
+        let workspace = WorkspaceOptions { root: cwd.clone() }
+            .build_workspace(&AddedDirs::default())
+            .map_err(|error| format!("could not open the session's workspace: {error}"));
+        Some(ServedTools {
+            set,
+            served,
+            listed,
+            names: Arc::new(names),
+            session: id.clone(),
+            workspace,
+            cwd,
+            config,
+            environment,
+            hooks,
+            wired: None,
+        })
+    }
+}
+
+/// `tool` as an MCP server lists it.
+fn listed(tool: &Arc<dyn Tool>) -> rmcp::model::Tool {
+    let spec = tool.spec();
+    let schema = match spec.input_schema {
+        serde_json::Value::Object(schema) => schema,
+        _ => serde_json::Map::new(),
+    };
+    rmcp::model::Tool::new(spec.name, spec.description, schema)
+}
+
+/// The tools a session serves its agent, for as long as it is loaded.
+pub(super) struct ServedTools {
+    /// Owns the tools and what they started.
+    set: AppToolSet,
+    served: Vec<Arc<dyn Tool>>,
+    listed: Arc<[rmcp::model::Tool]>,
+    names: Arc<HashSet<String>>,
+    session: SessionId,
+    cwd: PathBuf,
+    /// The workspace calls run in, or why the session has none.
+    workspace: Result<Workspace, String>,
+    /// The session's config, whatever mode it names.
+    config: Config,
+    environment: SessionEnvironment,
+    /// The session's hooks, if it has any.
+    hooks: Option<HookPipeline>,
+    /// The approvals and grants of the mode the calls last ran in; none
+    /// before the first turn.
+    wired: Option<Wired>,
+}
+
+/// The served tools' wiring for one mode.
+struct Wired {
+    /// The mode, and the write grants its policy remembers.
+    permission: SessionPermission,
+    /// Who answers the calls' approvals: none in a mode whose policy
+    /// decides alone.
+    session: Option<ApprovalSession>,
+    /// The approvals a person answers, in a mode that asks them.
+    receiver: Option<ApprovalRequestReceiver>,
+}
+
+impl ServedTools {
+    /// What the instructions say of the tools, and the skills they list,
+    /// found off the async runtime: finding them reads the skill folders.
+    pub(super) async fn guide(&self) -> ServedToolGuide {
+        let tools: Vec<String> = self.served.iter().map(|tool| tool.spec().name).collect();
+        if !tools.iter().any(|name| name == "skill") {
+            return ServedToolGuide {
+                tools,
+                skills: Vec::new(),
+            };
+        }
+        let cwd = self.cwd.clone();
+        let trust = self.environment.project_trust();
+        let skills = tokio::task::spawn_blocking(move || {
+            crate::skills::discover_with_home(&cwd, crate::paths::home_dir().as_deref(), trust)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not find the session's skills");
+            Vec::new()
+        });
+        ServedToolGuide { tools, skills }
+    }
+
+    /// The tools for one turn in `mode`, whose commands find executables on
+    /// `search_path`.
+    pub(super) async fn turn(
+        &mut self,
+        mode: PermissionMode,
+        search_path: Option<OsString>,
+    ) -> TurnTools<'_> {
+        let host = self.host_in(mode, search_path.clone()).await;
+        let (hosts, host) = watch::channel(host);
+        let (asks, asked) = mpsc::unbounded_channel();
+        let calls = TurnCalls::new(
+            Arc::clone(&self.listed),
+            Arc::clone(&self.names),
+            host,
+            asks,
+        );
+        TurnTools {
+            tools: self,
+            hosts,
+            calls: Arc::new(calls),
+            asked,
+            search_path,
+        }
+    }
+
+    /// Runs later calls in `mode` under `config`, read as a client sets the
+    /// mode: Auto set again rewires, so a classifier model picked since
+    /// takes effect, as in a Rho session. A mode that cannot run keeps the
+    /// wiring as it was; each turn in it then tells its calls why.
+    pub(super) async fn reapply(&mut self, mode: PermissionMode, config: Config) {
+        self.config = config;
+        if let Err(why) = self.rewire(mode, SameMode::RebuildAuto).await {
+            tracing::debug!(session = %self.session, %why, "rho's tools keep their mode");
+        }
+    }
+
+    /// The host calls in `mode` run on, rewired first if the last wiring
+    /// was of another mode.
+    async fn host_in(&mut self, mode: PermissionMode, search_path: Option<OsString>) -> TurnHost {
+        self.rewire(mode, SameMode::Keep).await?;
+        self.host(search_path)
+    }
+
+    /// Wires the approvals and policy of `mode`, keeping the last wiring
+    /// when it is of the same mode and `same` keeps it: an allow for the
+    /// session holds while the mode does. Write grants carry over as a Rho
+    /// session's do. Fails, keeping the wiring as it was, for Auto when no
+    /// classifier model can run.
+    async fn rewire(&mut self, mode: PermissionMode, same: SameMode) -> Result<(), String> {
+        let credentials = self.environment.credentials();
+        let moved = match &self.wired {
+            Some(wired) => wired
+                .permission
+                .move_to(mode, &self.config, credentials.as_ref(), same),
+            None => ModeMove::first(mode, &self.config, credentials.as_ref()).map(Some),
+        }
+        .map_err(|error| format!("rho's tools cannot run in this mode: {error}"))?;
+        let Some(moved) = moved else {
+            return Ok(());
+        };
+        let SessionApproval { session, receiver } = ApprovalPolicy::Host.wire(ApprovalInputs {
+            config: moved.config.clone(),
+            workspace_root: self.cwd.clone(),
+            usage_recording: crate::usage::default_recording().await,
+            session_writes: moved.writes.clone(),
+            credentials,
+        });
+        // Children the session starts from here on run in its mode, as a
+        // Rho session's do.
+        if let Some(manager) = self.set.subagents() {
+            manager.update_permission_mode(mode);
+        }
+        let permission = match self.wired.take() {
+            Some(Wired { mut permission, .. }) => {
+                permission.take(moved);
+                permission
+            }
+            None => moved.into_permission(self.cwd.clone()),
+        };
+        self.wired = Some(Wired {
+            permission,
+            session,
+            receiver,
+        });
+        Ok(())
+    }
+
+    /// A host for calls as wired, whose commands find executables on
+    /// `search_path`.
+    fn host(&self, search_path: Option<OsString>) -> TurnHost {
+        let workspace = self.workspace.clone()?;
+        let Some(wired) = &self.wired else {
+            return Err("rho's tools have no approvals wired".to_owned());
+        };
+        let permission = &wired.permission;
+        let mut builder = ToolHost::builder()
+            .workspace(workspace)
+            .workspace_policy(AppPolicy::for_mode(
+                permission.mode,
+                permission.writes.clone(),
+                search_path,
+            ))
+            .session_id(self.session.clone())
+            // The agent's model made the call: a tool holds back what only
+            // a person may start, as for a Rho model's call.
+            .invocation_source(ToolInvocationSource::Model);
+        if let Some(session) = &wired.session {
+            builder = builder.approval_session(session.clone());
+        }
+        if let Some(hooks) = &self.hooks {
+            builder = hooks.attach_tool_host(builder);
+        }
+        for tool in &self.served {
+            builder = builder.tool_shared(Arc::clone(tool));
+        }
+        builder.build().map_err(|error| error.to_string())
+    }
+
+    /// Stops what the tools started (subagents, processes, browser tabs),
+    /// then the session's hooks, once they ran what they heard.
+    pub(super) async fn shutdown(self) {
+        let Self { set, hooks, .. } = self;
+        set.shutdown().await;
+        if let Some(hooks) = hooks {
+            hooks.shutdown(crate::hooks::DRAIN_GRACE).await;
+        }
+    }
+}
+
+/// One turn's side of the session's served tools.
+pub(super) struct TurnTools<'a> {
+    tools: &'a mut ServedTools,
+    /// Swaps the host the turn's calls start on.
+    hosts: watch::Sender<TurnHost>,
+    calls: Arc<TurnCalls>,
+    asked: mpsc::UnboundedReceiver<ServedAsk>,
+    search_path: Option<OsString>,
+}
+
+impl TurnTools<'_> {
+    /// What the turn's run serves its agent.
+    pub(super) fn agent_tools(&self) -> Arc<dyn AgentTools> {
+        Arc::clone(&self.calls) as Arc<dyn AgentTools>
+    }
+
+    /// The person approved the agent's plan into `mode`: the calls the
+    /// turn starts from now on run in it, as the rest of the agent's turn
+    /// does, and so do the children they start. Called before the agent
+    /// hears of the approval, so none of its later calls runs in plan mode;
+    /// calls under way keep the mode they started in. Plan mode requests
+    /// no approvals (its policy denies what it would ask), so they lose
+    /// none with the old wiring; their questions go to the turn as before.
+    pub(super) async fn leave_plan(&mut self, mode: PermissionMode) {
+        let host = self.tools.host_in(mode, self.search_path.clone()).await;
+        // The plan-mode host it replaces is dropped; calls under way hold their own.
+        drop(self.hosts.send_replace(host));
+    }
+
+    /// The next thing a call asks or tells the turn.
+    pub(super) async fn next(&mut self) -> Option<ServedAsk> {
+        // The approvals of the mode wired now, in a mode a person answers.
+        let approvals = self
+            .tools
+            .wired
+            .as_mut()
+            .and_then(|wired| wired.receiver.as_mut());
+        let asked = &mut self.asked;
+        tokio::select! {
+            Some(approval) = async { approvals?.recv().await } => {
+                Some(ServedAsk::Approval(approval))
+            }
+            Some(told) = asked.recv() => Some(told),
+            else => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "acp_tools_tests.rs"]
+mod tests;

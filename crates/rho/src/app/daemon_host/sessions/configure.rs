@@ -189,7 +189,15 @@ impl Sessions {
         let runtime = match runtime {
             Engine::Rho(runtime) => runtime,
             Engine::Acp(turns) => {
+                let mode_change = matches!(change, Change::PermissionMode(_));
                 let changed = agent_change(&session, turns, change);
+                // The tools the session serves its agent take the mode now,
+                // reading the classifier models as they are now, as a Rho
+                // session's mode change does.
+                if let (true, Ok(_)) = (mode_change, &changed) {
+                    let config = session.config_for_permission_change().await;
+                    turns.reapply_served_mode((*config).clone()).await;
+                }
                 drop(held);
                 return changed.map(|options| (options, None));
             }

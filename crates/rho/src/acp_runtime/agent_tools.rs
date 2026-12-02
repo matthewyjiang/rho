@@ -78,10 +78,6 @@ pub(crate) trait AgentTools: Send + Sync {
 
 /// One `tools/call` the agent made.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the daemon's session tool host reads calls")
-)]
 pub(crate) struct AgentToolCall {
     pub(crate) name: String,
     pub(crate) arguments: Map<String, Value>,

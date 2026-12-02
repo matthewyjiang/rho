@@ -1,0 +1,106 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_plan",
+          "title": "Ready to code?",
+          "kind": "switch_mode",
+          "status": "pending",
+          "rawInput": {
+            "plan": "Run the command"
+          }
+        }
+      },
+      {
+        "step": "permission",
+        "call": {
+          "toolCallId": "toolu_plan",
+          "title": "Ready to code?",
+          "kind": "switch_mode",
+          "rawInput": {
+            "plan": "Run the command"
+          }
+        },
+        "options": [
+          {
+            "optionId": "default",
+            "name": "Yes, and manually approve edits",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "plan",
+            "name": "No, keep planning",
+            "kind": "reject_once"
+          }
+        ]
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_run",
+          "requestId": "run",
+          "method": "tools/call",
+          "params": {
+            "name": "process",
+            "arguments": {
+              "action": "start",
+              "command": "touch served-planned"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-planned-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

@@ -1,6 +1,7 @@
 //! The instructions rho gives the agent that runs a daemon session on
 //! another runtime, each turn: its session definition's text, how to write
-//! for rho's clients, and the AGENTS.md files it does not read itself
+//! for rho's clients, how to use the tools of rho's the turn serves it, and
+//! the AGENTS.md files and skills it does not find itself
 //! ([`crate::prompt::agent_session`]).
 //!
 //! A runtime that takes a resumed session's system prompt anew (agy) gets
@@ -13,22 +14,30 @@
 
 use std::path::Path;
 
-use crate::app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions};
+use crate::{
+    app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions},
+    prompt::agent_session::ServedToolGuide,
+};
 
 /// The instructions the agent's session last got, kept in the session's
 /// folder for a runtime that keeps the first ones.
 const INSTRUCTIONS_FILE: &str = "instructions.md";
 
 /// Gives `launch`, whose overrides are set, the session's instructions, for
-/// the session whose folder is `artifacts`. Returns what to keep once the
+/// the session whose folder is `artifacts`, with how to use `served`, the
+/// tools of rho's the launch serves, if any. Returns what to keep once the
 /// turn shows the agent got them.
 #[must_use = "the instructions are kept only once the turn completes"]
-pub(super) fn instruct(launch: &mut ExternalLaunch, artifacts: &Path) -> Option<Unkept> {
+pub(super) fn instruct(
+    launch: &mut ExternalLaunch,
+    artifacts: &Path,
+    served: Option<&ServedToolGuide>,
+) -> Option<Unkept> {
     let home = crate::paths::home_dir();
     let SessionInstructions {
         text: instructions,
         resumed,
-    } = launch.give_session_instructions(home.as_deref());
+    } = launch.give_session_instructions(home.as_deref(), served);
     let path = artifacts.join(INSTRUCTIONS_FILE);
     match (resumed, launch.resumes()) {
         (ResumedInstructions::Refreshed, _) => return None,

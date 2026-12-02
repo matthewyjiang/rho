@@ -160,6 +160,8 @@ Everything Claude-specific travels in `session/new` `_meta`:
 
 Rho also sets `MCP_TOOL_TIMEOUT` to the largest value Claude Code accepts, about 24.8 days, so a call to a tool Rho serves Claude over the ACP connection (MCP-over-ACP, server `rho`) waits as long as the tool runs, as Rho's own tool calls do, instead of failing at Claude's default of 60 s.
 
+Delegated runs are served no tools of Rho's. A [daemon session that runs on Claude Code](/daemon#external-agent-sessions) is: `questionnaire`, `skill` and others, plus `process`, `agent`, `sessions`, `workflow` and the browser tools when its definition's `tools:` include a bare `Bash`, `get_search_content` with a bare `WebFetch`, and `fetch_content` with both. Each call runs as the session's own tool call, in its permission mode and under your Rho hooks, its approvals and questions reaching you as the session's input requests.
+
 The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the prompt's stop reason, not the exit code.
 
 Rho does not check sign-in before a run. A signed-out or expired login fails the run at the prompt with `Authentication required`; run `/login claude-code`.

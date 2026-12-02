@@ -29,3 +29,16 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `rho-claude-replies-first` in its first process and
   `rho-claude-replies-resumed` in each process that resumes it, asking
   nothing.
+- `session_tools.json`: a daemon session on Claude Code that takes MCP
+  servers over its connection (`mcpCapabilities.acp`), as claude-agent-acp
+  does, and discovers and lists rho's server while it sets the session up.
+  Its one turn calls the served `questionnaire`
+  (one `color` choice, tool call `toolu_rho_ask`) and then the served
+  `process` to start `touch served-go` (tool call `toolu_rho_run`), and
+  replies `rho-claude-tools-done`.
+- `session_tools_plan.json`: `session_tools.json`'s setup, for a session a
+  person opened in Plan. Its one turn asks to leave plan mode (tool call
+  `toolu_plan`, kind `switch_mode`, plan `Run the command`, with
+  `allow_once` and `reject_once` options), then calls the served `process`
+  to start `touch served-planned` (tool call `toolu_rho_run`), and replies
+  `rho-claude-planned-done`.
