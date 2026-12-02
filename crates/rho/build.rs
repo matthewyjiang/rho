@@ -10,6 +10,18 @@ fn main() {
         return;
     }
 
+    // `#[tokio::main]` polls the whole program on the main thread, which
+    // Windows starts with 1 MiB of stack where Linux and macOS give 8 MiB.
+    // Measured on Linux: an unoptimized `rho run` needs 1000-1004 KiB of it,
+    // nearly all the poll frames of opening a session, and Windows frames
+    // are no smaller, so its debug builds overflow. Give rho.exe the 8 MiB
+    // the other systems do.
+    match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+        Ok("msvc") => println!("cargo:rustc-link-arg-bin=rho=/STACK:8388608"),
+        Ok("gnu") => println!("cargo:rustc-link-arg-bin=rho=-Wl,--stack,8388608"),
+        _ => {}
+    }
+
     let mut resource = winresource::WindowsResource::new();
     resource.set("FileDescription", "Rho Coding Agent");
     resource.set("ProductName", "Rho");
