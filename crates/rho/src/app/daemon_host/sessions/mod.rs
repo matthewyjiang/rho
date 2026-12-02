@@ -144,7 +144,7 @@ use feed::{attach_response, Feed};
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
-use job_record::SessionJobRecord;
+use job_record::{JobOpening, SessionJobRecord};
 use open::open_failed;
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
@@ -665,11 +665,15 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        let opening = JobOpening {
+            agent,
+            title: entry.feed.title(),
+        };
         let refused = {
             let mut loaded = self.loaded();
             match self
                 .refuse_when_stopping()
-                .and_then(|()| job.claim(&self.jobs, &session, agent))
+                .and_then(|()| job.claim(&self.jobs, &session, opening))
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);

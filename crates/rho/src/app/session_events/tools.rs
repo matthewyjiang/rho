@@ -7,7 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{Location, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus};
+use rho_protocol::{
+    Location, SessionCall, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus,
+};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use rho_tools::{
     apply_patch::{parse_patch, Hunk},
@@ -22,7 +24,7 @@ use crate::{
         agent::starts_subagent,
         plan_exit,
         process::{starts_process, ProcessManager},
-        sessions::{names_one_session, result_session},
+        sessions::{result_session, session_call},
         todo,
     },
 };
@@ -194,18 +196,19 @@ pub(super) fn saved_session(
     status: ToolStatus,
     text: &str,
 ) -> Option<ToolContent> {
-    let named = call.name == SESSIONS_TOOL
-        && status == ToolStatus::Completed
-        && names_one_session(&call.arguments);
-    named.then(|| session_content(text)).flatten()
+    if call.name != SESSIONS_TOOL || status != ToolStatus::Completed {
+        return None;
+    }
+    session_content(text, session_call(&call.arguments)?)
 }
 
-/// The session a `sessions` call's result `text` names.
-fn session_content(text: &str) -> Option<ToolContent> {
+/// The session a `sessions` call's result `text` names, which the call did
+/// to as `call` says.
+fn session_content(text: &str, call: SessionCall) -> Option<ToolContent> {
     let session = result_session(text)?;
-    Some(ToolContent::Session(SessionRef::new(
-        rho_protocol::SessionId::new(session),
-    )))
+    Some(ToolContent::Session(
+        SessionRef::new(rho_protocol::SessionId::new(session)).called(call),
+    ))
 }
 
 /// The calls of a run under way that link what they started or acted on,
@@ -223,7 +226,8 @@ pub(super) struct CallLinks {
 enum Link {
     Process,
     Subagent,
-    Session,
+    /// A `sessions` call naming one session, which it did to as it says.
+    Session(SessionCall),
 }
 
 impl CallLinks {
@@ -250,8 +254,11 @@ impl CallLinks {
             Link::Process
         } else if starts_subagent(name) {
             Link::Subagent
-        } else if name == SESSIONS_TOOL && arguments.is_some_and(names_one_session) {
-            Link::Session
+        } else if name == SESSIONS_TOOL {
+            let Some(call) = arguments.and_then(session_call) else {
+                return;
+            };
+            Link::Session(call)
         } else {
             return;
         };
@@ -279,8 +286,8 @@ impl CallLinks {
             Link::Subagent if succeeded => {
                 subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent)
             }
-            Link::Session if succeeded => session_content(text?),
-            Link::Subagent | Link::Session => None,
+            Link::Session(call) if succeeded => session_content(text?, call),
+            Link::Subagent | Link::Session(_) => None,
         }
     }
 

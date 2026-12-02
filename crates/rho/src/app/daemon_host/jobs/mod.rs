@@ -221,6 +221,13 @@ pub(super) struct JobRecord {
     /// record an earlier daemon wrote until its session reopens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) agent: Option<JobAgent>,
+    /// What the job shows as: a subagent run's title, once its status
+    /// names it, and a session job's session title, as it last opened, was
+    /// titled or renamed. `None` until it is titled, for a workflow's
+    /// drive, and in a record an earlier daemon wrote: for good for a
+    /// subagent run's, and until it reopens for a session job's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -372,6 +379,7 @@ impl JobRecord {
             worktree_removed_at: None,
             resume_after_restart: false,
             agent: None,
+            title: None,
             keeping: Keeping::Stored,
         }
     }

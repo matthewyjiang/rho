@@ -143,10 +143,15 @@ impl Sessions {
         };
         let title = renamed.ok_or_else(|| not_found(&id))?;
         let loaded = self.loaded().get(&id).cloned();
-        if let Some(session) = loaded {
-            session
-                .feed
-                .publish([wire::SessionEvent::TitleChanged { title }]);
+        match loaded {
+            Some(session) => session.retitle(title),
+            // Its job's record names it as the rename did, though nothing
+            // has it loaded to tell.
+            None => {
+                if let SessionJob::Last(job) = self.jobs.session_job(&id) {
+                    self.jobs.set_title(&job.id, &title);
+                }
+            }
         }
         Ok(SessionRenameResponse {})
     }
@@ -592,6 +597,17 @@ fn open_in_a_client(id: &SessionId) -> RpcError {
 
 fn busy(message: &str) -> RpcError {
     RpcError::new(ErrorCode::SessionBusy, message)
+}
+
+impl LoadedSession {
+    /// Tells the session's clients it is titled `title` now, and records
+    /// the title on its job, where the job list reads it once the session
+    /// unloads.
+    pub(super) fn retitle(&self, title: String) {
+        self.jobs.set_title(&self.job, &title);
+        self.feed
+            .publish([wire::SessionEvent::TitleChanged { title }]);
+    }
 }
 
 #[cfg(test)]

@@ -1668,6 +1668,13 @@
         },
         "role": {
           "$ref": "#/$defs/ChildRole"
+        },
+        "title": {
+          "description": "What the child shows as: a subagent's or workflow node's task, as\nits run is titled, and a started session's title, as it was last\ntitled or renamed through the daemon. Kept once the child ends,\nunloads or the daemon restarts, unlike [`JobLive::title`]. Absent\nuntil the child is titled. A child an earlier daemon recorded has\nnone: a started session's until it reopens or the daemon renames\nit, a subagent's for good.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11231,6 +11238,26 @@
       ],
       "type": "object"
     },
+    "SessionCall": {
+      "anyOf": [
+        {
+          "const": "started",
+          "description": "The call started the session: a `new`.",
+          "type": "string"
+        },
+        {
+          "const": "named",
+          "description": "The call named a session there before it, which it acted on or\nfollowed: a `prompt`, `steer`, `wait`, `read`, `answer` or `cancel`.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
+    },
     "SessionCancelParams": {
       "description": "Params of [`SESSION_CANCEL`].",
       "properties": {
@@ -14281,6 +14308,17 @@
     "SessionRef": {
       "description": "A session another session's call names, as [`ToolContent::Session`]\ncarries it.",
       "properties": {
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the call did to the session: started it, or named one there\nbefore it. Absent from a daemon before 3.10."
+        },
         "session": {
           "$ref": "#/$defs/SessionId"
         }

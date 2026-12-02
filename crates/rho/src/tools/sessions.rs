@@ -66,19 +66,32 @@ impl Route {
         })
     }
 
-    /// Whether the call acts on, follows, or opens one session the daemon
-    /// has, which its result names as `session`: every control action but
-    /// `list`. A history `read`'s `session` is a search handle.
-    pub(crate) fn names_one_session(self) -> bool {
+    /// What the call does to the one session the daemon has that its
+    /// result names as `session`: a `new` starts it, and every other
+    /// control action but `list` acts on or follows one there before it.
+    /// `None` for a call that names no one session: a `list`, and history,
+    /// whose `read` names a search handle as `session`.
+    pub(crate) fn session_call(self) -> Option<rho_protocol::SessionCall> {
         use crate::app::session_control::Action as Control;
-        matches!(self, Self::Control(action) if action != Control::List)
+        match self {
+            Self::Control(Control::New) => Some(rho_protocol::SessionCall::Started),
+            Self::Control(
+                Control::Read
+                | Control::Prompt
+                | Control::Steer
+                | Control::Cancel
+                | Control::Wait
+                | Control::Answer,
+            ) => Some(rho_protocol::SessionCall::Named),
+            Self::Control(Control::List) | Self::History(_) => None,
+        }
     }
 }
 
-/// Whether a call with `arguments` names one session (see
-/// [`Route::names_one_session`]).
-pub(crate) fn names_one_session(arguments: &serde_json::Value) -> bool {
-    Route::of(arguments).is_some_and(Route::names_one_session)
+/// What a call with `arguments` does to the one session it names, if it
+/// names one (see [`Route::session_call`]).
+pub(crate) fn session_call(arguments: &serde_json::Value) -> Option<rho_protocol::SessionCall> {
+    Route::of(arguments)?.session_call()
 }
 
 /// A call's result `content` read as `T`: its JSON, which a control

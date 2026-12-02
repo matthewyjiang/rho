@@ -5,6 +5,14 @@ use crate::app::daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterEr
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
+/// What a session's job records of it as the session opens.
+pub(super) struct JobOpening {
+    /// The agent it runs as.
+    pub(super) agent: JobAgent,
+    /// The title it opens with, its saved one, if it has one.
+    pub(super) title: Option<String>,
+}
+
 /// How a session's turns are recorded once it is added.
 pub(super) enum SessionJobRecord {
     /// On a new job, registered as the session is added.
@@ -22,19 +30,21 @@ impl SessionJobRecord {
     }
 
     /// Records the job in `jobs` as the one of `session`'s turns, which
-    /// run as `agent`, refusing it when the registry no longer agrees, as
+    /// open as `opening` says, refusing it when the registry no longer agrees, as
     /// when another job began writing the session while it reopened
     /// (#1661).
     pub(super) fn claim(
         self,
         jobs: &JobRegistry,
         session: &SessionId,
-        agent: JobAgent,
+        opening: JobOpening,
     ) -> Result<(), RpcError> {
+        let JobOpening { agent, title } = opening;
         match (self, jobs.session_job(session)) {
             (Self::Register(record), SessionJob::New) => {
                 let record = JobRecord {
                     agent: Some(agent),
+                    title,
                     ..record
                 };
                 jobs.register(record).map_err(|error| match error {
@@ -52,6 +62,9 @@ impl SessionJobRecord {
                 // same.
                 jobs.set_grant(&record.id, record.grant);
                 jobs.set_agent(&record.id, agent);
+                if let Some(title) = title {
+                    jobs.set_title(&record.id, &title);
+                }
                 Ok(())
             }
             (_, SessionJob::Busy(job)) => Err(writing(&job, session)),

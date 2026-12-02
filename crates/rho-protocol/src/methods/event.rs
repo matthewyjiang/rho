@@ -580,12 +580,45 @@ pub enum ToolContent {
 #[non_exhaustive]
 pub struct SessionRef {
     pub session: super::SessionId,
+    /// What the call did to the session: started it, or named one there
+    /// before it. Absent from a daemon before 3.10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<SessionCall>,
 }
 
 impl SessionRef {
+    /// The session `session`, named by a call that does not say how.
     pub fn new(session: super::SessionId) -> Self {
-        Self { session }
+        Self {
+            session,
+            call: None,
+        }
     }
+
+    /// The session, named by a call that did to it as `call` says.
+    pub fn called(self, call: SessionCall) -> Self {
+        Self {
+            call: Some(call),
+            ..self
+        }
+    }
+}
+
+/// What a `sessions` call did to the session it names, as
+/// [`SessionRef::call`] says. Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionCall {
+    /// The call started the session: a `new`.
+    Started,
+    /// The call named a session there before it, which it acted on or
+    /// followed: a `prompt`, `steer`, `wait`, `read`, `answer` or `cancel`.
+    Named,
+    /// A kind a newer daemon sends.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// One piece of a prompt or a user message.
