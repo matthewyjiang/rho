@@ -7,6 +7,9 @@ use super::{
     PromptSource, PromptSourceKind,
 };
 
+/// Heads one chain of AGENTS.md files in a prompt.
+pub(super) const AGENTS_MD_HEADER: &str = "\nAdditional instructions from AGENTS.md files follow. More specific files appear later and take precedence:\n";
+
 #[derive(Clone)]
 pub(super) struct ProjectInstructions {
     cwd: PathBuf,
@@ -69,7 +72,7 @@ impl ProjectInstructions {
         // Separate chains are concatenated once directories are added, so
         // "later wins" would let one tree's root override another's leaf.
         text.push_str(if self.added_dirs.is_empty() {
-            "\nAdditional instructions from AGENTS.md files follow. More specific files appear later and take precedence:\n"
+            AGENTS_MD_HEADER
         } else {
             "\nAdditional instructions from AGENTS.md files follow. The user's global file applies everywhere. Each project file applies to its own directory and everything below it. Where files conflict, the file in the deeper directory takes precedence; files in unrelated directories do not override each other:\n"
         });

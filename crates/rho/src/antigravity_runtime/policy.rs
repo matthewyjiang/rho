@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 use agent_client_protocol::v1::schema::{
     AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{
     acp_runtime::{
         permission::PermissionDecision, AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer,
         SessionConfigChoice,
     },
-    agent::AntigravityTool,
+    agent::{AntigravityTool, PromptPolicy},
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
     permission::PermissionMode,
 };
@@ -35,6 +35,11 @@ pub(crate) struct AntigravityAcpPolicy {
     tools: Vec<AntigravityTool>,
     permission_mode: PermissionMode,
     cwd: PathBuf,
+    /// Travels as `_meta.antigravity.systemPrompt.append`, which agy adds
+    /// to its own system prompt on `session/new` and again on each
+    /// `session/resume`, so a resumed session takes the current text.
+    /// Recorded against agy 1.5.16 (ACP server 1.5.21).
+    system_prompt: PromptPolicy,
     /// Set by `prepare`; permission requests before it fail closed.
     prepared: Option<Prepared>,
 }
@@ -50,12 +55,14 @@ impl AntigravityAcpPolicy {
         tools: Vec<AntigravityTool>,
         permission_mode: PermissionMode,
         cwd: PathBuf,
+        system_prompt: PromptPolicy,
     ) -> Self {
         Self {
             model,
             tools,
             permission_mode,
             cwd,
+            system_prompt,
             prepared: None,
         }
     }
@@ -86,6 +93,12 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     }
 
     fn prepare(&mut self, run_dir: &Path) -> Result<(), String> {
+        if let PromptPolicy::Replace(_) = self.system_prompt {
+            return Err(
+                "antigravity: `prompt: replace` is unsupported: agy only appends to its system prompt"
+                    .into(),
+            );
+        }
         // Binding refuses these first; checking again keeps a run that skipped
         // binding closed, and fails through the terminal artifact.
         let fence = AntigravityFence::new(self.permission_mode, &self.tools)
@@ -106,6 +119,17 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     /// "Authentication required".
     fn auth_method(&self, _advertised: &[AuthMethod]) -> Option<AuthMethodId> {
         None
+    }
+
+    fn session_meta(&self) -> Option<agent_client_protocol::v1::schema::Meta> {
+        match &self.system_prompt {
+            PromptPolicy::Extend(text) if !text.trim().is_empty() => {
+                json!({"antigravity": {"systemPrompt": {"append": text}}})
+                    .as_object()
+                    .cloned()
+            }
+            PromptPolicy::Extend(_) | PromptPolicy::Replace(_) => None,
+        }
     }
 
     fn session_mode(&self) -> Option<SessionModeId> {

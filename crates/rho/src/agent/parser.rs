@@ -90,7 +90,7 @@ pub(crate) fn parse_definition(
     };
 
     match runtime {
-        // ACP `session/prompt` has no system-role override.
+        // agy only appends to its system prompt.
         AgentRuntime::Antigravity => {
             if let PromptPolicy::Replace(_) = &prompt {
                 return Err(AgentCatalogError::at_field(

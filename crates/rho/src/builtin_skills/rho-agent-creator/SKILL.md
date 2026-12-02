@@ -72,7 +72,7 @@ An Antigravity model the server does not offer fails the run before the prompt a
 
 ## 6. Prompt
 
-Ask `extend` (append to the standard Rho prompt) or `replace` (body is the whole system prompt, must be self-contained) with `default: "extend"` and `default_selection: "focused"`. Skip the question for Antigravity: only `extend` is valid, and the body is prepended to the first prompt.
+Ask `extend` (append to the standard Rho prompt) or `replace` (body is the whole system prompt, must be self-contained) with `default: "extend"` and `default_selection: "focused"`. Skip the question for Antigravity: only `extend` is valid, and the body is appended to agy's own system prompt.
 
 Draft a concise body: role first, then operating rules, boundaries, and completion expectations. For external runtimes, the final child message returns verbatim to the parent, so demand a self-contained result.
 

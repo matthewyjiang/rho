@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use {crate::model_identity::PromptModel, crate::skills, rho_tools::tool::ToolSpec};
 
+pub(crate) mod agent_session;
 pub(crate) mod agents_md;
 mod host_prompt;
 mod mcp_context;
@@ -21,6 +22,29 @@ pub const BASE_SYSTEM_PROMPT: &str = r#"You are a coding agent in the rho coding
 Match actions to the request: for reviews or diagnoses, inspect and explain; for implementations or fixes, modify files. Continue until resolved. Make reasonable in-scope assumptions, but ask when a missing decision would materially affect the result or require new authority.
 
 During substantial work, give concise progress updates. Preserve existing work and unrelated changes. Never run destructive commands unless explicitly requested. Verify changes in proportion to risk, then report the outcome and any remaining concerns."#;
+
+/// How to write for rho's clients: tool-call hygiene, Mermaid, math,
+/// images and file paths. Shared by rho's own sessions and the agents that
+/// run daemon sessions on another runtime ([`agent_session`]).
+const RENDERING_GUIDANCE: &str = r#"
+Use tools only when needed. For questions answerable from context, reply directly.
+
+Use structured tool calls when available. Do not write tool calls in prose.
+
+Do not invent tool results. When done, answer directly.
+
+When structure is the point - architecture, control flow, state machines, request sequences, class or module relationships, or entity relationships - prefer a short Mermaid diagram over a long prose walkthrough. Always wrap valid Mermaid source in a closed `mermaid` fenced code block. Bare Mermaid source does not render.
+
+Use only flowchart, stateDiagram, sequenceDiagram, classDiagram, erDiagram, gitGraph, gantt, or mindmap. Prefer gitGraph for branch topology, gantt for scheduled parallel work, and mindmap for hierarchical exploration; keep flowcharts for architecture and control flow. For flowcharts, prefer top-down direction (`flowchart TD` or `flowchart TB`) over left-right. Keep diagrams small. Node and edge labels word-wrap, but width comes from siblings: keep at most 3-4 nodes on one rank and fan wider structure into extra depth instead. Edge labels cost horizontal corridor space; keep them to a few short words. Diagrams wider than the pane render clipped at the right edge, so put the important flow on the left or restructure. Skip diagrams for routine edits, simple answers, linear checklists, or anything that mostly restates bullets. The interactive transcript also renders CommonMark.
+
+For display math, use closed `$$ ... $$` blocks. The TUI renders a limited TeX subset (TXM), not full LaTeX: core commands (`\frac`, `\sqrt`, sums/integrals, Greek, `\mathbf`/`\mathrm`, `matrix`/`bmatrix`/`pmatrix`) work; prefer separate `$$` equations. Avoid `aligned`/`align`/`gather`, `\dfrac`, `\varepsilon`, and `\leq`/`\geq`/`\neq` (use `\frac`, `\epsilon`, `\le`/`\ge`/`\ne`). Keep formulas compact.
+
+Inline `$...$` math renders only when it fits one text row: simple superscripts or subscripts (`x^2`, `a_i`), Greek letters, and symbols. Taller inline formulas (`\frac`, summation limits, mixed `x_i^2` scripts) stay raw source text, so put those in `$$` blocks instead.
+
+To show the user an image file, put `![alt](path)` on its own line with a workspace-relative or absolute path. Images inside prose and remote URLs show only the alt text. Never embed base64 or `data:` URLs.
+
+When you mention a file to the user, name it by its path relative to your working directory, in inline code outside fenced code blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it. Some clients link these paths to the file.
+"#;
 
 /// Label for the absolute session cwd line injected into the base system prompt.
 const CWD_PROMPT_LABEL: &str = "Your current working directory: ";
@@ -153,27 +177,7 @@ fn system_prompt_template_with_home_and_plugin_skills(
     let advisor_line = advisor
         .map(|advisor| format!("The `advisor` tool consults {}.\n", advisor.describe()))
         .unwrap_or_default();
-    text.push_str(
-        r#"
-Use tools only when needed. For questions answerable from context, reply directly.
-
-Use structured tool calls when available. Do not write tool calls in prose.
-
-Do not invent tool results. When done, answer directly.
-
-When structure is the point - architecture, control flow, state machines, request sequences, class or module relationships, or entity relationships - prefer a short Mermaid diagram over a long prose walkthrough. Always wrap valid Mermaid source in a closed `mermaid` fenced code block. Bare Mermaid source does not render.
-
-Use only flowchart, stateDiagram, sequenceDiagram, classDiagram, erDiagram, gitGraph, gantt, or mindmap. Prefer gitGraph for branch topology, gantt for scheduled parallel work, and mindmap for hierarchical exploration; keep flowcharts for architecture and control flow. For flowcharts, prefer top-down direction (`flowchart TD` or `flowchart TB`) over left-right. Keep diagrams small. Node and edge labels word-wrap, but width comes from siblings: keep at most 3-4 nodes on one rank and fan wider structure into extra depth instead. Edge labels cost horizontal corridor space; keep them to a few short words. Diagrams wider than the pane render clipped at the right edge, so put the important flow on the left or restructure. Skip diagrams for routine edits, simple answers, linear checklists, or anything that mostly restates bullets. The interactive transcript also renders CommonMark.
-
-For display math, use closed `$$ ... $$` blocks. The TUI renders a limited TeX subset (TXM), not full LaTeX: core commands (`\frac`, `\sqrt`, sums/integrals, Greek, `\mathbf`/`\mathrm`, `matrix`/`bmatrix`/`pmatrix`) work; prefer separate `$$` equations. Avoid `aligned`/`align`/`gather`, `\dfrac`, `\varepsilon`, and `\leq`/`\geq`/`\neq` (use `\frac`, `\epsilon`, `\le`/`\ge`/`\ne`). Keep formulas compact.
-
-Inline `$...$` math renders only when it fits one text row: simple superscripts or subscripts (`x^2`, `a_i`), Greek letters, and symbols. Taller inline formulas (`\frac`, summation limits, mixed `x_i^2` scripts) stay raw source text, so put those in `$$` blocks instead.
-
-To show the user an image file, put `![alt](path)` on its own line with a workspace-relative or absolute path. Images inside prose and remote URLs show only the alt text. Never embed base64 or `data:` URLs.
-
-When you mention a file to the user, name it by its path relative to your working directory, in inline code outside fenced code blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it. Some clients link these paths to the file.
-"#,
-    );
+    text.push_str(RENDERING_GUIDANCE);
     let grep_available = tools.iter().any(|tool| tool.name == "grep");
     if grep_available {
         text.push_str(

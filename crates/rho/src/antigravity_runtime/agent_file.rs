@@ -40,8 +40,8 @@ pub(crate) fn write(run_dir: &Path, tools: &[AntigravityTool]) -> io::Result<Run
     Ok(RunAgent { root, name })
 }
 
-/// The agent Markdown. The body is empty: Rho's prompt policy travels in the
-/// first prompt, and agy keeps its default system prompt.
+/// The agent Markdown. The body is empty: agy keeps its default system
+/// prompt, which Rho's prompt policy appends to (see `policy`).
 fn render(name: &str, tools: &[AntigravityTool]) -> String {
     let mut out = format!("---\nname: {name}\ndescription: Rho delegated run.\ntools:\n");
     for tool in tools {

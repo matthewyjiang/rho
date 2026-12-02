@@ -8,7 +8,6 @@ use super::{
     AcpSpawnPlan,
 };
 use crate::{
-    agent::PromptPolicy,
     cli_runtime::{
         agent_event::render::EventRenderer, parent_messages::ParentMessageInbox, read_log_tail,
         status_sink::StatusSink, stream_effect::TerminalResult, BeforeSpawn, CliExecutable,
@@ -29,7 +28,6 @@ use tokio::{
 pub(crate) struct AcpSessionRequest {
     pub(crate) identity: RunArtifactIdentity,
     pub(crate) prompt: String,
-    pub(crate) system_prompt: PromptPolicy,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) cancellation: RunCancellation,
@@ -71,25 +69,20 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
     Ok(sink)
 }
 
-fn prepare<P: AcpAgentPolicy>(
-    request: &AcpSessionRequest,
-    policy: &mut P,
-) -> Result<String, String> {
+fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Result<(), String> {
     let run_dir = request
         .output_file
         .parent()
         .ok_or("acp: result path has no run directory")?;
-    policy.prepare(run_dir)?;
-    match &request.system_prompt {
-        // A resumed session has the instructions its first prompt brought.
-        PromptPolicy::Extend(_) if request.overrides.resume.is_some() => Ok(request.prompt.clone()),
-        PromptPolicy::Extend(system) if !system.trim().is_empty() => {
-            Ok(format!("{system}\n\n{}", request.prompt))
-        }
-        PromptPolicy::Extend(_) => Ok(request.prompt.clone()),
-        PromptPolicy::Replace(_) => Err(
-            "acp: system prompt replacement is unsupported by the session/prompt protocol".into(),
-        ),
+    policy.prepare(run_dir)
+}
+
+/// The run's first prompt as the agent gets it: the overrides' preamble,
+/// which nothing records, then the prompt.
+fn sent_prompt(request: &AcpSessionRequest) -> String {
+    match &request.overrides.preamble {
+        Some(preamble) => format!("{preamble}\n\n{}", request.prompt),
+        None => request.prompt.clone(),
     }
 }
 
@@ -102,7 +95,8 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     if request.cancellation.is_cancelled() {
         return Ok(stopped());
     }
-    let prompt = prepare(request, &mut policy)?;
+    prepare(request, &mut policy)?;
+    let prompt = sent_prompt(request);
     let executable = match request.overrides.executable.take() {
         Some(executable) => executable,
         None => policy.resolve_executable(&request.environment)?,
@@ -265,7 +259,8 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
     let mut sink = open_sink(&mut request, &policy)?;
     let mut renderer = EventRenderer::new(request.cwd.clone());
     let outcome = match prepare(&request, &mut policy) {
-        Ok(prompt) => {
+        Ok(()) => {
+            let prompt = sent_prompt(&request);
             driver::run(
                 channel,
                 policy,

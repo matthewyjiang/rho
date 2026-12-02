@@ -5,8 +5,12 @@
 
 use super::{BoundAgent, BoundRuntime};
 use crate::{
-    acp_runtime::person::Attendance, antigravity_runtime::fence::AntigravityFence,
-    claude_runtime::fence::ClaudeFence, permission::PermissionMode,
+    acp_runtime::person::Attendance,
+    agent::PromptPolicy,
+    antigravity_runtime::fence::AntigravityFence,
+    claude_runtime::fence::ClaudeFence,
+    permission::PermissionMode,
+    prompt::agent_session::{agent_session_instructions, ProjectInstructionFiles},
 };
 
 /// Only [`BoundAgent::into_external`] makes an [`ExternalAgent`].
@@ -233,7 +237,73 @@ impl ExternalAgent {
     }
 }
 
+/// What an agent's session keeps of the system prompt it started with
+/// when a later run resumes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ResumedInstructions {
+    /// It takes the run's: agy appends `_meta.antigravity.systemPrompt` on
+    /// `session/resume` too.
+    Refreshed,
+    /// It keeps the first run's: claude-agent-acp 0.114.0 ignores a system
+    /// prompt on `session/resume`.
+    KeptFromStart,
+}
+
+/// The instructions a run gives its agent, and what a resumed session
+/// keeps of them.
+pub(in crate::app) struct SessionInstructions {
+    pub(in crate::app) text: String,
+    pub(in crate::app) resumed: ResumedInstructions,
+}
+
 impl ExternalLaunch {
+    /// Gives the run rho's instructions for a daemon session's agent
+    /// ([`agent_session_instructions`]) in place of its definition's text.
+    /// Reads the run's attendance from its overrides, so call it once they
+    /// are set.
+    pub(in crate::app) fn give_session_instructions(
+        &mut self,
+        home: Option<&std::path::Path>,
+    ) -> SessionInstructions {
+        let (system_prompt, cwd, project, resumed) = match self {
+            Self::ClaudeCli(request) => {
+                let project = match request.reads_project_instructions() {
+                    true => ProjectInstructionFiles::ReadByAgent,
+                    false => ProjectInstructionFiles::FromRho,
+                };
+                let prompt = &mut request.system_prompt;
+                (
+                    prompt,
+                    &request.cwd,
+                    project,
+                    ResumedInstructions::KeptFromStart,
+                )
+            }
+            // agy reads the project's AGENTS.md itself.
+            Self::Antigravity(request) => (
+                &mut request.system_prompt,
+                &request.cwd,
+                ProjectInstructionFiles::ReadByAgent,
+                ResumedInstructions::Refreshed,
+            ),
+        };
+        let text = match system_prompt {
+            PromptPolicy::Extend(text) => {
+                *text = agent_session_instructions(text, cwd, home, project);
+                text.clone()
+            }
+            // A definition that replaces the agent's system prompt owns all
+            // of it. The session definitions extend.
+            PromptPolicy::Replace(text) => text.clone(),
+        };
+        SessionInstructions { text, resumed }
+    }
+
+    /// Whether the run resumes the agent's session.
+    pub(in crate::app) fn resumes(&mut self) -> bool {
+        self.overrides_mut().resume.is_some()
+    }
+
     /// The seams the run's caller may replace.
     pub(in crate::app) fn overrides_mut(&mut self) -> &mut crate::cli_runtime::CliSessionOverrides {
         match self {

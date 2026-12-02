@@ -39,7 +39,7 @@ flowchart TD
 | `id` | string | no | file stem (`name` in `name.md`) | 1-64 chars; lowercase ASCII letters, digits, single hyphens only; no leading/trailing/double hyphen |
 | `description` | string | yes | - | 1-1024 Unicode characters after trim; empty rejected |
 | `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity`. `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
-| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (ACP has no system-prompt override; use `extend`) |
+| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) |
 | `model-policy` | enum | no | see model rules | Depends on `runtime` (below) |
 | `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude and Antigravity reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option |
 | `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli` and `antigravity` |
