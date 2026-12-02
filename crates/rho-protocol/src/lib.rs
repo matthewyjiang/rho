@@ -105,6 +105,7 @@ mod server;
 mod server_browser;
 mod server_calls;
 mod server_codec;
+mod server_connection;
 mod server_outbox;
 mod server_read;
 mod server_route;
@@ -131,6 +132,11 @@ pub use jsonrpc::{
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use methods::DaemonStatusAnswer;
+pub use methods::{
+    AgentNotForSessions, AgentRuntime, EngineUnsupported, RuntimeInfo, RuntimeListParams,
+    RuntimeListResponse, RuntimeModels, SessionCapability, SessionCapabilityStatus,
+    SessionNewQuery, RUNTIME_LIST,
+};
 pub use methods::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, AuthKeyParams, AuthKeyResponse, AuthLogoutParams,
     AuthLogoutResponse, Budget, CacheWarmProgress, CardTone, Choice, ClientCapability,
@@ -320,7 +326,8 @@ pub use methods::{
 pub use methods::{
     WorktreePruneParams, WorktreePruneResponse, WorktreeReport, WorktreeVerdict, WORKTREE_PRUNE,
 };
-pub use server::{serve_connection, Service, CLOSE_GRACE};
+pub use server::Service;
+pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_settings::SettingsService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,

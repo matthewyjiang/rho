@@ -11,7 +11,7 @@
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
 //! | [`DAEMON_REPLACE`] | [`ReplaceParams`] | [`ReplaceResponse`] |
-//! | [`SESSION_NEW`] | [`SessionNewParams`] | [`SessionNewResponse`] |
+//! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
@@ -53,6 +53,7 @@
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
+//! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
 //! | [`AUTH_LOGOUT`] | [`AuthLogoutParams`] | [`AuthLogoutResponse`] |
@@ -145,6 +146,7 @@ mod plugins;
 mod process;
 mod pull_request;
 mod pull_request_detail;
+mod runtime;
 mod session;
 mod session_hooks;
 mod setup;
@@ -315,17 +317,21 @@ pub use pull_request_detail::{
     PullRequestMergeable, PullRequestPost, PullRequestReview, PullRequestThread,
     PullRequestThreadState, PullRequestVerdict,
 };
+pub use runtime::{
+    AgentNotForSessions, AgentRuntime, EngineUnsupported, RuntimeInfo, RuntimeListParams,
+    RuntimeListResponse, RuntimeModels, SessionCapability, SessionCapabilityStatus, RUNTIME_LIST,
+};
 pub use session::{
     ClientEnvironment, DetachReason, ProjectTrustMismatch, PromptAuthor, Replay,
     SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
     SessionDetachParams, SessionDetachResponse, SessionDetachedParams, SessionEventEnvelope,
     SessionEventParams, SessionForkParams, SessionForkResponse, SessionId, SessionNewParams,
-    SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
-    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSteerParams,
-    SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, SessionWorktree,
-    UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH, SESSION_DETACHED,
-    SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT, SESSION_PROMPT_SENT,
-    SESSION_STEER, SESSION_UNSTEER,
+    SessionNewQuery, SessionNewResponse, SessionObserveParams, SessionPromptAnswer,
+    SessionPromptParams, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
+    SessionSteerParams, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
+    SessionWorktree, UnsteerOutcome, SESSION_ATTACH, SESSION_CANCEL, SESSION_DETACH,
+    SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_NEW, SESSION_OBSERVE, SESSION_PROMPT,
+    SESSION_PROMPT_SENT, SESSION_STEER, SESSION_UNSTEER,
 };
 pub use session_hooks::{
     HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReloadResponse, SESSION_HOOKS_RELOAD,
@@ -466,6 +472,25 @@ impl Method for JobListQueried {
     type Result = JobListResponse;
 }
 
+/// [`SESSION_NEW`] as the daemon reads it, which [`crate::Client::request`]
+/// sends whole: [`SessionNewQuery`], where [`SessionNew`] sends its
+/// [`SessionNewParams`] alone. The schema publishes the method once, under
+/// [`SessionNew`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+///
+/// [`SessionNewParams`] cannot gain fields in a minor, so the query that
+/// carries the runtime travels under this marker until the major.
+pub struct SessionNewQueried;
+
+impl Method for SessionNewQueried {
+    const NAME: &'static str = SESSION_NEW;
+    type Params = SessionNewQuery;
+    type Result = SessionNewResponse;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -548,7 +573,8 @@ protocol! {
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
-        SessionNew = SESSION_NEW: SessionNewParams => SessionNewResponse,
+        // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+        SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse as SessionPromptAnswer,
@@ -595,6 +621,7 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
+        RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
         AuthLogout = AUTH_LOGOUT: AuthLogoutParams => AuthLogoutResponse,

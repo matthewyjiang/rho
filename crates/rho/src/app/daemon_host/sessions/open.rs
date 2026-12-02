@@ -54,7 +54,10 @@ use super::{
     Owner,
 };
 use crate::{
-    agent::{AgentCapabilities, AgentCatalog, AgentDefinition, DEFAULT_AGENT_ID},
+    agent::{
+        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentDefinition, AgentRuntime,
+        DEFAULT_AGENT_ID,
+    },
     app::{
         agent_binding::{
             root_host_tools, AgentBinder, AgentInvocation, AgentRole, BoundAgent, LaunchTools,
@@ -302,6 +305,15 @@ pub(super) async fn open_session(
 /// when signing in can fix it, in Rho's words with the full cause only in
 /// the daemon's log, else `SessionOpenFailed`.
 pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
+    if let Some(refused) = error.downcast_ref::<NotForSessions>() {
+        let data =
+            rho_protocol::AgentNotForSessions::new(refused.agent.clone(), refused.runtime.into());
+        return RpcError::new(
+            ErrorCode::AgentNotForSessions,
+            format!("could not open session: {refused}"),
+        )
+        .with_data(serde_json::to_value(data).expect("an agent refusal serializes"));
+    }
     match CredentialFailure::find(&error) {
         Some(failure) => {
             tracing::warn!(error = format!("{error:#}"), "session needs a sign-in");
@@ -671,7 +683,8 @@ async fn open_runtime(
 /// a reopen never widens a session to another agent's tools (#1661). A
 /// session `/agent:` rebound binds the root it was rebound from, with the
 /// same checks; the runtime then binds the child again under that root's
-/// tools, with the child's own checks.
+/// tools, with the child's own checks. A runtime's session agent is only
+/// checked by id.
 fn bind_saved_agent(
     cwd: &Path,
     config: &Config,
@@ -686,8 +699,27 @@ fn bind_saved_agent(
         return bind_agent(cwd, config, DEFAULT_AGENT_ID, available_tools, environment);
     };
     let agent = bind_agent(cwd, config, &root.id, available_tools, environment)?;
-    root.validate(agent.definition())?;
+    // A runtime's session agent is rho's own, under an id no file takes:
+    // its prompt and tools follow rho's releases, and the agent keeps its
+    // conversation itself, so its sessions reopen on the current one.
+    if session_agent_runtime(&root.id).is_none() {
+        root.validate(agent.definition())?;
+    }
     Ok(agent)
+}
+
+/// A session asked to run as `agent`, a definition on another runtime than
+/// rho's: only that runtime's built-in agent runs a session on it, which
+/// `rho/session/new`'s `runtime` picks. Such an agent runs through the
+/// `agent` tool.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "agent '{agent}' runs on {}, which runs a session only as its built-in agent; open the session on that runtime instead",
+    runtime.as_str()
+)]
+struct NotForSessions {
+    agent: String,
+    runtime: AgentRuntime,
 }
 
 /// Agent `id` of `cwd`'s catalog as `environment`'s project trust finds it,
@@ -702,6 +734,14 @@ fn bind_agent(
 ) -> anyhow::Result<BoundAgent> {
     let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
     let definition = Arc::new(catalog.find(id)?.definition.clone());
+    let runtime = definition.runtime.runtime();
+    if runtime != AgentRuntime::Rho && session_agent_runtime(id).is_none() {
+        return Err(NotForSessions {
+            agent: id.to_owned(),
+            runtime,
+        }
+        .into());
+    }
     AgentBinder::bind_with_credentials(
         definition,
         AgentInvocation {

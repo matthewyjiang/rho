@@ -8,8 +8,8 @@ use crate::{
     methods::{
         AuthLogin, BrowserWatch, ConfigGet, Hello, HelloAnswered, JobListQueried, ModelListMethod,
         SessionAttach, SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams,
-        SessionObserve, AUTH_LOGIN, BROWSER_WATCH, CONFIG_GET, HELLO, JOB_LIST, MODEL_LIST,
-        SESSION_ATTACH, SESSION_DETACH, SESSION_OBSERVE,
+        SessionNewQuery, SessionObserve, AUTH_LOGIN, BROWSER_WATCH, CONFIG_GET, HELLO, JOB_LIST,
+        MODEL_LIST, SESSION_ATTACH, SESSION_DETACH, SESSION_OBSERVE,
     },
     server::Service,
     server_calls::ServiceCall,
@@ -139,7 +139,10 @@ impl Connection {
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {
-                            ServiceCall::NewSession(SessionNewParams { setup, .. })
+                            ServiceCall::NewSession(SessionNewQuery {
+                                params: SessionNewParams { setup, .. },
+                                ..
+                            })
                             | ServiceCall::ForkSession(SessionForkParams { setup, .. }) => {
                                 declared.permit_setup(setup)?;
                             }

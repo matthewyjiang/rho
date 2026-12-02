@@ -19,3 +19,6 @@ stdio.
   resumes `scripted-session` replies `rho-antigravity-session-resumed`.
 - `session_hang.json`: the same session, whose every turn waits for
   `session/cancel`.
+- `session_unresumable.json`: `session.json` without `resumed_turns`, so it
+  advertises no `sessionCapabilities.resume` and a later turn cannot resume
+  the session.

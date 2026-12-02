@@ -48,6 +48,22 @@ fn skips_invalid_user_files_and_blocks_their_ids() {
             message: "reserved for an internal agent",
             blocked_id: None,
         },
+        // The built-in one goes on running sessions on Claude Code.
+        Case {
+            name: "a runtime's session agent id",
+            files: &[(
+                "claude-cli.md",
+                "---
+description: shadow
+runtime: claude-cli
+---
+",
+            )],
+            skipped: "claude-cli.md",
+            field: "id",
+            message: "built-in agent for sessions on that runtime",
+            blocked_id: None,
+        },
     ];
 
     for case in cases {

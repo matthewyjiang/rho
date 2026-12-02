@@ -31,7 +31,7 @@ Use `runtime: claude-cli` when you want that subscription-backed child while the
 
 Skip this feature when you only need "a subagent on Opus" through Rho's normal provider path (API key or another provider). Set `model:` / `provider:` on a `runtime: rho` agent instead. You do not need Claude Code for that.
 
-Claude-cli agents run through the `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of their own, which resumes the Claude session each turn. The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
+Claude-cli agents run through the `agent` tool. A [daemon session](/daemon#external-agent-sessions) on Claude Code, which resumes the Claude session each turn, runs as rho's built-in `claude-cli` agent instead; that id is reserved. The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
 
 ## How to use it
 
@@ -61,7 +61,7 @@ flowchart TD
 
    Or open bare `/login`, pick **Anthropic**, then **Claude Code (delegation only)**. Rho asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai` and never sees or stores the token. Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in).
 
-3. **Write a delegated agent definition** (there is no built-in Claude agent). Run `/agents create` or `/create-agent` for a guided questionnaire, or write a file such as `~/.rho/agents/claude-planner.md`:
+3. **Write a delegated agent definition** (the built-in `claude-cli` agent runs daemon sessions only). Run `/agents create` or `/create-agent` for a guided questionnaire, or write a file such as `~/.rho/agents/claude-planner.md`:
 
    ```markdown
    ---

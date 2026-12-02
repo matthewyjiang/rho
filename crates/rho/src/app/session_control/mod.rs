@@ -61,10 +61,12 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionNew, SessionPrompt, SessionSteer},
+    methods::{
+        JobList, SessionCancel, SessionConfigure, SessionNewQueried, SessionPrompt, SessionSteer,
+    },
     ClientEnvironment, ClientError, ContentBlock, JobId, JobKind, JobListParams, JobSummary,
     ModelRef, SessionCancelParams, SessionChange, SessionConfigureParams, SessionId,
-    SessionNewParams, SessionPromptParams, SessionSetup, SessionSteerParams,
+    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup, SessionSteerParams,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -352,18 +354,33 @@ impl SessionControl {
         workspace: PathBuf,
     ) -> Result<NewResult, ControlError> {
         let content = prompt_content(&params.prompt)?;
+        // Refused before anything opens: such a session runs the agent's
+        // own model.
+        if params.model.is_some()
+            && params
+                .runtime
+                .is_some_and(|runtime| runtime != params::Runtime::Rho)
+        {
+            return Err(ControlError::Invalid(
+                "model is rho's only: a session on another runtime runs its agent's own model"
+                    .to_owned(),
+            ));
+        }
         let _admitted = self.admit(caller, None).await?;
         let opened = self
             .daemon
-            .request::<SessionNew>(&SessionNewParams {
-                cwd: workspace.clone(),
-                environment: Self::child_environment(caller),
-                agent: params.agent,
-                setup: SessionSetup::default(),
-                parent: caller.session.clone(),
-                grant: Some(caller.child_context().into()),
-                worktree: params.worktree,
-            })
+            .request::<SessionNewQueried>(&SessionNewQuery::new(
+                SessionNewParams {
+                    cwd: workspace.clone(),
+                    environment: Self::child_environment(caller),
+                    agent: params.agent,
+                    setup: SessionSetup::default(),
+                    parent: caller.session.clone(),
+                    grant: Some(caller.child_context().into()),
+                    worktree: params.worktree,
+                },
+                params.runtime.map(Into::into),
+            ))
             .await?;
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.

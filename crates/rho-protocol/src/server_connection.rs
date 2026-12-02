@@ -1,0 +1,132 @@
+//! Serving one connection: the reader and the single writer run side by
+//! side until the peer leaves or the daemon shuts down, then the calls
+//! already read finish and the connection closes within [`CLOSE_GRACE`].
+
+use std::{future::Future, sync::Arc, time::Duration};
+
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::{mpsc, watch},
+    task::JoinSet,
+};
+
+use crate::{
+    forward::Forwarders,
+    server_outbox::{self, Outgoing},
+    server_read::{read_requests, Stopped},
+    DaemonInfo, FrameError, MessageReader, MessageWriter, Service,
+};
+
+/// How long a closing connection waits for its peer to take each message
+/// before it gives up on the rest, so a client that stopped reading, such as
+/// a suspended TUI, cannot hold the daemon's stop open.
+//
+// Measured: a client reading a Unix socket decoded 16 MiB of session event
+// lines, as much as a session's whole replay buffer, in 92 ms; one line, at
+// most `MAX_LINE_BYTES`, takes no longer. So this trips only on a peer that
+// is not reading, and still leaves the stop most of its turn drain budget.
+pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
+
+/// Serves one connection until the peer stops sending or `shutdown`
+/// resolves.
+///
+/// Requests are read in order, and `rho/hello` is answered before the next
+/// line is read, so nothing reaches `service` until the handshake succeeds.
+/// A hello that names another build than `info`'s is accepted with a
+/// [`crate::HelloResponse::skew`], whose cost comes from [`Service::skewed`].
+/// After it, each service request runs in its own task and is answered when
+/// it completes: a slow request does not hold up later ones, and responses
+/// may arrive out of order, paired with their requests by id. Every outgoing
+/// message goes through one writer, so frames never interleave.
+///
+/// Requests also *run* concurrently, so a client that needs one request to
+/// take effect before another sends the second only after the first's
+/// response arrives.
+///
+/// `rho/auth/login` likewise answers, then forwards the login's prompt and
+/// end as `rho/auth/login_prompt` and `rho/auth/login_finished`; the
+/// connection's end drops the login's stream, which tells the login its
+/// client left.
+///
+/// `rho/session/attach` and `rho/session/observe` answer, then forward the
+/// session's events as `rho/session/event` notifications, and
+/// `rho/session/detached` when the publisher closes with a reason. Attaching
+/// or observing a session again replaces its forwarder; `rho/session/detach`
+/// stops it. Events a forwarder queued come before the response that
+/// replaced or stopped it, and none come after.
+///
+/// When the peer stops sending, a write fails, or `shutdown` resolves, the
+/// connection stops reading, lets every request it has already read run to
+/// completion, writes the responses it still can, and closes. That is how
+/// the `rho/daemon/stop` acknowledgement reaches the client although the
+/// stop itself resolves `shutdown`. Its forwarders send what their
+/// publishers have already published, and the reason of each publisher
+/// already closed, then end; they never wait for more, so a service that
+/// closes its publishers before `shutdown` resolves tells every attached
+/// client why it was detached. Once they ended, a connection that
+/// `shutdown` closes, whose hello was accepted, sends `rho/daemon/stopping`
+/// with the service's [`Service::ending`], if it has one, after them and
+/// before only the responses still to come. Once it is closing, each write
+/// must finish within [`CLOSE_GRACE`]; a peer that stops reading loses the
+/// rest, and the connection ends with [`FrameError::Stalled`].
+///
+/// Recoverable protocol errors (bad JSON, invalid messages, unknown methods)
+/// get an error response and the connection continues; framing errors end it
+/// once the requests already read are answered.
+///
+/// # Panics
+///
+/// Outside a Tokio runtime, because each request runs in a spawned task.
+pub async fn serve_connection<S, Svc>(
+    stream: S,
+    info: &DaemonInfo,
+    service: Arc<Svc>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), FrameError>
+where
+    S: AsyncRead + AsyncWrite,
+    Svc: Service + 'static,
+{
+    let (reader, writer) = tokio::io::split(stream);
+    let (outbox, inbox) = mpsc::unbounded_channel();
+    let mut calls = JoinSet::new();
+    let forwarders = Arc::new(Forwarders::new());
+    let closing = watch::Sender::new(false);
+    // The writer ends once every sender is gone (the reader's once its
+    // forwarders ended, each forwarder's when the reader stops them, and
+    // each call's when that call has answered) or a write fails.
+    let (read, write) = tokio::join!(
+        async {
+            let read = read_requests(
+                MessageReader::new(reader),
+                info,
+                Arc::clone(&service),
+                &outbox,
+                shutdown,
+                &mut calls,
+                &forwarders,
+            )
+            .await;
+            closing.send_replace(true);
+            // Unlike calls, forwarders end with the connection. A forwarder
+            // waiting for queue room is freed once the writer gives up,
+            // which drops the queued messages and their permits.
+            forwarders.end_all().await;
+            // After every notification the forwarders queued, such as each
+            // session's detach reason. A send fails only once the writer
+            // gave up; then nobody can hear it.
+            if let Ok(Stopped::Shutdown { accepted: true }) = read {
+                if let Some(ending) = service.ending() {
+                    let _ = outbox.send(Outgoing::Stopping(ending));
+                }
+            }
+            drop(outbox);
+            read.map(drop)
+        },
+        server_outbox::write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
+    );
+    // After a failed write, calls may still be running; their answers go
+    // nowhere, but they finish.
+    while calls.join_next().await.is_some() {}
+    read.and(write)
+}

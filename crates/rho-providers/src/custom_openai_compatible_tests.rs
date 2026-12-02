@@ -31,6 +31,8 @@ fn custom_provider_names_reject_reserved_and_invalid_values() {
     for name in [
         "",
         "all",
+        "claude-code",
+        "antigravity",
         "openai",
         "openrouter-oauth",
         "Composer",

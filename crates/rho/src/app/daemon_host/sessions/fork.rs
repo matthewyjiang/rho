@@ -33,15 +33,18 @@
 //! unloaded fork of it reopens only then too: the worktree is the session's
 //! job's, not the fork's.
 
-use rho_protocol::{ErrorCode, RpcError, SessionForkParams, SessionForkResponse};
+use rho_protocol::{
+    ErrorCode, RpcError, SessionCapability, SessionForkParams, SessionForkResponse,
+};
 
 use super::{
-    grant,
+    capabilities, grant,
     open::{config_for_new, open_session, OpenWith, OpenedSession, Opening},
     reopen::{parse_session, saved_session, SavedFor},
     Admission, JobId, JobRecord, Keeping, SessionJobRecord, Sessions,
 };
 use crate::{
+    agent::session_engine,
     app::{daemon_host::wire::session_to_wire, prompt_content::PromptContext},
     session::{Session as StoredSession, SessionOrigin},
 };
@@ -76,6 +79,12 @@ impl Sessions {
         // takes this lock, finds the fork and deletes it too.
         let _source = self.reopening.lock(&source).await;
         let stored = saved_session(&source, SavedFor::Fork).await?;
+        // A session an agent of another runtime runs keeps its conversation
+        // there, so no fork can start from it. Its root agent says which;
+        // one it cannot read is left to the open, which reads it too.
+        let root = stored.root_agent().ok().flatten();
+        let runtime = session_engine(root.as_ref().map(|root| root.id.as_str()));
+        capabilities::require(runtime, SessionCapability::SideChat)?;
         let opening = grant::opening(grant::asked(None, &environment)?, None);
         let with = OpenWith::under(opening, &environment, setup)?;
         let global = config_for_new(&self.settings).await?;

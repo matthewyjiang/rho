@@ -86,6 +86,28 @@ impl ListParams {
     }
 }
 
+/// What runs a session `new` opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Runtime {
+    /// Rho's own loop.
+    Rho,
+    /// Claude Code.
+    ClaudeCli,
+    /// Antigravity.
+    Antigravity,
+}
+
+impl From<Runtime> for rho_protocol::AgentRuntime {
+    fn from(runtime: Runtime) -> Self {
+        match runtime {
+            Runtime::Rho => Self::Rho,
+            Runtime::ClaudeCli => Self::ClaudeCli,
+            Runtime::Antigravity => Self::Antigravity,
+        }
+    }
+}
+
 /// Who opened a session, as far as the daemon records it. It keeps the
 /// limit a session opened under, not the client that opened it, so this
 /// tells the sessions session control started from the rest, and no more.
@@ -251,9 +273,15 @@ pub(crate) struct NewParams {
     /// The first prompt, which starts the session's first turn.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
-    /// default agent when absent.
+    /// default agent when absent. Only an agent of rho's runtime: a session
+    /// on another runs as that runtime's own agent (see `runtime`).
     #[serde(default)]
     pub(crate) agent: Option<String>,
+    /// What runs the session: `rho`, the default, or `claude-cli` or
+    /// `antigravity`, which run it as that runtime's own agent, with its own
+    /// tools, model and conversation; `agent` and `model` are then left out.
+    #[serde(default)]
+    pub(crate) runtime: Option<Runtime>,
     /// The model, as `provider/model` or a model id one provider alone
     /// offers; when absent, the agent's own when it names one, else the one
     /// a person chose for the sessions the calling session starts, else the

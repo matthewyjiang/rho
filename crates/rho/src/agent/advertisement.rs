@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentCatalog, AgentCatalogEntry, AgentOrigin, DEFAULT_AGENT_ID, LEAD_AGENT_ID};
+use super::{
+    session_agent_runtime, AgentCatalog, AgentCatalogEntry, AgentOrigin, DEFAULT_AGENT_ID,
+    LEAD_AGENT_ID,
+};
 
 /// Agent IDs and descriptions as a parent model was told about them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,11 +40,14 @@ pub(crate) enum AdvertisedChange {
 }
 
 /// Whether `entry` is a session's own agent, never offered for delegation:
-/// the default agent, whatever defines it, and the built-in lead. A user's
-/// own agent under the lead's id is an agent like any other of theirs.
+/// the default agent, whatever defines it, the built-in lead, and the
+/// runtimes' session agents. A user's own agent under the lead's id is an
+/// agent like any other of theirs.
 fn runs_only_as_root(entry: &AgentCatalogEntry) -> bool {
     let id = entry.definition.id.as_str();
-    id == DEFAULT_AGENT_ID || (id == LEAD_AGENT_ID && entry.metadata.origin == AgentOrigin::BuiltIn)
+    id == DEFAULT_AGENT_ID
+        || (id == LEAD_AGENT_ID && entry.metadata.origin == AgentOrigin::BuiltIn)
+        || session_agent_runtime(id).is_some()
 }
 
 impl AdvertisedAgents {

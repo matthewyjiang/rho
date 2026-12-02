@@ -9,7 +9,7 @@ use tokio::{
 
 use crate::forward::notification;
 use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
-use crate::server::CLOSE_GRACE;
+use crate::server_connection::CLOSE_GRACE;
 use crate::{
     jsonrpc, DaemonEnding, ErrorCode, FrameError, Message, MessageWriter, RequestId, Response,
     RpcError,

@@ -2,17 +2,21 @@
 //! external runtime over ACP (see [`super::acp_turns`]).
 //!
 //! The engine sits in the session's turn slot, which turns, settings
-//! changes and the daemon's stop take one at a time either way. A request
-//! that only Rho's loop can serve, such as a model change, the tree, or an
-//! MCP reload, is refused for a session an agent runs ([`agent_runs_it`]).
+//! changes and the daemon's stop take one at a time either way. A client's
+//! request that only Rho's loop can serve, such as a model change, the
+//! tree, or an MCP reload, reaches it through [`Engine::rho_for`], which
+//! names the capability the request needs and refuses it, typed, for a
+//! session an agent runs (see `capabilities.rs`).
 
 use std::path::Path;
 
-use rho_protocol::{ErrorCode, RpcError};
+use rho_protocol::{RpcError, SessionCapability};
 use rho_sdk::SessionId;
 
-use super::acp_turns::AcpTurns;
-use crate::{app::session_runtime::SessionRuntime, session::SessionPersistence};
+use super::{acp_turns::AcpTurns, capabilities};
+use crate::{
+    agent::AgentRuntime, app::session_runtime::SessionRuntime, session::SessionPersistence,
+};
 
 pub(super) enum Engine {
     Rho(Box<SessionRuntime>),
@@ -60,7 +64,40 @@ impl Engine {
         }
     }
 
-    /// Rho's loop, when it runs the session.
+    /// What runs the session: Rho's loop, or the agent's runtime.
+    pub(super) fn runtime(&self) -> AgentRuntime {
+        match self {
+            Self::Rho(_) => AgentRuntime::Rho,
+            Self::Acp(turns) => turns.runtime(),
+        }
+    }
+
+    /// Rho's loop, to serve a client's request for `capability`, which only
+    /// it does; for a session an agent runs, the typed refusal.
+    pub(super) fn rho_for(
+        &self,
+        capability: SessionCapability,
+    ) -> Result<&SessionRuntime, RpcError> {
+        match self {
+            Self::Rho(runtime) => Ok(runtime),
+            Self::Acp(turns) => Err(capabilities::rho_only(turns.runtime(), capability)),
+        }
+    }
+
+    /// [`Self::rho_for`], to change it.
+    pub(super) fn rho_for_mut(
+        &mut self,
+        capability: SessionCapability,
+    ) -> Result<&mut SessionRuntime, RpcError> {
+        match self {
+            Self::Rho(runtime) => Ok(runtime),
+            Self::Acp(turns) => Err(capabilities::rho_only(turns.runtime(), capability)),
+        }
+    }
+
+    /// Rho's loop, when it runs the session, for what the daemon does with
+    /// it on its own, such as warming its cache. A client's request goes
+    /// through [`Self::rho_for`] instead, which refuses it typed.
     pub(super) fn as_rho(&self) -> Option<&SessionRuntime> {
         match self {
             Self::Rho(runtime) => Some(runtime),
@@ -94,13 +131,4 @@ impl Engine {
             Self::Acp(turns) => turns.discard(),
         }
     }
-}
-
-/// The refusal of a request that only Rho's own loop serves, `what`, for a
-/// session an agent on an external runtime runs.
-pub(super) fn agent_runs_it(what: &str) -> RpcError {
-    RpcError::new(
-        ErrorCode::InvalidParams,
-        format!("the session runs on an agent of another runtime, which keeps its own {what}"),
-    )
 }

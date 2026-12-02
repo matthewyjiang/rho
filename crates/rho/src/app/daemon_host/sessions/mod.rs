@@ -73,6 +73,7 @@ mod awaited;
 mod background;
 mod budget;
 mod cache_warm;
+mod capabilities;
 mod catalog;
 mod child_feeds;
 mod child_questions;
@@ -225,6 +226,9 @@ struct LoadedSession {
     /// changes take it in the order they joined its queue, which each does
     /// under the turn lock (see [`Queued`]).
     engine: Arc<tokio::sync::Mutex<Option<Engine>>>,
+    /// What runs the session, which never changes while it is loaded: read
+    /// without the engine's lock, which a turn holds.
+    runtime: crate::agent::AgentRuntime,
     handle: SessionHandle,
     /// The config the session's turns read: the one it opened with, which
     /// each turn brings up to date (see [`next_turn`]).
@@ -393,8 +397,11 @@ impl LoadedSession {
             keys,
             engine,
         } = parts;
+        let runtime = engine.runtime();
+        feed.seed_engine(runtime);
         Self {
             id: engine.session_id().clone(),
+            runtime,
             wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
@@ -429,6 +436,12 @@ impl LoadedSession {
                 compacted_prompt: None,
             }),
         }
+    }
+
+    /// `Ok` when what runs the session can do `capability`, else the typed
+    /// refusal, decided without waiting for the turn under way.
+    fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
+        capabilities::require(self.runtime, capability)
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`

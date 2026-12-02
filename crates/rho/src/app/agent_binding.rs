@@ -225,7 +225,10 @@ impl BoundAgent {
             } => crate::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
                 agent_fingerprint: self.fingerprint().to_string(),
-                provider: "claude-code".into(),
+                provider: crate::agent::AgentRuntime::ClaudeCli
+                    .model_provider()
+                    .expect("an agent's runtime names its models")
+                    .into(),
                 // `None` means no model pin; Claude Code chooses.
                 model: model.clone(),
                 runtime: crate::agent::AgentRuntime::ClaudeCli,
@@ -242,7 +245,10 @@ impl BoundAgent {
             BoundRuntime::Antigravity { model, .. } => crate::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
                 agent_fingerprint: self.fingerprint().to_string(),
-                provider: crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME.into(),
+                provider: crate::agent::AgentRuntime::Antigravity
+                    .model_provider()
+                    .expect("an agent's runtime names its models")
+                    .into(),
                 // `None` means no model pin; the server chooses.
                 model: model.clone(),
                 runtime: crate::agent::AgentRuntime::Antigravity,
@@ -306,6 +312,17 @@ impl AgentBinder {
                 definition.id,
                 definition.runtime.runtime()
             );
+        }
+        // A runtime's session agent runs daemon sessions alone, so a caller
+        // that named a user's agent of that id before rho reserved it fails
+        // here rather than run the built-in one.
+        if let Some(runtime) = crate::agent::session_agent_runtime(definition.id.as_str()) {
+            if invocation.role != AgentRole::DaemonRoot {
+                anyhow::bail!(
+                    "agent '{}' runs only daemon sessions on {runtime}; give an agent of yours another id",
+                    definition.id
+                );
+            }
         }
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an

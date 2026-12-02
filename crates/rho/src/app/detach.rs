@@ -187,9 +187,11 @@ async fn start(
         match error.error_code() {
             // An agent or setup the session cannot open with, or an
             // environment or cwd the daemon refuses.
-            Some(ErrorCode::SessionOpenFailed | ErrorCode::InvalidParams) => {
-                AutomationExit::configuration(message)
-            }
+            Some(
+                ErrorCode::SessionOpenFailed
+                | ErrorCode::InvalidParams
+                | ErrorCode::AgentNotForSessions,
+            ) => AutomationExit::configuration(message),
             // As a turn that failed on its credentials exits.
             Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
             _ => AutomationExit::other(message),

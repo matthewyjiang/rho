@@ -1,9 +1,13 @@
-use std::{collections::BTreeSet, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use pretty_assertions::assert_eq;
 use tokio::{
-    io::{duplex, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf},
-    sync::{oneshot, Notify},
+    io::{duplex, AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf},
+    sync::{mpsc, oneshot, Notify},
     task::JoinHandle,
 };
 
@@ -35,13 +39,14 @@ use crate::{
         BROWSER_TAB, BROWSER_WATCH,
     },
     methods::{CONFIG_GET, HELLO, SESSION_DETACH},
-    subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientRole,
-    ConfigChangedParams, ConfigGetParams, ConfigGetResponse, ConfigNamespace, ConfigRevision,
-    ConfigWatch, CredentialStoreKind, CredentialStoreStatus, DaemonNotification, HelloParams,
-    HelloResponse, JobChangedParams, JobId, JobKind, JobListQuery, JobSummary, JobWatch,
-    LoginRelay, ModelWatch, Notifications, ProtocolVersion, Published, Publisher, RequestId,
-    SettingEntry, SettingKey, SettingValue, StoreSelectedBy, StreamEvent, ValueSource, VersionFix,
-    VersionMismatch, PROTOCOL_VERSION,
+    serve_connection, subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client,
+    ClientRole, ConfigChangedParams, ConfigGetParams, ConfigGetResponse, ConfigNamespace,
+    ConfigRevision, ConfigWatch, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
+    DaemonNotification, FrameError, HelloParams, HelloResponse, JobChangedParams, JobId, JobKind,
+    JobListQuery, JobSummary, JobWatch, LoginRelay, MessageReader, ModelWatch, Notifications,
+    ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey, SettingValue,
+    StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch, CLOSE_GRACE,
+    PROTOCOL_VERSION,
 };
 use crate::{ErrorCode, Message, Response};
 

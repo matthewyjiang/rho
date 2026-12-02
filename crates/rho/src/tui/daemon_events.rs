@@ -575,6 +575,9 @@ impl DaemonEvents {
             // The TUI offers no control for what the sessions this one
             // starts open with.
             SessionEvent::StartedSessionDefaults(_) => Vec::new(),
+            // The TUI runs sessions on rho's own loop, and offers what that
+            // does.
+            SessionEvent::Engine { .. } => Vec::new(),
             // The TUI does not show a session's pull requests; the agent's
             // tools report them.
             SessionEvent::PullRequests { .. } => Vec::new(),

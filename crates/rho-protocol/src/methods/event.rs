@@ -351,6 +351,25 @@ pub enum SessionEvent {
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// What runs the session's turns, `engine`, and whether it can do each
+    /// [`super::SessionCapability`] the daemon knows, every one listed, each
+    /// it cannot with why. A client greys out what the session cannot do,
+    /// with that reason, rather than infer it from the engine; a request for
+    /// one is [`crate::ErrorCode::EngineUnsupported`]. Every reset replay of
+    /// a loaded session sends it right after [`Self::StartedSessionDefaults`];
+    /// it never changes while the session is loaded. A daemon that predates it sends none,
+    /// and runs every session on rho's own loop, which can do everything.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report the engine and capabilities in SessionOptions::engine and SessionOptions::capabilities and remove SessionEvent::Engine.
+    ///
+    /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
+    /// change; until then a reset replay carries them as this event.
+    Engine {
+        engine: super::AgentRuntime,
+        capabilities: Vec<super::SessionCapabilityStatus>,
+    },
     /// The session's pull requests changed: one was linked, unlinked,
     /// watched, or read with a change. All of them, replacing what
     /// [`super::SESSION_PULL_REQUEST_LIST`] or the last of these gave. Sent

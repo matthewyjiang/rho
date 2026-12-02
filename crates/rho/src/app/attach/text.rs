@@ -92,6 +92,7 @@ impl<O: Write, E: Write> TextView<O, E> {
             | SessionEvent::Activity { .. }
             | SessionEvent::Agent { .. }
             | SessionEvent::StartedSessionDefaults(_)
+            | SessionEvent::Engine { .. }
             | SessionEvent::PullRequests { .. }
             | SessionEvent::MarkChanged { .. }
             | SessionEvent::Browser { .. } => {}

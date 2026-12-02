@@ -196,18 +196,29 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     (session, SetUpBy::New(response))
                 }
                 Some(_) if !features.resume => {
+                    sink.conversation_not_restored();
                     return Err(error("acp: the agent cannot resume its session: it does not advertise sessionCapabilities.resume"));
                 }
                 Some(id) => {
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = bounded(
-                            "session/resume",
-                            cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
+                        // The agent's own refusal, not a timeout or sign-in,
+                        // says the conversation is not there to resume.
+                        setup = bounded("session/resume", async {
+                            Ok(cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
                                 .block_task()
-                                .start_session(),
-                        ) => setup?,
+                                .start_session()
+                                .await)
+                        }) => match setup? {
+                            Ok(setup) => setup,
+                            Err(refused) => {
+                                if refused.code != agent_client_protocol::ErrorCode::AUTH_REQUIRED {
+                                    sink.conversation_not_restored();
+                                }
+                                return Err(error(format!("acp: session/resume: {refused}")));
+                            }
+                        },
                     };
                     (session, SetUpBy::Resume(response))
                 }

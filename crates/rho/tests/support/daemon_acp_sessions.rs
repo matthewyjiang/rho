@@ -7,14 +7,18 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, SessionAnswer, SessionCancel, SessionConfigure, SessionFork, SessionNew,
-        SessionPrompt,
+        JobList, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure, SessionFork,
+        SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew, SessionNewQueried,
+        SessionPrompt, SessionSteer, SessionTree,
     },
-    ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError, ContentBlock,
-    ErrorCode, InputAnswer, InputRequest, JobListParams, JobState, ModelRef, Operation,
-    PermissionMode, SessionAnswerParams, SessionCancelParams, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionForkParams, SessionId, SessionNewParams,
-    SessionPromptParams, SessionSetup, ToolCallId,
+    AgentRuntime, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
+    ContentBlock, EngineUnsupported, ErrorCode, InputAnswer, InputRequest, JobListParams, JobState,
+    ModelRef, Operation, PermissionMode, ReasoningLevel, RuntimeListParams, RuntimeModels,
+    SessionAnswerParams, SessionCancelParams, SessionCapability, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionForkParams, SessionHooksReloadParams, SessionId,
+    SessionInspectParams, SessionMcpReloadParams, SessionNewParams, SessionNewQuery,
+    SessionPromptParams, SessionReport, SessionSetup, SessionSteerParams, SessionTreeParams,
+    ToolCallId, TurnErrorKind, TurnOutcome,
 };
 
 use super::sessions::{
@@ -26,26 +30,198 @@ use super::sessions::{
 const FIRST_REPLY: &str = "rho-antigravity-session-first";
 const RESUMED_REPLY: &str = "rho-antigravity-session-resumed";
 
-/// A daemon session `antigravity-worker` runs, opened from `environment`,
-/// whose `agy` plays the script that environment found.
+/// A daemon session on Antigravity, opened from `environment`, whose
+/// `agy` plays the script that environment found.
 async fn new_agent_session(
     sandbox: &Sandbox,
     client: &Client,
     environment: ClientEnvironment,
 ) -> SessionId {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: Some("antigravity-worker".to_owned()),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNewQueried>(&on_antigravity(sandbox, environment, /*parent*/ None))
         .await
         .expect("the agent's session opens")
         .session
+}
+
+/// `rho/session/new` of a session on Antigravity in `sandbox`'s workspace,
+/// from `environment`, started by `parent`.
+fn on_antigravity(
+    sandbox: &Sandbox,
+    environment: ClientEnvironment,
+    parent: Option<SessionId>,
+) -> SessionNewQuery {
+    SessionNewQuery::new(
+        SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment,
+            agent: None,
+            setup: SessionSetup::default(),
+            parent,
+            grant: None,
+            worktree: false,
+        },
+        Some(AgentRuntime::Antigravity),
+    )
+}
+
+/// The capabilities `session`'s engine event advertises off, as a client
+/// attaching to it reads them.
+async fn advertised_off(sandbox: &Sandbox, session: &SessionId) -> Vec<SessionCapability> {
+    let (mut follower, _) = Follower::attach(sandbox, session, Vec::new(), None).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::Engine { .. }))
+        .await;
+    let Some((_, SessionEvent::Engine { capabilities, .. })) = follower.leave().await.pop() else {
+        unreachable!("read until the engine event");
+    };
+    capabilities
+        .into_iter()
+        .filter(|status| status.unavailable.is_some())
+        .map(|status| status.capability)
+        .collect()
+}
+
+/// Asks `session` for what needs `capability`, as a client offering it
+/// would, and returns how the daemon refused it: its code and the
+/// capability its data names.
+async fn ask(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    environment: &ClientEnvironment,
+    capability: SessionCapability,
+) -> Result<(), (Option<ErrorCode>, Option<SessionCapability>)> {
+    let change = |change: SessionChange| SessionConfigureParams {
+        session: session.clone(),
+        change,
+    };
+    let model = |provider: &str| ModelRef {
+        provider: provider.to_owned(),
+        model: "gemini-3.8-flash".to_owned(),
+    };
+    let asked = match capability {
+        SessionCapability::Rewind => client
+            .request::<SessionTree>(&SessionTreeParams::new(session.clone()))
+            .await
+            .map(drop),
+        SessionCapability::Fork => client
+            .request::<SessionConfigure>(&change(SessionChange::SelectNode {
+                node: "0".to_owned(),
+            }))
+            .await
+            .map(drop),
+        SessionCapability::SideChat => client
+            .request::<SessionFork>(&SessionForkParams {
+                session: session.clone(),
+                environment: environment.clone(),
+                setup: SessionSetup::default(),
+            })
+            .await
+            .map(drop),
+        SessionCapability::Compact => client
+            .request::<SessionConfigure>(&change(SessionChange::ModelAfterCompaction {
+                model: model("antigravity"),
+                auth: None,
+            }))
+            .await
+            .map(drop),
+        // A model of the runtime the session runs on.
+        SessionCapability::SwitchModel => client
+            .request::<SessionConfigure>(&change(SessionChange::Model {
+                model: model("antigravity"),
+                auth: None,
+                setup: false,
+            }))
+            .await
+            .map(drop),
+        SessionCapability::ModelSettings => client
+            .request::<SessionConfigure>(&change(SessionChange::Reasoning {
+                level: ReasoningLevel::High,
+            }))
+            .await
+            .map(drop),
+        SessionCapability::PermissionMode => client
+            .request::<SessionConfigure>(&change(SessionChange::PermissionMode {
+                mode: PermissionMode::Plan,
+            }))
+            .await
+            .map(drop),
+        SessionCapability::AddDirectory => client
+            .request::<SessionConfigure>(&change(SessionChange::AddDirectory {
+                path: sandbox.workspace.clone(),
+            }))
+            .await
+            .map(drop),
+        SessionCapability::AddContext => client
+            .request::<SessionConfigure>(&change(SessionChange::Context {
+                text: "context".to_owned(),
+                display: "context".to_owned(),
+            }))
+            .await
+            .map(drop),
+        SessionCapability::Delegation => client
+            .request::<SessionConfigure>(&change(SessionChange::AgentCatalog))
+            .await
+            .map(drop),
+        SessionCapability::McpReload => client
+            .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session.clone()))
+            .await
+            .map(drop),
+        SessionCapability::Hooks => client
+            .request::<SessionHooksReload>(&SessionHooksReloadParams::new(session.clone()))
+            .await
+            .map(drop),
+        SessionCapability::ContextReports => client
+            .request::<SessionInspect>(&SessionInspectParams {
+                session: session.clone(),
+                report: SessionReport::Context,
+            })
+            .await
+            .map(drop),
+        SessionCapability::Attachments => client
+            .request::<SessionPrompt>(&SessionPromptParams {
+                author: rho_protocol::PromptAuthor::Person,
+                session: session.clone(),
+                content: vec![ContentBlock::Image {
+                    mime_type: "image/png".to_owned(),
+                    data: "iVBORw0KGgo=".to_owned(),
+                }],
+                timeout_ms: None,
+                environment: environment.clone(),
+                idempotency_key: None,
+                grant: None,
+            })
+            .await
+            .map(drop),
+        SessionCapability::Steer => client
+            .request::<SessionSteer>(&SessionSteerParams {
+                session: session.clone(),
+                text: "steer".to_owned(),
+            })
+            .await
+            .map(drop),
+        // A model of a runtime the session does not run on.
+        SessionCapability::SwitchRuntime => client
+            .request::<SessionConfigure>(&change(SessionChange::Model {
+                model: model("claude-code"),
+                auth: None,
+                setup: false,
+            }))
+            .await
+            .map(drop),
+        other => panic!("no request here needs {other:?}; add one"),
+    };
+    asked.map_err(|error| match error {
+        ClientError::Rpc { error, .. } => (
+            error.error_code(),
+            error
+                .data
+                .and_then(|data| serde_json::from_value::<EngineUnsupported>(data).ok())
+                .map(|refused| refused.capability),
+        ),
+        error => panic!("the request failed outside the protocol: {error}"),
+    })
 }
 
 /// A person's prompt `text` to `session`, from `environment`, which the
@@ -261,45 +437,178 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
     );
 }
 
-// Covers: what an agent's session cannot do is refused rather than
-// silently ignored: a permission mode its runtime cannot enforce, and a
-// fork, whose conversation the agent keeps.
-// Owner: daemon sessions on an external runtime (engine refusals).
+// Covers: every capability a session's engine event advertises off is
+// refused, typed, naming it, and what it advertises on is taken, so what
+// clients grey out and what the daemon refuses cannot disagree: on
+// Antigravity everything rho's loop alone does is off, and a model of its
+// own and a permission mode are on, a mode its runtime cannot enforce
+// still refused; on rho's loop only a switch to another runtime is off.
+// Owner: daemon session capabilities (capabilities.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_agents_session_refuses_what_only_rhos_loop_does() {
+async fn what_a_session_advertises_off_is_refused_typed() {
     let sandbox = Sandbox::new();
     let environment = fake_antigravity_playing(&sandbox, "session.json");
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = new_agent_session(&sandbox, &client, environment.clone()).await;
-    prompt(&client, &session, "Remember ZEBRA.", &environment).await;
-    settled_job(&sandbox, &client, &session).await;
+    let agents = new_agent_session(&sandbox, &client, environment.clone()).await;
+    // A fork starts from the saved conversation, which the first turn saves.
+    prompt(&client, &agents, "Remember ZEBRA.", &environment).await;
+    settled_job(&sandbox, &client, &agents).await;
+    let rhos = sandbox.new_session(&client).await;
 
-    let planned = client
+    let mut off = Vec::new();
+    let mut refused = Vec::new();
+    for session in [&agents, &rhos] {
+        let advertised = advertised_off(&sandbox, session).await;
+        for &capability in &advertised {
+            let asked = ask(&sandbox, &client, session, &environment, capability).await;
+            refused.push((capability, asked));
+        }
+        off.push(advertised);
+    }
+    let mut taken = Vec::new();
+    for capability in [
+        SessionCapability::SwitchModel,
+        SessionCapability::PermissionMode,
+    ] {
+        let asked = ask(&sandbox, &client, &agents, &environment, capability).await;
+        taken.push((capability, asked));
+    }
+    let unenforced = client
         .request::<SessionConfigure>(&SessionConfigureParams {
-            session: session.clone(),
+            session: agents.clone(),
             change: SessionChange::PermissionMode {
                 mode: PermissionMode::Supervised,
             },
         })
         .await
-        .map(|configured| configured.options.permission_mode.current)
+        .map(drop)
         .map_err(|error| error.error_code());
-    let forked = client
-        .request::<SessionFork>(&SessionForkParams {
-            session: session.clone(),
+    let expected: Vec<_> = off
+        .iter()
+        .flatten()
+        .map(|&capability| {
+            (
+                capability,
+                Err((Some(ErrorCode::EngineUnsupported), Some(capability))),
+            )
+        })
+        .collect();
+
+    use SessionCapability as Can;
+    assert_eq!(
+        (off, refused, taken, unenforced),
+        (
+            vec![
+                vec![
+                    Can::Rewind,
+                    Can::Fork,
+                    Can::SideChat,
+                    Can::Compact,
+                    Can::ModelSettings,
+                    Can::AddDirectory,
+                    Can::AddContext,
+                    Can::Delegation,
+                    Can::McpReload,
+                    Can::Hooks,
+                    Can::ContextReports,
+                    Can::Attachments,
+                    Can::Steer,
+                    Can::SwitchRuntime,
+                ],
+                vec![Can::SwitchRuntime],
+            ],
+            expected,
+            vec![(Can::SwitchModel, Ok(())), (Can::PermissionMode, Ok(()))],
+            Err(Some(ErrorCode::InvalidParams)),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an agent of the user's on another runtime than rho's does not
+// run a daemon session; the refusal names it and its runtime, so a client
+// can open the session on that runtime instead.
+// Owner: daemon sessions on an external runtime (refused opens).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_users_agent_of_another_runtime_runs_no_session() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+
+    let opened = client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
             environment,
+            agent: Some("antigravity-worker".to_owned()),
             setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: false,
         })
         .await
         .map(drop)
-        .map_err(|error| error.error_code());
+        .map_err(|error| match error {
+            ClientError::Rpc { error, .. } => (error.error_code(), error.data),
+            error => panic!("the open failed outside the protocol: {error}"),
+        });
 
     assert_eq!(
-        (planned, forked),
+        opened,
+        Err((
+            Some(ErrorCode::AgentNotForSessions),
+            Some(serde_json::json!({
+                "agent": "antigravity-worker",
+                "runtime": "antigravity",
+            })),
+        )),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a turn whose agent cannot resume the session's conversation
+// fails as `conversation_not_restored`, so a client can offer to start
+// fresh; here the agent advertises no `session/resume`.
+// Owner: daemon sessions on an external runtime (acp_turns).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_the_agent_cannot_resume_fails_typed() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_unresumable.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_agent_session(&sandbox, &client, environment.clone()).await;
+    prompt(&client, &session, "Remember ZEBRA.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+
+    prompt(&client, &session, "What was it?", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let ended = follower
+        .leave()
+        .await
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.kind),
+            _ => None,
+        });
+
+    assert_eq!(
+        (first, ended),
         (
-            Err(Some(ErrorCode::InvalidParams)),
-            Err(Some(ErrorCode::SessionOpenFailed)),
+            JobState::Completed,
+            Some(TurnErrorKind::ConversationNotRestored)
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -352,7 +661,8 @@ async fn a_daemon_stop_cancels_an_agents_turn() {
 
 // Covers: a new agent session whose open is refused after its file was
 // written, here for the permission mode chosen for the sessions its parent
-// starts, which the agent cannot take, leaves no session saved.
+// starts, which the agent cannot take (Supervised, with nobody to attend
+// it), leaves no session saved.
 // Owner: daemon sessions on an external runtime (refused opens).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_agent_session_leaves_nothing_saved() {
@@ -365,22 +675,14 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
         .request::<SessionConfigure>(&SessionConfigureParams {
             session: parent.clone(),
             change: SessionChange::StartedSessionPermissionMode {
-                mode: Some(PermissionMode::Plan),
+                mode: Some(PermissionMode::Supervised),
             },
         })
         .await
         .unwrap();
 
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: Some("antigravity-worker".to_owned()),
-            setup: SessionSetup::default(),
-            parent: Some(parent.clone()),
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNewQueried>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
         .await
         .map(drop)
         .map_err(|error| match error {
@@ -418,23 +720,16 @@ fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// A daemon session `agent` runs, opened by a person from `environment`.
-async fn new_session_of(
+/// A daemon session on Claude Code, opened by a person from `environment`.
+async fn new_claude_session(
     sandbox: &Sandbox,
     client: &Client,
-    agent: &str,
     environment: ClientEnvironment,
 ) -> SessionId {
+    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
+    opening.runtime = Some(AgentRuntime::ClaudeCli);
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: Some(agent.to_owned()),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNewQueried>(&opening)
         .await
         .expect("the agent's session opens")
         .session
@@ -442,19 +737,11 @@ async fn new_session_of(
 
 /// The environment of a client whose `claude-agent-acp` plays `script`, a
 /// file among the committed ones in `tests/fixtures/claude_acp`, signed
-/// in, appending what it heard and answered to [`fake_claude_journal`];
-/// `claude-asker` is among the sandbox's agents.
+/// in, appending what it heard and answered to [`fake_claude_journal`].
 fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_acp");
-    let agents = sandbox.isolated.rho_home().join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::copy(
-        fixtures.join("claude-asker.md"),
-        agents.join("claude-asker.md"),
-    )
-    .unwrap();
     let bin = sandbox.workspace.parent().unwrap().join("fake-claude-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let adapter = bin.join("claude-agent-acp");
@@ -558,7 +845,7 @@ async fn a_person_answers_what_an_agents_session_asks() {
     let environment = fake_claude_playing(&sandbox, "session_asks.json");
     sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = new_session_of(&sandbox, &client, "claude-asker", environment.clone()).await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
 
     prompt(&client, &session, "Go.", &environment).await;
@@ -714,7 +1001,7 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
     let environment = fake_claude_playing(&sandbox, "session_replies.json");
     sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = new_session_of(&sandbox, &client, "claude-asker", environment.clone()).await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
     prompt(&client, &session, "First.", &environment).await;
     let first = settled_job(&sandbox, &client, &session).await.state;
     let shown = client
@@ -754,5 +1041,65 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: the runtime list says which runtimes the client's machine can
+// run a session on, with why not, and where each one's models come from,
+// found on the client's `PATH`: here one with `agy` and no Claude adapter.
+// Owner: daemon runtime list (runtimes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_says_what_the_clients_machine_runs() {
+    let sandbox = Sandbox::new();
+    let found_agy = fake_antigravity_playing(&sandbox, "session.json");
+    let only_agy = found_agy
+        .into_iter()
+        .map(|(name, value)| match name.as_str() {
+            "PATH" => {
+                let bin = value.split(':').next().unwrap().to_owned();
+                (name, bin)
+            }
+            _ => (name, value),
+        })
+        .collect();
+    let client = sandbox.start_daemon("tool-call").await;
+
+    let listed = client
+        .request::<RuntimeList>(&RuntimeListParams::new(only_agy))
+        .await
+        .unwrap();
+    let shown: Vec<_> = listed
+        .runtimes
+        .into_iter()
+        .map(|runtime| {
+            let source = serde_json::to_value(&runtime.models).unwrap()["source"].clone();
+            let default = match runtime.models {
+                RuntimeModels::Static { default, .. } => Some(default),
+                _ => None,
+            };
+            (
+                runtime.runtime,
+                runtime.unavailable.is_none(),
+                source,
+                default,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        shown,
+        vec![
+            (AgentRuntime::Rho, true, "model_list".into(), None),
+            (
+                AgentRuntime::ClaudeCli,
+                false,
+                "static".into(),
+                Some(ModelRef {
+                    provider: "claude-code".to_owned(),
+                    model: "default".to_owned(),
+                }),
+            ),
+            (AgentRuntime::Antigravity, true, "unlisted".into(), None),
+        ]
     );
 }

@@ -48,7 +48,7 @@ use crate::{
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart},
     session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
     session_environment::Ambient,
-    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+    subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
 /// The settings a session an agent runs keeps in its folder, which its
@@ -239,9 +239,9 @@ impl AcpTurns {
         self.agent.agent().id().as_str()
     }
 
-    /// The provider the session's model is of.
-    pub(super) fn provider(&self) -> String {
-        self.agent.agent().artifact_identity().provider
+    /// The runtime the agent runs on.
+    pub(super) fn runtime(&self) -> crate::agent::AgentRuntime {
+        self.agent.agent().definition().runtime.runtime()
     }
 
     /// The options the session shows: the agent's model, and its mode
@@ -395,11 +395,17 @@ impl AcpTurns {
                 text: status.result.unwrap_or_default(),
                 stop: wire::AnswerStop::EndTurn,
             })),
-            RunState::Error => Err(failed(
-                status
+            RunState::Error => Err(wire::TurnError {
+                kind: match status.failure {
+                    Some(RunFailure::ConversationNotRestored) => {
+                        wire::TurnErrorKind::ConversationNotRestored
+                    }
+                    Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
+                },
+                message: status
                     .error
                     .unwrap_or_else(|| "the agent's run failed".to_owned()),
-            )),
+            }),
             // A cancel reached it, or the run returned before it ended.
             RunState::Stopped | RunState::Queued | RunState::Starting | RunState::Running => {
                 Ok(Ran::Cancelled)

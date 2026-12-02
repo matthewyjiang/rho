@@ -1,14 +1,8 @@
-//! Daemon side of a connection: the handshake gate, concurrent dispatch,
-//! session forwarding, and the single writer every outgoing message goes
-//! through.
+//! The daemon's answers to the protocol: [`Service`], one method per
+//! protocol method, which [`crate::serve_connection`] calls for each
+//! request a connection reads.
 
-use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
-
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    sync::{mpsc, watch},
-    task::JoinSet,
-};
+use std::{collections::BTreeSet, future::Future};
 
 use crate::methods::{
     BrowserCloseParams, BrowserCloseResponse, BrowserControlParams, BrowserControlResponse,
@@ -19,14 +13,13 @@ use crate::methods::{
     BROWSER_TAB, BROWSER_UNWATCH, BROWSER_WATCH,
 };
 use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
+use crate::methods::{RuntimeListParams, RuntimeListResponse, SessionNewQuery, RUNTIME_LIST};
 use crate::methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer};
 use crate::server_codec::unsupported;
-use crate::server_outbox::{self, Outgoing};
-use crate::server_read::{read_requests, Stopped};
 use crate::server_settings::SettingsService;
 use crate::BrowserFrames;
 use crate::{
-    forward::{Forwarders, JobWatch},
+    forward::JobWatch,
     login_relay::LoginStream,
     methods::{
         AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
@@ -72,16 +65,15 @@ use crate::{
         SESSION_TREE, SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     subscription::Subscription,
-    BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, FrameError, MessageReader,
-    MessageWriter, ProtocolVersion, RestartCost, RpcError,
+    BuildId, DaemonEnding, DaemonFeature, DaemonStatus, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
 /// method.
 ///
-/// [`serve_connection`] owns the protocol: framing, the hello gate, version
-/// checks, params decoding, and concurrency. Implementors supply only daemon
-/// behavior.
+/// [`crate::serve_connection`] owns the protocol: framing, the hello gate,
+/// version checks, params decoding, and concurrency. Implementors supply
+/// only daemon behavior.
 ///
 /// Each call runs in its own task, so calls overlap within a connection and
 /// across connections; implementors synchronize their own state. Every call
@@ -93,10 +85,10 @@ use crate::{
 /// stopping daemon, open.
 ///
 /// A fallible method's error is sent to the client as is; use the
-/// [`ErrorCode`] that names the failure.
+/// [`crate::ErrorCode`] that names the failure.
 ///
 /// Every fallible method, and every [`SettingsService`] method, answers
-/// [`ErrorCode::MethodNotFound`] unless overridden, so a daemon that serves
+/// [`crate::ErrorCode::MethodNotFound`] unless overridden, so a daemon that serves
 /// part of the protocol, such as a test double, implements only what it
 /// serves. The handshake hooks, status, stop, restart, and the job list
 /// cannot fail, so every implementor answers them.
@@ -121,7 +113,7 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Called when the handshake refuses a client newer than the daemon,
     /// which speaks `client`. Returns what restarting the daemon would cost
-    /// now, which the refusal carries ([`VersionMismatch::restart`]). That
+    /// now, which the refusal carries ([`crate::VersionMismatch::restart`]). That
     /// client may replace a daemon whose restart is free, so never report
     /// less than there is. The refused connection was never accepted, so it
     /// is not one of the clients a restart disconnects. It runs in the
@@ -129,9 +121,9 @@ pub trait Service: SettingsService + Send + Sync {
     fn refused_newer(&self, client: ProtocolVersion) -> RestartCost;
 
     /// Called when the handshake accepts `client`, whose hello names
-    /// `build`, another build than the daemon's ([`DaemonInfo::build`]).
+    /// `build`, another build than the daemon's ([`crate::DaemonInfo::build`]).
     /// Returns what restarting the daemon would cost now, which the answer
-    /// carries ([`HelloResponse::skew`]). It is called before
+    /// carries ([`crate::HelloResponse::skew`]). It is called before
     /// [`Self::hello`], so that client is not one of the clients a restart
     /// disconnects. It runs in the connection's read loop, so it must
     /// return without waiting.
@@ -139,7 +131,7 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// What the service does that a daemon of an earlier protocol minor
     /// may not, which every hello's answer names
-    /// ([`HelloAnswer::features`]). None by default. It runs in the
+    /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
@@ -147,7 +139,7 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
-    /// `shutdown` future passed to [`serve_connection`] closed it; called
+    /// `shutdown` future passed to [`crate::serve_connection`] closed it; called
     /// once per such connection, after its forwarders ended. `None`, the
     /// default, tells nothing. A service that returns `Some` names
     /// [`DaemonFeature::StoppingNotice`] in [`Self::features`], so its
@@ -178,14 +170,14 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
-    /// resolving the `shutdown` future passed to [`serve_connection`]. The
+    /// resolving the `shutdown` future passed to [`crate::serve_connection`]. The
     /// acknowledgement is written once this resolves, and that shutdown does
     /// not cancel it.
     fn stop(&self) -> impl Future<Output = ()> + Send;
 
     /// Handles `rho/daemon/restart`: begin re-executing the daemon in place,
     /// which, like a stop, resolves the `shutdown` future passed to
-    /// [`serve_connection`]. The acknowledgement is written once this
+    /// [`crate::serve_connection`]. The acknowledgement is written once this
     /// resolves, and that shutdown does not cancel it.
     fn restart(&self) -> impl Future<Output = ()> + Send;
 
@@ -211,6 +203,30 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_NEW)
+    }
+
+    /// Handles `rho/session/new` as [`Self::new_session`] does, on the
+    /// runtime the query names ([`SessionNewQuery::runtime`]). By default,
+    /// [`Self::new_session`] for a query that names none, or rho's own
+    /// loop, and [`crate::ErrorCode::InvalidParams`] for one that names
+    /// another runtime, which such a service does not run.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+    fn new_session_query(
+        &self,
+        query: SessionNewQuery,
+    ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
+        async move {
+            match query.runtime {
+                None | Some(crate::AgentRuntime::Rho) => self.new_session(query.params).await,
+                Some(_) => Err(RpcError::new(
+                    crate::ErrorCode::InvalidParams,
+                    "this daemon runs sessions on rho's own loop alone",
+                )),
+            }
+        }
     }
 
     /// Handles `rho/session/fork`: open a fork of a saved session and
@@ -705,6 +721,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(WORKTREE_PRUNE)
     }
 
+    /// Handles `rho/runtime/list`: the runtimes a session may run on, each
+    /// with why this machine cannot run it, if it cannot.
+    fn list_runtimes(
+        &self,
+        params: RuntimeListParams,
+    ) -> impl Future<Output = Result<RuntimeListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(RUNTIME_LIST)
+    }
+
     /// Handles `rho/auth/key`: check the key with its provider and save it.
     /// The params hold a secret: never log them, nor an error that may
     /// quote the key.
@@ -855,120 +881,6 @@ pub trait Service: SettingsService + Send + Sync {
         let _ = params;
         unsupported(BROWSER_CLOSE)
     }
-}
-
-/// How long a closing connection waits for its peer to take each message
-/// before it gives up on the rest, so a client that stopped reading, such as
-/// a suspended TUI, cannot hold the daemon's stop open.
-//
-// Measured: a client reading a Unix socket decoded 16 MiB of session event
-// lines, as much as a session's whole replay buffer, in 92 ms; one line, at
-// most `MAX_LINE_BYTES`, takes no longer. So this trips only on a peer that
-// is not reading, and still leaves the stop most of its turn drain budget.
-pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
-
-/// Serves one connection until the peer stops sending or `shutdown`
-/// resolves.
-///
-/// Requests are read in order, and `rho/hello` is answered before the next
-/// line is read, so nothing reaches `service` until the handshake succeeds.
-/// A hello that names another build than `info`'s is accepted with a
-/// [`HelloResponse::skew`], whose cost comes from [`Service::skewed`].
-/// After it, each service request runs in its own task and is answered when
-/// it completes: a slow request does not hold up later ones, and responses
-/// may arrive out of order, paired with their requests by id. Every outgoing
-/// message goes through one writer, so frames never interleave.
-///
-/// Requests also *run* concurrently, so a client that needs one request to
-/// take effect before another sends the second only after the first's
-/// response arrives.
-///
-/// `rho/auth/login` likewise answers, then forwards the login's prompt and
-/// end as `rho/auth/login_prompt` and `rho/auth/login_finished`; the
-/// connection's end drops the login's stream, which tells the login its
-/// client left.
-///
-/// `rho/session/attach` and `rho/session/observe` answer, then forward the
-/// session's events as `rho/session/event` notifications, and
-/// `rho/session/detached` when the publisher closes with a reason. Attaching
-/// or observing a session again replaces its forwarder; `rho/session/detach`
-/// stops it. Events a forwarder queued come before the response that
-/// replaced or stopped it, and none come after.
-///
-/// When the peer stops sending, a write fails, or `shutdown` resolves, the
-/// connection stops reading, lets every request it has already read run to
-/// completion, writes the responses it still can, and closes. That is how
-/// the `rho/daemon/stop` acknowledgement reaches the client although the
-/// stop itself resolves `shutdown`. Its forwarders send what their
-/// publishers have already published, and the reason of each publisher
-/// already closed, then end; they never wait for more, so a service that
-/// closes its publishers before `shutdown` resolves tells every attached
-/// client why it was detached. Once they ended, a connection that
-/// `shutdown` closes, whose hello was accepted, sends `rho/daemon/stopping`
-/// with the service's [`Service::ending`], if it has one, after them and
-/// before only the responses still to come. Once it is closing, each write
-/// must finish within [`CLOSE_GRACE`]; a peer that stops reading loses the
-/// rest, and the connection ends with [`FrameError::Stalled`].
-///
-/// Recoverable protocol errors (bad JSON, invalid messages, unknown methods)
-/// get an error response and the connection continues; framing errors end it
-/// once the requests already read are answered.
-///
-/// # Panics
-///
-/// Outside a Tokio runtime, because each request runs in a spawned task.
-pub async fn serve_connection<S, Svc>(
-    stream: S,
-    info: &DaemonInfo,
-    service: Arc<Svc>,
-    shutdown: impl Future<Output = ()>,
-) -> Result<(), FrameError>
-where
-    S: AsyncRead + AsyncWrite,
-    Svc: Service + 'static,
-{
-    let (reader, writer) = tokio::io::split(stream);
-    let (outbox, inbox) = mpsc::unbounded_channel();
-    let mut calls = JoinSet::new();
-    let forwarders = Arc::new(Forwarders::new());
-    let closing = watch::Sender::new(false);
-    // The writer ends once every sender is gone (the reader's once its
-    // forwarders ended, each forwarder's when the reader stops them, and
-    // each call's when that call has answered) or a write fails.
-    let (read, write) = tokio::join!(
-        async {
-            let read = read_requests(
-                MessageReader::new(reader),
-                info,
-                Arc::clone(&service),
-                &outbox,
-                shutdown,
-                &mut calls,
-                &forwarders,
-            )
-            .await;
-            closing.send_replace(true);
-            // Unlike calls, forwarders end with the connection. A forwarder
-            // waiting for queue room is freed once the writer gives up,
-            // which drops the queued messages and their permits.
-            forwarders.end_all().await;
-            // After every notification the forwarders queued, such as each
-            // session's detach reason. A send fails only once the writer
-            // gave up; then nobody can hear it.
-            if let Ok(Stopped::Shutdown { accepted: true }) = read {
-                if let Some(ending) = service.ending() {
-                    let _ = outbox.send(Outgoing::Stopping(ending));
-                }
-            }
-            drop(outbox);
-            read.map(drop)
-        },
-        server_outbox::write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
-    );
-    // After a failed write, calls may still be running; their answers go
-    // nowhere, but they finish.
-    while calls.join_next().await.is_some() {}
-    read.and(write)
 }
 
 #[cfg(test)]

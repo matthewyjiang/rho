@@ -7,8 +7,8 @@
 //! nothing.
 
 use rho_protocol::{
-    self as wire, ErrorCode, RpcError, SessionRewindPreviewParams, SessionRewindPreviewResponse,
-    SessionTreeParams, SessionTreeResponse, TreeNodeId,
+    self as wire, ErrorCode, RpcError, SessionCapability, SessionRewindPreviewParams,
+    SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, TreeNodeId,
 };
 
 use super::Sessions;
@@ -40,13 +40,14 @@ impl Sessions {
         &self,
         params: SessionTreeParams,
     ) -> Result<SessionTreeResponse, RpcError> {
-        let session = self.between_turns(&params.session).await?;
+        let session = self
+            .between_turns(&params.session, SessionCapability::Rewind)
+            .await?;
         let runtime = session.engine.lock().await;
         let runtime = runtime
             .as_ref()
             .ok_or_else(super::inspect::not_loaded)?
-            .as_rho()
-            .ok_or_else(|| super::engine::agent_runs_it("conversation tree"))?;
+            .rho_for(SessionCapability::Rewind)?;
         let rows = runtime.tree_rows().map_err(|error| {
             RpcError::new(
                 ErrorCode::InternalError,
@@ -68,13 +69,14 @@ impl Sessions {
         params: SessionRewindPreviewParams,
     ) -> Result<SessionRewindPreviewResponse, RpcError> {
         let target = node_from_wire(&params.checkpoint)?;
-        let session = self.between_turns(&params.session).await?;
+        let session = self
+            .between_turns(&params.session, SessionCapability::Rewind)
+            .await?;
         let runtime = session.engine.lock().await;
         let runtime = runtime
             .as_ref()
             .ok_or_else(super::inspect::not_loaded)?
-            .as_rho()
-            .ok_or_else(|| super::engine::agent_runs_it("conversation tree"))?;
+            .rho_for(SessionCapability::Rewind)?;
         let RewindPreview {
             tip,
             turns,

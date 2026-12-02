@@ -15,16 +15,16 @@ use rho_protocol::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
         SessionNew, SessionPrompt, SessionPromptAnswered,
     },
-    AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client, ClientEnvironment,
-    ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor, DaemonEnding,
-    DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdempotencyKey, InputAnswer,
-    InputRequest, InputRequestId, JobId, JobKind, JobListParams, JobState, JobSummary,
-    Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq, SessionActivity,
-    SessionAnswerParams, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
-    SessionDetachParams, SessionDetachedParams, SessionEvent, SessionEventParams,
-    SessionHoldParams, SessionId, SessionNewParams, SessionPromptAnswer, SessionPromptParams,
-    SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError,
-    TurnErrorKind, TurnId, TurnOutcome,
+    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client,
+    ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock,
+    Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode,
+    IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind, JobListParams,
+    JobState, JobSummary, Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq,
+    SessionActivity, SessionAnswerParams, SessionAttachParams, SessionAttachResponse,
+    SessionCancelParams, SessionDetachParams, SessionDetachedParams, SessionEvent,
+    SessionEventParams, SessionHoldParams, SessionId, SessionNewParams, SessionPromptAnswer,
+    SessionPromptParams, SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus,
+    TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -2574,6 +2574,7 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
                     | SessionEvent::Activity { .. }
                     | SessionEvent::Agent { .. }
                     | SessionEvent::StartedSessionDefaults(_)
+                    | SessionEvent::Engine { .. }
                     | SessionEvent::PullRequests { .. }
                     | SessionEvent::Browser { .. }
             )
@@ -2617,11 +2618,25 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
     let (mut latecomer, late) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     latecomer.read_until(is_state(JobState::Cancelled)).await;
 
-    // The watcher's reset starts with the session's agent and what the
-    // sessions it starts open with, which no saved row holds, at seq 0; the
-    // stream numbers every event after them.
-    let (head, rest) = watcher.events.split_at(2);
+    // The watcher's reset starts with the session's agent, what the
+    // sessions it starts open with, and what runs it, which no saved row
+    // holds, at seq 0; the stream numbers every event after them.
+    let (head, rest) = watcher.events.split_at(3);
+    let (engine, head) = head.split_last().unwrap();
     let seqs: Vec<u64> = rest.iter().map(|(seq, _)| seq.0).collect();
+    assert!(
+        matches!(
+            engine,
+            (
+                Seq(0),
+                SessionEvent::Engine {
+                    engine: AgentRuntime::Rho,
+                    ..
+                }
+            )
+        ),
+        "{engine:?}"
+    );
     assert_eq!(
         (head.to_vec(), seqs.clone()),
         (
