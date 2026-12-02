@@ -1066,16 +1066,22 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
         titles.sort_by(|(_, left), (_, right)| left.cmp(right));
         titles
     };
+    // The fixture titles a run and a session apart. A run lists its task
+    // until its title lands.
+    let run = (ChildRole::Delegated, Some("Fixture run title".to_owned()));
+    let titled = vec![
+        run.clone(),
+        (ChildRole::Started, Some("Fixture session title".to_owned())),
+    ];
     let last = std::sync::Mutex::new(Vec::new());
-    let before = sandbox
+    sandbox
         .poll_until_seeing(
             "both children to end titled",
             || format!(" (last seen: {:?})", last.lock().unwrap()),
             async || {
                 let titles = titles(&client).await;
                 last.lock().unwrap().clone_from(&titles);
-                (titles.len() == 2 && titles.iter().all(|(_, title)| title.is_some()))
-                    .then_some(titles)
+                (titles == titled).then_some(())
             },
         )
         .await;
@@ -1106,16 +1112,9 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
         .await
         .unwrap();
 
-    // The fixture titles a run and a session apart.
-    let run = (ChildRole::Delegated, Some("Fixture run title".to_owned()));
-    let titled = vec![
-        run.clone(),
-        (ChildRole::Started, Some("Fixture session title".to_owned())),
-    ];
     assert_eq!(
-        (before, restarted, titles(&client).await),
+        (restarted, titles(&client).await),
         (
-            titled.clone(),
             titled,
             vec![run, (ChildRole::Started, Some("Renamed child".to_owned()))],
         ),
@@ -1187,7 +1186,11 @@ async fn a_subagent_is_a_child_job_of_its_session() {
             (JobState::Completed, None),
             JobKind::Subagent,
             JobState::Completed,
-            Some(ChildInfo::new(ChildRole::Delegated).running_as("explorer", AgentRuntime::Rho)),
+            Some(
+                ChildInfo::new(ChildRole::Delegated)
+                    .running_as("explorer", AgentRuntime::Rho)
+                    .titled("Look around.")
+            ),
             sandbox.workspace.clone(),
             None,
             None,
@@ -1909,6 +1912,7 @@ async fn an_external_run_is_a_child_job_on_its_runtime() {
         Some(
             ChildInfo::new(ChildRole::Delegated)
                 .running_as("antigravity-worker", AgentRuntime::Antigravity)
+                .titled("Run the tests.")
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -2039,6 +2043,70 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
     );
 }
 
+// Covers: a subagent queued behind another on a one-slot budget, both from
+// one turn, lists its own task as its child title while it waits, before
+// its run can title itself.
+// Owner: daemon child jobs.
+// Unix: the first run waits in a shell loop.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_subagent_shows_as_its_task() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    // Each run's prompt is a call too: the first holds the only slot until
+    // `go` exists.
+    let blocking = serde_json::json!({
+        "id": "wait",
+        "name": "bash",
+        "arguments": {"command": "while [ ! -e go ]; do sleep 0.02; done"},
+    })
+    .to_string();
+    let queued_task = serde_json::json!({
+        "id": "echo",
+        "name": "bash",
+        "arguments": {"command": "echo queued"},
+    })
+    .to_string();
+    let delegate = |id: &str, prompt: &str| {
+        serde_json::json!({
+            "id": id,
+            "name": "agent",
+            "arguments": {"agent_id": "default", "prompt": prompt},
+        })
+    };
+    // One turn calls `agent` twice; the fixture makes both calls.
+    let calls = serde_json::json!([
+        delegate("first", &blocking),
+        delegate("second", &queued_task),
+    ]);
+    sandbox.prompt_tool_call(&client, &session, &calls).await;
+    let queued = sandbox
+        .poll_until("the second subagent to queue", async || {
+            client
+                .request::<JobList>(&JobListParams {})
+                .await
+                .unwrap()
+                .jobs
+                .into_iter()
+                .find(|job| job.state == JobState::Queued && job.kind == JobKind::Subagent)
+                .and_then(|job| job.child)
+        })
+        .await;
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    settled_job(&sandbox, &client, &session).await;
+
+    assert_eq!(
+        queued,
+        ChildInfo::new(ChildRole::Delegated)
+            .running_as("default", AgentRuntime::Rho)
+            .titled(queued_task),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// The subagent the `delegate` call's content names, once it finished.
 fn delegated(events: &[(Seq, SessionEvent)]) -> Option<SubagentRef> {
     events.iter().rev().find_map(|(_, event)| match event {
@@ -2110,6 +2178,7 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
                 Some(
                     ChildInfo::new(ChildRole::WorkflowNode)
                         .running_as("fixture", AgentRuntime::Rho)
+                        .titled("inspect the workspace")
                 ),
                 Vec::new(),
             ),

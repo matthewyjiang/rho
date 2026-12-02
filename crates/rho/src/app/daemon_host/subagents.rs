@@ -207,15 +207,23 @@ impl ChildObserver for ChildJobs {
             status,
             queue,
             events,
+            task,
         } = run;
         let workspace = listed_workspace(workspace);
         // Set before the run was handed over, as the executor's first status.
-        let (worktree, agent) = {
+        // A run not titled yet shows as its task, from the moment it queues,
+        // until `record_title` takes the title it reports.
+        let (worktree, agent, title) = {
             let status = status.borrow();
-            (status.worktree.clone(), run_agent(&status))
+            (
+                status.worktree.clone(),
+                run_agent(&status),
+                status.title.clone().or(task),
+            )
         };
         let record = JobRecord {
             agent,
+            title,
             ..JobRecord::new_subagent(
                 self.parent.clone(),
                 workspace.clone(),

@@ -238,13 +238,16 @@ pub struct ChildInfo {
     /// own loop, or an agent of another runtime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<super::AgentRuntime>,
-    /// What the child shows as: a subagent's or workflow node's task, as
-    /// its run is titled, and a started session's title, as it was last
+    /// What the child shows as. A subagent's or workflow node's is its
+    /// task, as its run is titled; from the moment it queues until then,
+    /// the first non-blank line of its task, which stays if the run is
+    /// never titled. A started session's is its title, as it was last
     /// titled or renamed through the daemon. Kept once the child ends,
     /// unloads or the daemon restarts, unlike [`JobLive::title`]. Absent
-    /// until the child is titled. A child an earlier daemon recorded has
-    /// none: a started session's until it reopens or the daemon renames
-    /// it, a subagent's for good.
+    /// until a started session is titled, and for a run whose task is
+    /// blank. A child an earlier daemon recorded has none: a started
+    /// session's until it reopens or the daemon renames it, a subagent's
+    /// for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }

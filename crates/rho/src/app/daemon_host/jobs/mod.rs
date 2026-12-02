@@ -222,10 +222,13 @@ pub(super) struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) agent: Option<JobAgent>,
     /// What the job shows as: a subagent run's title, once its status
-    /// names it, and a session job's session title, as it last opened, was
-    /// titled or renamed. `None` until it is titled, for a workflow's
-    /// drive, and in a record an earlier daemon wrote: for good for a
-    /// subagent run's, and until it reopens for a session job's.
+    /// names it, and until then, from the moment the run queues, its
+    /// task's label (`subagent_pool::task_label`), which stays if the run
+    /// is never titled; and a session job's session title, as it last
+    /// opened, was titled or renamed. `None` until a session is titled, for
+    /// a run whose task has no label, for a workflow's drive, and in a
+    /// record an earlier daemon wrote: for good for a subagent run's, and
+    /// until it reopens for a session job's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) title: Option<String>,
     /// Whether the record has a file. Never read from one: a record a file

@@ -10,7 +10,7 @@ use super::{next_event, workflow_end, Subagents};
 use crate::{
     app::{
         agent_binding::CapacityClass,
-        agent_concurrency::{Budget, QueuePlace},
+        agent_concurrency::{Budget, QueuePlace, QueueWatch},
         daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
         subagent_pool::{RunSession, StartedSubagent, SubagentPool},
     },
@@ -111,6 +111,51 @@ async fn wait_for_state(registry: &JobRegistry, id: &JobId, state: JobState) {
     panic!("job {id} never reached {state}: {:?}", registry.get(id));
 }
 
+// Covers: a run's job shows as its task from the moment it registers,
+// queued, and takes the title the run reports once it has one.
+// Owner: daemon subagent jobs.
+#[tokio::test(flavor = "current_thread")]
+async fn a_child_job_shows_as_its_task_until_its_run_is_titled() {
+    let home = TempDir::new().unwrap();
+    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let subagents = Subagents::new(Arc::clone(&registry), CancellationToken::new());
+    let SubagentPool::Shared { observer, .. } = subagents.pool_for(JobId::generate()) else {
+        panic!("the daemon shares its pool");
+    };
+    let (status_tx, status_rx) = watch::channel(status(RunState::Queued));
+    observer.subagent_started(StartedSubagent {
+        run_id: "run-1".into(),
+        session: None,
+        workspace: PathBuf::from("/work"),
+        status: status_rx,
+        queue: QueueWatch::default(),
+        events: None,
+        task: Some("Look around.".into()),
+    });
+    let job = registry.list().pop().expect("the run's job");
+
+    status_tx.send_replace(RunStatus {
+        title: Some("Run title".into()),
+        ..status(RunState::Running)
+    });
+    let mut titled = None;
+    for _ in 0..10_000 {
+        titled = registry.get(&job.id).and_then(|record| record.title);
+        if titled.as_deref() == Some("Run title") {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+
+    assert_eq!(
+        (job.title, titled),
+        (
+            Some("Look around.".to_owned()),
+            Some("Run title".to_owned())
+        )
+    );
+}
+
 // Covers: a run's job reports where the run waits in the daemon-wide
 // budget, whose limit the opened session's config sets, until the run has
 // capacity; a run the daemon's stop ends is recorded interrupted, not
@@ -144,6 +189,7 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
         status: status_rx,
         queue: queued.watch(),
         events: None,
+        task: None,
     });
     let job = registry.list().pop().expect("the run's job").id;
     assert_eq!(
@@ -216,6 +262,7 @@ async fn a_followed_run_lists_its_model_and_title() {
         status: status_rx,
         queue: queued.watch(),
         events: Some(followed),
+        task: None,
     });
     let listed = |title: Option<&'static str>| {
         let (feeds, session) = (subagents.feeds().clone(), session.clone());

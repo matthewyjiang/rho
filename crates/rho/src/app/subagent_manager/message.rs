@@ -130,7 +130,13 @@ impl SubagentManager {
         entry.started = Instant::now();
         entry.observed = false;
         entry.explicitly_observed = false;
-        let started = StartedSubagent::of(id.to_owned(), works_in, &handle, followed);
+        let started = StartedSubagent::of(
+            id.to_owned(),
+            works_in,
+            &handle,
+            followed,
+            entry.task_fallback.clone(),
+        );
         Ok((handle, started))
     }
 }

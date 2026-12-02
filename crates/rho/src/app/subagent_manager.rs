@@ -21,7 +21,7 @@ use {
         },
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
-        subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
+        subagent_pool::{child_events, task_label, ChildObserver, StartedSubagent, SubagentPool},
     },
     crate::session::SessionPersistence,
     crate::subagent::{self, RunStatus},
@@ -463,12 +463,14 @@ impl SubagentManager {
                 return Err(error);
             }
         };
+        let task = task_label(prompt);
         if let Some(observer) = &self.observer {
             observer.subagent_started(StartedSubagent::of(
                 id.clone(),
                 launch.works_in.clone(),
                 &handle,
                 followed,
+                task.clone(),
             ));
         }
         let ending = handle.clone();
@@ -476,11 +478,7 @@ impl SubagentManager {
             id.clone(),
             AgentEntry {
                 agent_id,
-                task_fallback: prompt
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-                    .map(str::to_owned),
+                task_fallback: task,
                 started: Instant::now(),
                 handle,
                 session_id,

@@ -280,6 +280,19 @@ pub(crate) struct StartedSubagent {
     /// What the run tells of its session, from its opening; `None` for a
     /// run launched without the sender.
     pub(crate) events: Option<ChildEvents>,
+    /// What the run shows as until it titles itself, from the moment it
+    /// queues: its task's [`task_label`].
+    pub(crate) task: Option<String>,
+}
+
+/// What a run of `prompt` shows as until it titles itself: the prompt's
+/// first line that is not blank.
+pub(crate) fn task_label(prompt: &str) -> Option<String> {
+    prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 /// The session a child run shows its events under, and what it holds.
@@ -304,13 +317,14 @@ impl RunSession {
 }
 
 impl StartedSubagent {
-    /// The run `handle` follows, started as `run_id` in `workspace`, which
-    /// sends its session's events to `events`.
+    /// The run `handle` follows, started as `run_id` in `workspace` on
+    /// `task`, which sends its session's events to `events`.
     pub(crate) fn of(
         run_id: String,
         workspace: PathBuf,
         handle: &AgentRunHandle,
         events: Option<ChildEvents>,
+        task: Option<String>,
     ) -> Self {
         Self {
             run_id,
@@ -319,6 +333,7 @@ impl StartedSubagent {
             status: handle.clone_status_watch(),
             queue: handle.queue(),
             events,
+            task,
         }
     }
 }
