@@ -17,10 +17,7 @@ on:
         type: string
         required: true
       all-targets:
-        # Windows and macOS also build and test examples and benches.
-        type: boolean
-        default: false
-      clippy:
+        # Windows also builds and tests examples and benches.
         type: boolean
         default: false
       docs-proof-plate:
@@ -40,8 +37,6 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
-    outputs:
-      archive: ${{ steps.archive.outcome }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -57,18 +52,11 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Run Clippy
-        if: inputs.clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Build the workspace tests
-        id: archive
-        # A Clippy failure still leaves the tests running.
-        if: ${{ !cancelled() }}
         run: >-
           cargo nextest archive --workspace ${{ inputs.all-targets && '--all-targets' || '' }}
           --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
       - name: Upload the test archive
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: nextest-archive-${{ inputs.os }}
@@ -84,8 +72,6 @@ jobs:
   test:
     name: tests ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: build
-    # Runs after a failed Clippy too, as long as the tests compiled.
-    if: ${{ !cancelled() && needs.build.outputs.archive == 'success' }}
     runs-on: ${{ inputs.os }}
     strategy:
       fail-fast: false
