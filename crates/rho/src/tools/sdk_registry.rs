@@ -441,7 +441,8 @@ impl AppToolSet {
         }
         if let (true, Some(browser)) = (capabilities.contains(&ToolCapability::Browser), browser) {
             #[cfg(feature = "browser")]
-            for bundle in super::browser::bundles(browser, config.max_output_bytes) {
+            for bundle in super::browser::bundles(browser, config.max_output_bytes, &config.browser)
+            {
                 tool_set.add_bundle(bundle);
             }
             #[cfg(not(feature = "browser"))]

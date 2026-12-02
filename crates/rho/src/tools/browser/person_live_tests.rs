@@ -152,6 +152,7 @@ async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
                     context_id: None,
                     return_by_value: true,
                     await_promise: false,
+                    timeout: None,
                 })
                 .await
                 .unwrap()

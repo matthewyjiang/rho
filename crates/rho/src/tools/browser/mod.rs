@@ -12,6 +12,7 @@ mod actions;
 mod calls;
 mod inputs;
 mod keys;
+mod opt_in;
 mod person;
 mod reads;
 mod refs;
@@ -23,6 +24,7 @@ mod view;
 
 use super::code_mode::ContextExposure;
 use super::sdk_registry::ToolBundle;
+use crate::browser::config::BrowserConfig;
 use crate::browser::SessionBrowser;
 use futures_util::future::BoxFuture;
 use rho_sdk::tool::Tool;
@@ -35,22 +37,31 @@ pub(crate) fn tool_names() -> impl Iterator<Item = &'static str> {
     Action::ALL.into_iter().map(Action::name)
 }
 
-/// The session's browser tools, in two bundles since exposure is per
-/// bundle: `navigate`, declared, and the rest, which `tool_search` loads.
-/// The declared bundle's shutdown closes the session's browser context.
-pub(super) fn bundles(browser: SessionBrowser, max_output_bytes: usize) -> [BrowserBundle; 2] {
+/// The session's browser tools that `[browser]` as `config` offers, in two
+/// bundles since exposure is per bundle: `navigate`, declared, and the
+/// rest, which `tool_search` loads. The declared bundle's shutdown closes
+/// the session's browser context.
+pub(super) fn bundles(
+    browser: SessionBrowser,
+    max_output_bytes: usize,
+    config: &BrowserConfig,
+) -> [BrowserBundle; 2] {
+    let offer = Arc::new(calls::Offer::new(config));
     let tabs = Arc::new(SessionTabs::new(browser.clone()));
     let person: Arc<dyn crate::browser::drive::PersonTabs> = tabs.clone();
     browser.drive_with(Arc::downgrade(&person));
     let tools = |declared: bool| -> Vec<Arc<dyn Tool>> {
-        Action::ALL
-            .into_iter()
+        offer
+            .actions
+            .iter()
+            .copied()
             .filter(|action| (*action == Action::Navigate) == declared)
             .map(|action| {
                 Arc::new(calls::BrowserTool {
                     tabs: Arc::clone(&tabs),
                     action,
                     max_output_bytes,
+                    offer: Arc::clone(&offer),
                 }) as Arc<dyn Tool>
             })
             .collect()

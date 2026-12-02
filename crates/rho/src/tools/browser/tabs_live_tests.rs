@@ -221,6 +221,7 @@ async fn tabs_that_close_themselves_are_forgotten() {
             context_id: None,
             return_by_value: true,
             await_promise: false,
+            timeout: None,
         })
         .await
         .unwrap();

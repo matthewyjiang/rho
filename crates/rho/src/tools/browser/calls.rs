@@ -6,6 +6,7 @@ use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
 use super::{actions, reads, view};
+use crate::browser::config::BrowserConfig;
 use crate::browser::view::acted_on;
 use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
@@ -17,6 +18,7 @@ use rho_sdk::tool::{
 };
 use rho_sdk::{CapabilityKind, CapabilityRequest, CapabilitySource, NetworkTarget};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,13 +26,37 @@ pub(super) struct BrowserTool {
     pub(super) tabs: Arc<SessionTabs>,
     pub(super) action: Action,
     pub(super) max_output_bytes: usize,
+    pub(super) offer: Arc<Offer>,
+}
+
+/// What `[browser]` offers a session: which tools, and where
+/// `file_upload` takes files from.
+#[derive(Debug)]
+pub(super) struct Offer {
+    pub(super) actions: Vec<Action>,
+    pub(super) upload_dir: Option<PathBuf>,
+}
+
+impl Offer {
+    pub(super) fn new(config: &BrowserConfig) -> Self {
+        Self {
+            actions: Action::offered(config),
+            upload_dir: config.upload_dir.clone(),
+        }
+    }
+}
+
+impl Default for Offer {
+    fn default() -> Self {
+        Self::new(&BrowserConfig::default())
+    }
 }
 
 impl Tool for BrowserTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.action.name().into(),
-            description: self.action.description(),
+            description: self.action.description(&self.offer.actions),
             input_schema: self.action.input_schema(),
         }
     }
@@ -51,7 +77,9 @@ impl Tool for BrowserTool {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let request = match Request::parse(self.action, invocation.into_arguments())? {
+            let arguments = invocation.into_arguments();
+            let upload_dir = self.offer.upload_dir.as_deref();
+            let request = match Request::parse(self.action, arguments, upload_dir)? {
                 Request::Wait { seconds } => {
                     return wait(seconds, &context).await.map(Reply::into_output)
                 }

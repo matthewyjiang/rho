@@ -1,11 +1,13 @@
 //! The tools that act on a page: the clicks, `hover`, `type`, `key` and
-//! `form_input`.
+//! `form_input`, and when config turns them on, `javascript_exec` and
+//! `file_upload`.
 //!
 //! Each sends its input, then waits for the page to act on it: two drawn
 //! frames, or, when the input starts a navigation of the tab, until the
 //! page it leads to is ready (see [`Watch::settle`]).
 
 use super::keys::{self, Chord, Typed};
+use super::opt_in::{self, Uploads};
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
 use super::tabs::{execution, Node, OpenTab};
 use super::text;
@@ -39,6 +41,10 @@ pub(super) enum Act {
     },
     /// Setting the form field a ref names to a string, number or boolean.
     FormInput { element: String, value: Value },
+    /// Running the model's JavaScript in the page (`javascript_exec`).
+    Script(String),
+    /// Setting the files of the file input a ref names (`file_upload`).
+    Upload { element: String, files: Uploads },
 }
 
 /// Where a pointer action lands.
@@ -102,6 +108,17 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<String, ToolErr
             repeat,
         } => press_keys(open, text, chords, *repeat).await,
         Act::FormInput { element, value } => form_input(open, element, value).await,
+        Act::Script(script) => {
+            let watch = open.watch();
+            let value = opt_in::run_script(open, script).await?;
+            settle(open, watch, value).await
+        }
+        Act::Upload { element, files } => {
+            let node = open.node(element).await?;
+            let watch = open.watch();
+            let done = opt_in::upload(open, &node, files).await?;
+            settle(open, watch, done).await
+        }
     }
 }
 

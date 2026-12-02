@@ -44,7 +44,7 @@ const NEXT_FRAMES: &str =
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
 /// accessibility tree, took 481 ms (chrome-headless-shell 158, Linux).
-const CALL_LIMIT: Duration = Duration::from_secs(10);
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(10);
 
 /// The tabs of one session's browser context.
 pub(super) struct SessionTabs {
@@ -642,6 +642,7 @@ impl OpenTab {
                 context_id: Some(world),
                 return_by_value: true,
                 await_promise: true,
+                timeout: None,
             })
             .await?;
         if let Some(exception) = evaluated.exception_details {
@@ -705,7 +706,7 @@ pub(super) struct Node<'a> {
 
 impl Node<'_> {
     /// The error for a node the page no longer has.
-    fn stale(&self) -> ToolError {
+    pub(super) fn stale(&self) -> ToolError {
         execution(StaleRef(self.name.to_owned()).to_string())
     }
 }

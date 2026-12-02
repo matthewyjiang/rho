@@ -129,6 +129,12 @@ fn canonical_tool_names_match_the_unfiltered_registry() {
     ] {
         let config = Config {
             edit_tool,
+            // Every opt-in browser tool, so the registry holds them all.
+            browser: crate::browser::config::BrowserConfig {
+                javascript_exec: true,
+                upload_dir: Some(root.path().to_owned()),
+                ..Default::default()
+            },
             ..Config::default()
         };
         let options = ToolSetOptions::default()

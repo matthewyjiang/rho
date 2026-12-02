@@ -35,6 +35,8 @@ browses pays for one tool's schema.
 | `form_input` | Set a text field, checkbox, radio button or select directly |
 | `wait` | Wait up to 30 seconds, such as for a page to update |
 | `new_tab`, `list_tabs`, `switch_tab`, `close_tab` | Manage the session's tabs |
+| `javascript_exec` | Run JavaScript in the page and return its last expression's value. [Opt-in](#opt-in-tools) |
+| `file_upload` | Set a file input's files from the upload directory. [Opt-in](#opt-in-tools) |
 
 The tools take an optional `tab_id`, such as `tab-2`, and use the current tab
 without one.
@@ -89,6 +91,29 @@ Each action returns once the page has acted on it. When it starts a
 navigation, such as a click on a link or Enter in a form, it returns once the
 next page loads, at most 30 seconds. A navigation the page starts later, from
 a timer, is not waited for; use `wait` or read the page again.
+
+## Opt-in tools
+
+Two tools are offered only when `[browser]` in the
+[configuration](/configuration#browser) turns them on. A session that
+starts after the change gets them, and the running browser keeps going.
+
+- **`javascript_exec`**, with `javascript_exec = true`. It runs the model's
+  JavaScript in the page with the page's own privileges, so a script can
+  read the page's cookies and storage and send requests as the page. It
+  returns the value of the last expression as text: plain data as JSON, and
+  an element or a function as the browser console describes it. A script,
+  and a promise it returns, get 10 seconds; the page stops a script still
+  running then, so a runaway loop cannot keep the tab busy. A script that
+  throws fails with what it threw. A script that navigates returns once the next page is ready.
+- **`file_upload`**, with `upload_dir` set. It sets the files of an
+  `<input type="file">` the model names by ref, from paths absolute or
+  relative to `upload_dir`. A path that leads outside that directory, after
+  following links, is refused, and so is a directory or more files than the
+  input takes. Put in `upload_dir` only what the agent may send to a site.
+
+Both are page actions, so each asks the permission policy, and Plan mode
+refuses them.
 
 ## The browser
 
