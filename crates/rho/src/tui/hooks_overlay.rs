@@ -8,7 +8,10 @@
 
 use std::time::Instant;
 
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+};
 
 use super::{
     overlay_panel::{PanelBody, PanelState},
@@ -17,7 +20,7 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::hooks::{HookContractView, HookDrift, HookReport};
+use crate::hooks::{HookContractView, HookListedStatus, HookReport};
 
 const TITLE: &str = "Hooks";
 const FOOTER: &str = "Enter/Esc close";
@@ -164,28 +167,8 @@ fn hook_lines(hook: &HookContractView, width: usize) -> Vec<Line<'static>> {
         &hook.event,
         width,
     )];
-    if !hook.active {
-        lines.extend(indented_wrapped_lines(
-            "inactive",
-            FIELD_INDENT,
-            width,
-            Theme::warning(),
-        ));
-    }
-    if let Some(drift) = hook.drift {
-        let note = match drift {
-            HookDrift::Pending => "not loaded: its file changed since the session loaded its hooks",
-            HookDrift::NeedsReopen => {
-                "not loaded: the session started without hooks of its kind; open it again to load it"
-            }
-            HookDrift::Stale => "still runs: its file no longer defines it this way",
-        };
-        lines.extend(indented_wrapped_lines(
-            note,
-            FIELD_INDENT,
-            width,
-            Theme::warning(),
-        ));
+    if let Some((note, style)) = status_note(hook.status) {
+        lines.extend(indented_wrapped_lines(note, FIELD_INDENT, width, style));
     }
     if let Some(warning) = &hook.warning {
         lines.extend(indented_wrapped_lines(
@@ -214,6 +197,28 @@ fn hook_lines(hook: &HookContractView, width: usize) -> Vec<Line<'static>> {
         lines.extend(labeled_rows(label, rows, &layout));
     }
     lines
+}
+
+/// What a hook's status adds under its id; nothing for a hook that runs as
+/// its file defines it.
+fn status_note(status: HookListedStatus) -> Option<(&'static str, Style)> {
+    match status {
+        HookListedStatus::Active => None,
+        HookListedStatus::Off => Some(("off: its file sets enabled = false", Theme::dim())),
+        HookListedStatus::Untrusted => Some(("inactive", Theme::warning())),
+        HookListedStatus::Pending => Some((
+            "not loaded: its file changed since the session loaded its hooks",
+            Theme::warning(),
+        )),
+        HookListedStatus::NeedsReopen => Some((
+            "not loaded: the session started without hooks of its kind; open it again to load it",
+            Theme::warning(),
+        )),
+        HookListedStatus::Stale => Some((
+            "still runs: its file no longer defines it this way",
+            Theme::warning(),
+        )),
+    }
 }
 
 /// Columns for one contract field. The label yields before the value does.

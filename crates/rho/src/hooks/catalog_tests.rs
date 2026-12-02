@@ -65,9 +65,12 @@ fn an_untrusted_project_file_is_inactive_but_inspectable() {
         catalog
             .spawn_contract()
             .into_iter()
-            .map(|contract| (contract.id, contract.active))
+            .map(|(state, contract)| (contract.id, state))
             .collect::<Vec<_>>(),
-        vec![("user:log".into(), true), ("project:p".into(), false)]
+        vec![
+            ("user:log".into(), HookState::Runs),
+            ("project:p".into(), HookState::Untrusted)
+        ]
     );
     assert_eq!(
         catalog
@@ -190,6 +193,55 @@ timeout = "1s"
     assert_eq!(matched, vec!["user:first", "user:second"]);
 }
 
+// Covers: a hook its file turns off (`enabled = false`) never runs, so it
+// needs no gate either, yet it is listed as off and validated like any
+// other, so turning it back on cannot surface a new error.
+// Owner: host hook discovery.
+#[test]
+fn a_hook_its_file_turns_off_does_not_run_but_is_still_validated() {
+    const GUARD_OFF: &str = "[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ncommand = [\"guard\"]\ntimeout = \"1s\"\nenabled = false\n";
+    const LOG: &str = "[[hook]]\nid = \"log\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = true\n";
+    let home = TempDir::new().unwrap();
+    let discover = |hooks: &[&str]| {
+        write(
+            &home.path().join("hooks.toml"),
+            &format!("version = 1\n\n{}", hooks.join("\n")),
+        );
+        HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted)
+    };
+
+    let catalog = discover(&[GUARD_OFF, LOG]).unwrap();
+    let invalid = discover(&[GUARD_OFF.replace("\"1s\"", "\"0s\"").as_str()]).unwrap_err();
+
+    assert_eq!(
+        (
+            catalog
+                .matching(rho_sdk::hooks::HookEventKind::BeforeToolUse, Some("bash"))
+                .into_iter()
+                .map(HookDefinition::qualified_id)
+                .collect::<Vec<_>>(),
+            catalog.has_blocking_hooks(),
+            catalog
+                .spawn_contract()
+                .into_iter()
+                .map(|(state, contract)| (contract.id, state))
+                .collect::<Vec<_>>(),
+            discover(&[GUARD_OFF]).unwrap().is_empty(),
+            (invalid.hook_id.as_deref(), invalid.field.as_deref()),
+        ),
+        (
+            Vec::<String>::new(),
+            false,
+            vec![
+                ("user:log".to_owned(), HookState::Runs),
+                ("user:guard".to_owned(), HookState::Off),
+            ],
+            true,
+            (Some("guard"), Some("timeout")),
+        )
+    );
+}
+
 #[test]
 fn the_spawn_contract_shows_everything_that_decides_what_runs() {
     let project = TempDir::new().unwrap();
@@ -201,7 +253,7 @@ fn the_spawn_contract_shows_everything_that_decides_what_runs() {
     let catalog = HookCatalog::discover(None, Some(project.path()), ProjectTrust::Trusted).unwrap();
 
     let contract = catalog.spawn_contract();
-    let entry = &contract[0];
+    let entry = &contract[0].1;
 
     assert_eq!(entry.id, "project:fmt");
     assert_eq!(entry.event.wire_name(), "after_tool_use");

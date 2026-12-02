@@ -34,7 +34,8 @@ use rho_protocol::{
     AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, BuildId, ClientInfo, ConfigGetParams,
     ConfigRegisterParams, ConfigRegisterResponse, ConfigSchema, ConfigSetParams, ConfigSetResponse,
     ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams, ConfigTableSetResponse,
-    ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksFileGetParams,
+    ConfigWatch, DaemonEnding, DaemonFeature, DaemonStatus, DetachReason, HooksConfigGetParams,
+    HooksConfigGetResponse, HooksConfigSetParams, HooksConfigSetResponse, HooksFileGetParams,
     HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, HooksListParams,
     HooksListResponse, JobListResponse, JobWatch, LoginStream, McpConfigGetParams,
     McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpListParams, McpListResponse,
@@ -73,7 +74,9 @@ use crate::{
 
 mod auth;
 mod configured;
+mod hooks_config;
 mod hooks_file;
+mod hooks_store;
 mod job_feed;
 mod jobs;
 mod logins;
@@ -174,7 +177,8 @@ pub(super) struct DaemonHost {
     sessions: Arc<Sessions>,
     logins: Arc<Logins>,
     plugins: plugins::Plugins,
-    hooks_file: hooks_file::HooksFileStore,
+    /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
+    hooks_store: hooks_store::HooksStore,
     upgrades: Upgrades,
     /// Connections whose handshake the daemon accepted and that have not
     /// left: the clients a restart would disconnect.
@@ -216,7 +220,7 @@ impl DaemonHost {
             sessions,
             logins: Arc::new(Logins::new()),
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
-            hooks_file: hooks_file::HooksFileStore::new(rho_home),
+            hooks_store: hooks_store::HooksStore::new(rho_home),
             upgrades: Upgrades::default(),
             clients: AtomicU64::new(0),
             shutdown,

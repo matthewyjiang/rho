@@ -1,3 +1,5 @@
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 fn line_text(line: &Line<'_>) -> String {
@@ -9,8 +11,7 @@ fn line_text(line: &Line<'_>) -> String {
 
 fn hook(command: Vec<String>) -> HookContractView {
     HookContractView {
-        active: true,
-        drift: None,
+        status: HookListedStatus::Active,
         id: "user:check".into(),
         event: "before_tool_use".into(),
         tools: "bash".into(),
@@ -62,4 +63,36 @@ fn argv_tokens_stay_intact_and_wrap_under_the_value() {
         leading, value_at,
         "continuation {continuation:?} should start at the value column of {first:?}"
     );
+}
+
+// Covers: each status other than active adds its own note under the hook's
+// id, dim for a hook its file turns off, which is the person's choice, and a
+// warning for one that does not run as its file defines it.
+// Owner: pure layout
+#[test]
+fn each_status_but_active_adds_its_own_note() {
+    let cases = [
+        (HookListedStatus::Active, None),
+        (HookListedStatus::Off, Some(Theme::dim())),
+        (HookListedStatus::Untrusted, Some(Theme::warning())),
+        (HookListedStatus::Pending, Some(Theme::warning())),
+        (HookListedStatus::NeedsReopen, Some(Theme::warning())),
+        (HookListedStatus::Stale, Some(Theme::warning())),
+    ];
+
+    let notes: Vec<_> = cases
+        .iter()
+        .map(|(status, _)| status_note(*status))
+        .collect();
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| note.map(|(_, style)| style))
+            .collect::<Vec<_>>(),
+        cases.iter().map(|(_, style)| *style).collect::<Vec<_>>()
+    );
+    let mut texts: Vec<_> = notes.iter().flatten().map(|(text, _)| *text).collect();
+    texts.sort_unstable();
+    texts.dedup();
+    assert_eq!(texts.len(), cases.len() - 1, "{texts:?}");
 }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{HookStatus, HooksFileScope, HooksFileStatus};
+use rho_protocol::{HookStatus, HooksFileScope, HooksFileStatus, HooksProjectTrust};
 use tempfile::TempDir;
 
 use super::*;
@@ -16,6 +16,8 @@ const USER_HOOKS: &str =
 const PROJECT_HOOKS: &str =
     "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\n";
 const BROKEN: &str = "version = 1\n[[hook]]\nid = \n";
+const USER_HOOKS_ONE_OFF: &str = "version = 1\n\n[[hook]]\nid = \"log\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n\n[[hook]]\nid = \"quiet\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = false\n";
+const PROJECT_HOOKS_OFF: &str = "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\nenabled = false\n";
 
 /// What a listed file shows a settings page, with each error reduced to
 /// whether there is one and a disabling file named by its scope.
@@ -25,6 +27,7 @@ struct Listed {
     scope: HooksFileScope,
     status: &'static str,
     hooks: Vec<(String, HookStatus)>,
+    trust: Option<HooksProjectTrust>,
 }
 
 fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
@@ -57,6 +60,7 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
             status,
             path: file.path,
             scope: file.scope,
+            trust: file.trust,
             hooks: file
                 .hooks
                 .into_iter()
@@ -69,7 +73,11 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
 // Covers: each hooks file is listed on its own, so a broken file reports its
 // error, as untrusted when the project is, without hiding the other file's
 // hooks, which are disabled when that broken file stops a session loading
-// any. The daemon test `configured` covers trust from a client.
+// any. A hook its file turns off is listed off, unless its file is
+// untrusted or disabled, which wins. The project's file carries the trust
+// it loads under even when absent, so a client can tell whether a first
+// project hook would run. The daemon test `configured` covers trust from a
+// client.
 // Owner: host hook discovery.
 #[test]
 fn each_hooks_file_is_listed_with_its_own_status() {
@@ -86,6 +94,13 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             user: None,
             project: None,
             trust: ProjectTrust::Trusted,
+            expected: [("absent", &[]), ("absent", &[])],
+        },
+        Case {
+            name: "no project file in an untrusted project",
+            user: None,
+            project: None,
+            trust: ProjectTrust::Untrusted,
             expected: [("absent", &[]), ("absent", &[])],
         },
         Case {
@@ -118,6 +133,32 @@ fn each_hooks_file_is_listed_with_its_own_status() {
                 ("invalid", &[]),
             ],
         },
+        Case {
+            name: "hooks turned off in a loaded and an untrusted file",
+            user: Some(USER_HOOKS_ONE_OFF),
+            project: Some(PROJECT_HOOKS_OFF),
+            trust: ProjectTrust::Untrusted,
+            expected: [
+                (
+                    "loaded",
+                    &[
+                        ("user:log", HookStatus::Active),
+                        ("user:quiet", HookStatus::Off),
+                    ],
+                ),
+                ("untrusted", &[("project:fmt", HookStatus::Untrusted)]),
+            ],
+        },
+        Case {
+            name: "a hook turned off in a disabled file",
+            user: Some(BROKEN),
+            project: Some(PROJECT_HOOKS_OFF),
+            trust: ProjectTrust::Trusted,
+            expected: [
+                ("invalid", &[]),
+                ("disabled by user", &[("project:fmt", HookStatus::Disabled)]),
+            ],
+        },
     ];
 
     for case in cases {
@@ -136,21 +177,33 @@ fn each_hooks_file_is_listed_with_its_own_status() {
         let files = configured_files(Some(home.path()), Some(project.path()), case.trust);
 
         let [user, project] = case.expected;
+        let project_trust = match case.trust {
+            ProjectTrust::Trusted => HooksProjectTrust::Trusted,
+            ProjectTrust::Untrusted => HooksProjectTrust::Untrusted,
+        };
         let expect =
-            |path: &Path, scope, (status, hooks): (&'static str, &[(&str, HookStatus)])| Listed {
-                path: path.to_path_buf(),
-                scope,
-                status,
-                hooks: hooks
-                    .iter()
-                    .map(|(id, status)| ((*id).to_owned(), *status))
-                    .collect(),
+            |path: &Path, scope, trust, (status, hooks): (&'static str, &[(&str, HookStatus)])| {
+                Listed {
+                    path: path.to_path_buf(),
+                    scope,
+                    trust,
+                    status,
+                    hooks: hooks
+                        .iter()
+                        .map(|(id, status)| ((*id).to_owned(), *status))
+                        .collect(),
+                }
             };
         assert_eq!(
             listed(files),
             vec![
-                expect(&user_file, HooksFileScope::User, user),
-                expect(&project_file, HooksFileScope::Project, project),
+                expect(&user_file, HooksFileScope::User, None, user),
+                expect(
+                    &project_file,
+                    HooksFileScope::Project,
+                    Some(project_trust),
+                    project,
+                ),
             ],
             "{}",
             case.name

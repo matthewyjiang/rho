@@ -35,9 +35,10 @@ pub struct SessionHooksReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid: Option<InvalidHooksFile>,
     /// Every hook the files define: those that load in the order they run,
-    /// the user's file then the project's, each in file order; then those of
-    /// the skipped file; then the [`HookStatus::Stale`] ones the session
-    /// still runs. An edited hook is listed twice under its id, pending and
+    /// the user's file then the project's, each in file order; then the
+    /// [`HookStatus::Off`] ones their files turn off, in the same order;
+    /// then those of the skipped file; then the [`HookStatus::Stale`] ones
+    /// the session still runs. An edited hook is listed twice under its id, pending and
     /// stale, so key hooks by more than their id. Each hook is checked on its
     /// own: hooks the session runs in another order than the file now lists
     /// them stay active.
@@ -116,6 +117,11 @@ pub enum HookStatus {
     /// its hooks, but the file no longer does. Reloading them drops it,
     /// unless a [`HookStatus::NeedsReopen`] hook refuses the reload.
     Stale,
+    /// Its file sets `enabled = false`, so it does not run. The file's
+    /// status wins over it: a hook of an untrusted file is
+    /// [`HookStatus::Untrusted`], and one of a disabled file
+    /// [`HookStatus::Disabled`], whether or not it is on.
+    Off,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

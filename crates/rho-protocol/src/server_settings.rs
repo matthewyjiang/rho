@@ -2,6 +2,7 @@
 //! `rho/model/*`, the models a model setting may take, `rho/mcp/list`
 //! and `rho/hooks/list`, the MCP servers and hooks the configuration sets
 //! up, `rho/hooks/file/*`, the user's hooks file as text,
+//! `rho/hooks/config/*`, a hooks file one hook at a time,
 //! `rho/plugins/*`, the agent plugins and managing them, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
 //! [`SettingsService`] methods every [`crate::Service`] answers, and
@@ -21,6 +22,10 @@ use crate::{
         ModelRefreshResponse, CONFIG_GET, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, MCP_LIST,
         MODEL_LIST, MODEL_REFRESH,
+    },
+    methods::{
+        HooksConfigGetParams, HooksConfigGetResponse, HooksConfigSetParams, HooksConfigSetResponse,
+        HOOKS_CONFIG_GET, HOOKS_CONFIG_SET,
     },
     methods::{
         McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse,
@@ -49,8 +54,8 @@ use crate::{
 };
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
-/// `rho/mcp/config/*`, `rho/hooks/list`, `rho/hooks/file/*`, `rho/plugins/*`,
-/// and `rho/sync/*`, which
+/// `rho/mcp/config/*`, `rho/hooks/list`, `rho/hooks/file/*`,
+/// `rho/hooks/config/*`, `rho/plugins/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
@@ -175,6 +180,27 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<HooksFileSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(HOOKS_FILE_SET)
+    }
+
+    /// Answers `rho/hooks/config/get`: the hooks of the user's or a
+    /// project's hooks file, each as its table, with the file's revision.
+    fn read_hooks_config(
+        &self,
+        params: HooksConfigGetParams,
+    ) -> impl Future<Output = Result<HooksConfigGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(HOOKS_CONFIG_GET)
+    }
+
+    /// Handles `rho/hooks/config/set`: put or remove hooks of the user's or
+    /// a project's hooks file when the params' revision is current and the
+    /// file still loads with every change.
+    fn write_hooks_config(
+        &self,
+        params: HooksConfigSetParams,
+    ) -> impl Future<Output = Result<HooksConfigSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(HOOKS_CONFIG_SET)
     }
 
     /// Answers `rho/plugins/list`: the agent plugins a session would find.

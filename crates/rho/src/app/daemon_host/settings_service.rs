@@ -61,14 +61,28 @@ impl SettingsService for DaemonHost {
         &self,
         _params: HooksFileGetParams,
     ) -> Result<HooksFileGetResponse, RpcError> {
-        self.hooks_file.get()
+        hooks_file::get(&self.hooks_store)
     }
 
     async fn write_hooks_file(
         &self,
         params: HooksFileSetParams,
     ) -> Result<HooksFileSetResponse, RpcError> {
-        self.hooks_file.set(params).await
+        hooks_file::set(&self.hooks_store, params).await
+    }
+
+    async fn read_hooks_config(
+        &self,
+        params: HooksConfigGetParams,
+    ) -> Result<HooksConfigGetResponse, RpcError> {
+        hooks_config::get(&self.hooks_store, params)
+    }
+
+    async fn write_hooks_config(
+        &self,
+        params: HooksConfigSetParams,
+    ) -> Result<HooksConfigSetResponse, RpcError> {
+        hooks_config::set(&self.hooks_store, params).await
     }
 
     async fn list_plugins(

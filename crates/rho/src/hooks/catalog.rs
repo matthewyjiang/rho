@@ -31,9 +31,13 @@ impl SkippedProjectHooks {
 }
 
 /// Loaded hooks plus what discovery decided along the way.
+///
+/// Only `hooks` run: a hook its file turns off (`enabled = false`) is kept
+/// apart in `off`, for reports, so nothing that dispatches can run it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HookCatalog {
     hooks: Vec<HookDefinition>,
+    off: Vec<HookDefinition>,
     files: Vec<PathBuf>,
     skipped_untrusted: Option<SkippedProjectHooks>,
 }
@@ -64,7 +68,9 @@ impl HookCatalog {
             HooksFileOutcome::Absent => {}
             HooksFileOutcome::Loaded(hooks) => {
                 self.files.push(file.path);
-                self.hooks.extend(hooks);
+                let (on, off): (Vec<_>, Vec<_>) = hooks.into_iter().partition(|hook| hook.enabled);
+                self.hooks.extend(on);
+                self.off.extend(off);
             }
             HooksFileOutcome::Untrusted { definitions, error } => {
                 self.skipped_untrusted = Some(SkippedProjectHooks {
@@ -149,16 +155,22 @@ impl HookCatalog {
     /// Everything that decides what actually executes is listed: the resolved
     /// argv, working directory, timeout, and the exact environment the child
     /// receives. Trust is meaningless if the user cannot see this first.
-    pub fn spawn_contract(&self) -> Vec<HookSpawnContract> {
+    ///
+    /// The hooks that run come first, in the order they run, then those their
+    /// files turn off, then those of the skipped untrusted file, each with
+    /// whether a session that loaded this catalog runs it.
+    pub fn spawn_contract(&self) -> Vec<(HookState, HookSpawnContract)> {
         self.hooks
             .iter()
-            .map(|hook| spawn_contract(hook, true))
+            .map(|hook| (HookState::Runs, hook))
+            .chain(self.off.iter().map(|hook| (HookState::Off, hook)))
             .chain(
                 self.skipped_untrusted
                     .iter()
                     .flat_map(|skipped| skipped.definitions.iter())
-                    .map(|hook| spawn_contract(hook, false)),
+                    .map(|hook| (HookState::Untrusted, hook)),
             )
+            .map(|(state, hook)| (state, spawn_contract(hook)))
             .collect()
     }
 }
@@ -202,7 +214,7 @@ impl HooksFileRead {
     /// The `.rho/hooks.toml` of the project at `root`, loaded under `trust`.
     pub(super) fn project(root: &Path, trust: ProjectTrust) -> Self {
         Self::read(
-            root.join(".rho").join("hooks.toml"),
+            project_hooks_path(root),
             HookSource::Project,
             Some(root),
             trust,
@@ -235,10 +247,20 @@ impl HooksFileRead {
     }
 }
 
+/// Whether a session that loaded a catalog runs one hook it lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookState {
+    /// It runs on its event.
+    Runs,
+    /// Its file sets `enabled = false`.
+    Off,
+    /// It belongs to the project's file, which the session does not trust.
+    Untrusted,
+}
+
 /// What one hook will execute, shown to the user before trust is granted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookSpawnContract {
-    pub active: bool,
     pub id: String,
     pub(crate) event: ConfiguredHookEvent,
     pub tools: ToolMatcher,
@@ -256,10 +278,30 @@ pub(crate) fn user_hooks_path(rho_home: &Path) -> PathBuf {
     rho_home.join("hooks.toml")
 }
 
+/// The hooks file of the project at `root`.
+pub(crate) fn project_hooks_path(root: &Path) -> PathBuf {
+    root.join(".rho").join("hooks.toml")
+}
+
 /// Checks `text` as a session would load it from the user's hooks file at
-/// `path`, before `rho/hooks/file/set` writes it there.
+/// `path`, before `rho/hooks/file/set` or `rho/hooks/config/set` writes it
+/// there.
 pub(crate) fn check_user_hooks(path: &Path, text: &str) -> Result<(), HookConfigError> {
     parse_hooks_file(path, text, HookSource::User, None, canonical_tool_names()).map(drop)
+}
+
+/// Checks `text` as a session that trusts the project at `root` would load
+/// it from the project's hooks file, before `rho/hooks/config/set` writes it
+/// there: each program must be named by path, and one named so must exist.
+pub(crate) fn check_project_hooks(root: &Path, text: &str) -> Result<(), HookConfigError> {
+    parse_hooks_file(
+        &project_hooks_path(root),
+        text,
+        HookSource::Project,
+        Some(root),
+        canonical_tool_names(),
+    )
+    .map(drop)
 }
 
 fn read_definitions(
@@ -287,9 +329,8 @@ fn read_definitions(
     .map(Some)
 }
 
-pub(super) fn spawn_contract(hook: &HookDefinition, active: bool) -> HookSpawnContract {
+pub(super) fn spawn_contract(hook: &HookDefinition) -> HookSpawnContract {
     HookSpawnContract {
-        active,
         id: hook.qualified_id(),
         event: hook.event(),
         tools: hook.tools().clone(),

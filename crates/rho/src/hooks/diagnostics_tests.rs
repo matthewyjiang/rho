@@ -118,11 +118,14 @@ async fn the_session_report_types_each_hook_and_the_untrusted_file() {
 // self, and a hook of a kind the session started without (no gate or no
 // observer, or no hook runtime at all) needs the session opened again,
 // since a reload cannot add it and is refused, edits beside it included.
+// Turning a hook off is an edit too: the session runs it, stale, until a
+// reload, beside the file's hook that is off.
 // Owner: hook diagnostics.
 #[tokio::test]
 async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
     const LOG: &str = "[[hook]]\nid = \"log\"\non = \"run_completed\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n";
     const LOG_EDITED: &str = "[[hook]]\nid = \"log\"\non = \"run_completed\"\ncommand = [\"logger\"]\ntimeout = \"2s\"\n";
+    const LOG_OFF: &str = "[[hook]]\nid = \"log\"\non = \"run_completed\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = false\n";
     const GUARD: &str = "[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ncommand = [\"guard\"]\ntimeout = \"1s\"\n";
     let home = TempDir::new().unwrap();
     let catalog = |hooks: &[&str]| {
@@ -140,7 +143,7 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
         &'a [&'a str],
         Vec<(&'a str, HookStatus)>,
     );
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         (
             Some(&[LOG]),
             &[LOG_EDITED],
@@ -167,6 +170,14 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
             ],
         ),
         (None, &[LOG], vec![("user:log", HookStatus::NeedsReopen)]),
+        (
+            Some(&[LOG]),
+            &[LOG_OFF],
+            vec![
+                ("user:log", HookStatus::Off),
+                ("user:log", HookStatus::Stale),
+            ],
+        ),
     ];
 
     for (started, now, expected) in cases {

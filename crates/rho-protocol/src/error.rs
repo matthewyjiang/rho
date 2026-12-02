@@ -164,14 +164,19 @@ error_codes! {
         ProjectTrustMismatch = -32020 => crate::ProjectTrustMismatch,
         /// The settings changed since the revision a `rho/config/set` was
         /// made against, or the table since the one a `rho/config/table/set`
-        /// was, or another writer holds the file, so the daemon wrote
-        /// nothing. Read them again (`rho/config/get`, or
-        /// `rho/config/table/get`), then send the change again.
+        /// was, or a hooks file since the one a `rho/hooks/file/set` or
+        /// `rho/hooks/config/set` was, or another writer holds the file, so
+        /// the daemon wrote nothing. Read them again (`rho/config/get`,
+        /// `rho/config/table/get`, or the hooks file's get), then send the
+        /// change again.
         ConfigConflict = -32021,
         /// The settings file is not valid TOML, or does not load for keys
         /// the change leaves alone, so the daemon wrote nothing. Fix the
         /// file by hand, or change the keys it fails on; `rho/config/get`
-        /// lists where it fails.
+        /// lists where it fails. For `rho/hooks/config/*`, the hooks file
+        /// is not UTF-8 or valid TOML, or holds no `[[hook]]` tables to edit
+        /// one by one, and for `rho/hooks/file/get` it is not UTF-8; fix it
+        /// by hand.
         ConfigInvalid = -32022,
         /// The method needs a [`crate::ClientCapability`] this connection's
         /// `rho/hello` did not declare, such as `rho/session/answer` from an
