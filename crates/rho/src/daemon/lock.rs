@@ -27,7 +27,7 @@ use super::{
 };
 
 /// Proof that this process is the only daemon for its rho home.
-/// Dropping it releases the lock.
+/// Dropping it releases the lock, at once (see its `Drop`).
 #[derive(Debug)]
 pub(crate) struct DaemonLock {
     file: File,
@@ -72,12 +72,22 @@ fn already_running_message(record: Option<&DaemonRecord>) -> String {
     }
 }
 
-/// Takes the daemon lock without blocking, after creating or verifying the
-/// private state directory that holds it.
+/// Takes the daemon lock, after creating or verifying the private state
+/// directory that holds it. A lock still held after [`FORK_HOLD_WAIT`] is
+/// another daemon's.
+///
+/// The lock is contended for a moment by what is not a daemon: another
+/// process's [`is_held`] probe, as a client's that polls for a daemon
+/// to let go, takes it shared while it looks; and a lock belongs to an
+/// open file description, which a fork shares until the child execs, so
+/// a process's fork may hold a lock it closed without unlocking. Only
+/// taking the lock waits those out, since its caller takes
+/// `AlreadyRunning` as final; [`is_held`] reports the lock as it finds it,
+/// and the callers that wait for it to free poll again.
 pub(crate) fn acquire(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
     paths.prepare_state_dir()?;
     let file = open_lock_file(&paths.lock)?;
-    match FileExt::try_lock_exclusive(&file) {
+    match past_forks(|| FileExt::try_lock_exclusive(&file)) {
         Ok(()) => Ok(DaemonLock { file }),
         Err(error) if is_contended(&error) => Err(LockError::AlreadyRunning {
             record: read_record(paths),
@@ -89,6 +99,34 @@ pub(crate) fn acquire(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
     }
 }
 
+/// Tries `lock` again while it is contended, until [`FORK_HOLD_WAIT`]
+/// passed, then returns how it went (see [`acquire`]).
+fn past_forks(mut lock: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match lock() {
+            Err(error) if is_contended(&error) && started.elapsed() < FORK_HOLD_WAIT => {
+                std::thread::sleep(FORK_HOLD_POLL);
+            }
+            tried => return tried,
+        }
+    }
+}
+
+/// How long taking the lock waits out a contention that is no daemon's.
+/// Measured for a fork's hold: with 8 threads starting processes (`true`,
+/// by `posix_spawn`) back to back, a lock closed without unlocking stayed
+/// held 0.2 ms at the median and 0.43 ms at most over 15,000 releases (24
+/// cores). A fork of a large process, or one with a `pre_exec` hook, takes
+/// longer, and an `is_held` probe holds it for an open and a lock attempt;
+/// so a tripwire, about 100 times the measured hold. Only a lock another
+/// daemon really holds pays it, its refusal coming that much later; a
+/// daemon takes the lock once, as it starts, before it serves.
+const FORK_HOLD_WAIT: Duration = Duration::from_millis(50);
+
+/// Interval between [`past_forks`]'s tries.
+const FORK_HOLD_POLL: Duration = Duration::from_millis(1);
+
 impl DaemonLock {
     /// Takes over the lock the daemon this process restarted from handed
     /// it as `file`, its open lock file (see [`platform::take_handoff`]).
@@ -97,9 +135,20 @@ impl DaemonLock {
         // description, so locking it again succeeds at once. Where it
         // released the lock, this takes it as a new daemon does. Either
         // way it would block only if another daemon had taken the lock
-        // meanwhile.
-        FileExt::try_lock_exclusive(&file)?;
+        // meanwhile; a probe's, or a fork's, it waits out (see `acquire`).
+        past_forks(|| FileExt::try_lock_exclusive(&file))?;
         Ok(Self { file })
+    }
+}
+
+/// Unlocks before the file closes: a fork shares the lock's open file
+/// description until its child execs, so closing alone would leave the lock
+/// held by any child a thread was starting meanwhile. Unlocking releases it
+/// for every handle of that description. A restart in place never drops
+/// it: the binary it runs inherits the lock.
+impl Drop for DaemonLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -129,7 +178,12 @@ pub(crate) fn is_held(paths: &DaemonPaths) -> Result<bool, LockError> {
         Err(error) => return Err(error),
     };
     match FileExt::try_lock_shared(&file) {
-        Ok(()) => Ok(false),
+        Ok(()) => {
+            // Unlocked before the file closes, as a daemon's lock is (see
+            // `DaemonLock`'s `Drop`), so no fork keeps the probe's lock.
+            let _ = FileExt::unlock(&file);
+            Ok(false)
+        }
         Err(error) if is_contended(&error) => Ok(true),
         Err(source) => Err(LockError::Io {
             path: paths.lock.clone(),
