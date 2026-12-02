@@ -75,8 +75,6 @@ impl TurnLimit {
     }
 }
 
-/// Waits until `limit` passes, and returns it in milliseconds; forever
-/// without one.
 /// Runs `turn` to its end, cancelling it once `limit` passes. The deadline
 /// goes first, so a limit already past cancels the turn before it saves its
 /// prompt. Returns, beside how it ended, the limit in milliseconds when it
@@ -100,6 +98,8 @@ async fn within_limit<T>(
     }
 }
 
+/// Waits until `limit` passes, and returns it in milliseconds; forever
+/// without one.
 async fn expired(limit: Option<TurnLimit>) -> u64 {
     match limit {
         Some(TurnLimit {

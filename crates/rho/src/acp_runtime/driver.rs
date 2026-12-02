@@ -181,13 +181,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     (session, SetUpBy::Resume(response))
                 }
             };
-            sink.apply_effect(StreamEffect::Status(StatusPatch {
-                runtime_session_id: Some(session.session_id().to_string()),
-                ..StatusPatch::default()
-            }));
             tokio::select! {
                 biased;
-                _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, Some(session.session_id().to_string()))),
+                // Before its prompt: the agent's session never got the
+                // instructions, so nothing resumes it (see `turns`).
+                _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = async {
                     handshake::require_mode(&session, response.set_up(), &policy).await?;
                     handshake::require_config(&session, response.set_up(), &policy).await
@@ -304,6 +302,13 @@ async fn turns<P: AcpAgentPolicy>(
     let session_id = session.session_id().to_string();
     sink.mark_running();
     session.send_prompt(prompt)?;
+    // Recorded once the prompt is out, never before: a new session's first
+    // prompt carries the agent's instructions, and a later turn resumes the
+    // session this names without them.
+    sink.apply_effect(StreamEffect::Status(StatusPatch {
+        runtime_session_id: Some(session_id.clone()),
+        ..StatusPatch::default()
+    }));
     let connection = session.connection().clone();
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;

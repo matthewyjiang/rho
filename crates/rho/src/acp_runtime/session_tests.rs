@@ -828,14 +828,20 @@ async fn setup_and_connection_failures_are_terminal_errors() {
             terminal_events(&events),
             vec![AttachmentEvent::Failed(error)]
         );
+        // A session the run never prompted never got the agent's
+        // instructions, so the run names none for a later turn to resume.
         assert_eq!(
-            record
-                .lock()
-                .unwrap()
-                .requests
-                .iter()
-                .any(|request| request["method"] == "session/prompt"),
-            prompted
+            (
+                record
+                    .lock()
+                    .unwrap()
+                    .requests
+                    .iter()
+                    .any(|request| request["method"] == "session/prompt"),
+                status.runtime_session_id.is_some(),
+            ),
+            (prompted, prompted),
+            "{step}: {detail}"
         );
     }
 }

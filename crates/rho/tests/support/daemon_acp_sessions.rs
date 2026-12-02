@@ -7,9 +7,9 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionConfigure, SessionFork, SessionNew, SessionPrompt},
-    Client, ClientEnvironment, ContentBlock, ErrorCode, JobListParams, JobState, PermissionMode,
-    SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent, SessionForkParams,
-    SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
+    Client, ClientEnvironment, ClientError, ContentBlock, ErrorCode, JobListParams, JobState,
+    PermissionMode, SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent,
+    SessionForkParams, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
 };
 
 use super::sessions::{
@@ -341,4 +341,72 @@ async fn a_daemon_stop_cancels_an_agents_turn() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a new agent session whose open is refused after its file was
+// written, here for the permission mode chosen for the sessions its parent
+// starts, which the agent cannot take, leaves no session saved.
+// Owner: daemon sessions on an external runtime (refused opens).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_agent_session_leaves_nothing_saved() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(PermissionMode::Plan),
+            },
+        })
+        .await
+        .unwrap();
+
+    let opened = client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment,
+            agent: Some("antigravity-worker".to_owned()),
+            setup: SessionSetup::default(),
+            parent: Some(parent.clone()),
+            grant: None,
+            worktree: false,
+        })
+        .await
+        .map(drop)
+        .map_err(|error| match error {
+            ClientError::Rpc { error, .. } => error.error_code(),
+            error => panic!("the open failed outside the protocol: {error}"),
+        });
+    // The parent saved nothing either: it was never prompted.
+    let saved: Vec<_> = walkdir(&sandbox.isolated.rho_home().join("sessions"))
+        .into_iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
+        .collect();
+
+    assert_eq!(
+        (opened, saved),
+        (Err(Some(ErrorCode::SessionOpenFailed)), Vec::new()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Every file below `root`, none when it does not exist.
+fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walkdir(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
 }

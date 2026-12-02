@@ -344,6 +344,13 @@ async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId
     }
 }
 
+/// Whether a session being added is new to the daemon or one it reopened,
+/// which decides what tearing down a refused add leaves saved.
+enum Freshness {
+    New,
+    Reopened,
+}
+
 impl LoadedSession {
     /// A session opened as `opened`, whose turns are recorded on `job` in
     /// `jobs`: a new job for a new session, the last one for a reopened one.
@@ -611,6 +618,12 @@ impl Sessions {
         opened: OpenedSession,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
+        // A session new to the daemon leaves nothing saved if it is refused;
+        // a reopened one keeps its file.
+        let fresh = match &job {
+            SessionJobRecord::Register(_) => Freshness::New,
+            SessionJobRecord::Reuse(_) => Freshness::Reopened,
+        };
         let (auths, tool_sources) = match opened.engine.as_rho() {
             Some(runtime) => (
                 options::available_auths(runtime.credentials()).await,
@@ -652,7 +665,10 @@ impl Sessions {
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {
-            engine.shutdown().await;
+            match fresh {
+                Freshness::New => engine.discard_new().await,
+                Freshness::Reopened => engine.shutdown().await,
+            }
         }
         Err(refused)
     }
