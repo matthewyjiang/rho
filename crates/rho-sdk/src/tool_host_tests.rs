@@ -534,6 +534,112 @@ async fn call_emits_progress_and_accepts_host_input() {
     assert_eq!(run.outcome().await.unwrap().content(), "yes");
 }
 
+/// A tool only a person may start: a model's call starts nothing; a
+/// person's asks one question and reports the answer, or the refusal.
+struct PersonStartedTool;
+
+impl Tool for PersonStartedTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "person_started".into(),
+            description: "start only for a person, then ask one question".into(),
+            input_schema: json!({"type": "object"}),
+        }
+    }
+
+    fn call<'a>(&'a self, _invocation: ToolInvocation, context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            if context.invocation_source() == crate::tool::ToolInvocationSource::Model {
+                return Ok(ToolOutput::text("held: a model started it"));
+            }
+            let question = HostQuestion::new(
+                "choice",
+                "Continue?",
+                vec![HostChoice::new("yes", "Yes")],
+                SelectionMode::One,
+            )
+            .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            let request = HostInputRequest::questionnaire("Confirm", vec![question])
+                .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            match context.request_host_input(request).await {
+                Ok(response) => Ok(ToolOutput::text(response.answers()["choice"].join(","))),
+                Err(Error::HostInputRefused { refusal }) => {
+                    Ok(ToolOutput::text(format!("refused: {refusal:?}")))
+                }
+                Err(error) => Err(ToolError::new(ToolErrorKind::Execution, error.to_string())),
+            }
+        })
+    }
+}
+
+/// Runs [`PersonStartedTool`] once on `host`, answering its question with
+/// `answer`, and returns what the tool reported.
+async fn run_person_started(
+    host: &ToolHost,
+    answer: impl Fn(&mut crate::PendingToolHostInput),
+) -> String {
+    let mut run = host
+        .start(ToolHostCall::new("person_started", json!({})))
+        .unwrap();
+    while let Some(event) = run.next_event().await {
+        if let ToolHostEvent::HostInputRequested(mut pending) = event {
+            answer(&mut pending);
+        }
+    }
+    run.outcome().await.unwrap().content().to_owned()
+}
+
+fn respond_yes(pending: &mut crate::PendingToolHostInput) {
+    pending
+        .respond(HostInputResponse::new().answer("choice", ["yes"]))
+        .unwrap();
+}
+
+// Covers: a host that says its calls came from a model makes its tools hold
+// back what only a person may start; unset, calls come from the host.
+// Owner: SDK ToolHost invocation source.
+#[tokio::test]
+async fn host_invocation_source_reaches_the_tool() {
+    use crate::tool::ToolInvocationSource;
+
+    let cases = [
+        (
+            Some(ToolInvocationSource::Model),
+            "held: a model started it",
+        ),
+        (Some(ToolInvocationSource::Host), "yes"),
+        (None, "yes"),
+    ];
+    for (source, expected) in cases {
+        let mut builder = ToolHost::builder().tool(PersonStartedTool);
+        if let Some(source) = source {
+            builder = builder.invocation_source(source);
+        }
+        let host = builder.build().unwrap();
+
+        assert_eq!(
+            run_person_started(&host, respond_yes).await,
+            expected,
+            "{source:?}"
+        );
+    }
+}
+
+// Covers: a host's refusal of a tool's question reaches the tool as
+// `HostInputRefused`, not as a dropped request.
+// Owner: SDK ToolHost host-input answers.
+#[tokio::test]
+async fn host_input_refusal_reaches_the_tool() {
+    let host = ToolHost::builder().tool(PersonStartedTool).build().unwrap();
+
+    let reported = run_person_started(&host, |pending| {
+        pending.refuse(crate::HostInputRefusal::Declined).unwrap();
+    })
+    .await;
+
+    assert_eq!(reported, "refused: Declined");
+}
+
 // Covers: children retain the parent's gate, audit, hook identity, and approval conversation.
 // Owner: SDK child-host authorization.
 #[tokio::test]

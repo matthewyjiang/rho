@@ -16,7 +16,8 @@
 //! (see `engine.rs`). Its permission mode and model change from the next
 //! turn on; the session's folder keeps them
 //! ([`AGENT_SETTINGS_FILE`]). A person who attends the session answers what
-//! the agent asks them (see `acp_asks.rs`).
+//! the agent asks them (see `acp_asks.rs`). The session serves the agent
+//! tools of rho's, whose calls run in the session (see `acp_tools.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,7 @@ use tokio::sync::mpsc;
 use super::{
     acp_asks::{AllowedForSession, TurnAsks},
     acp_instructions,
+    acp_tools::{ServedTools, ToolsSetup, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
@@ -76,18 +78,19 @@ pub(super) enum Opener {
 }
 
 /// Opens what runs the turns of the session `opening` names, which `agent`,
-/// on an external runtime, runs, as `opener` opens it: a new session's file
-/// is written now. A mode the agent's runtime refuses, the one it was
-/// bound in or one the session keeps, is refused here, not as each turn
-/// starts.
+/// on an external runtime, runs, as `opener` opens it, serving the agent
+/// the tools `tools` sets up: a new session's file is written now. A mode
+/// the agent's runtime refuses, the one it was bound in or one the session
+/// keeps, is refused here, not as each turn starts.
 pub(super) fn open(
     opening: Opening,
     agent: ExternalAgent,
     opener: Opener,
+    tools: ToolsSetup<'_>,
 ) -> anyhow::Result<AcpTurns> {
     let agent = agent.attended_as(attendance(&opening, opener)?);
     let workspace = opening.cwd().to_path_buf();
-    match opening {
+    let mut turns = match opening {
         Opening::New { started_by, .. } => {
             agent.admits(agent.permission_mode())?;
             AcpTurns::create(
@@ -110,7 +113,9 @@ pub(super) fn open(
         Opening::Fork(_) => anyhow::bail!(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
-    }
+    }?;
+    turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
+    Ok(turns)
 }
 
 /// Whether a person attends the session `opening` opens, as `opener` opens
@@ -142,6 +147,8 @@ pub(super) struct AcpTurns {
     /// The agent's own session, once a turn started one.
     agent_session: Option<String>,
     allowed: AllowedForSession,
+    /// The tools of rho's the session serves the agent, if any.
+    tools: Option<ServedTools>,
 }
 
 impl AcpTurns {
@@ -173,6 +180,7 @@ impl AcpTurns {
             history: Vec::new(),
             agent_session: None,
             allowed: AllowedForSession::default(),
+            tools: None,
         })
     }
 
@@ -210,6 +218,7 @@ impl AcpTurns {
             history,
             agent_session,
             allowed: AllowedForSession::default(),
+            tools: None,
         })
     }
 
@@ -230,6 +239,13 @@ impl AcpTurns {
 
     pub(super) fn session_id(&self) -> &SessionId {
         &self.id
+    }
+
+    /// Stops what the tools the session serves the agent started.
+    pub(super) async fn shutdown(self) {
+        if let Some(tools) = self.tools {
+            tools.shutdown().await;
+        }
     }
 
     pub(super) fn workspace(&self) -> &Path {
@@ -270,6 +286,15 @@ impl AcpTurns {
         let mut next = self.agent.clone();
         next.set_permission_mode(mode)?;
         self.keep(next)
+    }
+
+    /// Rewires the tools the session serves its agent for its mode, with
+    /// the classifier models of `config`, as a client set the mode (see
+    /// [`ServedTools::reapply`]).
+    pub(super) async fn reapply_served_mode(&mut self, config: crate::config::Config) {
+        if let Some(tools) = &mut self.tools {
+            tools.reapply(self.agent.permission_mode(), config).await;
+        }
     }
 
     /// Runs later turns on `model`, kept with the session; one the session
@@ -443,6 +468,7 @@ impl AcpTurns {
             .map_err(|error| failed(format!("could not write the agent's status: {error}")))?;
         let (status_tx, status) = tokio::sync::watch::channel(started.clone());
         let cancellation = RunCancellation::new();
+        let search_path = environment.path();
         let (news, mut heard) = mpsc::unbounded_channel();
         let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
             news,
@@ -466,6 +492,16 @@ impl AcpTurns {
             Attendance::Unattended => (None, None),
         };
         let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
+        let guide = match &self.tools {
+            Some(tools) => Some(tools.guide().await),
+            None => None,
+        };
+        let mode = self.agent.permission_mode();
+        let mut served = match &mut self.tools {
+            Some(tools) => Some(tools.turn(mode, search_path).await),
+            None => None,
+        };
+        let agent_tools = served.as_ref().map(TurnTools::agent_tools);
         let mut left_plan_for = None;
         let agent = &self.agent;
         let artifacts = &self.artifacts;
@@ -477,7 +513,8 @@ impl AcpTurns {
             overrides.resume = resume;
             overrides.journal = journal;
             overrides.person = person;
-            let unkept = acp_instructions::instruct(&mut launch, artifacts);
+            overrides.agent_tools = agent_tools;
+            let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             launch.run().await.map(|()| unkept)
         };
         tokio::pin!(run);
@@ -496,7 +533,19 @@ impl AcpTurns {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
                     Heard::LeftPlan(mode) => left_plan_for = Some(mode),
                 },
-                Some(answer) = asks.answer() => asks.answered(answer, allowed),
+                Some(asked) = async { served.as_mut()?.next().await } => {
+                    asks.put_served(&view.session, asked);
+                }
+                Some(answer) = asks.answer() => {
+                    // The calls of rho's tools the agent makes once it
+                    // leaves plan mode run in the mode it leaves for.
+                    if let Some(plan) = asks.answered(answer, allowed) {
+                        if let Some(served) = served.as_mut() {
+                            served.leave_plan(plan.mode()).await;
+                        }
+                        plan.tell();
+                    }
+                }
                 ran = &mut run => break ran,
             }
         };

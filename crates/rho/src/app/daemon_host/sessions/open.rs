@@ -47,6 +47,7 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
+    acp_tools,
     acp_turns::{self, Opener},
     engine::Engine,
     pull_request_wake::PullRequestWake,
@@ -464,11 +465,11 @@ async fn open_runtime(
             cwd,
             &config,
             agent.as_deref().unwrap_or(DEFAULT_AGENT_ID),
-            available_tools,
+            available_tools.clone(),
             &environment,
         )?,
         Opening::Saved(stored) | Opening::Fork(stored) => {
-            bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
+            bind_saved_agent(cwd, &config, stored, available_tools.clone(), &environment)?
         }
     };
     // An agent on another runtime runs the session's turns itself, with
@@ -478,7 +479,7 @@ async fn open_runtime(
             // What Rho's loop alone takes, refused rather than left unused.
             let refused =
                 |what: &str| anyhow::anyhow!("an agent of another runtime takes no {what}");
-            let Some(opener) = opener else {
+            let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
             // Its agent keeps its own tools and instructions, which a client
@@ -500,7 +501,18 @@ async fn open_runtime(
                     "unsaved session: it keeps its conversation between turns",
                 ));
             }
-            let turns = acp_turns::open(opening, external, opener)?;
+            // Rho's tools the agent is served, from what the session's
+            // config leaves it, as a Rho session's are.
+            let tools = acp_tools::ToolsSetup {
+                config: config.clone(),
+                config_path: config_path.clone(),
+                environment: environment.clone(),
+                subagent_pool: subagent_pool.clone(),
+                services,
+                available: available_tools,
+                questions,
+            };
+            let turns = acp_turns::open(opening, external, opener, tools)?;
             return Ok(OpenedSession {
                 engine: Engine::Acp(Box::new(turns)),
                 config,

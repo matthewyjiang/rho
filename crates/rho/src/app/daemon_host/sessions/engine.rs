@@ -128,11 +128,12 @@ impl Engine {
     }
 
     /// Tears the engine down: Rho's loop stops its tools; an agent has no
-    /// process between turns.
+    /// process between turns, but the tools rho served it may have started
+    /// work, which stops.
     pub(super) async fn shutdown(self) {
         match self {
             Self::Rho(runtime) => runtime.shutdown().await,
-            Self::Acp(_) => {}
+            Self::Acp(turns) => turns.shutdown().await,
         }
     }
 

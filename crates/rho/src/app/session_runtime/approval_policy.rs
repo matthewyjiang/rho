@@ -48,8 +48,10 @@ pub(crate) enum UnattendedApprovals {
 }
 
 impl ApprovalPolicy {
-    /// The approval wiring of one runtime build in `inputs.config`'s mode.
-    pub(super) fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
+    /// The approval wiring of one runtime build in `inputs.config`'s mode,
+    /// or of the tools a daemon session serves an agent on another runtime
+    /// (`daemon_host/sessions/acp_tools.rs`).
+    pub(in crate::app) fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
         match self {
             Self::Host => {
                 let ApprovalChannel {

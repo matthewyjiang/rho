@@ -10,7 +10,9 @@ use crate::{
     antigravity_runtime::fence::AntigravityFence,
     claude_runtime::fence::ClaudeFence,
     permission::PermissionMode,
-    prompt::agent_session::{agent_session_instructions, ProjectInstructionFiles},
+    prompt::agent_session::{
+        agent_session_instructions, ProjectInstructionFiles, ServedToolGuide, SkillFiles,
+    },
 };
 
 /// Only [`BoundAgent::into_external`] makes an [`ExternalAgent`].
@@ -258,14 +260,16 @@ pub(in crate::app) struct SessionInstructions {
 
 impl ExternalLaunch {
     /// Gives the run rho's instructions for a daemon session's agent
-    /// ([`agent_session_instructions`]) in place of its definition's text.
-    /// Reads the run's attendance from its overrides, so call it once they
-    /// are set.
+    /// ([`agent_session_instructions`]) in place of its definition's text,
+    /// with how to use `served`, the tools of rho's the run serves the
+    /// agent, if any. Reads the run's attendance from its overrides, so
+    /// call it once they are set.
     pub(in crate::app) fn give_session_instructions(
         &mut self,
         home: Option<&std::path::Path>,
+        served: Option<&ServedToolGuide>,
     ) -> SessionInstructions {
-        let (system_prompt, cwd, project, resumed) = match self {
+        let (system_prompt, cwd, project, skills, resumed) = match self {
             Self::ClaudeCli(request) => {
                 let project = match request.reads_project_instructions() {
                     true => ProjectInstructionFiles::ReadByAgent,
@@ -276,20 +280,23 @@ impl ExternalLaunch {
                     prompt,
                     &request.cwd,
                     project,
+                    SkillFiles::FromRho,
                     ResumedInstructions::KeptFromStart,
                 )
             }
-            // agy reads the project's AGENTS.md itself.
+            // agy reads the project's AGENTS.md itself, and the
+            // `.agents/skills` folders.
             Self::Antigravity(request) => (
                 &mut request.system_prompt,
                 &request.cwd,
                 ProjectInstructionFiles::ReadByAgent,
+                SkillFiles::LooseReadByAgent,
                 ResumedInstructions::Refreshed,
             ),
         };
         let text = match system_prompt {
             PromptPolicy::Extend(text) => {
-                *text = agent_session_instructions(text, cwd, home, project);
+                *text = agent_session_instructions(text, cwd, home, project, served, skills);
                 text.clone()
             }
             // A definition that replaces the agent's system prompt owns all

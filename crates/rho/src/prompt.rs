@@ -46,6 +46,28 @@ To show the user an image file, put `![alt](path)` on its own line with a worksp
 When you mention a file to the user, name it by its path relative to your working directory, in inline code outside fenced code blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it. Some clients link these paths to the file.
 "#;
 
+/// When to delegate to a subagent, and how an `agent` call runs. Shared by
+/// rho's own sessions and the agents that run daemon sessions on another
+/// runtime ([`agent_session`]), each of which says how a child's result
+/// reaches it.
+const DELEGATION_GUIDANCE: &str = "Work directly by default. A subagent starts with fresh context and adds latency, token use, and coordination overhead. Delegate only a substantial, self-contained task when the saved work is likely to exceed that cost.
+
+Do not delegate simple questions, routine codebase inspection, or small/local changes. Every agent call starts a background run and returns its id immediately. Independent agents in the same batch run together, so issue parallel work in one turn.";
+
+/// How a child's result reaches a session rho's own loop runs: rho
+/// delivers it, and wakes the session for it.
+const DELIVERED_COMPLETIONS: &str = "Completions arrive automatically and wake an idle parent. Continue independent work, or end your turn when you need a child's result before proceeding. Do not poll for results or declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.";
+
+/// Appends [`DELEGATION_GUIDANCE`] to `text`, closed by `completions`:
+/// how a child's result reaches the session.
+fn push_delegation_guidance(text: &mut String, completions: &str) {
+    text.push('\n');
+    text.push_str(DELEGATION_GUIDANCE);
+    text.push(' ');
+    text.push_str(completions);
+    text.push('\n');
+}
+
 /// Label for the absolute session cwd line injected into the base system prompt.
 const CWD_PROMPT_LABEL: &str = "Your current working directory: ";
 
@@ -209,13 +231,7 @@ Top-level `tool_search` loads its returned tools, including MCP tools, for direc
         );
     }
     if tools.iter().any(|tool| tool.name == "agent") {
-        text.push_str(
-            r#"
-Work directly by default. A subagent starts with fresh context and adds latency, token use, and coordination overhead. Delegate only a substantial, self-contained task when the saved work is likely to exceed that cost.
-
-Do not delegate simple questions, routine codebase inspection, or small/local changes. Every agent call starts a background run and returns its id immediately. Independent agents in the same batch run together, so issue parallel work in one turn. Completions arrive automatically and wake an idle parent. Continue independent work, or end your turn when you need a child's result before proceeding. Do not poll for results or declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.
-"#,
-        );
+        push_delegation_guidance(&mut text, DELIVERED_COMPLETIONS);
     }
     // The three hidden pull request tools are named here rather than in
     // the hidden-tool announcement, beside the instructions they belong to.
@@ -267,33 +283,41 @@ Compaction summarizes older turns, so earlier details can drop out of context. W
         Vec::new()
     };
     if !skills.is_empty() {
-        let start = text.len();
-        text.push_str("\nAvailable skills from skill files, in alphabetical order:\n");
-        text.push_str("Use the skill tool to load a skill when the task matches its description. If a skill references relative paths, resolve them against the skill directory.\n");
-        text.push_str("<available_skills>\n");
-        for skill in skills {
-            text.push_str("  <skill>\n");
-            text.push_str("    <name>");
-            text.push_str(&skill.name);
-            text.push_str("</name>\n");
-            text.push_str("    <description>");
-            text.push_str(&skill.description);
-            text.push_str("</description>\n");
-            text.push_str("    <source>");
-            text.push_str(&skill.source.to_string());
-            text.push_str("</source>\n");
-            text.push_str("  </skill>\n");
-        }
-        text.push_str("</available_skills>\n");
+        let listing = skill_listing(&skills);
+        text.push_str(&listing);
         sources.push(PromptSource {
             kind: PromptSourceKind::Skills,
             path: None,
-            bytes: text.len() - start,
+            bytes: listing.len(),
         });
     }
 
     template.append_section(text, sources);
     template
+}
+
+/// The listing of `skills`, which the `skill` tool loads, for a session's
+/// instructions.
+fn skill_listing(skills: &[skills::Skill]) -> String {
+    let mut text = String::new();
+    text.push_str("\nAvailable skills from skill files, in alphabetical order:\n");
+    text.push_str("Use the skill tool to load a skill when the task matches its description. If a skill references relative paths, resolve them against the skill directory.\n");
+    text.push_str("<available_skills>\n");
+    for skill in skills {
+        text.push_str("  <skill>\n");
+        text.push_str("    <name>");
+        text.push_str(&skill.name);
+        text.push_str("</name>\n");
+        text.push_str("    <description>");
+        text.push_str(&skill.description);
+        text.push_str("</description>\n");
+        text.push_str("    <source>");
+        text.push_str(&skill.source.to_string());
+        text.push_str("</source>\n");
+        text.push_str("  </skill>\n");
+    }
+    text.push_str("</available_skills>\n");
+    text
 }
 
 pub fn append_subagents_disabled_instruction(text: &mut String) {

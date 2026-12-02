@@ -105,17 +105,31 @@ impl PendingToolHostInput {
     /// for it.
     pub fn respond(&mut self, response: HostInputResponse) -> Result<(), Error> {
         self.request.validate(&response)?;
+        self.send(Ok(response))
+    }
+
+    /// Tells the tool the person would not answer, as `refusal` says: the
+    /// tool receives [`Error::HostInputRefused`], as a run's tool does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidHostResponse`] if the request was already
+    /// answered or the tool stopped waiting for it.
+    pub fn refuse(&mut self, refusal: crate::HostInputRefusal) -> Result<(), Error> {
+        self.send(Err(Error::HostInputRefused { refusal }))
+    }
+
+    /// Hands the waiting tool `answer`, once.
+    fn send(&mut self, answer: Result<HostInputResponse, Error>) -> Result<(), Error> {
         let sender = self
             .response
             .take()
             .ok_or_else(|| Error::InvalidHostResponse {
                 message: "host input request was already answered".into(),
             })?;
-        sender
-            .send(Ok(response))
-            .map_err(|_| Error::InvalidHostResponse {
-                message: "tool call stopped before accepting host input".into(),
-            })
+        sender.send(answer).map_err(|_| Error::InvalidHostResponse {
+            message: "tool call stopped before accepting host input".into(),
+        })
     }
 }
 
@@ -242,6 +256,7 @@ pub struct ToolHostBuilder {
     hook_delegation: HookDelegation,
     hook_host_labels: HookHostLabels,
     session_id: Option<SessionId>,
+    invocation_source: Option<crate::tool::ToolInvocationSource>,
 }
 
 impl ToolHostBuilder {
@@ -328,6 +343,16 @@ impl ToolHostBuilder {
         self
     }
 
+    /// Who the host's calls come from. Unset, they come from the host
+    /// ([`crate::tool::ToolInvocationSource::Host`]); a host that runs the
+    /// calls a model made elsewhere, such as one serving its tools to an
+    /// agent of another runtime, says they came from a model, so tools
+    /// apply what they allow only a person to start.
+    pub fn invocation_source(mut self, source: crate::tool::ToolInvocationSource) -> Self {
+        self.invocation_source = Some(source);
+        self
+    }
+
     /// Builds the host.
     ///
     /// # Errors
@@ -367,7 +392,8 @@ impl ToolHostBuilder {
             self.workspace,
             authorization,
             self.event_capacity,
-            crate::tool::ToolInvocationSource::Host,
+            self.invocation_source
+                .unwrap_or(crate::tool::ToolInvocationSource::Host),
             /*max_parallel_tools*/ None,
         )
     }

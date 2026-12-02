@@ -82,6 +82,21 @@ impl DelegationConfig {
     }
 }
 
+/// Whose loop calls a tool set's tools, which decides the tools that only
+/// rho's own loop can use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ToolCaller {
+    /// Rho's own loop: it gets the orchestration tools (`codemode`,
+    /// `tool_search`), recall of the tool results its compaction elided,
+    /// and `watch_pull_request`, whose news starts the session's turns.
+    #[default]
+    RhoLoop,
+    /// An agent on another runtime that rho serves the tools to over MCP:
+    /// it orchestrates and compacts on its own, and only a turn the daemon
+    /// starts could deliver a watch's news, so it gets none of them.
+    ExternalAgent,
+}
+
 #[derive(Clone)]
 pub struct ToolSetOptions {
     capabilities: AgentCapabilities,
@@ -94,6 +109,7 @@ pub struct ToolSetOptions {
     surfaces: Option<super::ui::SurfaceHost>,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     browser: Option<crate::browser::SessionBrowser>,
+    caller: ToolCaller,
 }
 
 impl Default for ToolSetOptions {
@@ -115,7 +131,15 @@ impl ToolSetOptions {
             surfaces: None,
             pull_requests: None,
             browser: None,
+            caller: ToolCaller::RhoLoop,
         }
+    }
+
+    /// Whose loop calls the tools: rho's own unless set
+    /// ([`ToolCaller::RhoLoop`]).
+    pub(crate) fn caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
+        self
     }
 
     /// Supplies the session's surfaces, which the `ui` tool shows the user.
@@ -329,6 +353,7 @@ impl AppToolSet {
             surfaces,
             pull_requests,
             browser,
+            caller,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
         tool_set.workflow_tracker = workflow_tracker;
@@ -366,8 +391,14 @@ impl AppToolSet {
             ));
         }
         if capabilities.contains(&ToolCapability::Sessions) {
-            let recall = crate::session::recall::RecallStore::default();
-            tool_set.recall = Some(recall.clone());
+            let recall = match caller {
+                ToolCaller::RhoLoop => {
+                    let store = crate::session::recall::RecallStore::default();
+                    tool_set.recall = Some(store.clone());
+                    Some(store)
+                }
+                ToolCaller::ExternalAgent => None,
+            };
             tool_set.add_bundle(super::sessions::sdk_bundle(
                 tool_set.session_search.clone(),
                 recall,
@@ -399,7 +430,12 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
+            match caller {
+                ToolCaller::RhoLoop => {
+                    tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
+                }
+                ToolCaller::ExternalAgent => {}
+            }
             tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
             tool_set.pull_requests = Some(inbox);
         }
@@ -469,10 +505,15 @@ impl AppToolSet {
         }
 
         tool_set.code_mode().set_mode(config.codemode.mode);
-        let orchestration = tool_set.code_mode().orchestration_tools();
-        tool_set
-            .inventory
-            .extend(&orchestration, ContextExposure::Direct);
+        match caller {
+            ToolCaller::RhoLoop => {
+                let orchestration = tool_set.code_mode().orchestration_tools();
+                tool_set
+                    .inventory
+                    .extend(&orchestration, ContextExposure::Direct);
+            }
+            ToolCaller::ExternalAgent => {}
+        }
 
         tool_set
     }

@@ -1,17 +1,20 @@
 //! The instructions rho gives an agent that runs a daemon session on
 //! another runtime (Claude Code, Antigravity): its session definition's
-//! own text, then how to write for rho's clients, then the AGENTS.md files
-//! the agent does not read itself.
+//! own text, then how to write for rho's clients, then how to use the
+//! tools rho serves it, if any, then the AGENTS.md files the agent does not
+//! read itself, then the skills it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
-//! per-model prompt files and tool-usage guidance stay out.
+//! per-model prompt files and the guidance for tools rho does not serve it
+//! stay out.
 
 use std::path::Path;
 
 use super::{
     agent_instruction_paths, project_instructions::AGENTS_MD_HEADER, push_context_file,
-    read_existing_files, RENDERING_GUIDANCE,
+    push_delegation_guidance, read_existing_files, skill_listing, RENDERING_GUIDANCE,
 };
+use crate::skills::{Skill, SkillSource};
 
 /// Whether the agent's runtime reads the project's AGENTS.md files itself.
 /// The user's `~/.rho/AGENTS.md` is rho's, which no runtime reads.
@@ -23,17 +26,70 @@ pub(crate) enum ProjectInstructionFiles {
     FromRho,
 }
 
+/// Which skills the agent's runtime finds itself, which rho then leaves
+/// out of the skills it lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SkillFiles {
+    /// It reads the `.agents/skills` folders of the user's home and the
+    /// project (agy): rho lists only its built-in skills and its plugins'.
+    /// It lists none until rho serves agy its tools, `skill` among them,
+    /// which waits on the agy stdio bridge (PR C): agy takes no MCP servers
+    /// over its connection.
+    LooseReadByAgent,
+    /// It reads none of rho's (Claude Code): rho lists every skill it
+    /// finds.
+    FromRho,
+}
+
+/// The tools of rho's a run serves the agent
+/// ([`crate::acp_runtime::agent_tools`]), for the instructions on using
+/// them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ServedToolGuide {
+    /// The tools, by rho's names for them.
+    pub(crate) tools: Vec<String>,
+    /// The skills rho finds for the session, which the `skill` tool loads.
+    pub(crate) skills: Vec<Skill>,
+}
+
+impl ServedToolGuide {
+    fn serves(&self, name: &str) -> bool {
+        self.tools.iter().any(|tool| tool == name)
+    }
+}
+
+/// How the agent reaches rho's tools, and how their calls run.
+const SERVED_TOOLS: &str = "
+# rho's tools
+
+rho serves you tools of its own through the MCP server `rho`, which lists them as `mcp__rho__<name>`, such as `mcp__rho__questionnaire`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
+";
+
+/// How a child's result reaches an agent that runs a daemon session on
+/// another runtime: rho tells it nothing, so it asks.
+const CHECKED_COMPLETIONS: &str = "rho does not tell you when a child finishes: before you need a child's result, check on it with `agents` (action `status`), which hands over the result once the run finished. Do not declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.";
+
 /// The instructions for an agent whose session `definition` text describes,
-/// working in `cwd`, with `home`'s `~/.rho/AGENTS.md`.
+/// working in `cwd`, with `home`'s `~/.rho/AGENTS.md`, served `served` of
+/// rho's tools, if any, on a runtime that reads `project` and `skills` as
+/// they say.
 pub(crate) fn agent_session_instructions(
     definition: &str,
     cwd: &Path,
     home: Option<&Path>,
     project: ProjectInstructionFiles,
+    served: Option<&ServedToolGuide>,
+    skills: SkillFiles,
 ) -> String {
     let mut text = definition.trim_end().to_owned();
     text.push('\n');
     text.push_str(RENDERING_GUIDANCE);
+    if let Some(served) = served {
+        text.push_str(SERVED_TOOLS);
+        if served.serves("agent") {
+            push_delegation_guidance(&mut text, CHECKED_COMPLETIONS);
+        }
+    }
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, &[], home),
         ProjectInstructionFiles::ReadByAgent => {
@@ -47,5 +103,33 @@ pub(crate) fn agent_session_instructions(
             push_context_file(&mut text, "agents_instructions", path, contents);
         }
     }
+    let listed: Vec<Skill> = served
+        .filter(|served| served.serves("skill"))
+        .map(|served| listed_skills(&served.skills, skills))
+        .unwrap_or_default();
+    if !listed.is_empty() {
+        text.push_str(&skill_listing(&listed));
+    }
     text
 }
+
+/// Those of `skills` the agent may load that rho lists for a runtime that
+/// reads `files` as it says.
+fn listed_skills(skills: &[Skill], files: SkillFiles) -> Vec<Skill> {
+    skills
+        .iter()
+        .filter(|skill| !skill.disable_model_invocation)
+        .filter(|skill| match (files, &skill.source) {
+            (SkillFiles::FromRho, _) => true,
+            (SkillFiles::LooseReadByAgent, SkillSource::BuiltIn) => true,
+            (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, .. }) => {
+                owner.is_some()
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "agent_session_tests.rs"]
+mod tests;
