@@ -83,6 +83,14 @@
 //! | [`SYNC_STATUS`] | [`SyncStatusParams`] | [`SyncStatusResponse`] |
 //! | [`SYNC_REVERT`] | [`SyncRevertParams`] | [`SyncRevertResponse`] |
 //! | [`SYNC_DISCARD`] | [`SyncDiscardParams`] | [`SyncDiscardResponse`] |
+//! | [`BROWSER_WATCH`] | [`BrowserWatchParams`] | [`BrowserWatchResponse`] |
+//! | [`BROWSER_FRAME_ACK`] | [`BrowserFrameAckParams`] | [`BrowserFrameAckResponse`] |
+//! | [`BROWSER_UNWATCH`] | [`BrowserUnwatchParams`] | [`BrowserUnwatchResponse`] |
+//! | [`BROWSER_INPUT`] | [`BrowserInputParams`] | [`BrowserInputResponse`] |
+//! | [`BROWSER_NAVIGATE`] | [`BrowserNavigateParams`] | [`BrowserNavigateResponse`] |
+//! | [`BROWSER_TAB`] | [`BrowserTabParams`] | [`BrowserTabResponse`] |
+//! | [`BROWSER_CONTROL`] | [`BrowserControlParams`] | [`BrowserControlResponse`] |
+//! | [`BROWSER_CLOSE`] | [`BrowserCloseParams`] | [`BrowserCloseResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
 //!
@@ -96,6 +104,7 @@
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
+//! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
 //!
 //! [`crate::schema`] publishes every method and notification as JSON Schema.
 //! Enums that read values they do not know as `Unknown`, so a protocol minor
@@ -109,6 +118,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 mod auth;
 mod background;
+mod browser;
 mod catalog;
 mod config;
 mod config_table;
@@ -155,6 +165,18 @@ pub use background::{
     SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
     SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
     SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
+};
+pub use browser::{
+    BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
+    BrowserControlResponse, BrowserDestination, BrowserDriver, BrowserFrameAckParams,
+    BrowserFrameAckResponse, BrowserFrameParams, BrowserInput, BrowserInputParams,
+    BrowserInputResponse, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
+    BrowserMouseButton, BrowserNavigateParams, BrowserNavigateResponse, BrowserState, BrowserTab,
+    BrowserTabAction, BrowserTabParams, BrowserTabResponse, BrowserUnwatchParams,
+    BrowserUnwatchResponse, BrowserViewport, BrowserWatchId, BrowserWatchParams,
+    BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME,
+    BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
+    BROWSER_WATCH,
 };
 pub use catalog::{
     DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,
@@ -602,6 +624,14 @@ protocol! {
         SyncStatus = SYNC_STATUS: SyncStatusParams => SyncStatusResponse,
         SyncRevert = SYNC_REVERT: SyncRevertParams => SyncRevertResponse,
         SyncDiscard = SYNC_DISCARD: SyncDiscardParams => SyncDiscardResponse,
+        BrowserWatch = BROWSER_WATCH: BrowserWatchParams => BrowserWatchResponse,
+        BrowserFrameAck = BROWSER_FRAME_ACK: BrowserFrameAckParams => BrowserFrameAckResponse,
+        BrowserUnwatch = BROWSER_UNWATCH: BrowserUnwatchParams => BrowserUnwatchResponse,
+        BrowserInputMethod = BROWSER_INPUT: BrowserInputParams => BrowserInputResponse,
+        BrowserNavigate = BROWSER_NAVIGATE: BrowserNavigateParams => BrowserNavigateResponse,
+        BrowserTabMethod = BROWSER_TAB: BrowserTabParams => BrowserTabResponse,
+        BrowserControl = BROWSER_CONTROL: BrowserControlParams => BrowserControlResponse,
+        BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.
@@ -613,5 +643,6 @@ protocol! {
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
+        BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
     }
 }

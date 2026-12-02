@@ -580,6 +580,9 @@ impl DaemonEvents {
             SessionEvent::PullRequests { .. } => Vec::new(),
             // The TUI shows no marks.
             SessionEvent::MarkChanged { .. } => Vec::new(),
+            // The TUI shows no browser; the agent's tools report what it
+            // did.
+            SessionEvent::Browser { .. } => Vec::new(),
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
         }

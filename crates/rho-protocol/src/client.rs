@@ -21,12 +21,13 @@ use crate::{
     jsonrpc,
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, ConfigChangedNotification, ConfigChangedParams,
-        DaemonStoppingNotification, DaemonStoppingParams, HelloAnswered, JobChangedNotification,
-        JobChangedParams, Method, ModelChangedNotification, ModelList, Notification,
-        SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
-        SessionEventParams, AUTH_LOGIN_FINISHED, AUTH_LOGIN_PROMPT, CONFIG_CHANGED,
-        DAEMON_STOPPING, JOB_CHANGED, MODEL_CHANGED, SESSION_DETACHED, SESSION_EVENT,
+        AuthLoginPromptParams, BrowserFrameNotification, BrowserFrameParams,
+        ConfigChangedNotification, ConfigChangedParams, DaemonStoppingNotification,
+        DaemonStoppingParams, HelloAnswered, JobChangedNotification, JobChangedParams, Method,
+        ModelChangedNotification, ModelList, Notification, SessionDetachedNotification,
+        SessionDetachedParams, SessionEventEnvelope, SessionEventParams, AUTH_LOGIN_FINISHED,
+        AUTH_LOGIN_PROMPT, BROWSER_FRAME, CONFIG_CHANGED, DAEMON_STOPPING, JOB_CHANGED,
+        MODEL_CHANGED, SESSION_DETACHED, SESSION_EVENT,
     },
     BuildId, ClientHello, DaemonFeature, ErrorCode, FrameError, HelloAnswer, HelloParams,
     HelloResponse, Message, MessageReader, MessageWriter, ParseError, Request, RequestId, Response,
@@ -92,6 +93,9 @@ pub enum DaemonNotification {
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
+    /// `rho/browser/frame`: a frame of a browser watch this connection
+    /// started ([`crate::methods::BROWSER_WATCH`]); ack it once drawn.
+    BrowserFrame(BrowserFrameParams),
     /// A notification a newer daemon sends that this crate does not know.
     Unknown {
         method: String,
@@ -542,6 +546,8 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
+    } else if method == BROWSER_FRAME {
+        decode_params::<BrowserFrameNotification>(params).map(DaemonNotification::BrowserFrame)
     } else {
         Ok(DaemonNotification::Unknown { method })
     }

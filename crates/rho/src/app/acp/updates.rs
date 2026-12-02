@@ -211,6 +211,8 @@ impl Updates {
             | SessionEvent::PullRequests { .. }
             // Nor for how a person marked the session.
             | SessionEvent::MarkChanged { .. }
+            // Nor for the session's browser.
+            | SessionEvent::Browser { .. }
             // ACP has no update for what the turn is doing.
             | SessionEvent::ProviderRequest
             | SessionEvent::ProviderRetry { .. }
@@ -538,6 +540,9 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                 // through its own setup or a child's announcement, and a
                 // peer session is neither. The call's text names it.
                 wire::ToolContent::Session(_) => return None,
+                // ACP has no content that shows a browser tab; the call's
+                // text names it.
+                wire::ToolContent::Browser { .. } => return None,
                 // `Moved` marks the diffs above; `Unknown`, content a newer
                 // daemon sends, or a terminal or child a v1 host could not
                 // show.

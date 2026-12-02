@@ -9,6 +9,7 @@ use tokio::{
 
 use super::*;
 use crate::{
+    browser_frames,
     display::{
         NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
         NotificationSubject, NotificationTone, NotificationUrgency,
@@ -26,13 +27,20 @@ use crate::{
         SESSION_ANSWER_QUESTION, SESSION_DETACHED, SESSION_EVENT, SESSION_FORK, SESSION_HOLD,
         SESSION_LIST, SESSION_NEW, SESSION_PROMPT, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
     },
+    methods::{
+        BrowserFrameParams, BrowserInput, BrowserInputParams, BrowserInputResponse,
+        BrowserViewport, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, BROWSER_CLOSE,
+        BROWSER_CONTROL, BROWSER_FRAME, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
+        BROWSER_TAB, BROWSER_WATCH,
+    },
     methods::{CONFIG_GET, HELLO, SESSION_DETACH},
-    subscription, BuildSkew, Client, ClientRole, ConfigChangedParams, ConfigGetParams,
-    ConfigGetResponse, ConfigNamespace, ConfigRevision, ConfigWatch, CredentialStoreKind,
-    CredentialStoreStatus, DaemonNotification, HelloParams, HelloResponse, JobChangedParams, JobId,
-    JobKind, JobListQuery, JobSummary, JobWatch, LoginRelay, ModelWatch, Notifications,
-    ProtocolVersion, Published, Publisher, RequestId, SettingEntry, SettingKey, SettingValue,
-    StoreSelectedBy, StreamEvent, ValueSource, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientRole,
+    ConfigChangedParams, ConfigGetParams, ConfigGetResponse, ConfigNamespace, ConfigRevision,
+    ConfigWatch, CredentialStoreKind, CredentialStoreStatus, DaemonNotification, HelloParams,
+    HelloResponse, JobChangedParams, JobId, JobKind, JobListQuery, JobSummary, JobWatch,
+    LoginRelay, ModelWatch, Notifications, ProtocolVersion, Published, Publisher, RequestId,
+    SettingEntry, SettingKey, SettingValue, StoreSelectedBy, StreamEvent, ValueSource, VersionFix,
+    VersionMismatch, PROTOCOL_VERSION,
 };
 use crate::{ErrorCode, Message, Response};
 
@@ -443,6 +451,27 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             ],
         ),
         (
+            "an agent's connection may not drive a session's browser, and may watch it",
+            vec![
+                hello_as(1, PROTOCOL_VERSION, "agent", &[]),
+                request_line(2, BROWSER_INPUT),
+                request_line(3, BROWSER_NAVIGATE),
+                request_line(4, BROWSER_TAB),
+                request_line(5, BROWSER_CONTROL),
+                request_line(6, BROWSER_CLOSE),
+                request_with_params(7, BROWSER_WATCH, watch_params()),
+            ],
+            vec![
+                (id(1), Ok(())),
+                (id(2), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(4), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(5), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(6), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(7), Err(Some(ErrorCode::MethodNotFound))),
+            ],
+        ),
+        (
             "an agent's connection may read a config table but not write one",
             vec![
                 hello_as(1, PROTOCOL_VERSION, "agent", &[]),
@@ -599,6 +628,18 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![(id(1), Ok(())), (id(2), Ok(()))],
         ),
         (
+            "a browser control naming a driver the daemon does not know is refused",
+            vec![
+                hello_line(1, PROTOCOL_VERSION),
+                request_with_params(
+                    2,
+                    BROWSER_CONTROL,
+                    serde_json::json!({"session": "s", "driver": "pilot"}),
+                ),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::InvalidParams)))],
+        ),
+        (
             "parse errors keep the connection open",
             vec![
                 "not json".into(),
@@ -638,8 +679,8 @@ impl SettingsService for DefaultsService {}
 
 // Covers: a service that overrides none of its fallible methods answers each
 // as not supported, whichever path serves it: a plain call, an attach, a
-// login, or a settings or model read; and the connection keeps serving
-// after.
+// login, a settings or model read, or a browser watch or call; and the
+// connection keeps serving after.
 // Owner: Service defaults.
 #[tokio::test]
 async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
@@ -665,6 +706,12 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
         request_with_params(6, MODEL_LIST, serde_json::json!({"environment": {}})),
         request_line(7, DAEMON_STATUS),
         request_line(8, DAEMON_REPLACE),
+        request_with_params(9, BROWSER_WATCH, watch_params()),
+        request_with_params(
+            10,
+            BROWSER_FRAME_ACK,
+            serde_json::json!({"watch": "w1", "seq": 1}),
+        ),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -686,6 +733,8 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(6), not_supported),
             (id(7), Ok(())),
             (id(8), not_supported),
+            (id(9), not_supported),
+            (id(10), not_supported),
         ]
     );
 }
@@ -980,6 +1029,7 @@ enum Seen {
     ConfigChanged(ConfigChangedParams),
     ModelsChanged(ModelList),
     Stopping(DaemonStoppingParams),
+    Frame(BrowserFrameParams),
 }
 
 fn answered(id: i64) -> Seen {
@@ -1067,6 +1117,7 @@ impl Peer {
                     CONFIG_CHANGED => Seen::ConfigChanged(serde_json::from_value(params).unwrap()),
                     MODEL_CHANGED => Seen::ModelsChanged(serde_json::from_value(params).unwrap()),
                     DAEMON_STOPPING => Seen::Stopping(serde_json::from_value(params).unwrap()),
+                    BROWSER_FRAME => Seen::Frame(serde_json::from_value(params).unwrap()),
                     other => panic!("unexpected notification {other}"),
                 }
             }
@@ -1574,6 +1625,174 @@ async fn leaving_tells_a_login_its_client_is_gone() {
     tokio::time::timeout(RESPONSE_DEADLINE, relay.closed())
         .await
         .expect("the connection drops the login's stream within RESPONSE_DEADLINE");
+    assert_eq!(peer.remaining().await, Vec::new());
+}
+
+/// Starts each browser watch with a relay that has already sent its first
+/// frame before the service answers, and hands the relay to the test.
+/// Records the text of each `text` input as it starts; one whose text is
+/// `held` waits for the test to add a permit to `gate`.
+struct BrowserService {
+    senders: mpsc::UnboundedSender<BrowserFrameSender>,
+    started: Mutex<Vec<String>>,
+    gate: tokio::sync::Semaphore,
+}
+
+impl BrowserService {
+    fn new(senders: mpsc::UnboundedSender<BrowserFrameSender>) -> Self {
+        Self {
+            senders,
+            started: Mutex::default(),
+            gate: tokio::sync::Semaphore::new(0),
+        }
+    }
+
+    fn started(&self) -> Vec<String> {
+        self.started.lock().unwrap().clone()
+    }
+}
+
+impl Service for BrowserService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    async fn watch_browser(
+        &self,
+        _: BrowserWatchParams,
+    ) -> Result<(BrowserWatchResponse, BrowserFrames), RpcError> {
+        let (sender, frames) = browser_frames();
+        sender.send(frame(1)).unwrap();
+        self.senders.send(sender).unwrap();
+        let response =
+            BrowserWatchResponse::new(BrowserWatchId::new("w1"), BrowserViewport::new(1280, 800));
+        Ok((response, frames))
+    }
+
+    async fn browser_input(
+        &self,
+        params: BrowserInputParams,
+    ) -> Result<BrowserInputResponse, RpcError> {
+        let BrowserInput::Text { text } = params.input else {
+            panic!("the tests send text");
+        };
+        self.started.lock().unwrap().push(text.clone());
+        if text == "held" {
+            self.gate.acquire().await.unwrap().forget();
+        }
+        Ok(BrowserInputResponse::default())
+    }
+}
+
+impl SettingsService for BrowserService {}
+
+/// Frame `seq` of watch `w1`.
+fn frame(seq: u64) -> BrowserFrameParams {
+    BrowserFrameParams::new(
+        BrowserWatchId::new("w1"),
+        seq,
+        "image/jpeg",
+        "aGk=",
+        640,
+        400,
+        1_792_133_984_000 + seq,
+    )
+}
+
+fn watch_params() -> serde_json::Value {
+    serde_json::json!({"session": "s", "tab": "tab-1", "max_width": 640, "max_height": 400})
+}
+
+/// Connects to a [`BrowserService`] and starts a watch, returning its relay
+/// once the watch's response and first frame arrived.
+async fn watching() -> (Peer, BrowserFrameSender) {
+    let (senders, mut started) = mpsc::unbounded_channel();
+    let mut peer = Peer::connect(Arc::new(BrowserService::new(senders)));
+    peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+    peer.send(request_with_params(2, BROWSER_WATCH, watch_params()))
+        .await;
+    let sender = started.recv().await.unwrap();
+    assert_eq!(
+        peer.take(3).await,
+        vec![answered(1), answered(2), Seen::Frame(frame(1))]
+    );
+    (peer, sender)
+}
+
+// Covers: a browser watch's response precedes the frame its relay sent
+// before the service answered, later frames follow, and the forwarding
+// ends with the relay, sending nothing after.
+// Owner: protocol server forwarding.
+#[tokio::test]
+async fn a_browser_watch_answers_then_forwards_its_frames() {
+    let (mut peer, sender) = watching().await;
+
+    sender.send(frame(2)).unwrap();
+    assert_eq!(peer.take(1).await, vec![Seen::Frame(frame(2))]);
+    drop(sender);
+    peer.close_input().await;
+    assert_eq!(peer.remaining().await, Vec::new());
+}
+
+// Covers: when the client that started a browser watch leaves, the
+// connection drops the watch's frames, so the daemon sees nobody watches
+// and can stop the screencast.
+// Owner: protocol server forwarding.
+#[tokio::test]
+async fn leaving_tells_a_browser_watch_its_client_is_gone() {
+    let (mut peer, sender) = watching().await;
+
+    peer.close_input().await;
+    tokio::time::timeout(RESPONSE_DEADLINE, sender.closed())
+        .await
+        .expect("the connection drops the watch's frames within RESPONSE_DEADLINE");
+    assert_eq!(peer.remaining().await, Vec::new());
+}
+
+fn text_input(id: i64, text: &str) -> String {
+    request_with_params(
+        id,
+        BROWSER_INPUT,
+        serde_json::json!({"session": "s", "tab": "tab-1", "input": {"type": "text", "text": text}}),
+    )
+}
+
+// Covers: a connection runs a person's browser input in the order it sent
+// it, each after the one before has answered, so a pipelining client's
+// keys never land out of order, while its other calls are answered
+// meanwhile.
+// Owner: protocol server routing.
+#[tokio::test]
+async fn pipelined_browser_input_runs_in_order() {
+    let (senders, _) = mpsc::unbounded_channel();
+    let service = Arc::new(BrowserService::new(senders));
+    let mut peer = Peer::connect(Arc::clone(&service));
+    peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+    peer.send(text_input(2, "held")).await;
+    peer.send(text_input(3, "next")).await;
+    peer.send(request_line(4, DAEMON_STATUS)).await;
+
+    let before = peer.take(2).await;
+    let started_before = service.started();
+    service.gate.add_permits(1);
+    let after = peer.take(2).await;
+
+    assert_eq!(
+        (before, started_before, after, service.started()),
+        (
+            vec![answered(1), answered(4)],
+            vec!["held".to_owned()],
+            vec![answered(2), answered(3)],
+            vec!["held".to_owned(), "next".to_owned()],
+        )
+    );
+    peer.close_input().await;
     assert_eq!(peer.remaining().await, Vec::new());
 }
 

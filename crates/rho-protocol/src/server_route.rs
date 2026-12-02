@@ -6,10 +6,10 @@ use serde_json::Value;
 use crate::{
     declared::{hello_protocol, Declared},
     methods::{
-        AuthLogin, ConfigGet, Hello, HelloAnswered, JobListQueried, ModelListMethod, SessionAttach,
-        SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams, SessionObserve,
-        AUTH_LOGIN, CONFIG_GET, HELLO, JOB_LIST, MODEL_LIST, SESSION_ATTACH, SESSION_DETACH,
-        SESSION_OBSERVE,
+        AuthLogin, BrowserWatch, ConfigGet, Hello, HelloAnswered, JobListQueried, ModelListMethod,
+        SessionAttach, SessionDetach, SessionDetachParams, SessionForkParams, SessionNewParams,
+        SessionObserve, AUTH_LOGIN, BROWSER_WATCH, CONFIG_GET, HELLO, JOB_LIST, MODEL_LIST,
+        SESSION_ATTACH, SESSION_DETACH, SESSION_OBSERVE,
     },
     server::Service,
     server_calls::ServiceCall,
@@ -37,7 +37,7 @@ pub(crate) enum Route {
     Call(ServiceCall),
     /// A request the service answers in its own task, after which the
     /// connection keeps sending: an attach or observe, a login, a watched
-    /// read, or a job list.
+    /// read, a job list, or a browser watch.
     Stream(StreamRequest),
     /// `rho/session/detach`: the connection stops that session's forwarder
     /// and answers in place.
@@ -134,6 +134,8 @@ impl Connection {
                     }),
                     JOB_LIST => decode_params::<JobListQueried>(params)
                         .map(|query| Route::Stream(StreamRequest::Jobs(query))),
+                    BROWSER_WATCH => decode_params::<BrowserWatch>(params)
+                        .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {

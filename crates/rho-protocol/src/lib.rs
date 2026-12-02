@@ -83,6 +83,7 @@
 //! change while the major is 0, and each release against the last one's
 //! from major 1 on.
 
+mod browser_relay;
 mod build_id;
 mod client;
 mod declared;
@@ -101,6 +102,7 @@ mod login_relay;
 pub mod methods;
 pub mod schema;
 mod server;
+mod server_browser;
 mod server_calls;
 mod server_codec;
 mod server_outbox;
@@ -113,6 +115,7 @@ mod subscription;
 mod transport;
 mod version;
 
+pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
 pub use client::{Client, ClientError, DaemonNotification, Notifications};
 #[cfg(not(target_family = "wasm"))]
@@ -191,6 +194,18 @@ pub use methods::{
     SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
     SessionPullRequestUnlinkResponse, SessionPullRequests, SESSION_PULL_REQUEST_LINK,
     SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
+};
+pub use methods::{
+    BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
+    BrowserControlResponse, BrowserDestination, BrowserDriver, BrowserFrameAckParams,
+    BrowserFrameAckResponse, BrowserFrameParams, BrowserInput, BrowserInputParams,
+    BrowserInputResponse, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
+    BrowserMouseButton, BrowserNavigateParams, BrowserNavigateResponse, BrowserState, BrowserTab,
+    BrowserTabAction, BrowserTabParams, BrowserTabResponse, BrowserUnwatchParams,
+    BrowserUnwatchResponse, BrowserViewport, BrowserWatchId, BrowserWatchParams,
+    BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME,
+    BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
+    BROWSER_WATCH,
 };
 pub use methods::{
     CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,

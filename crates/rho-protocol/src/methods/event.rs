@@ -369,6 +369,26 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mark: Option<super::SessionMark>,
     },
+    /// The session's browser changed: it started, unloaded or crashed, a
+    /// tab opened, closed, loaded or became current, or the driver changed
+    /// ([`super::BROWSER_CONTROL`]). The whole browser, replacing the last
+    /// one this stream gave. A session whose browser tools never ran sends
+    /// none, and a daemon without a browser never sends it. An attach or
+    /// observe of a session that has used its browser replays the current
+    /// one just before the trailing [`Self::Activity`], counted in
+    /// [`super::SessionAttachResponse::replay_events`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.
+    ///
+    /// `SessionAttachResponse` is not `#[non_exhaustive]`, so a field is a
+    /// major change; until then the replay carries the browser as this
+    /// event.
+    Browser {
+        // Boxed so the largest event stays small on every queue.
+        browser: Box<super::SessionBrowser>,
+    },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -509,6 +529,13 @@ pub enum ToolContent {
     /// the process as [`super::BackgroundItem::Process`].
     Terminal {
         process: String,
+    },
+    /// The browser tab the call acted on, by its id, such as `tab-2`, as
+    /// long as the session has it: a client shows it with
+    /// [`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]
+    /// lists it. A call that failed before it reached a tab has none.
+    Browser {
+        tab: String,
     },
     /// The subagent a finished `agent` call started, whether it still runs
     /// or not, as long as the daemon knows the run: a replay after a daemon
