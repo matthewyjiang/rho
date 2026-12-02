@@ -168,7 +168,7 @@ three generated assets in the commit:
 - `docs/public/assets/rho-ui-demo.svg`
 - `docs/public/assets/rho-ui-demo-light.svg`
 
-The CI quality job enforces the proof-plate check on every PR. Do not manually
+The CI Linux workspace build enforces the proof-plate check on every PR. Do not manually
 edit these generated files.
 
 ## 4. Handle failures
