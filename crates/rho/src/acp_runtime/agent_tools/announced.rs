@@ -27,7 +27,7 @@ use tokio::sync::Notify;
 /// rho on two pipes at once, on one machine: milliseconds apart, so 1 s is
 /// room many times over. Past it the call draws under a key of its own,
 /// and the agent's card shows beside it: a second card, not a lost call.
-const ANNOUNCEMENT_WAIT: Duration = Duration::from_secs(1);
+pub(super) const ANNOUNCEMENT_WAIT: Duration = Duration::from_secs(1);
 
 /// One announced call: of which tool, its id, and its `rawInput`.
 struct Announcement {

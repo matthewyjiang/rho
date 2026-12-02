@@ -55,6 +55,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::{
     acp_background::{self, TurnDelivery, TurnMailbox},
+    budget::ModelSlot,
     open::RunServices,
 };
 use crate::{
@@ -91,7 +92,7 @@ use crate::{
 mod calls;
 mod cards;
 
-pub(super) use calls::{CallsInFlight, ServedApproval, ServedAsk, ServedQuestion};
+pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
@@ -210,6 +211,11 @@ pub(super) struct ToolsSetup<'a> {
     /// Whether the daemon wakes the idle session for its results (see
     /// `acp_background::idle_delivery`).
     pub(super) idle: IdleDelivery,
+    /// The session's slot in the agent budget, which each of the agent's
+    /// requests to the tools takes back for a turn that lent it before the
+    /// request's answer goes back (see `budget`), and whose activity the
+    /// tools count (see `agent_activity`).
+    pub(super) model_slot: Arc<ModelSlot>,
 }
 
 impl ToolsSetup<'_> {
@@ -241,6 +247,7 @@ impl ToolsSetup<'_> {
             questions,
             surfaces,
             idle,
+            model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
         let surface_support = match surfaces {
@@ -352,7 +359,7 @@ impl ToolsSetup<'_> {
             hooks,
             wired: None,
             held: None,
-            calls: CallsInFlight::default(),
+            model_slot,
             child_questions,
             idle,
             peers,
@@ -442,9 +449,11 @@ pub(super) struct ServedTools {
     /// The children's notices the last turn left undelivered, for the next
     /// (see `acp_background`).
     held: Option<HeldNotices>,
-    /// The calls running, whatever turn made them, which hold back the
-    /// background results a turn is sent.
-    calls: CallsInFlight,
+    /// The session's slot in the agent budget (see `budget`), whose
+    /// activity counts the calls running, whatever turn made them, and the
+    /// agent's requests to them outstanding, which hold back the background
+    /// results a turn is sent and let a budgeted turn lend its slot.
+    model_slot: Arc<ModelSlot>,
     /// The questions the session's subagents ask, until the session takes
     /// them.
     child_questions: Option<mpsc::Receiver<SubagentHostInputRequest>>,
@@ -515,7 +524,7 @@ impl ServedTools {
             self.cards.clone(),
             host,
             asks,
-            self.calls.clone(),
+            Arc::clone(&self.model_slot),
         );
         TurnTools {
             tools: self,
@@ -649,7 +658,7 @@ impl ServedTools {
     pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
-        TurnDelivery::start(delivery, self.calls.clone())
+        TurnDelivery::start(delivery, self.model_slot.activity().clone())
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

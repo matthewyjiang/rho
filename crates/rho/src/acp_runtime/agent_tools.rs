@@ -32,7 +32,10 @@
 //! run's journal, under the agent's tool call ([`CallCards`]), in place of
 //! the card the agent shows for it.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    future::Future,
+    sync::{Arc, OnceLock},
+};
 
 use agent_client_protocol::{
     mcp_server::MCP_SERVER_UNAVAILABLE,
@@ -50,12 +53,14 @@ use rmcp::model::{
     ListToolsResult, ProtocolVersion, RequestMetaObject, ServerCapabilities, ServerConfig, Tool,
 };
 use serde_json::{json, Map, Value};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use crate::cli_runtime::agent_event::{AgentEvent, ServedCard};
+use own_calls::OwnCalls;
 
 mod announced;
 pub(crate) mod bridge;
+mod own_calls;
 mod parked;
 
 /// The name the agent knows the server by, which it prefixes the tools'
@@ -112,6 +117,10 @@ const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
 /// served it ended. The run may drop the call's future before then, so
 /// work that outlives a poll must watch the token rather than rely on the
 /// future being polled.
+///
+/// The owner also hears what the agent waits on: each of its requests to
+/// the tools, while it is blocked on it ([`Self::request`]), and how many
+/// tool calls of its own it has in progress ([`Self::agent_calls`]).
 pub(crate) trait AgentTools: Send + Sync {
     /// The tools, as `tools/list` lists them.
     fn list(&self) -> Vec<Tool>;
@@ -123,6 +132,84 @@ pub(crate) trait AgentTools: Send + Sync {
     /// Runs one call of a tool [`Self::serves`]. A tool's own failure is a
     /// result with `is_error`, not a missing one.
     fn call(&self, call: AgentToolCall) -> BoxFuture<'static, CallToolResult>;
+    /// One of the agent's requests to the tools is outstanding: a
+    /// `tools/call`, on either transport, or the bridge's `await`. The agent
+    /// is blocked on it until it has the answer, while a call it started
+    /// may run on past its answer (a call the bridge parks). The owner
+    /// hears of it before the binding serves the request, and readies the
+    /// answer, with whatever must settle before the agent goes on, before
+    /// it goes back ([`AgentRequest::answer_by`]). The default readies at
+    /// once.
+    fn request(&self) -> AgentRequest {
+        AgentRequest::ready()
+    }
+    /// The agent's own tool calls in progress, of tools other than these,
+    /// now number `running`: each from its announcement until the agent
+    /// ends it, and none once the run ends. Such a call may go on while the
+    /// agent waits on these tools, as a Claude Code Task subagent does,
+    /// making model requests of its own. The default ignores it.
+    fn agent_calls(&self, _running: usize) {}
+}
+
+/// One of the agent's requests to its run's tools, outstanding: the agent
+/// is blocked on its answer ([`AgentTools::request`]). It counts as
+/// outstanding until [`Self::answer_by`] readies the answer or gives up on
+/// readying it, or it drops, as when the run ends first.
+#[must_use = "a request readies its answer before the answer goes back"]
+pub(crate) struct AgentRequest {
+    /// Readies the answer once polled: the owner's work, which must start
+    /// only when first polled, and whose drop, polled or not, must stop
+    /// the request counting.
+    answer: BoxFuture<'static, ()>,
+    /// The owner hears that the answer went back before `answer` readied
+    /// it, and says what the run shows of that, if anything.
+    overdue: Box<dyn FnOnce() -> Option<String> + Send>,
+}
+
+/// How a request's answer went back ([`AgentRequest::answer_by`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Readied {
+    /// Readied.
+    Ready,
+    /// Before the owner readied it, its transport's deadline passed, with
+    /// the owner's notice of that for the run to show, if it has one.
+    Overdue { notice: Option<String> },
+}
+
+impl AgentRequest {
+    /// The request that `answer` readies the answer to, and `overdue` hears
+    /// went back unreadied. `answer` must do nothing until first polled (an
+    /// `async` block, which runs only once polled), and stop counting the
+    /// request once polled or dropped.
+    pub(crate) fn new(
+        answer: BoxFuture<'static, ()>,
+        overdue: Box<dyn FnOnce() -> Option<String> + Send>,
+    ) -> Self {
+        Self { answer, overdue }
+    }
+
+    /// A request nothing counts, whose answer is ready at once.
+    pub(crate) fn ready() -> Self {
+        Self::new(Box::pin(std::future::ready(())), Box::new(|| None))
+    }
+
+    /// Readies the request's answer to go back to the agent, whose next
+    /// model request may follow it, by the transport's `deadline`, past
+    /// which the answer is lost: resolves once it may go, or at `deadline`,
+    /// readying given up on, so that it goes anyway. Without a deadline,
+    /// waits as long as readying takes.
+    pub(crate) async fn answer_by(self, deadline: Option<Instant>) -> Readied {
+        let Self { answer, overdue } = self;
+        let Some(deadline) = deadline else {
+            answer.await;
+            return Readied::Ready;
+        };
+        // Readying stops, its work dropped, before the owner hears.
+        match tokio::time::timeout_at(deadline, answer).await {
+            Ok(()) => Readied::Ready,
+            Err(_elapsed) => Readied::Overdue { notice: overdue() },
+        }
+    }
 }
 
 /// One `tools/call` the agent made.
@@ -225,6 +312,36 @@ impl ToolCalls {
             cards: self.cards(key),
         }))
     }
+
+    /// Serves one of the agent's requests to the tools with `work`, the
+    /// agent blocked on it from now ([`AgentTools::request`]) until `work`
+    /// has its answer and the tools readied it, or the transport's
+    /// `deadline` for the answer passed, or the run ended. An answer the
+    /// deadline hurried goes back unreadied, and the run shows the tools'
+    /// notice of it; once the run ended, nobody hears the answer.
+    async fn serve_blocking<T>(
+        &self,
+        deadline: Option<Instant>,
+        work: impl Future<Output = T>,
+    ) -> T {
+        let request = self.tools.request();
+        let answer = work.await;
+        let readied = tokio::select! {
+            biased;
+            () = self.over.cancelled() => return answer,
+            readied = request.answer_by(deadline) => readied,
+        };
+        match readied {
+            Readied::Overdue {
+                notice: Some(notice),
+            } => {
+                // Ignored: once the run ended, nobody hears it.
+                let _ = self.events.send(AgentEvent::Notice(notice));
+            }
+            Readied::Overdue { notice: None } | Readied::Ready => {}
+        }
+        answer
+    }
 }
 
 /// One run's server, on its agent's connection or, for an agent that
@@ -238,15 +355,23 @@ pub(super) struct Served {
     /// The stdio bridge, once the run opened one in place of serving over
     /// the connection.
     bridge: OnceLock<bridge::Bridge>,
+    /// The agent's tool calls of its own in progress, whose count the
+    /// tools hear ([`AgentTools::agent_calls`]).
+    own_calls: OwnCalls,
 }
 
 /// Ends a run's calls when dropped, however the run ends: returning,
-/// failing, panicking, or being dropped itself.
-pub(super) struct EndsCalls(RunCancellation);
+/// failing, panicking, or being dropped itself. The tools then hear that
+/// the agent has no call of its own in progress any more.
+pub(super) struct EndsCalls {
+    over: RunCancellation,
+    tools: Arc<dyn AgentTools>,
+}
 
 impl Drop for EndsCalls {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.over.cancel();
+        self.tools.agent_calls(0);
     }
 }
 
@@ -258,18 +383,23 @@ impl Served {
         events: mpsc::UnboundedSender<AgentEvent>,
     ) -> (Arc<Self>, EndsCalls) {
         let calls_over = RunCancellation::new();
+        let ends_calls = EndsCalls {
+            over: calls_over.clone(),
+            tools: Arc::clone(&tools),
+        };
         let served = Self {
             calls: ToolCalls {
                 tools,
-                over: calls_over.clone(),
+                over: calls_over,
                 events,
             },
             // A run's own id: no other run's agent can address it.
             server_id: McpServerAcpId::new(format!("rho-{}", uuid::Uuid::new_v4().simple())),
             session: OnceLock::new(),
             bridge: OnceLock::new(),
+            own_calls: OwnCalls::default(),
         };
-        (Arc::new(served), EndsCalls(calls_over))
+        (Arc::new(served), ends_calls)
     }
 
     /// Serves the tools over the stdio bridge rather than the connection,
@@ -307,10 +437,15 @@ impl Served {
     /// The agent's `update`, `tool` being the served tool it announces a
     /// call of, if any. The bridge's MCP calls, which name no tool call,
     /// draw their cards under these announcements (see [`announced`]);
-    /// over the connection, each call names its own.
+    /// over the connection, each call names its own. The tools hear how
+    /// many calls of its own the agent has in progress as that changes
+    /// ([`OwnCalls`]).
     pub(super) fn heard(&self, update: &SessionUpdate, tool: Option<&str>) {
         if let Some(bridge) = self.bridge.get() {
             bridge.heard(update, tool);
+        }
+        if let Some(running) = self.own_calls.hear(update, tool) {
+            self.calls.tools.agent_calls(running);
         }
     }
 
@@ -381,13 +516,20 @@ impl Served {
                         return mcp_error(ErrorCode::INVALID_PARAMS, source.to_string(), None)
                     }
                 };
-                let started = self.calls.start(
-                    params.name.into_owned(),
-                    params.arguments.unwrap_or_default(),
-                    tool_call_id,
-                );
-                match started {
-                    Ok(call) => to_value(call.await),
+                // The agent is blocked on the call until its answer goes
+                // back. claude-agent-acp relays the call with no limit on
+                // it that is known, so the answer goes back once readied,
+                // however long that takes.
+                let ended = self.calls.serve_blocking(/*deadline*/ None, async {
+                    let started = self.calls.start(
+                        params.name.into_owned(),
+                        params.arguments.unwrap_or_default(),
+                        tool_call_id,
+                    )?;
+                    Ok::<_, String>(started.await)
+                });
+                match ended.await {
+                    Ok(result) => to_value(result),
                     Err(message) => return mcp_error(ErrorCode::INVALID_PARAMS, message, None),
                 }
             }

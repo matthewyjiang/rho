@@ -12,17 +12,17 @@ use serde_json::{json, Value};
 
 use rho_protocol::{
     methods::{SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction},
-    AgentRuntime, AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client,
-    ClientEnvironment, DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode,
-    ProtocolVersion, SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId,
-    SessionSetup, SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate,
-    ToolContent, ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
+    AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client, ClientEnvironment,
+    DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode, ProtocolVersion,
+    SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId, SessionSetup,
+    SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
 };
 
 use super::{
     answer, conversation, fake_antigravity_journal, fake_antigravity_playing, fake_claude_journal,
-    fake_claude_playing, journaled, new_claude_session, next_input, on_antigravity, prompt,
-    settled_job, Follower, Part, Sandbox,
+    fake_claude_playing, journaled, new_claude_session, next_input, on_antigravity, on_claude_code,
+    prompt, settled_job, Follower, Part, Sandbox,
 };
 
 /// Tools the session serves Claude Code, and tools it must not: rho's own
@@ -351,8 +351,7 @@ async fn new_drawn_claude_session(
     client: &Client,
     environment: ClientEnvironment,
 ) -> SessionId {
-    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
-    opening.runtime = Some(AgentRuntime::ClaudeCli);
+    let mut opening = on_claude_code(sandbox, environment, /*parent*/ None);
     opening.params.setup = drawing();
     client
         .request::<SessionNewQueried>(&opening)
@@ -897,8 +896,7 @@ async fn new_woken_claude_session(
     client: &Client,
     environment: ClientEnvironment,
 ) -> SessionId {
-    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
-    opening.runtime = Some(AgentRuntime::ClaudeCli);
+    let mut opening = on_claude_code(sandbox, environment, /*parent*/ None);
     opening.params.setup = SessionSetup {
         idle_wake: IdleWake::Turn,
         ..SessionSetup::default()

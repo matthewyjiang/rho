@@ -42,10 +42,17 @@ use rmcp::{
     service::RequestContext,
     ErrorData, RoleServer, ServerHandler, ServiceExt,
 };
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    time::Instant,
+};
 
 pub(crate) use super::parked::AWAIT_TOOL;
-use super::{announced::Announced, parked::Parked, ToolCalls, SERVER_NAME};
+use super::{
+    announced::Announced,
+    parked::{Parked, ANSWER_BY},
+    ToolCalls, SERVER_NAME,
+};
 use crate::daemon::{LocalConnected, LocalListener};
 
 /// The hidden subcommand that relays the agent's stdio to the run.
@@ -286,26 +293,37 @@ impl BridgeCalls {
         tools
     }
 
-    /// The answer to one `tools/call` of `name` with `arguments`.
+    /// The answer to one `tools/call` of `name` with `arguments`. The agent
+    /// is blocked on it, `await` included, until its answer goes back, the
+    /// call's result or that it is still running: a call parked past
+    /// [`super::parked::CALL_WAIT`] runs on without blocking the agent (see
+    /// [`ToolCalls::serve_blocking`]). The answer goes back by
+    /// [`ANSWER_BY`] after the call arrived, readied or not, ahead of agy's
+    /// cut-off.
     async fn call(
         &self,
         name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, ErrorData> {
-        let key = self.announced.claim(&name, &arguments).await;
-        if name == AWAIT_TOOL {
-            // The awaited call's card shows its wait; the agent's card for
-            // the `await` shows nothing.
-            if let Some(key) = key {
-                self.calls.hide(key);
-            }
-            return Ok(self.parked.wait(arguments).await);
-        }
-        let call = self
-            .calls
-            .start(name.clone(), arguments, key)
-            .map_err(|message| ErrorData::invalid_params(message, None))?;
-        Ok(self.parked.run(&name, call).await)
+        let deadline = Instant::now() + ANSWER_BY;
+        self.calls
+            .serve_blocking(Some(deadline), async {
+                let key = self.announced.claim(&name, &arguments).await;
+                if name == AWAIT_TOOL {
+                    // The awaited call's card shows its wait; the agent's
+                    // card for the `await` shows nothing.
+                    if let Some(key) = key {
+                        self.calls.hide(key);
+                    }
+                    return Ok(self.parked.wait(arguments).await);
+                }
+                let call = self
+                    .calls
+                    .start(name.clone(), arguments, key)
+                    .map_err(|message| ErrorData::invalid_params(message, None))?;
+                Ok::<_, ErrorData>(self.parked.run(&name, call).await)
+            })
+            .await
     }
 }
 

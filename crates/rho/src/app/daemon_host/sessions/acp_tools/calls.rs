@@ -3,8 +3,13 @@
 //! person it hands the turn ([`ServedAsk`]), which puts it to the person as
 //! the session's input request and hands the answer back
 //! ([`ServedApproval::answer`], [`ServedQuestion::answer`]). Each draws its
-//! card in the run's journal as it runs (see `cards.rs`), and counts as in
-//! flight until it ends ([`CallsInFlight`]).
+//! card in the run's journal as it runs (see `cards.rs`), and counts as
+//! running until it ends, as each of the agent's requests to the tools
+//! counts until its answer readies, and the agent's own calls as its run
+//! tells them (`agent_activity`, which the session's budget and background
+//! delivery read). A budgeted turn may lend its slot while the agent waits
+//! on the tools, so each request takes one back for the turn before its
+//! answer goes back ([`ModelSlot::request`]).
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -19,8 +24,11 @@ use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use super::cards::{CallCard, CardScope};
-use crate::acp_runtime::agent_tools::{AgentToolCall, AgentTools};
+use super::{
+    super::{agent_activity::CallRunning, budget::ModelSlot},
+    cards::{CallCard, CardScope},
+};
+use crate::acp_runtime::agent_tools::{AgentRequest, AgentToolCall, AgentTools};
 
 /// What a served call hands the turn.
 pub(in crate::app::daemon_host::sessions) enum ServedAsk {
@@ -74,44 +82,6 @@ impl ServedQuestion {
     }
 }
 
-/// How many of the session's served calls run now. The session's background
-/// delivery sends nothing into a turn while one does (see `acp_background`):
-/// a call such as `process` `poll` or `agents` `status` may hand the agent
-/// the very result a delivery would send it again.
-#[derive(Clone)]
-pub(in crate::app::daemon_host::sessions) struct CallsInFlight(Arc<watch::Sender<usize>>);
-
-impl Default for CallsInFlight {
-    fn default() -> Self {
-        Self(Arc::new(watch::Sender::new(0)))
-    }
-}
-
-impl CallsInFlight {
-    /// Counts a call in flight until the guard it returns drops.
-    pub(in crate::app::daemon_host::sessions) fn enter(&self) -> InFlightCall {
-        self.0.send_modify(|running| *running += 1);
-        InFlightCall(self.clone())
-    }
-
-    /// Resolves once no call is in flight: at once when none is.
-    pub(in crate::app::daemon_host::sessions) async fn none(&self) {
-        let mut running = self.0.subscribe();
-        // `self` holds the sender, so the wait ends only on a count of none.
-        let _ = running.wait_for(|running| *running == 0).await;
-    }
-}
-
-/// A call [`CallsInFlight`] counts, until it drops.
-pub(in crate::app::daemon_host::sessions) struct InFlightCall(CallsInFlight);
-
-impl Drop for InFlightCall {
-    fn drop(&mut self) {
-        let Self(CallsInFlight(running)) = self;
-        running.send_modify(|running| *running -= 1);
-    }
-}
-
 /// The host a turn's calls run on, or why the turn has none, which each
 /// call then fails with.
 pub(super) type TurnHost = Result<ToolHost, String>;
@@ -131,8 +101,10 @@ pub(super) struct TurnCalls {
     /// it started on.
     host: watch::Receiver<TurnHost>,
     asks: mpsc::UnboundedSender<ServedAsk>,
-    /// Counts each call while it runs.
-    in_flight: CallsInFlight,
+    /// The session's slot in the agent budget, whose activity counts each
+    /// call while it runs, and which each of the agent's requests takes
+    /// back for a budgeted turn that lent it before its answer goes back.
+    slot: Arc<ModelSlot>,
 }
 
 impl TurnCalls {
@@ -142,7 +114,7 @@ impl TurnCalls {
         scope: CardScope,
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
-        in_flight: CallsInFlight,
+        slot: Arc<ModelSlot>,
     ) -> Self {
         Self {
             listed,
@@ -150,7 +122,7 @@ impl TurnCalls {
             scope,
             host,
             asks,
-            in_flight,
+            slot,
         }
     }
 }
@@ -198,15 +170,23 @@ impl AgentTools for TurnCalls {
             started,
             cancellation,
             card,
-            // In flight from now until the call's future ends or drops.
-            self.in_flight.enter(),
+            // Running from now until the call's future ends or drops.
+            self.slot.activity().call_running(),
         ))
+    }
+
+    fn request(&self) -> AgentRequest {
+        self.slot.request()
+    }
+
+    fn agent_calls(&self, running: usize) {
+        self.slot.activity().set_agent_calls(running);
     }
 }
 
 /// Runs call `id`, `call`, on `host` until it ends or `cancellation`
 /// fires, handing what it asks to the turn through `asks` and drawing its
-/// `card` as it goes. It holds `_in_flight` throughout, so the turn's
+/// `card` as it goes. It holds `_running` throughout, so the turn's
 /// delivery of background results waits for it (see `acp_background`).
 async fn run_call(
     host: TurnHost,
@@ -215,7 +195,7 @@ async fn run_call(
     call: ToolHostCall,
     cancellation: RunCancellation,
     mut card: CallCard,
-    _in_flight: InFlightCall,
+    _running: CallRunning,
 ) -> CallToolResult {
     let started = match &host {
         Ok(host) => host.start(call).map_err(|error| error.to_string()),

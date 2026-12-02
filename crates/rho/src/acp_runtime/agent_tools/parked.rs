@@ -23,6 +23,13 @@
 //! `super::CallCards` and the renderer's `run_ended`); an `await` draws
 //! none of its own
 //! ([`crate::cli_runtime::agent_event::AgentEvent::ServedHidden`]).
+//!
+//! agy is blocked only while an MCP call of its own is outstanding, the
+//! call's or an `await`: once it has the still-running answer, it is free
+//! to go on while the parked call runs, so the call no longer counts as
+//! blocking it (the bridge's `call`, [`super::AgentTools::request`]). Each
+//! answer goes back by [`ANSWER_BY`] after its call arrived, readied or
+//! not, so that readying it never costs agy the answer.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -33,18 +40,57 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::sync::watch;
 
+use super::announced::ANNOUNCEMENT_WAIT;
+
 /// The tool that waits for a parked call, as the bridge lists it.
 pub(crate) const AWAIT_TOOL: &str = "await";
 
-/// How long one MCP call over the bridge waits for its rho call: 30 s
-/// short of agy's 180 s cut-off (see the module docs). The margin covers
-/// what agy's clock counts and this wait does not: up to
-/// `ANNOUNCEMENT_WAIT` (1 s) for the call's announcement before the call
+/// agy's cut-off on one MCP call, 3 minutes from when it sends the call
+/// (recorded in the module docs).
+pub(super) const AGENT_CALL_LIMIT: Duration = Duration::from_secs(180);
+
+/// What an MCP call over the bridge keeps clear of [`AGENT_CALL_LIMIT`]:
+/// what agy's clock counts and the call's wait ([`CALL_WAIT`]) does not, up
+/// to [`ANNOUNCEMENT_WAIT`] (1 s) for the call's announcement before the call
 /// starts, and the answer's trip back through the relay and agy, both
 /// pipes on one machine. 30 s leaves that room many times over, since an
 /// answer past agy's cut-off is lost for good, while a shorter wait only
 /// costs one more `await`.
-pub(super) const CALL_WAIT: Duration = Duration::from_secs(150);
+const CALL_MARGIN: Duration = Duration::from_secs(30);
+
+/// How long one MCP call over the bridge waits for its rho call: 150 s,
+/// [`CALL_MARGIN`] short of agy's cut-off.
+pub(super) const CALL_WAIT: Duration =
+    Duration::from_secs(AGENT_CALL_LIMIT.as_secs() - CALL_MARGIN.as_secs());
+
+/// How long after an MCP call over the bridge arrives its answer goes back,
+/// whether or not the tools readied it (`super::AgentRequest::answer_by`):
+/// 165 s, half of [`CALL_MARGIN`] short of agy's cut-off. The call's own
+/// wait ends by [`ANNOUNCEMENT_WAIT`] and [`CALL_WAIT`] after it arrives
+/// (151 s), so readying gets at least the 14 s between, while the other
+/// half of the margin, 15 s, still covers the answer's trip back over the
+/// pipes many times over.
+pub(super) const ANSWER_BY: Duration =
+    Duration::from_secs(AGENT_CALL_LIMIT.as_secs() - CALL_MARGIN.as_secs() / 2);
+
+// [`ANSWER_BY`] falls between the end of the call's own wait and agy's
+// cut-off, with a third of [`CALL_MARGIN`] (10 s) to spare on each side:
+// readying, which takes the turn's slot back, gets that long at least, and
+// the answer's trip back, milliseconds on one machine, that long many times
+// over. Changing one of the waits so that either side shrinks fails the
+// build rather than costing agy its answers.
+const _: () = {
+    let call_ends = CALL_WAIT.as_secs() + ANNOUNCEMENT_WAIT.as_secs();
+    let room = CALL_MARGIN.as_secs() / 3;
+    assert!(
+        ANSWER_BY.as_secs() >= call_ends + room,
+        "ANSWER_BY leaves readying too little room past CALL_WAIT and ANNOUNCEMENT_WAIT"
+    );
+    assert!(
+        AGENT_CALL_LIMIT.as_secs() >= ANSWER_BY.as_secs() + room,
+        "ANSWER_BY leaves the answer too little room before agy's cut-off"
+    );
+};
 
 /// How many parked calls may still be running at once. Not measured: a
 /// tripwire sized well past what one turn needs, since a call parks only

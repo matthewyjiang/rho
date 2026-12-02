@@ -121,7 +121,11 @@ pub(crate) enum Step {
     /// An `mcp/message` request, as the agent's MCP client sends one to a
     /// server the client declared over ACP: `envelope` is its params, with
     /// `"$server"` standing for the id of the `acp` server the session's
-    /// setup declared and `"$session"` for the session's id.
+    /// setup declared, `"$session"` for the session's id, `"$cwd"` for the
+    /// agent's working directory, and `"$reply:<pointer>"` for what the
+    /// JSON pointer finds in the JSON that opens the text of the last
+    /// `mcp/message` reply, as an agent passes on what a tool returned,
+    /// such as the id of a session it started.
     Mcp {
         envelope: Value,
     },
@@ -547,7 +551,7 @@ async fn send_mcp(
 ) -> Result<(), agent_client_protocol::Error> {
     for envelope in envelopes {
         let server = record.lock().expect("script record").declared_server();
-        let envelope = substitute(envelope, &server, session);
+        let envelope = substitute(envelope, &server, session, record);
         let response = cx
             .send_request(UntypedMessage::new("mcp/message", envelope)?)
             .block_task()
@@ -561,21 +565,76 @@ async fn send_mcp(
     Ok(())
 }
 
-/// `value` with each `"$server"` and `"$session"` string replaced.
-fn substitute(value: Value, server: &str, session: &str) -> Value {
+/// `value` with each placeholder string replaced: `"$server"`,
+/// `"$session"`, `"$cwd"`, and `"$reply:<pointer>"`, by what the JSON
+/// pointer finds in the JSON that opens the text of the last `mcp/message`
+/// reply `record` holds (see [`Step::Mcp`]). A placeholder that resolves to
+/// nothing, or any other string that starts with `$`, as a misspelt
+/// `"$sesion"` would, is a bug in the script, which panics.
+fn substitute(value: Value, server: &str, session: &str, record: &Mutex<Record>) -> Value {
+    // Read once, at the first `$reply:` placeholder.
+    let returned = std::cell::OnceCell::new();
+    replace_strings(value, &|text: &str| match text {
+        "$server" => Some(Value::String(server.to_owned())),
+        "$session" => Some(Value::String(session.to_owned())),
+        "$cwd" => {
+            let cwd = std::env::current_dir()
+                .expect("the scripted agent's working directory, for the script's `$cwd`");
+            Some(Value::String(cwd.display().to_string()))
+        }
+        _ => {
+            let Some(pointer) = text.strip_prefix("$reply:") else {
+                assert!(
+                    !text.starts_with('$'),
+                    "the script's `{text}` is no placeholder: use `$server`, `$session`, \
+                     `$cwd`, or `$reply:<pointer>`"
+                );
+                return None;
+            };
+            let returned = returned.get_or_init(|| last_returned(record));
+            let found = returned
+                .as_ref()
+                .and_then(|returned| returned.pointer(pointer));
+            Some(found.cloned().unwrap_or_else(|| {
+                panic!(
+                    "the script's `{text}` finds nothing in the JSON the last `mcp/message` \
+                     reply returned: {returned:?}"
+                )
+            }))
+        }
+    })
+}
+
+/// The JSON that opens the text of the last `mcp/message` reply `record`
+/// holds, as a tool returns JSON ahead of any note it adds; `None` without
+/// one.
+fn last_returned(record: &Mutex<Record>) -> Option<Value> {
+    let record = record.lock().expect("script record");
+    let text = record
+        .replies
+        .iter()
+        .rev()
+        .find(|reply| reply["method"] == "mcp/message")
+        // The envelope's result, around the MCP call's.
+        .and_then(|reply| reply["result"]["result"]["content"][0]["text"].as_str())?;
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    values.next()?.ok()
+}
+
+/// `value` with each string `replace` answers for replaced by its answer.
+fn replace_strings(value: Value, replace: &impl Fn(&str) -> Option<Value>) -> Value {
     match value {
-        Value::String(text) if text == "$server" => Value::String(server.to_owned()),
-        Value::String(text) if text == "$session" => Value::String(session.to_owned()),
+        Value::String(text) => replace(&text).unwrap_or(Value::String(text)),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|item| substitute(item, server, session))
+                .map(|item| replace_strings(item, replace))
                 .collect(),
         ),
         Value::Object(fields) => Value::Object(
             fields
                 .into_iter()
-                .map(|(key, item)| (key, substitute(item, server, session)))
+                .map(|(key, item)| (key, replace_strings(item, replace)))
                 .collect(),
         ),
         other => other,

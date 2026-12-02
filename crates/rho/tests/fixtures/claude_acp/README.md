@@ -86,6 +86,14 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   the first process to resume the session has `session/resume` refused
   (marker file `resume-refused`), and a process that resumes it replies
   `rho-claude-wake-retried`.
+- `session_tools_lend.json`: `session_tools.json`'s setup, for a session
+  another session started (`tests/support/daemon_acp_budget.rs`). Its one
+  turn starts a `Task` of its own (tool call `toolu_task`), calls the
+  served `sessions` to start a session in its working directory (`$cwd`)
+  with the prompt `Report back.` (tool call `toolu_rho_start`), completes
+  the `Task`, then calls `sessions` `wait` on the session that call
+  returned (`$reply:/session`, tool call `toolu_rho_wait`), and replies
+  `rho-claude-lend-done`.
 - `session_restart_unsent.json`: a daemon session on Claude Code that takes
   MCP servers over its connection and advertises
   `sessionCapabilities.resume`. Its first process replies
