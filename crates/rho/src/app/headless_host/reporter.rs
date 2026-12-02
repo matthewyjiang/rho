@@ -9,7 +9,9 @@ use std::{
 };
 
 use crate::{
-    app::subagent_messaging::SteeringSlot, run_artifacts::RunArtifactIdentity, subagent::RunState,
+    app::{agent_concurrency::SlotWait, subagent_messaging::SteeringSlot},
+    run_artifacts::RunArtifactIdentity,
+    subagent::RunState,
 };
 
 /// Keeps one run's status file and event log as its events arrive.
@@ -67,6 +69,15 @@ impl RunReporter {
         }
     }
 
+    /// Shows the run `queued` while it waits in line for the slot it gave
+    /// back (see `agent_concurrency::RunSlot`), and running once it has one.
+    pub(super) fn show_slot_wait(&mut self, wait: SlotWait) {
+        match wait {
+            SlotWait::InLine => self.sink.mark_queued(),
+            SlotWait::NotWaiting => self.sink.mark_running("running"),
+        }
+    }
+
     /// Identify the session's MCP calls on progress cards once they connect.
     pub(super) fn set_mcp_tools(
         &mut self,
@@ -105,7 +116,13 @@ impl RunReporter {
         }
         match event {
             RunEvent::StepStarted { step, .. } => {
-                self.sink.status.state = RunState::Running;
+                // The step starts before its request waits for a slot, but
+                // the wait can reach the reporter first: a run shown back in
+                // line stays so. A reporter starts at `starting`, so
+                // `queued` only ever means back in line.
+                if self.sink.status.state != RunState::Queued {
+                    self.sink.status.state = RunState::Running;
+                }
                 self.sink.status.turns = *step as u64;
                 self.sink.publish();
             }

@@ -25,6 +25,12 @@ use {crate::config::MAX_AGENT_CONCURRENCY, rho_tools::cancellation::RunCancellat
 
 use super::agent_binding::CapacityClass;
 
+mod run_slot;
+
+#[cfg(test)]
+pub(crate) use run_slot::holding_the_only_slot;
+pub(crate) use run_slot::{RunSlot, SlotWait};
+
 /// Default Claude-specific concurrency. Always nested under the total pool so
 /// Claude fan-out cannot exceed this even when Rho capacity remains.
 const DEFAULT_CLAUDE_CONCURRENCY: usize = 2;
@@ -101,11 +107,12 @@ struct PoolState {
 }
 
 /// One run's wait in one pool's queue.
-#[derive(Default)]
 struct Waiter {
     /// Set, under the pool lock, once the pool grants this run a slot.
     granted: AtomicBool,
     notify: Notify,
+    /// Where the run joined the queue.
+    end: QueueEnd,
 }
 
 /// A held slot; dropping it returns the slot to the pool.
@@ -174,9 +181,31 @@ impl Pool {
     /// Joins the back of the queue; a run that finds a free slot and nobody
     /// ahead is granted it at once.
     fn join(self: &Arc<Self>) -> Waiting {
-        let waiter = Arc::new(Waiter::default());
+        self.join_at(QueueEnd::Back)
+    }
+
+    /// Joins the queue at `end`, granted a free slot at once when nobody is
+    /// ahead.
+    fn join_at(self: &Arc<Self>, end: QueueEnd) -> Waiting {
+        let waiter = Arc::new(Waiter {
+            granted: AtomicBool::new(false),
+            notify: Notify::new(),
+            end,
+        });
         let mut state = self.state();
-        state.queue.push_back(Arc::clone(&waiter));
+        match end {
+            // Behind the runs that joined the front before it, which wait
+            // ahead of every run that joined the back.
+            QueueEnd::Front => {
+                let behind = state
+                    .queue
+                    .iter()
+                    .take_while(|queued| queued.end == QueueEnd::Front)
+                    .count();
+                state.queue.insert(behind, Arc::clone(&waiter));
+            }
+            QueueEnd::Back => state.queue.push_back(Arc::clone(&waiter)),
+        }
         state.grant_waiters();
         drop(state);
         Waiting {
@@ -199,6 +228,15 @@ impl Pool {
             position: index + 1,
         })
     }
+}
+
+/// Where a run joins a pool's queue. Runs that joined the front wait ahead
+/// of those that joined the back; each end is first come, first served.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueueEnd {
+    /// A run that started already and gave its slot back.
+    Front,
+    Back,
 }
 
 /// A run's turn in one pool's queue. Dropped before its slot is claimed, it
@@ -397,6 +435,18 @@ impl AgentConcurrency {
         let (Line::Global(first) | Line::ClaudeThenGlobal { claude: first, .. }) = &line;
         watch.waiting_on(first);
         QueuedRun { line, watch }
+    }
+
+    /// Puts a Rho run back in line for a global slot after it gave its slot
+    /// back, with `watch` saying where it stands: at the front, ahead of the
+    /// runs that have yet to start, since it started already.
+    pub(crate) fn rejoin(&self, watch: &QueueWatch) -> QueuedRun {
+        let waiting = self.total.join_at(QueueEnd::Front);
+        watch.waiting_on(&waiting);
+        QueuedRun {
+            line: Line::Global(waiting),
+            watch: watch.clone(),
+        }
     }
 }
 

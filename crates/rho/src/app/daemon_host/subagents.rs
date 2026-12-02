@@ -11,8 +11,11 @@
 //!
 //! A run's job follows the run's status: `queued` until the run has
 //! capacity, `running`, then `completed`, `failed`, or `cancelled`. A run
-//! stopped because the daemon is stopping ends `interrupted`, as does one
-//! the daemon's stop leaves unfinished (see `JobRegistry`).
+//! that gave its slot back while it waited for an answer to its question is
+//! `queued` again while it waits for one for its next model request (see
+//! `agent_concurrency::RunSlot`). A run stopped because the daemon is
+//! stopping ends `interrupted`, as does one the daemon's stop leaves
+//! unfinished (see `JobRegistry`).
 //!
 //! A run also streams its session's events (#1668): the task that follows
 //! its status writes them to a stream clients observe by the run's session
@@ -533,10 +536,21 @@ fn workflow_end(ended: Option<WorkflowEnd>, stopping: bool) -> TurnEnd {
 /// `stopping` was interrupted, not cancelled.
 fn next_event(state: &JobState, run: &RunStatus, stopping: bool) -> Option<JobEvent> {
     match run.state {
-        RunState::Queued => None,
-        RunState::Starting | RunState::Running => {
-            (*state == JobState::Queued).then_some(JobEvent::Admitted)
-        }
+        RunState::Queued => match state {
+            // Back in line, once a run that gave its slot back wants it again.
+            JobState::Running => Some(JobEvent::SlotWanted),
+            JobState::Idle
+            | JobState::Queued
+            | JobState::Requeued
+            | JobState::WaitingForInput
+            | JobState::Ended(_) => None,
+        },
+        RunState::Starting | RunState::Running => match state {
+            JobState::Queued | JobState::Requeued => Some(JobEvent::Admitted),
+            JobState::Idle | JobState::Running | JobState::WaitingForInput | JobState::Ended(_) => {
+                None
+            }
+        },
         RunState::Ok | RunState::Error | RunState::Stopped => run_end(run, stopping)
             .filter(|_| state.in_progress())
             .map(JobEvent::TurnEnded),
