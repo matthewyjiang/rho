@@ -324,6 +324,7 @@ pub(super) fn preview_card(
             }
             kind_card(status, kind, ToolHeader::call(name, None))
         }
+        ToolKind::Browser => kind_card(status, kind, ToolHeader::call(name, None)),
         ToolKind::Sessions => sessions_format::preview_card(arguments, status),
         ToolKind::Workflow => crate::presentation::workflow::preview_card(arguments, cwd, status),
         ToolKind::ToolSearch => tool_search_format::preview_card(arguments, status),
@@ -499,7 +500,7 @@ pub(super) fn finished_card(
             crate::presentation::workflow::finished_card(&view.arguments, content, ok, cwd)
         }
         ToolKind::Mcp(identity) => mcp_result_card(identity, view, content, status),
-        ToolKind::Other => generic_card(view, content, status),
+        ToolKind::Browser | ToolKind::Other => generic_card(view, content, status),
     }
 }
 
@@ -613,6 +614,7 @@ pub(super) fn family_for_kind(kind: &ToolKind, metadata: Option<&ToolMetadata>) 
         ToolKind::Questionnaire | ToolKind::ExitPlanMode | ToolKind::Todo | ToolKind::Ui => {
             ToolFamily::Form
         }
+        ToolKind::Browser => ToolFamily::Browser,
         ToolKind::Mcp(_)
         | ToolKind::Sessions
         | ToolKind::Codemode

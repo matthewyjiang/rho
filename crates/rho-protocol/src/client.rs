@@ -293,6 +293,16 @@ impl Client {
     /// Sends one request and waits for its response. Requests may overlap;
     /// the daemon runs them concurrently, so send one that depends on
     /// another only after that one's response arrives.
+    ///
+    /// The first poll of the returned future queues the request for writing
+    /// before it waits on anything, so requests go out in the order their
+    /// futures were first polled. The answers may come back in any order.
+    /// A future dropped before its first poll sends nothing; one dropped
+    /// after it still sends its request, whole. A caller that needs its
+    /// requests to go out in order polls each once as it makes it, then
+    /// awaits the answers however it likes: [`crate::BROWSER_INPUT`] relies
+    /// on this, since the daemon runs a connection's input in the order it
+    /// arrived.
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
         let method = M::NAME;
         let params = serde_json::to_value(params)

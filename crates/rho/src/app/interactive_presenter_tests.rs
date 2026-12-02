@@ -328,6 +328,61 @@ fn generic_tool_summary_metadata_fills_the_header() {
     );
 }
 
+// Covers: a browser tool's cards carry the browser family from the model's
+// first argument delta to its result, `wait` included, though it reaches
+// no network; another tool reaching the network stays `web`. A client
+// would otherwise have to tell browser calls by their bare names, such as
+// `find` or `key`.
+// Owner: interactive presenter
+#[cfg(feature = "browser")]
+#[test]
+fn browser_tools_cards_carry_the_browser_family() {
+    use pretty_assertions::assert_eq;
+    use rho_protocol::display::{Presentation, ToolFamily};
+    use rho_sdk::{
+        tool::{OperationKind, ToolMetadata, ToolOutput},
+        ToolCompletion,
+    };
+
+    let network = || ToolMetadata::new().operation(OperationKind::Network);
+    let browser = [ToolFamily::Browser; 3];
+    // The families of its proposed, started and finished cards.
+    let cases = [
+        ("navigate", network(), browser),
+        ("left_click", network(), browser),
+        ("wait", ToolMetadata::new(), browser),
+        // Nothing says what another tool does before it starts.
+        (
+            "desk",
+            network(),
+            [ToolFamily::Default, ToolFamily::Web, ToolFamily::Web],
+        ),
+    ];
+    for (name, metadata, families) in cases {
+        let mut presenter =
+            InteractiveToolPresenter::new(std::path::PathBuf::from("."), Default::default());
+        let id = ToolCallId::from_string("call-1").unwrap();
+        let proposed = presenter.proposed(ToolCall::new(
+            "call-1".into(),
+            name.into(),
+            serde_json::json!({}),
+        ));
+        let started = presenter.started(id.clone(), name.into(), metadata.clone());
+        let (_, finished) = presenter.finished(
+            &id,
+            &ToolCompletion::Completed(ToolOutput::text("done").metadata(metadata)),
+        );
+        let Presentation::Card(finished) = finished.presentation else {
+            panic!("{name}: a finished call shows a card");
+        };
+        assert_eq!(
+            [proposed.card.family, started.card.family, finished.family],
+            families,
+            "{name}"
+        );
+    }
+}
+
 // Covers: a failed skill load must show its reason on an ordinary card, not a
 // bare header or a collapsed receipt
 // Owner: interactive presenter

@@ -304,6 +304,63 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
     daemon.await.unwrap();
 }
 
+/// Polls `future` once, as a caller does to queue its request.
+async fn poll_once<F: Future + Unpin>(future: &mut F) {
+    std::future::poll_fn(|context| {
+        let _ = std::pin::Pin::new(&mut *future).poll(context);
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
+// Covers: a request goes out on its future's first poll, so requests go out
+// in the order they were first polled, not the order they were made or
+// awaited in. A client sending browser input without waiting for answers
+// would otherwise have its keys and clicks run out of order.
+// Owner: protocol client writes.
+#[tokio::test]
+async fn requests_go_out_in_the_order_they_were_first_polled() {
+    let (client, server) = duplex(64 * 1024);
+    let daemon = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut reader = MessageReader::new(read);
+        accept_hello(&mut reader, &mut write).await;
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            let request = read_request(&mut reader).await;
+            let params: BrowserInputParams =
+                serde_json::from_value(request.params.unwrap()).unwrap();
+            write_lines(
+                &mut write,
+                &[json!({"jsonrpc": "2.0", "id": request.id, "result": {}})],
+            )
+            .await;
+            sent.push(params.input);
+        }
+        sent
+    });
+    let (client, _notifications, _) = Client::handshake(client, client_hello()).await.unwrap();
+    let client = &client;
+    let input = |text: &str| {
+        let params = BrowserInputParams::new(
+            SessionId::new("s"),
+            "tab-1",
+            BrowserInput::Text { text: text.into() },
+        );
+        Box::pin(async move { client.request::<BrowserInputMethod>(&params).await })
+    };
+    let (mut a, mut b, mut c) = (input("a"), input("b"), input("c"));
+
+    poll_once(&mut c).await;
+    poll_once(&mut a).await;
+    poll_once(&mut b).await;
+    let answers = tokio::join!(a, b, c);
+
+    assert!(matches!(answers, (Ok(_), Ok(_), Ok(_))), "{answers:?}");
+    let text = |text: &str| BrowserInput::Text { text: text.into() };
+    assert_eq!(daemon.await.unwrap(), vec![text("c"), text("a"), text("b")]);
+}
+
 /// How a request failed, reduced to what the tests compare.
 #[derive(Debug, PartialEq)]
 enum Failure {

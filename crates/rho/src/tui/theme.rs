@@ -810,7 +810,10 @@ impl Theme {
         let palette = Palette::current();
         match family {
             ToolFamily::FileCommand | ToolFamily::FileDiff => Style::default().fg(palette.success),
-            ToolFamily::Web => Style::default().fg(active_ansi_color(AnsiColor::Blue)),
+            // The browser tools reach the web too.
+            ToolFamily::Web | ToolFamily::Browser => {
+                Style::default().fg(active_ansi_color(AnsiColor::Blue))
+            }
             ToolFamily::Skill => Style::default().fg(palette.skill),
             ToolFamily::Form => Style::default().fg(palette.warning),
             ToolFamily::Agent => Self::text(),
