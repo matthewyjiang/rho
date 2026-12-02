@@ -18,6 +18,18 @@ pub(crate) struct BrowserView {
     pub(crate) tabs: Vec<ViewTab>,
     /// The tab the agent's calls use when they name none.
     pub(crate) current: Option<String>,
+    pub(crate) driver: Driver,
+}
+
+/// Who drives a session's browser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(feature = "browser"), allow(dead_code))]
+pub(crate) enum Driver {
+    /// The agent's browser tools.
+    #[default]
+    Agent,
+    /// A person, from a client; the agent's browser tools wait.
+    Person,
 }
 
 /// Where a session's browser stands. Only a build with the browser starts

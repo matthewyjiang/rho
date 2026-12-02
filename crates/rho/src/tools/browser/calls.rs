@@ -77,7 +77,7 @@ impl Tool for BrowserTool {
             let tabs = &held.tabs;
             let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
             held.show_tabs().await;
-            after_lost_tabs(reply, held.lost_tabs).map(|output| match card_tab {
+            after_notices(reply, held.person_drove, held.lost_tabs).map(|output| match card_tab {
                 Some(tab) => {
                     let metadata = acted_on(output.presentation().clone(), &tab);
                     output.metadata(metadata)
@@ -212,24 +212,36 @@ impl Reply {
     }
 }
 
-/// `reply` as the tool's output, telling the model first when the
-/// session's earlier tabs are gone: the browser closed since its last call.
-fn after_lost_tabs(
+/// `reply` as the tool's output, telling the model first what happened to
+/// the session's browser while it was not looking: since its last call, a
+/// person drove it, or the browser closed, taking the session's earlier
+/// tabs.
+fn after_notices(
     reply: Result<Reply, ToolError>,
+    person_drove: bool,
     lost_tabs: bool,
 ) -> Result<ToolOutput, ToolError> {
-    const NOTICE: &str = "The browser closed since this session's last browser call (it closes after going unused for a while, and when it crashes), so the session's earlier tabs and refs are gone.";
-    if !lost_tabs {
+    const PERSON_DROVE: &str = "A person drove the browser since this session's last browser call, so its pages may have changed: refs from earlier reads may be stale.";
+    const LOST_TABS: &str = "The browser closed since this session's last browser call (it closes after going unused for a while, and when it crashes), so the session's earlier tabs and refs are gone.";
+    let notices: Vec<&str> = [
+        person_drove.then_some(PERSON_DROVE),
+        lost_tabs.then_some(LOST_TABS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if notices.is_empty() {
         return reply.map(Reply::into_output);
     }
+    let notices = notices.join("\n\n");
     match reply {
         Ok(mut reply) => {
-            reply.text = format!("{NOTICE}\n\n{}", reply.text);
+            reply.text = format!("{notices}\n\n{}", reply.text);
             Ok(reply.into_output())
         }
         Err(error) => Err(ToolError::new(
             error.kind(),
-            format!("{NOTICE}\n\n{}", error.message()),
+            format!("{notices}\n\n{}", error.message()),
         )),
     }
 }

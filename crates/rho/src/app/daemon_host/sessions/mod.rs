@@ -75,6 +75,8 @@ mod awaited;
 mod background;
 mod browser;
 #[cfg(feature = "browser")]
+mod browser_drive;
+#[cfg(feature = "browser")]
 mod browser_watch;
 mod budget;
 mod cache_warm;

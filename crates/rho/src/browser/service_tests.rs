@@ -131,3 +131,49 @@ async fn a_watch_never_starts_the_browser() {
         (Some(WatchRefused::NoTab), BrowserState::NotStarted)
     );
 }
+
+// Covers: while a person drives a session's browser, an agent's call
+// waits its turn; it goes on once the person hands back, or once the
+// connection that took the browser over leaves, and not when another
+// connection leaves. Otherwise the agent acts under a person's hands, or
+// waits for good on a client that is gone.
+// Owner: daemon browser service
+#[tokio::test]
+async fn the_agent_waits_while_a_person_drives() {
+    use super::super::view::Driver;
+    use rho_protocol::ConnectionId;
+    let home = tempfile::tempdir().unwrap();
+    let browsers = service_running(home.path(), home.path().join("no-browser"));
+    let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let (person, other) = (ConnectionId::new(1), ConnectionId::new(2));
+    let waits = |session: &SessionBrowser| {
+        let session = session.clone();
+        tokio::spawn(async move { session.agent_turn().await })
+    };
+    let turn = |agent: tokio::task::JoinHandle<()>| async {
+        tokio::time::timeout(Duration::from_secs(10), agent)
+            .await
+            .expect("the agent's turn should come")
+            .unwrap();
+    };
+
+    turn(waits(&session)).await;
+    session.control(Driver::Person, person);
+    let handed_back = waits(&session);
+    tokio::task::yield_now().await;
+    let waiting = !handed_back.is_finished();
+    session.control(Driver::Agent, person);
+    turn(handed_back).await;
+    session.control(Driver::Person, person);
+    let left = waits(&session);
+    session.connection_left(other);
+    tokio::task::yield_now().await;
+    let after_other_left = !left.is_finished();
+    session.connection_left(person);
+    turn(left).await;
+
+    assert_eq!(
+        (waiting, after_other_left, session.view().borrow().driver),
+        (true, true, Driver::Agent)
+    );
+}

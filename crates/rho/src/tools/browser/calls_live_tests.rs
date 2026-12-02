@@ -312,6 +312,7 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
                     },
                 ],
                 current: Some("tab-2".into()),
+                ..BrowserView::default()
             },
             gone(BrowserState::Unloaded),
             BrowserState::Running,

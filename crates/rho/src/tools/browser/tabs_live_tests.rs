@@ -246,3 +246,73 @@ async fn tabs_that_close_themselves_are_forgotten() {
     drop(held);
     browsers.close().await;
 }
+
+/// How long a call queued behind another gets to wrongly go on while a
+/// person drives. Holding the tabs of a running browser took 6 to 11 us
+/// over 20 calls (chrome-headless-shell 158, Linux).
+const QUEUED_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+// Covers: an agent call learns that a person drove the session's browser
+// since the last call that could tell it, whether or not it waited for
+// them, even when a call between could not start the browser; and a call
+// queued behind another when a person takes over waits out their driving.
+// Otherwise the model acts on refs a person invalidated without being
+// told, or acts under a person's hands.
+// Owner: session tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn an_agent_call_waits_out_a_person_and_learns_they_drove() {
+    use crate::browser::view::Driver;
+    use rho_protocol::ConnectionId;
+    use std::sync::Arc;
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    // A browser that cannot start until the test fixes its executable.
+    let config = Arc::new(std::sync::Mutex::new(BrowserConfig {
+        executable: Some(home.path().join("no-browser")),
+        ..BrowserConfig::default()
+    }));
+    let read = Arc::clone(&config);
+    let browsers = Browsers::for_daemon(
+        home.path(),
+        Box::new(move || Box::pin(std::future::ready(read.lock().unwrap().clone()))),
+    )
+    .unwrap();
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let session = Arc::new(SessionTabs::new(browser));
+    let person = ConnectionId::new(1);
+    // Whether the call was told a person drove, and whether the agent
+    // drove when it got the tabs.
+    let call = |session: &Arc<SessionTabs>| {
+        let session = Arc::clone(session);
+        async move {
+            let held = session.hold().await.unwrap();
+            (held.person_drove, session.browser.agent_drives().is_some())
+        }
+    };
+
+    session.browser.control(Driver::Person, person);
+    session.browser.control(Driver::Agent, person);
+    let failed = session.hold().await.is_err();
+    config.lock().unwrap().executable = Some(executable.into());
+    let after_takeover = call(&session).await;
+    let next = call(&session).await;
+    let running = session.hold().await.unwrap();
+    let mut queued = tokio::spawn(call(&session));
+    tokio::task::yield_now().await;
+    session.browser.control(Driver::Person, person);
+    drop(running);
+    let early = tokio::time::timeout(QUEUED_WAIT, &mut queued).await;
+    let went_on_early = early.is_ok();
+    session.browser.control(Driver::Agent, person);
+    let queued = match early {
+        Ok(done) => done.unwrap(),
+        Err(_) => queued.await.unwrap(),
+    };
+
+    assert_eq!(
+        (failed, after_takeover, next, went_on_early, queued),
+        (true, (true, true), (false, true), false, (true, true))
+    );
+}

@@ -8,7 +8,7 @@
 //! `sandbox = false`, works without restarting the daemon.
 
 use super::config::BrowserConfig;
-use super::view::{BrowserState, BrowserView};
+use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::Watches;
 use super::{start, ReadConfig};
 use crate::daemon::DaemonPaths;
@@ -16,7 +16,7 @@ use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::{CloseReason, Connection};
-use rho_protocol::{BrowserFrames, BrowserWatchId, BrowserWatchResponse};
+use rho_protocol::{BrowserFrames, BrowserWatchId, BrowserWatchResponse, ConnectionId};
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -69,6 +69,7 @@ impl Browsers {
             session: session.clone(),
             view: Arc::new(watch::Sender::new(BrowserView::default())),
             watched: Arc::default(),
+            control: Arc::default(),
         })
     }
 
@@ -141,6 +142,18 @@ pub(crate) struct SessionBrowser {
     /// runs per context, and a watcher whose context was replaced stays
     /// quiet.
     watched: Arc<Mutex<Option<BrowserContextId>>>,
+    /// Who controls the browser, kept in step with the view's driver.
+    control: Arc<Mutex<Control>>,
+}
+
+/// The person in control of a session's browser, and how often one took
+/// it over.
+#[derive(Default)]
+struct Control {
+    /// The connection whose person drives the browser, if one does.
+    person: Option<ConnectionId>,
+    /// How many times a person has taken the browser over.
+    takeovers: u64,
 }
 
 impl SessionBrowser {
@@ -228,6 +241,49 @@ impl SessionBrowser {
         ));
     }
 
+    /// Hands the browser to `driver`, for the person at `connection` when
+    /// that is a person.
+    pub(crate) fn control(&self, driver: Driver, connection: ConnectionId) {
+        let mut control = lock(&self.control);
+        match driver {
+            Driver::Person => {
+                control.person = Some(connection);
+                control.takeovers += 1;
+            }
+            Driver::Agent => control.person = None,
+        }
+        self.show(|view| view.driver = driver);
+    }
+
+    /// Hands the browser back to the agent if the person at `connection`
+    /// drives it, as when their client left.
+    pub(crate) fn connection_left(&self, connection: ConnectionId) {
+        let mut control = lock(&self.control);
+        if control.person == Some(connection) {
+            control.person = None;
+            self.show(|view| view.driver = Driver::Agent);
+        }
+    }
+
+    /// Waits until the agent drives the browser. A person may take it over
+    /// again right after: [`Self::agent_drives`] says for sure.
+    pub(crate) async fn agent_turn(&self) {
+        // The view lives as long as this handle.
+        let _ = self
+            .view
+            .subscribe()
+            .wait_for(|view| view.driver == Driver::Agent)
+            .await;
+    }
+
+    /// How many times a person has taken the browser over, if the agent
+    /// drives it now, so a caller that remembers the count can tell whether
+    /// a person drove since it last looked.
+    pub(crate) fn agent_drives(&self) -> Option<u64> {
+        let control = lock(&self.control);
+        control.person.is_none().then_some(control.takeovers)
+    }
+
     /// Starts a client's watch of tab `tab`, its frames scaled to `fit`.
     /// The watch keeps the browser open while it runs.
     pub(crate) async fn watch(
@@ -304,11 +360,20 @@ async fn watch_close(
     let state = closed_state(&reason);
     tracing::debug!(%reason, ?state, "a session's browser closed");
     if let Some(view) = view.upgrade() {
-        view.send_replace(BrowserView {
-            state,
-            ..BrowserView::default()
+        // Whoever drove the browser still does, so a person keeps it when it
+        // starts again.
+        view.send_modify(|view| {
+            *view = BrowserView {
+                state,
+                driver: view.driver,
+                ..BrowserView::default()
+            };
         });
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A [`SessionBrowser::context`] call starting the browser. Unless it got
