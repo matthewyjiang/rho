@@ -2,7 +2,8 @@
 //!
 //! Antigravity runs as a delegated child or a daemon session's root, takes a
 //! pass-through model string, and supports only Plan and Bypass, which bind
-//! checks so launch never reaches spawn.
+//! checks so launch never reaches spawn. A daemon session's open checks the
+//! mode instead (`acp_turns`), since the session may keep another.
 
 use crate::{
     agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},

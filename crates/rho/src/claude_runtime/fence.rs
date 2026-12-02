@@ -209,16 +209,24 @@ impl ClaudeFence {
         }
     }
 
-    /// The person approved a plan: the fence is Supervised's from here on,
-    /// as Claude's switch to `default` is, the mode [`Self::decide`] named.
-    /// `false` for a fence that does not ask about plans.
-    pub(crate) fn leave_plan(&mut self) -> bool {
-        match self.answers {
-            Answers::PlanExitOnly => {
+    /// The person approved a plan into `to`, the mode [`Self::decide`]
+    /// named: the fence is Supervised's from here on, as Claude's switch to
+    /// `default` is. `false` for a fence that does not ask about plans, or
+    /// for another mode.
+    pub(crate) fn leave_plan(&mut self, to: PermissionMode) -> bool {
+        match (self.answers, to) {
+            (Answers::PlanExitOnly, PermissionMode::Supervised) => {
                 *self = Self::supervised();
                 true
             }
-            Answers::Reject | Answers::Person => false,
+            (
+                Answers::PlanExitOnly,
+                PermissionMode::Plan
+                | PermissionMode::AllowEdits
+                | PermissionMode::Auto
+                | PermissionMode::Bypass,
+            )
+            | (Answers::Reject | Answers::Person, _) => false,
         }
     }
 

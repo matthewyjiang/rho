@@ -263,30 +263,37 @@ impl AcpTurns {
     }
 
     /// Runs later turns in `mode`, kept with the session; one the agent's
-    /// runtime refuses is refused, and the mode stays as it was.
+    /// runtime refuses, or one the session could not keep, is refused, and
+    /// the mode stays as it was.
     pub(super) fn set_permission_mode(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
-        self.agent.set_permission_mode(mode)?;
-        self.keep_settings()
+        let mut next = self.agent.clone();
+        next.set_permission_mode(mode)?;
+        self.keep(next)
     }
 
-    /// Runs later turns on `model`, kept with the session. The agent
-    /// refuses a model it does not offer as the next turn starts.
+    /// Runs later turns on `model`, kept with the session; one the session
+    /// could not keep is refused. The agent refuses a model it does not
+    /// offer as the next turn starts.
     pub(super) fn set_model(&mut self, model: String) -> anyhow::Result<()> {
-        self.agent.set_model(model);
-        self.model = model_of(&self.agent);
-        self.keep_settings()
+        let mut next = self.agent.clone();
+        next.set_model(model);
+        self.keep(next)
     }
 
-    /// Saves the agent's mode and model in the session's folder.
-    fn keep_settings(&self) -> anyhow::Result<()> {
+    /// Saves `agent`'s mode and model in the session's folder, then runs
+    /// later turns as it: a setting the folder did not take never runs.
+    fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
         let settings = AgentSettings {
-            permission_mode: Some(self.agent.permission_mode().as_str().to_owned()),
-            model: self.agent.agent().artifact_identity().model,
+            permission_mode: Some(agent.permission_mode().as_str().to_owned()),
+            model: agent.agent().artifact_identity().model,
         };
         subagent::ensure_private_directory(&self.artifacts)?;
         let path = self.artifacts.join(AGENT_SETTINGS_FILE);
         crate::config_writer::write_bytes_atomically(&path, &serde_json::to_vec(&settings)?)
-            .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
+            .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))?;
+        self.model = model_of(&agent);
+        self.agent = agent;
+        Ok(())
     }
 
     /// The feed of the session, its turns recorded on `job`: what the
@@ -476,7 +483,7 @@ impl AcpTurns {
                 }
                 // Before asks: an ask names a tool call the run showed.
                 Some(news) = heard.recv() => show(view, news, &mut reply),
-                Some(heard) = async { heard_by_person.as_mut()?.recv().await } => match heard {
+                Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
                     Heard::LeftPlan(mode) => left_plan_for = Some(mode),
                 },
@@ -484,9 +491,16 @@ impl AcpTurns {
                 ran = &mut run => break ran,
             }
         };
-        // What the run recorded as it ended.
+        // What the run recorded as it ended, and a plan exit it told the
+        // person of as it did; an ask still unread asks nobody now.
         while let Ok(news) = heard.try_recv() {
             show(view, news, &mut reply);
+        }
+        while let Some(Ok(told)) = heard_by_person.as_mut().map(|heard| heard.try_recv()) {
+            match told {
+                Heard::LeftPlan(mode) => left_plan_for = Some(mode),
+                Heard::Asked(_) => {}
+            }
         }
         ran.map_err(|error| failed(format!("{error:#}")))?;
         let status = status.borrow().clone();

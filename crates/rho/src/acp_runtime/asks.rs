@@ -23,9 +23,9 @@ use super::{
 };
 
 /// The plan of a plan exit whose input carries none, as Claude's may not:
-/// the agent's messages before it hold it.
-const PLAN_IN_MESSAGES: &str =
-    "The agent asks to leave plan mode and carry out the plan in its messages above.";
+/// what the agent showed before it holds it.
+const PLAN_SHOWN_BEFORE: &str =
+    "The agent asks to leave plan mode and carry out the plan it drafted above.";
 
 /// Who a session's asks go to while one message is dispatched.
 #[derive(Clone, Copy)]
@@ -164,7 +164,7 @@ pub(super) fn settle<P: AcpAgentPolicy>(
     let mut outcome = choose_option(decision, &request.options);
     let mut left_plan = None;
     if let (Asking::PlanExit { to }, true) = (asking, is_allowed(&outcome, &request.options)) {
-        match policy.lock().expect("ACP policy").leave_plan() {
+        match policy.lock().expect("ACP policy").leave_plan(to) {
             true => left_plan = Some(to),
             false => outcome = choose_option(PermissionDecision::Reject, &request.options),
         }
@@ -197,7 +197,7 @@ fn person_ask(request: &RequestPermissionRequest, asking: Asking) -> PersonAsk {
                 .and_then(|input| input.get("plan"))
                 .and_then(Value::as_str)
                 .filter(|plan| !plan.trim().is_empty())
-                .unwrap_or(PLAN_IN_MESSAGES)
+                .unwrap_or(PLAN_SHOWN_BEFORE)
                 .to_owned(),
             to,
         },

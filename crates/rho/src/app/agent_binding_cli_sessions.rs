@@ -132,6 +132,7 @@ impl BoundAgent {
             BoundRuntime::ClaudeCli { .. } | BoundRuntime::Antigravity { .. } => {
                 Ok(ExternalAgent {
                     agent: self,
+                    // The safe default; a daemon session's open sets it.
                     attendance: Attendance::Unattended,
                 })
             }

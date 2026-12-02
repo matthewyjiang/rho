@@ -97,7 +97,7 @@ impl AcpAgentPolicy for TestPolicy {
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
     }
-    fn leave_plan(&mut self) -> bool {
+    fn leave_plan(&mut self, _to: crate::permission::PermissionMode) -> bool {
         match self.plan_exit_to.take() {
             Some(mode) => {
                 self.mode = Some(mode);

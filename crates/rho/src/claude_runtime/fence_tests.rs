@@ -193,7 +193,7 @@ fn attended_runs_put_asks_to_the_person_by_mode() {
             fence.added_tools(),
         );
         let asked = (fence.decide(&write), fence.decide(&plan_exit));
-        let left = fence.leave_plan();
+        let left = fence.leave_plan(PermissionMode::Supervised);
         (opened, asked, left, shape(&fence), fence.decide(&write))
     };
     let person = PermissionDecision::AskPerson(Asking::Tool);

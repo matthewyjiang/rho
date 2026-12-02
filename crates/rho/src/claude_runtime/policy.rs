@@ -119,7 +119,11 @@ impl ClaudeAcpPolicy {
         let shape = &self.shape;
         let mut options = Map::new();
         let mut tools = fence::tool_base_names(&shape.tools);
-        tools.extend(fence.added_tools().iter().map(|&tool| tool.to_owned()));
+        for &added in fence.added_tools() {
+            if !tools.iter().any(|tool| tool == added) {
+                tools.push(added.to_owned());
+            }
+        }
         options.insert("tools".into(), json!(tools));
         let allowed = match fence.allows_declared_tools() {
             true => fence::allowed_tool_entries(&shape.tools),
@@ -233,8 +237,8 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .map_or(PermissionDecision::Reject, |fence| fence.decide(request))
     }
 
-    fn leave_plan(&mut self) -> bool {
-        self.fence.as_mut().is_ok_and(ClaudeFence::leave_plan)
+    fn leave_plan(&mut self, to: PermissionMode) -> bool {
+        self.fence.as_mut().is_ok_and(|fence| fence.leave_plan(to))
     }
 
     /// A form (`AskUserQuestion`) arrives as `elicitation/create`, which
