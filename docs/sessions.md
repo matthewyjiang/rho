@@ -337,13 +337,12 @@ offers, with the same rules. Know these before you approve one:
 Limits apply:
 
 - Started sessions share the daemon's
-  [agent budget](/daemon#sessions-other-sessions-start), so one may wait
-  `queued` for a slot.
+  [agent budget](/daemon#sessions-other-sessions-start): one started past it
+  waits `queued` for a slot rather than being refused, and `list` and `wait`
+  show its place in line.
 - Rho refuses to start or prompt a session 4 or more levels deep.
-- A session can have at most
-  [`agent_concurrency`](/configuration#behavior) (10 by default) sessions it
-  started or prompted running at once. A change applies to its next `new` or
-  `prompt`.
+- A session can have at most 64 sessions it started or prompted running or
+  queued at once.
 - The tool needs a daemon that is already running. It never starts one.
 
 ## Resuming a session

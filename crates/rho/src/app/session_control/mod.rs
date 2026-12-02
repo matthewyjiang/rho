@@ -64,8 +64,8 @@ use rho_protocol::{
     methods::{
         JobList, SessionCancel, SessionConfigure, SessionNewQueried, SessionPrompt, SessionSteer,
     },
-    ClientEnvironment, ClientError, ContentBlock, JobId, JobKind, JobListParams, JobSummary,
-    ModelRef, SessionCancelParams, SessionChange, SessionConfigureParams, SessionId,
+    ClientEnvironment, ClientError, ContentBlock, JobId, JobKind, JobListParams, JobState,
+    JobSummary, ModelRef, SessionCancelParams, SessionChange, SessionConfigureParams, SessionId,
     SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup, SessionSteerParams,
 };
 use serde::Serialize;
@@ -104,7 +104,7 @@ pub(crate) use params::{
     Titled, WaitResult, MAX_WAIT_SECS,
 };
 pub(crate) use policy::{
-    Action, Caller, Grant, Holder, Limits, MaxSessions, Refusal, DEFAULT_MAX_SESSIONS,
+    Action, Caller, Grant, Holder, Limits, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
 };
 
 /// Why an action failed. Its `Display` is what the caller sees.
@@ -469,7 +469,8 @@ impl SessionControl {
             DaemonUse::Call => self.reach,
             DaemonUse::RunningOnly => Reach::Running,
         };
-        follow::wait(reach, params.session, after, timeout).await
+        let waited = follow::wait(reach, params.session, after, timeout).await?;
+        Ok(placed(self.daemon_for(caller.daemon), waited).await)
     }
 
     /// Checks that `caller` may follow `session` as `wait` does: read
@@ -501,7 +502,9 @@ impl SessionControl {
     /// Where `session` is now, as a `wait` with no timeout reports it.
     /// Check the caller with [`Self::check_follow`] first.
     pub(crate) async fn now(&self, session: &SessionId) -> Result<WaitResult, ControlError> {
-        follow::wait(self.reach, session.clone(), None, std::time::Duration::ZERO).await
+        let waited =
+            follow::wait(self.reach, session.clone(), None, std::time::Duration::ZERO).await?;
+        Ok(placed(&self.daemon, waited).await)
     }
 
     /// Follows `session` from its start, reaching the daemon as `connect`
@@ -597,7 +600,7 @@ impl SessionControl {
         let asked = u32::try_from(mine.map_or(0, HashSet::len))
             .unwrap_or(u32::MAX)
             .saturating_add(u32::from(adds));
-        let limit = self.limits.max_sessions.limit();
+        let limit = self.limits.max_sessions;
         if adds && asked > limit {
             return Err(Refusal::Sessions {
                 holder: holder.clone(),
@@ -682,6 +685,28 @@ async fn place_of(daemon: &Daemon, session: &SessionId) -> Result<Place, Control
     })
     .await?
     .ok_or_else(|| ControlError::UnknownSession(session.clone()))
+}
+
+/// `waited`, with its turn's place in line while it is `queued`, which the
+/// daemon's job list knows and the session's events do not. A list that
+/// fails leaves the place out rather than failing the wait.
+async fn placed(daemon: &Daemon, mut waited: WaitResult) -> WaitResult {
+    if waited.state != JobState::Queued {
+        return waited;
+    }
+    match jobs_of(daemon).await {
+        Ok(jobs) => waited.queue = session_job(jobs, &waited.session).and_then(|job| job.queue),
+        Err(error) => {
+            tracing::warn!(%error, session = %waited.session, "could not read a queued turn's place; waiting without it");
+        }
+    }
+    waited
+}
+
+/// The job that writes `session`.
+fn session_job(jobs: Vec<JobSummary>, session: &SessionId) -> Option<JobSummary> {
+    jobs.into_iter()
+        .find(|job| job.kind == JobKind::Session && job.session.as_ref() == Some(session))
 }
 
 async fn jobs_of(daemon: &Daemon) -> Result<Vec<JobSummary>, ControlError> {

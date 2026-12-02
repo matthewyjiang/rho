@@ -10,8 +10,8 @@ use std::{
 };
 
 use rho_protocol::{
-    Cursor, InputRequest, InputRequestId, JobId, JobState, JobSummary, QuestionAnswer, Seq,
-    SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
+    Cursor, InputRequest, InputRequestId, JobId, JobState, JobSummary, QuestionAnswer, QueuePlace,
+    Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -151,6 +151,10 @@ pub(crate) struct SessionEntry {
     pub(crate) session: SessionId,
     pub(crate) workspace: PathBuf,
     pub(crate) state: JobState,
+    /// Where its turn stands in line for a slot of the agent budget while
+    /// it is `queued`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) queue: Option<QueuePlace>,
     /// Who opened the session, so a caller can find the ones a person
     /// started from the TUI among the ones agents started.
     pub(crate) opened_by: Opener,
@@ -191,6 +195,7 @@ impl SessionEntry {
             session,
             workspace: job.workspace,
             state: job.state,
+            queue: job.queue,
             updated_at: job.updated_at,
             error: job.error,
             worktree: job.worktree,
@@ -455,6 +460,10 @@ pub(crate) struct WaitResult {
     /// waits for a person to answer `inputs`. False with a turn that ended
     /// means background work is still due.
     pub(crate) done: bool,
+    /// Where the turn stands in line for a slot of the agent budget while
+    /// it is `queued`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) queue: Option<QueuePlace>,
     /// How the last turn ended, the final answer included, once it ended,
     /// even while `done` is false. It is final once `done` is true; until
     /// then a later turn, such as one the daemon starts to deliver

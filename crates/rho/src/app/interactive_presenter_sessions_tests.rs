@@ -118,7 +118,8 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             {"session": "9f8e7d6c-1", "workspace": "/src/rho", "state": "waiting_for_input",
              "opened_by": "agent", "updated_at": 1,
              "worktree": {"branch": "rho/fold", "path": "/t/fold", "origin": "/src/rho"}},
-            {"session": "5a5a5a5a-2", "workspace": "/src/ui", "state": "running",
+            {"session": "5a5a5a5a-2", "workspace": "/src/ui", "state": "queued",
+             "queue": {"budget": "agent_concurrency", "limit": 1, "position": 2},
              "opened_by": "person", "title": "Theme pass", "updated_at": 1},
         ],
         "more": true,
@@ -150,6 +151,10 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
         "outcome": {"type": "failed", "error": {"kind": "provider", "message": "rate limited\nretry later"}},
     }));
     let running = pretty(json!({"session": ID, "state": "running", "done": false}));
+    let queued = pretty(json!({
+        "session": ID, "state": "queued", "done": false,
+        "queue": {"budget": "agent_concurrency", "limit": 1, "position": 1},
+    }));
     let long = "it keeps the jump bounded ".repeat(6);
     let long = long.trim_end().to_owned();
     let wait_for = json!({"action": "wait", "session": ID, "timeout_secs": 50});
@@ -162,13 +167,13 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             true,
             done("listed", "3 sessions")
                 .with_facts(vec![
-                    meta("2 running · 1 needs input · more not listed"),
+                    meta("1 running · 1 needs input · 1 queued · more not listed"),
                     meta("in rho · idle hidden"),
                 ])
                 .with_body(lines(&[
                     "running      1a2b3c4d  Fix fold jump                             rho",
                     "needs input  9f8e7d6c  untitled                                  worktree rho/fold",
-                    "running      5a5a5a5a  Theme pass                                ui",
+                    "queued #2    5a5a5a5a  Theme pass                                ui",
                 ])),
         ),
         (
@@ -288,6 +293,14 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             running.as_str(),
             true,
             done("waited", "1a2b3c4d · still running")
+                .with_facts(vec![meta("no answer yet after 50s")]),
+        ),
+        (
+            "wait, queued for the agent budget",
+            wait_for.clone(),
+            queued.as_str(),
+            true,
+            done("waited", "1a2b3c4d · queued #1")
                 .with_facts(vec![meta("no answer yet after 50s")]),
         ),
         (

@@ -11,10 +11,7 @@ use std::{
 use rho_protocol::ClientEnvironment;
 
 use super::DaemonUse;
-use crate::{
-    app::agent_concurrency::AgentConcurrency,
-    caller_context::{Access, CallerContext, Scope, Workspaces},
-};
+use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 
 /// The deepest a session the core starts or prompts may run by default: a
 /// session at depth 3 may, and asking for depth 4 is refused.
@@ -28,9 +25,20 @@ pub(crate) const DEFAULT_MAX_DEPTH: u32 = 3;
 /// `--max-sessions` says otherwise.
 //
 // Matches `behavior.agent_concurrency`'s default, the agent runs the daemon
-// already runs at once (`config::DEFAULT_AGENT_CONCURRENCY`). The `sessions`
-// tool follows the configured value instead ([`MaxSessions::AgentConcurrency`]).
+// already runs at once (`config::DEFAULT_AGENT_CONCURRENCY`). The daemon's
+// `sessions` tool queues in that budget instead, under a higher tripwire
+// (`DAEMON_MAX_SESSIONS`).
 pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCURRENCY as u32;
+
+/// How many sessions a daemon session may have running or queued through
+/// its `sessions` tool. Their turns wait `queued` for the daemon's agent
+/// budget; this only stops a runaway loop of starts, each of which opens a
+/// session (and maybe a worktree) before its turn queues.
+//
+// Tripwire: the highest `behavior.agent_concurrency` a config may set
+// (`config::MAX_AGENT_CONCURRENCY`), so no budget a person sets is refused
+// before it is queued.
+pub(crate) const DAEMON_MAX_SESSIONS: u32 = crate::config::MAX_AGENT_CONCURRENCY as u32;
 
 /// One session-control action. Each maps one to one onto the protocol:
 /// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
@@ -248,40 +256,18 @@ impl Caller {
 pub(crate) struct Limits {
     /// The deepest a session the core starts or prompts may run.
     pub(crate) max_depth: u32,
-    /// How many sessions each holder may have running at once.
-    pub(crate) max_sessions: MaxSessions,
+    /// How many sessions each holder may have running or queued at once:
+    /// `rho mcp serve --max-sessions`, [`DAEMON_MAX_SESSIONS`] for the
+    /// `sessions` tool in the daemon, or, outside it, the first calling
+    /// session's `agent_concurrency`.
+    pub(crate) max_sessions: u32,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_depth: DEFAULT_MAX_DEPTH,
-            max_sessions: MaxSessions::Fixed(DEFAULT_MAX_SESSIONS),
-        }
-    }
-}
-
-/// How many sessions each holder may have running at once.
-#[derive(Clone)]
-pub(crate) enum MaxSessions {
-    /// A set number: `rho mcp serve --max-sessions`, or, for the `sessions`
-    /// tool outside the daemon, the first calling session's
-    /// `agent_concurrency`.
-    Fixed(u32),
-    /// `behavior.agent_concurrency`, the limit of this agent budget as it
-    /// stands at each admission: the daemon resizes its shared budget as
-    /// each config is published, so a change applies to the next start.
-    AgentConcurrency(AgentConcurrency),
-}
-
-impl MaxSessions {
-    /// The limit right now.
-    pub(crate) fn limit(&self) -> u32 {
-        match self {
-            Self::Fixed(limit) => *limit,
-            Self::AgentConcurrency(budget) => {
-                u32::try_from(budget.total_limit()).unwrap_or(u32::MAX)
-            }
+            max_sessions: DEFAULT_MAX_SESSIONS,
         }
     }
 }

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use rho_protocol::{
     display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader},
-    Ask, InputRequest, JobState, QuestionAsk, SessionId, TurnOutcome,
+    Ask, InputRequest, JobState, QuestionAsk, QueuePlace, SessionId, TurnOutcome,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
@@ -188,27 +188,34 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
             text: filters.join(" · "),
         });
     }
-    let state_width = listed
+    let standings: Vec<String> = listed
         .sessions
         .iter()
-        .map(|entry| state_name(entry.state).chars().count())
+        .map(|entry| standing(entry.state, entry.queue.as_ref()))
+        .collect();
+    let state_width = standings
+        .iter()
+        .map(|standing| standing.chars().count())
         .max()
         .unwrap_or_default();
-    let rows = listed.sessions.iter().map(|entry| {
-        let title = entry.title.as_deref().unwrap_or("untitled");
-        let place = match &entry.worktree {
-            Some(tree) => format!("worktree {}", tree.branch),
-            None => dir_name(&entry.workspace),
-        };
-        format!(
-            "{:state_width$}  {}  {:40}  {place}",
-            state_name(entry.state),
-            short_id(entry.session.as_str()),
-            super::truncate(title, 40),
-        )
-        .trim_end()
-        .to_owned()
-    });
+    let rows = listed
+        .sessions
+        .iter()
+        .zip(&standings)
+        .map(|(entry, standing)| {
+            let title = entry.title.as_deref().unwrap_or("untitled");
+            let place = match &entry.worktree {
+                Some(tree) => format!("worktree {}", tree.branch),
+                None => dir_name(&entry.workspace),
+            };
+            format!(
+                "{standing:state_width$}  {}  {:40}  {place}",
+                short_id(entry.session.as_str()),
+                super::truncate(title, 40),
+            )
+            .trim_end()
+            .to_owned()
+        });
     card.body = body(rows.collect());
     card
 }
@@ -243,7 +250,10 @@ fn wait_card(
     arguments: &Value,
 ) -> ToolCard {
     let standing = if !waited.done {
-        "still running"
+        match waited.state {
+            JobState::Queued => standing(waited.state, waited.queue.as_ref()),
+            _ => "still running".to_owned(),
+        }
     } else {
         match waited.inputs.first().map(|input| &input.ask) {
             Some(Ask::Question(_)) => "needs an answer",
@@ -251,6 +261,7 @@ fn wait_card(
             Some(Ask::Secret(_)) => "needs a secret",
             Some(_) | None => state_name(waited.state),
         }
+        .to_owned()
     };
     let mut card = card(format!("{name} · {standing}"));
     let mut lines = Vec::new();
@@ -401,6 +412,15 @@ fn push_answers(card: &mut ToolCard, arguments: &Value) {
                 .map(str::to_owned)
                 .collect(),
         );
+    }
+}
+
+/// A session's state as cards say it, with its turn's place in line for
+/// the agent budget while it is queued.
+fn standing(state: JobState, queue: Option<&QueuePlace>) -> String {
+    match queue {
+        Some(place) => format!("{} #{}", state_name(state), place.position),
+        None => state_name(state).to_owned(),
     }
 }
 

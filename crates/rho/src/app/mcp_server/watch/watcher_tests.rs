@@ -46,6 +46,7 @@ enum Step {
 /// News of turn `turn` in `state`, with requests `inputs` open.
 fn news(state: JobState, turn: &str, inputs: &[u64]) -> WaitResult {
     WaitResult {
+        queue: None,
         session: SessionId::new("s"),
         state,
         done: true,

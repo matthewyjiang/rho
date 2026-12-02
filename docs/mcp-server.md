@@ -47,6 +47,7 @@ Over stdio the host has write access unless you start the server [read-only](#re
 - `outcome.text` is the final answer. `read` returns the whole conversation.
 - `inputs` lists the approvals or questions the turn waits on, each with its `id`. `answer` answers a question ([Answering a session's questions](#answering-questions)). A subagent's question stops `wait` too, even with no turn running.
 - `turn` is the turn `state` is of.
+- `queue` is where a `queued` turn stands in line for the daemon's agent budget: the `budget`, its `limit`, and its `position`, 1 for the next to start. `list` gives it too.
 - `title` is the session's title, as `list` gives it, once it has one. `read`, `prompt`, `steer`, `cancel`, and `answer` return it too, beside the `session` they acted on.
 
 ## Sessions you opened yourself
@@ -117,7 +118,7 @@ To let a session work unattended, give it a [permission mode](/configuration/per
 Sessions can start sessions, so the server checks two budgets on every `new` and `prompt`:
 
 - Session depth. A session started by a person or an outside agent is depth 1, a session it starts is depth 2, and so on. `--max-depth` sets the limit, 3 by default.
-- Concurrent sessions. Each caller may run `--max-sessions` sessions at once, 10 by default. Each HTTP token is a separate caller. A session counts until its turn ends, including time waiting for a person. A daemon session's own `sessions` tool takes its limit from [`agent_concurrency`](/configuration#behavior) instead, also 10 by default.
+- Concurrent sessions. Each caller may run `--max-sessions` sessions at once, 10 by default. Each HTTP token is a separate caller. A session counts until its turn ends, including time waiting for a person. A daemon session's own `sessions` tool instead lets the turns of the sessions it starts wait `queued` for a slot of [`agent_concurrency`](/configuration#behavior), and refuses only past 64.
 
 Over HTTP, each token may also [watch](#webhooks) `--max-watches` sessions at once: unless set, 5 × `--max-sessions` (50 by default). A watch counts until its news is delivered or it is removed, including while it is stopped on an error. `rho mcp webhook list` shows each token's count against the limit.
 

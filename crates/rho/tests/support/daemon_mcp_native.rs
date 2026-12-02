@@ -503,13 +503,14 @@ async fn starting_past_the_nesting_cap_is_refused() {
     );
 }
 
-// Covers: the native tool caps a session's running sessions at
-// `behavior.agent_concurrency`, live: at 1, a second `new` while the first
-// runs is refused naming the budget, its limit, and the count asked for; once
-// the config says 32, the next `new` starts.
-// Owner: native sessions tool's session cap, from the daemon's agent budget.
+// Covers: in the daemon, the native tool queues the sessions it starts
+// past `behavior.agent_concurrency` rather than refusing them: at 1, a
+// second `new` while the first runs starts, `wait` reports its turn queued
+// first in line for the budget, and it runs to the end once the first
+// frees its slot.
+// Owner: native sessions tool's admission, on the daemon's agent budget.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_session_cap_follows_agent_concurrency() {
+async fn sessions_past_agent_concurrency_queue_rather_than_refuse() {
     let sandbox = Sandbox::new();
     sandbox.set_config("bypass", "agent_concurrency = 1\n");
     let workspace = elsewhere(&sandbox);
@@ -520,20 +521,26 @@ async fn the_session_cap_follows_agent_concurrency() {
     let start = json!({"action": "new", "workspace": workspace, "prompt": bash(BLOCKED)});
 
     let first = ask(start.clone()).await;
-    let refused = ask(start.clone()).await;
-    // Read at the agent's next turn start, which publishes it.
-    sandbox.set_config("bypass", "agent_concurrency = 32\n");
-    let raised = ask(start).await;
+    let second = ask(start).await.expect("the second session starts");
+    let second: SessionId = serde_json::from_value(second["session"].clone()).unwrap();
+    let waited = ask(json!({"action": "wait", "session": second, "timeout_secs": 0}))
+        .await
+        .expect("the wait answers");
     std::fs::write(workspace.join("go"), "").unwrap();
+    let ended = stopped(&host, &second).await;
 
     assert_eq!(
-        (first.is_ok(), refused, raised.is_ok()),
+        (
+            first.is_ok(),
+            &waited["state"],
+            &waited["queue"],
+            &ended["state"],
+        ),
         (
             true,
-            Err(format!(
-                "concurrent sessions budget for session {agent}: limit 1, asked 2"
-            )),
-            true,
+            &json!("queued"),
+            &json!({"budget": "agent_concurrency", "limit": 1, "position": 1}),
+            &json!("completed"),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
