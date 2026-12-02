@@ -17,7 +17,7 @@ Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/ap
 /login google
 ```
 
-In the bare `/login` picker, **Google** opens a method picker with **API Key** and **Antigravity (delegation only)**, the sign-in for the [Antigravity runtime](/subagents/antigravity).
+In the bare `/login` picker, **Google** opens a method picker with **API Key** and **Antigravity (agent runtime)**, the sign-in for the [Antigravity runtime](/subagents/antigravity).
 
 Rho stores the key in the configured credential store. For CI or local development, set `GEMINI_API_KEY` instead. The environment value takes priority over the stored key.
 
