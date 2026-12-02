@@ -287,21 +287,21 @@ Every invocation goes through the same binder. Rho-runtime agents resolve aliase
 
 Details: [Binding and security](/subagents/binding-and-security).
 
-## Claude Code as a delegated runtime
+## Claude Code as a runtime
 
-Rho can hand a **delegated** agent to Claude Code, through the `claude-agent-acp` adapter, so a child run can use a Claude subscription while the parent stays in Rho. This is not Anthropic API-key access and is not available as the root session runtime.
+Rho can hand a delegated agent to Claude Code, through the `claude-agent-acp` adapter, so a child run can use a Claude subscription while the parent stays in Rho. A [daemon session](/daemon#external-agent-sessions) can run on Claude Code too. This is not Anthropic API-key access, and the interactive and `rho run` roots cannot run on it.
 
 Quick path: install `claude-agent-acp`, run `/login claude-code`, define an agent with `runtime: claude-cli`, then launch it through the `agent` tool under Plan or Bypass. Auto and Allow edits work only for proven no-prompt `tools:` with `inherit_claude_config: false`; unknown Claude, plugin, and MCP names fail closed.
 
-Full guide: [Claude Code as a delegated runtime](/subagents/claude-cli).
+Full guide: [Claude Code as a runtime](/subagents/claude-cli).
 
-## Google Antigravity as a delegated runtime
+## Google Antigravity as a runtime
 
-Rho can hand a **delegated** agent to Google Antigravity (`agy acp`, agy 1.5.0 or later) so a child run can use Gemini models and agy's sign-in while the parent stays in Rho. This is not available as the root session runtime.
+Rho can hand a delegated agent to Google Antigravity (`agy acp`, agy 1.5.0 or later) so a child run can use Gemini models and agy's sign-in while the parent stays in Rho. A [daemon session](/daemon#external-agent-sessions) can run on Antigravity too. The interactive and `rho run` roots cannot run on it.
 
 Quick path: install agy, run `/login antigravity`, define an agent with `runtime: antigravity` and a nonempty `tools:` list (agy enforces it through a per-run agy custom agent), then launch it through the `agent` tool under Plan or Bypass. Auto, Allow edits, and Supervised refuse at bind.
 
-Full guide: [Google Antigravity as a delegated runtime](/subagents/antigravity).
+Full guide: [Google Antigravity as a runtime](/subagents/antigravity).
 
 ## Attachment and artifacts
 
