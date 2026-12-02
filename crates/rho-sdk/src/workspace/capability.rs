@@ -378,12 +378,17 @@ impl fmt::Debug for ProcessExecution {
 pub enum NetworkTarget {
     Url(String),
     ToolManaged,
+    /// Acting on the page loaded from this URL as a user would: a click,
+    /// typing, or setting a form field. Unlike reaching a URL, it can change
+    /// state on the site, such as by submitting a form, so a read-only
+    /// policy may deny it.
+    PageAction(String),
 }
 
 impl NetworkTarget {
     pub fn url(&self) -> Option<&str> {
         match self {
-            Self::Url(url) => Some(url),
+            Self::Url(url) | Self::PageAction(url) => Some(url),
             Self::ToolManaged => None,
         }
     }
@@ -391,14 +396,18 @@ impl NetworkTarget {
 
 impl fmt::Debug for NetworkTarget {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let origin = |url: &str| {
+            url::Url::parse(url)
+                .ok()
+                .map(|parsed| parsed.origin().ascii_serialization())
+                .unwrap_or_else(|| "[invalid url]".into())
+        };
         match self {
-            Self::Url(url) => {
-                let origin = url::Url::parse(url)
-                    .ok()
-                    .map(|parsed| parsed.origin().ascii_serialization())
-                    .unwrap_or_else(|| "[invalid url]".into());
-                formatter.debug_tuple("Url").field(&origin).finish()
-            }
+            Self::Url(url) => formatter.debug_tuple("Url").field(&origin(url)).finish(),
+            Self::PageAction(url) => formatter
+                .debug_tuple("PageAction")
+                .field(&origin(url))
+                .finish(),
             Self::ToolManaged => formatter.write_str("ToolManaged"),
         }
     }

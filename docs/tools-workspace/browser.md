@@ -107,7 +107,10 @@ said. Downloads are refused.
 ## Permissions
 
 `navigate` asks the session's permission policy for network access to the URL,
-as `fetch_content` does. Every tool but `wait` declares network access. Only
+as `fetch_content` does. Every tool but `wait` declares network access. Each
+page action (a click, `hover`, `type`, `key` or `form_input`) asks the policy
+too, naming the page it acts on. Plan mode refuses page actions, since one can
+submit a form, and still lets the agent load, read and look at pages. Only
 `http` and `https` URLs load. A URL without a scheme is `https`, except
 `localhost`, `*.localhost` and private network addresses, which are `http`.
 

@@ -330,6 +330,7 @@ fn format_capability_operation(request: &CapabilityRequest) -> anyhow::Result<Ve
             let target = match target {
                 NetworkTarget::Url(url) => url.clone(),
                 NetworkTarget::ToolManaged => "tool-managed network access".into(),
+                NetworkTarget::PageAction(url) => format!("acting on the page at {url}"),
                 _ => anyhow::bail!("unsupported network target for classifier transcript"),
             };
             Ok(vec![field("target", json_str(&target))])

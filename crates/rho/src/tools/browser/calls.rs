@@ -65,17 +65,23 @@ impl Tool for BrowserTool {
                 navigation::allowed(url.as_str())
                     .await
                     .map_err(|reason| execution(format!("Navigation refused: {reason}.")))?;
-                authorize(&context, url.as_str()).await?;
+                let target = NetworkTarget::Url(url.to_string());
+                authorize(&context, target, Action::Navigate).await?;
             }
             let mut held = self.tabs.hold().await?;
-            let reply = self.run(&mut held, request).await;
+            let reply = self.run(&mut held, request, &context).await;
             after_lost_tabs(reply, held.lost_tabs)
         })
     }
 }
 
 impl BrowserTool {
-    async fn run(&self, held: &mut Held<'_>, request: TabsRequest) -> Result<Reply, ToolError> {
+    async fn run(
+        &self,
+        held: &mut Held<'_>,
+        request: TabsRequest,
+        context: &ToolContext,
+    ) -> Result<Reply, ToolError> {
         let tabs = &mut held.tabs;
         let limit = READ_LIMIT.min(self.max_output_bytes);
         match request {
@@ -117,6 +123,11 @@ impl BrowserTool {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
             }
             TabsRequest::Act { act, tab_id } => {
+                let open = tabs.get(tab_id.as_deref())?;
+                // Asked of each action, so a mode that only reads, such as
+                // plan mode, can refuse it.
+                let target = NetworkTarget::PageAction(open.url().await);
+                authorize(context, target, self.action).await?;
                 let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
                 acted(tabs, tab_id.as_deref(), done).await
             }
@@ -329,13 +340,18 @@ async fn wait(seconds: f64, context: &ToolContext) -> Result<Reply, ToolError> {
     Ok(Reply::text(format!("Waited {seconds} s.")))
 }
 
-/// Asks the session's permission policy whether the session may load `url`,
-/// as `fetch_content` does for a URL it fetches.
-async fn authorize(context: &ToolContext, url: &str) -> Result<(), ToolError> {
+/// Asks the session's permission policy whether `action` may reach
+/// `target`: load a URL, as `fetch_content` does for one it fetches, or act
+/// on the page there.
+async fn authorize(
+    context: &ToolContext,
+    target: NetworkTarget,
+    action: Action,
+) -> Result<(), ToolError> {
     context
         .authorize(CapabilityRequest::network(
-            NetworkTarget::Url(url.to_owned()),
-            CapabilitySource::built_in_tool(Action::Navigate.name()),
+            target,
+            CapabilitySource::built_in_tool(action.name()),
         ))
         .await
         .map(|_| ())
@@ -347,3 +363,7 @@ async fn authorize(context: &ToolContext, url: &str) -> Result<(), ToolError> {
             }
         })
 }
+
+#[cfg(test)]
+#[path = "calls_live_tests.rs"]
+mod live_tests;

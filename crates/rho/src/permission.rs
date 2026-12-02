@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
-    CapabilityOperation, CapabilityRequest, CapabilitySource, PathScope, PolicyDecision,
-    WorkspacePolicy,
+    CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
+    PolicyDecision, WorkspacePolicy,
 };
 
 /// What a tool learns when a person denies its approval without a reason.
@@ -222,6 +222,20 @@ impl PermissionMode {
                     reason: "unknown capability requires host approval".into(),
                 },
             },
+        }
+    }
+
+    /// The decision for acting on a web page, such as a browser click or a
+    /// form submit: denied in [`Self::Plan`], which only reads, and decided
+    /// as any network access otherwise.
+    pub fn page_action_decision(self) -> PolicyDecision {
+        match self {
+            Self::Plan => PolicyDecision::Deny {
+                reason: "acting on a page is not allowed in plan mode".into(),
+            },
+            Self::Bypass | Self::Auto | Self::AllowEdits | Self::Supervised => {
+                self.decision_for(CapabilityKind::Network)
+            }
         }
     }
 
@@ -497,6 +511,11 @@ impl ModePolicy {
 
 impl WorkspacePolicy for ModePolicy {
     fn evaluate(&self, request: &CapabilityRequest) -> PolicyDecision {
+        if let CapabilityOperation::NetworkAccess(NetworkTarget::PageAction(_)) =
+            request.operation()
+        {
+            return self.mode.page_action_decision();
+        }
         match self.location(request) {
             Some(location) => self.evaluate_located(request, location),
             None => self.mode.decision_for(request.kind()),

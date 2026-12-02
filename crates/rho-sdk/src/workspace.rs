@@ -171,7 +171,9 @@ impl WorkspacePolicy for ScopedWorkspacePolicy {
         }
         if let CapabilityOperation::NetworkAccess(target) = request.operation() {
             let allowed = match target {
-                NetworkTarget::Url(url) => allowed_url_host(url, &self.network_hosts),
+                NetworkTarget::Url(url) | NetworkTarget::PageAction(url) => {
+                    allowed_url_host(url, &self.network_hosts)
+                }
                 NetworkTarget::ToolManaged => match request.source() {
                     CapabilitySource::BuiltInTool { name } => self.network_tools.contains(name),
                     CapabilitySource::HostProvidedTool { .. }

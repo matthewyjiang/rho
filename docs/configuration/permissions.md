@@ -13,7 +13,7 @@ Allowed values are `bypass`, `auto`, `allow_edits`, `plan`, and `supervised`. A 
 | Bypass | `bypass` | yes | No policy checks. Every capability is allowed. |
 | Auto | `auto` | no | Same gate as Allow edits. A classifier model decides the rest. |
 | Allow edits | `allow_edits` | no | In-workspace writes to git-tracked files are allowed. Later writes to a path already allowed this session are also allowed. Other new files, processes, outside reads, session control, and unknown capabilities need approval. |
-| Plan | `plan` | no | File writes, process execution, and session control are denied. Reads outside the workspace are denied except `~/.rho/AGENTS.md`, skill trees, and agent definitions. |
+| Plan | `plan` | no | File writes, process execution, session control, and browser page actions (clicks, typing, form input) are denied. Reads outside the workspace are denied except `~/.rho/AGENTS.md`, skill trees, and agent definitions. |
 | Supervised | `supervised` | no | Writes, process execution, other outside reads, session control, and unknown capabilities need approval. |
 
 In Auto, Allow edits, and Supervised, gitignored and untracked paths still ask, as do writes outside the workspace, including writes to global `AGENTS.md`, skill trees, and agent definitions. Plan denies those writes.
