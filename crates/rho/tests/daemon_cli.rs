@@ -86,6 +86,11 @@ mod mcp_reload;
 #[path = "support/daemon_mcp_probe.rs"]
 mod mcp_probe;
 
+// Unix: it starts `mcp_reload`'s probe MCP server.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_seen.rs"]
+mod mcp_seen;
+
 #[path = "support/daemon_auth.rs"]
 mod auth;
 

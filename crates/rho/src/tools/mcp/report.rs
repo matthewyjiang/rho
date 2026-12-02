@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use rho_protocol::{McpSecretSlot, SessionMcpInventory, SessionMcpMode, SessionMcpStatus};
+use rho_protocol::{
+    McpSecretSlot, McpSeenOutcome, SessionMcpInventory, SessionMcpMode, SessionMcpStatus,
+};
 use serde::Serialize;
 
 use super::{
@@ -165,6 +167,7 @@ enum McpServerState {
     },
     TimedOut {
         error: McpServerError,
+        limit_secs: u64,
     },
     NotLoaded,
     /// The stored secrets it reads that hold no value, so it was not started.
@@ -216,7 +219,7 @@ impl McpServerState {
         match self {
             Self::InvalidConfig { error }
             | Self::Failed { error }
-            | Self::TimedOut { error }
+            | Self::TimedOut { error, .. }
             | Self::NeedsSecrets { error, .. } => Some(&error.0),
             Self::Connected { .. } | Self::Connecting | Self::Disabled | Self::NotLoaded => None,
         }
@@ -422,6 +425,7 @@ impl McpServerReport {
             transport: Some(transport),
             state: McpServerState::TimedOut {
                 error: McpServerError::new(&format!("exceeded {limit_seconds}s startup budget")),
+                limit_secs: limit_seconds,
             },
         }
     }
@@ -497,6 +501,30 @@ impl McpServerReport {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.state.error()
+    }
+
+    /// How its start ended, as `rho/mcp/list` shows it; `None` while it is
+    /// starting and for a server no session starts as configured: disabled,
+    /// invalid, or not loaded.
+    pub(crate) fn seen_outcome(&self) -> Option<McpSeenOutcome> {
+        match &self.state {
+            McpServerState::Connected { tools, .. } => Some(McpSeenOutcome::Connected {
+                tool_count: tools.len() as u64,
+            }),
+            McpServerState::Failed { error } => Some(McpSeenOutcome::Failed {
+                error: error.0.clone(),
+            }),
+            McpServerState::TimedOut { limit_secs, .. } => Some(McpSeenOutcome::TimedOut {
+                limit_secs: *limit_secs,
+            }),
+            McpServerState::NeedsSecrets { missing, .. } => Some(McpSeenOutcome::NeedsSecret {
+                missing: missing.clone(),
+            }),
+            McpServerState::Connecting
+            | McpServerState::Disabled
+            | McpServerState::InvalidConfig { .. }
+            | McpServerState::NotLoaded => None,
+        }
     }
 
     /// The stored secrets it waits for, each with where it goes; empty

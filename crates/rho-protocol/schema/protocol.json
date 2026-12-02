@@ -2937,6 +2937,17 @@
           "description": "Qualified server identity: `<plugin>/<server>` for a plugin's, as\n[`super::SessionMcpServer::identity`].",
           "type": "string"
         },
+        "seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServerSeen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the last session on this daemon to start it, as configured now,\nfound it. Absent when no session has started it since the daemon\nstarted, since its configuration changed, or since one of its stored\nsecrets was set or deleted, and from a daemon that predates it."
+        },
         "source": {
           "$ref": "#/$defs/McpServerSource"
         },
@@ -6190,6 +6201,99 @@
       ],
       "type": "object"
     },
+    "McpSeenOutcome": {
+      "anyOf": [
+        {
+          "description": "It connected and listed its tools; `tool_count` of them, after its\n`tools` filter and leaving out names another of the session's\nservers took first, are the session's.",
+          "properties": {
+            "tool_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tool_count"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its start failed; `error` says why, on one line.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "type": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It did not connect and list its tools within `limit_secs`.",
+          "properties": {
+            "limit_secs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "timed_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "limit_secs"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was not started, because the stored secrets it reads hold no\nvalue; [`crate::MCP_SECRET_SET`] stores one.",
+          "properties": {
+            "missing": {
+              "items": {
+                "$ref": "#/$defs/McpSecretSlot"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "needs_secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "missing"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a server's start in a session ended."
+    },
     "McpServer": {
       "description": "An MCP server a client provides, by how the daemon reaches it.",
       "oneOf": [
@@ -6332,6 +6436,25 @@
         "identity",
         "value",
         "secrets"
+      ],
+      "type": "object"
+    },
+    "McpServerSeen": {
+      "description": "How a session found a server when it last started it. Read at that\nstart: a server that connected and later stopped answering still reads\nconnected, which [`super::SESSION_MCP`] tells apart.",
+      "properties": {
+        "at": {
+          "description": "Unix time, in seconds, when its start ended.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "$ref": "#/$defs/McpSeenOutcome"
+        }
+      },
+      "required": [
+        "outcome",
+        "at"
       ],
       "type": "object"
     },

@@ -21,13 +21,13 @@ use super::sessions::{settled_job, Sandbox};
 
 /// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
 /// it started with to the log beside it.
-struct Probe {
+pub(super) struct Probe {
     server: PathBuf,
     log: PathBuf,
 }
 
 impl Probe {
-    fn new(sandbox: &Sandbox) -> Self {
+    pub(super) fn new(sandbox: &Sandbox) -> Self {
         let root = sandbox.workspace.parent().unwrap();
         let probe = Self {
             server: root.join("server.py"),
@@ -60,8 +60,13 @@ for line in sys.stdin:
 
     /// Its `[mcp.servers.probe]` table, with `extra` lines.
     fn table(&self, extra: &str) -> String {
+        self.named("probe", extra)
+    }
+
+    /// Its table as the server `identity`, with `extra` lines.
+    pub(super) fn named(&self, identity: &str, extra: &str) -> String {
         format!(
-            "[mcp.servers.probe]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\n{extra}\n",
+            "[mcp.servers.{identity}]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\n{extra}\n",
             path(&self.server),
             path(&self.log),
         )
@@ -79,12 +84,17 @@ fn path(path: &Path) -> String {
 
 /// Runs `call` as the session's next turn and waits for it to settle.
 /// Prompts wait for the session's servers, so they have settled by then.
-async fn run(sandbox: &Sandbox, client: &Client, session: &SessionId, call: serde_json::Value) {
+pub(super) async fn run(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    call: serde_json::Value,
+) {
     sandbox.prompt_tool_call(client, session, &call).await;
     settled_job(sandbox, client, session).await;
 }
 
-fn bash_true() -> serde_json::Value {
+pub(super) fn bash_true() -> serde_json::Value {
     json!({"id": "bash", "name": "bash", "arguments": {"command": "true"}})
 }
 

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ClientEnvironment;
+use super::{ClientEnvironment, McpSecretSlot};
 
 /// List the MCP servers a session would configure, without loading a
 /// session or starting a server: those of the daemon's `config.toml`, then
@@ -83,6 +83,12 @@ pub struct ConfiguredMcpServer {
     /// Why its configuration is invalid, when it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How the last session on this daemon to start it, as configured now,
+    /// found it. Absent when no session has started it since the daemon
+    /// started, since its configuration changed, or since one of its stored
+    /// secrets was set or deleted, and from a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<McpServerSeen>,
 }
 
 impl ConfiguredMcpServer {
@@ -100,8 +106,58 @@ impl ConfiguredMcpServer {
             enabled,
             transport,
             error,
+            seen: None,
         }
     }
+
+    /// This server, as a session last found it.
+    pub fn with_seen(self, seen: McpServerSeen) -> Self {
+        Self {
+            seen: Some(seen),
+            ..self
+        }
+    }
+}
+
+/// How a session found a server when it last started it. Read at that
+/// start: a server that connected and later stopped answering still reads
+/// connected, which [`super::SESSION_MCP`] tells apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct McpServerSeen {
+    pub outcome: McpSeenOutcome,
+    /// Unix time, in seconds, when its start ended.
+    pub at: u64,
+}
+
+impl McpServerSeen {
+    /// Builds it from each of its fields.
+    pub fn new(outcome: McpSeenOutcome, at: u64) -> Self {
+        Self { outcome, at }
+    }
+}
+
+/// How a server's start in a session ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum McpSeenOutcome {
+    /// It connected and listed its tools; `tool_count` of them, after its
+    /// `tools` filter and leaving out names another of the session's
+    /// servers took first, are the session's.
+    Connected { tool_count: u64 },
+    /// Its start failed; `error` says why, on one line.
+    Failed { error: String },
+    /// It did not connect and list its tools within `limit_secs`.
+    TimedOut { limit_secs: u64 },
+    /// It was not started, because the stored secrets it reads hold no
+    /// value; [`crate::MCP_SECRET_SET`] stores one.
+    NeedsSecret { missing: Vec<McpSecretSlot> },
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Where a server's configuration comes from.

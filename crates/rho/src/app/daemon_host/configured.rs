@@ -17,7 +17,9 @@ use super::{
     sessions::{session_environment, Workspace},
     settings::ConfigStore,
 };
-use crate::{app::configured_mcp::ConfiguredMcp, workspace::ProjectTrusts};
+use crate::{
+    app::configured_mcp::ConfiguredMcp, tools::mcp::McpSightings, workspace::ProjectTrusts,
+};
 
 /// Answers `rho/mcp/list`: the servers of `config.toml` as a new session
 /// reads it, then those of the plugins a session in the params' workspace
@@ -32,7 +34,8 @@ pub(super) async fn mcp(
         .await
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
     let cwd = workspace.or_else(crate::paths::home_dir);
-    let servers = ConfiguredMcp::discover(&config.mcp, cwd.as_deref(), trust).listing();
+    let servers = ConfiguredMcp::discover(&config.mcp, cwd.as_deref(), trust)
+        .listing(&McpSightings::process());
     let config_path = crate::paths::without_verbatim_prefix(settings.agent_path().to_path_buf());
     Ok(McpListResponse::new(config_path, servers))
 }
