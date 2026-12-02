@@ -223,8 +223,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             }
             tokio::select! {
                 biased;
-                // Before its prompt: the agent's session never got the
-                // instructions, so nothing resumes it (see `turns`).
+                // Before its prompt: nothing resumes a session that never
+                // took one (see `turns`).
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = async {
                     handshake::require_mode(&session, response.set_up(), &policy).await?;
@@ -344,9 +344,9 @@ async fn turns<P: AcpAgentPolicy>(
     let session_id = session.session_id().to_string();
     sink.mark_running();
     session.send_prompt(prompt)?;
-    // Recorded once the prompt is out, never before: a new session's first
-    // prompt carries the agent's instructions, and a later turn resumes the
-    // session this names without them.
+    // Recorded once the prompt is out, never before: a later turn resumes the
+    // session this names, and one that never took a prompt holds no
+    // conversation to resume.
     sink.apply_effect(StreamEffect::Status(StatusPatch {
         runtime_session_id: Some(session_id.clone()),
         ..StatusPatch::default()
