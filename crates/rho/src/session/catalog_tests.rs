@@ -185,7 +185,8 @@ fn saved(root: &Path, cwd: &Path, id: &str, provenance: SessionProvenance) {
 }
 
 // Covers: a session's owned sessions list as its subagents' and forks', in
-// any workspace, even one since removed, but not theirs, nor sessions it
+// any workspace, even one since removed, and one with no message yet, as
+// deleting the owner deletes them all; but not theirs, nor sessions it
 // started, which person lists show; an owner nothing is saved under is
 // none.
 // Owner: session catalog (owned listing)
@@ -239,6 +240,15 @@ fn an_owner_lists_the_sessions_it_owns_and_no_others() {
     };
     saved(root.path(), &here, "started", started);
     saved(root.path(), &here, "other", SessionOrigin::Daemon.into());
+    // A child saved before its first message.
+    StoredSession::create_with_id_in_root(
+        root.path(),
+        &here,
+        "empty",
+        None,
+        owned_by(SessionOrigin::Subagent, &owner),
+    )
+    .unwrap();
     drop(gone);
 
     let mut owned = owned_in_root(root.path(), "owner", None, DEFAULT_PAGE_SIZE)
@@ -255,6 +265,7 @@ fn an_owner_lists_the_sessions_it_owns_and_no_others() {
         (owned, unknown),
         (
             vec![
+                ("empty".to_owned(), here.clone()),
                 ("fork".to_owned(), there.clone()),
                 ("subagent".to_owned(), here.clone()),
                 ("worktree".to_owned(), gone_dir.clone()),

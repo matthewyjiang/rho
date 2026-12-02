@@ -59,8 +59,9 @@ pub(crate) fn list(
 /// The page of at most `limit` of the sessions session `owner` owns after
 /// `cursor`, newest first: its subagents' and its forks', whose files
 /// deleting it deletes, but not theirs; `None` when nothing is saved as
-/// `owner`. Unlike [`list`], it keeps those whose workspace is gone, which a
-/// delete of the owner still deletes. Blocking, as [`list`] is.
+/// `owner`. Unlike [`list`], it keeps those whose workspace is gone and
+/// those with no message yet, which a delete of the owner still deletes.
+/// Blocking, as [`list`] is.
 pub(crate) fn owned(
     owner: &str,
     cursor: Option<&str>,
@@ -85,12 +86,8 @@ fn owned_in_root(
     index::sync_workspace(root, &cwd).map_err(CatalogError::Store)?;
     let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
         .map_err(CatalogError::Store)?;
-    Ok(Some(page(
-        children,
-        SessionSummary::has_messages,
-        after.as_ref(),
-        limit,
-    )))
+    // Every child, an empty one too: deleting the owner deletes them all.
+    Ok(Some(page(children, |_| true, after.as_ref(), limit)))
 }
 
 /// The place `cursor`, a page's `next_cursor`, names.
