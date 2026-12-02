@@ -19,12 +19,13 @@ use rho_protocol::{
     ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock,
     Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode,
     IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind, JobListParams,
-    JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay, Resolution, RpcError, Seq,
-    SessionActivity, SessionAnswerParams, SessionAttachParams, SessionAttachResponse,
-    SessionCancelParams, SessionDetachParams, SessionDetachedParams, SessionEvent,
-    SessionEventParams, SessionHoldParams, SessionId, SessionNewParams, SessionOwnedParams, SessionPromptAnswer,
-    SessionPromptParams, SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus,
-    TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay, Resolution,
+    RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
+    SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
+    SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
+    SessionOwnedParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
+    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
+    TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
 use tokio::io::{AsyncBufReadExt, BufReader};
