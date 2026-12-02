@@ -39,6 +39,12 @@ const PRINT_ARGS: &[&str] = &[
     "--strict-mcp-config",
     // A usage read is not a conversation the user should find in `--resume`.
     "--no-session-persistence",
+    // A CLI too old to answer `/usage` locally sends it to the model; keep
+    // that turn short and unable to touch the workspace.
+    "--max-turns",
+    "1",
+    "--tools",
+    "",
 ];
 
 /// The `local_command` print mode reports when `/usage` ran locally.
