@@ -18,7 +18,10 @@ use rho_protocol as wire;
 use super::background::Sources;
 use crate::{
     app::{
-        peer_sessions::PeerInbox, pull_requests::PullRequestInbox, session_runtime::BackgroundWait,
+        boundary_sources::{any_arrived, BoundarySource},
+        peer_sessions::PeerInbox,
+        pull_requests::PullRequestInbox,
+        session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
     },
     tools::{
@@ -98,22 +101,23 @@ impl AwaitedWork {
     /// [`Self::has_result`].
     pub(super) fn next_result(&self) -> impl Future<Output = ()> {
         // Subscribed here, not at the first poll.
-        let process_exit = self.processes.as_ref().map(ProcessManager::notified_owned);
-        let workflow_finish = self.workflows.notified_owned();
-        let subagent = self.subagents.as_ref().map(SubagentManager::parent_wake);
-        let surface_action = self.surfaces.as_ref().map(SurfaceHost::acted_owned);
-        let peer = self.peers.as_ref().map(PeerInbox::arrived_owned);
-        let news = self.outside_news();
-        async move {
-            tokio::select! {
-                () = or_pending(process_exit) => {}
-                () = workflow_finish => {}
-                () = or_pending(subagent) => {}
-                () = or_pending(surface_action) => {}
-                () = or_pending(peer) => {}
-                () = news => {}
-            }
-        }
+        let sources = [
+            self.subagents
+                .clone()
+                .map(|manager| BoundarySource::Subagents {
+                    manager: Box::new(manager),
+                    session: self.session_id.clone(),
+                }),
+            Some(BoundarySource::Workflows {
+                tracker: self.workflows.clone(),
+                session: self.session_id.clone(),
+            }),
+            self.processes.clone().map(BoundarySource::Processes),
+            self.surfaces.clone().map(BoundarySource::Surfaces),
+            self.pull_requests.clone().map(BoundarySource::PullRequests),
+            self.peers.clone().map(BoundarySource::Peers),
+        ];
+        any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
     }
 
     /// Resolves once pull request news may have arrived, which, unlike every

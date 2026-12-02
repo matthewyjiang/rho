@@ -42,18 +42,17 @@ use tokio::sync::mpsc;
 use crate::{
     app::{
         boundary_results::BoundaryResults,
-        peer_sessions::{PeerBatch, PeerInbox},
-        pull_requests::{NewsBatch, PullRequestInbox},
-        subagent_manager::{SubagentManager, SubagentNotification},
+        boundary_sources::{any_arrived, BoundarySource, Reserved},
+        peer_sessions::PeerInbox,
+        pull_requests::PullRequestInbox,
+        subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
     },
     display_transcript::DisplayTranscript,
     session::SessionPersistence,
     tools::{
-        process::{ProcessManager, ProcessNotification},
-        sdk_registry::AppToolSet,
-        ui::{SurfaceAction, SurfaceHost},
-        workflow_tracker::{WorkflowNotification, WorkflowRunTracker},
+        process::ProcessManager, sdk_registry::AppToolSet, ui::SurfaceHost,
+        workflow_tracker::WorkflowRunTracker,
     },
 };
 
@@ -61,17 +60,12 @@ pub(super) struct Delegation {
     session_id: String,
     requests: mpsc::Receiver<BoundaryInputRequest>,
     subagents: Option<SubagentDelivery>,
-    processes: Option<ProcessManager>,
-    workflows: WorkflowRunTracker,
-    /// The session's A2UI surfaces, whose actions no `ui` call waited for
-    /// are delivered like finished work.
-    surfaces: Option<SurfaceHost>,
-    /// The session's watched pull requests, whose news is delivered like
-    /// finished work.
-    pull_requests: Option<PullRequestInbox>,
-    /// Notices of turns the session started in other sessions, delivered
-    /// like finished work.
-    peer_sessions: Option<PeerInbox>,
+    /// The session's work a boundary delivers, in the order the model reads
+    /// it: its subagents' results, its workflows', its processes', what the
+    /// user did on its A2UI surfaces that no `ui` call waited for, news of
+    /// its watched pull requests, and notices of turns it started in other
+    /// sessions.
+    sources: Vec<BoundarySource>,
     /// Workflows and process tasks started from here on hold natural
     /// completion; older ones, and services, only deliver.
     prompt_started: Instant,
@@ -205,17 +199,36 @@ impl Delegation {
                 }
             })
         });
-        let workflows = sources.workflows.clone();
-        workflows.bind_parent_session(session_id.clone());
+        sources.workflows.bind_parent_session(session_id.clone());
+        let sources = [
+            // Results come from the manager the prompt's notices are bound
+            // to, even a binding held over from the last prompt.
+            subagents
+                .as_ref()
+                .map(|delivery| BoundarySource::Subagents {
+                    manager: Box::new(delivery.manager.clone()),
+                    session: session_id.clone(),
+                }),
+            Some(BoundarySource::Workflows {
+                tracker: sources.workflows.clone(),
+                session: session_id.clone(),
+            }),
+            sources.processes.cloned().map(BoundarySource::Processes),
+            sources.surfaces.cloned().map(BoundarySource::Surfaces),
+            sources
+                .pull_requests
+                .cloned()
+                .map(BoundarySource::PullRequests),
+            sources.peer_sessions.cloned().map(BoundarySource::Peers),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         Ok(Self {
             session_id,
             requests,
             subagents,
-            processes: sources.processes.cloned(),
-            workflows,
-            surfaces: sources.surfaces.cloned(),
-            pull_requests: sources.pull_requests.cloned(),
-            peer_sessions: sources.peer_sessions.cloned(),
+            sources,
             prompt_started: Instant::now(),
             background_wait: wait,
             displays: None,
@@ -264,18 +277,19 @@ impl Delegation {
         let (receipt, mut reservation, notices_offered) = loop {
             // Subscribe before collecting so a finish between the snapshot
             // and the wait below still wakes it.
-            let process_exit = self.processes.as_ref().map(ProcessManager::notified_owned);
-            let workflow_finish = self.workflows.notified_owned();
-            let surface_action = self.surfaces.as_ref().map(SurfaceHost::acted_owned);
-            let news = self
-                .pull_requests
-                .as_ref()
-                .map(PullRequestInbox::news_owned);
-            let peers = self.peer_sessions.as_ref().map(PeerInbox::arrived_owned);
+            let arrived = any_arrived(self.sources.iter().filter_map(|source| match source {
+                // The prompt's notice binding waits on its subagents.
+                BoundarySource::Subagents { .. } => None,
+                BoundarySource::Workflows { .. }
+                | BoundarySource::Processes(_)
+                | BoundarySource::Surfaces(_)
+                | BoundarySource::PullRequests(_)
+                | BoundarySource::Peers(_) => Some(source.arrived()),
+            }));
             {
                 let _delivery = crate::app::notification_delivery::lock();
                 let batch = self.collect();
-                let due = batch.has_results()
+                let due = batch.iter().any(|reserved| !reserved.is_empty())
                     || self.subagents.as_ref().is_some_and(|subagents| {
                         subagents
                             .pending
@@ -308,30 +322,6 @@ impl Delegation {
                     break (request.respond(input), batch, notices_offered);
                 }
             }
-            let process_exit = async move {
-                match process_exit {
-                    Some(exit) => exit.await,
-                    None => std::future::pending().await,
-                }
-            };
-            let surface_action = async move {
-                match surface_action {
-                    Some(acted) => acted.await,
-                    None => std::future::pending().await,
-                }
-            };
-            let news = async move {
-                match news {
-                    Some(news) => news.await,
-                    None => std::future::pending().await,
-                }
-            };
-            let peers = async move {
-                match peers {
-                    Some(arrived) => arrived.await,
-                    None => std::future::pending().await,
-                }
-            };
             match &mut self.subagents {
                 Some(subagents) => tokio::select! {
                     notice = subagents.notices.recv(), if notices_open => {
@@ -342,23 +332,13 @@ impl Delegation {
                         }
                     }
                     () = subagents.manager.wait_for_notification(&self.session_id) => {}
-                    () = process_exit => {}
-                    () = workflow_finish => {}
-                    () = surface_action => {}
-                    () = news => {}
-                    () = peers => {}
+                    () = arrived => {}
                 },
-                None => tokio::select! {
-                    () = process_exit => {}
-                    () = workflow_finish => {}
-                    () = surface_action => {}
-                    () = news => {}
-                    () = peers => {}
-                },
+                None => arrived.await,
             }
         };
         if receipt.await {
-            reservation.commit();
+            reservation.iter_mut().for_each(Reserved::commit);
             if notices_offered {
                 if let Some(subagents) = &mut self.subagents {
                     for notice in subagents.pending.drain(..) {
@@ -370,117 +350,71 @@ impl Delegation {
         }
     }
 
-    /// Drains finished work from every source. Call under the delivery lock.
-    fn collect(&mut self) -> DeliveryReservation {
-        let subagent_results = match &mut self.subagents {
-            Some(subagents) => {
-                while let Ok(notice) = subagents.notices.try_recv() {
-                    subagents.pending.push(notice);
-                }
-                let permits = &subagents.permits;
-                subagents.pending.retain(|notice| {
-                    if notice.is_acknowledged() {
-                        permits.release_notice(notice);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                subagents.manager.take_notifications(&self.session_id)
+    /// Drains the subagents' notices, then reserves finished work from every
+    /// source, in their order; dropping the reservation uncommitted puts it
+    /// back. Call under the delivery lock.
+    fn collect(&mut self) -> Vec<Reserved> {
+        if let Some(subagents) = &mut self.subagents {
+            while let Ok(notice) = subagents.notices.try_recv() {
+                subagents.pending.push(notice);
             }
-            None => Vec::new(),
-        };
-        DeliveryReservation {
-            subagents: self
-                .subagents
-                .as_ref()
-                .map(|subagents| subagents.manager.clone()),
-            subagent_results,
-            workflows: self.workflows.clone(),
-            workflow_results: self.workflows.take_notifications(&self.session_id),
-            processes: self.processes.clone(),
-            process_results: self
-                .processes
-                .as_ref()
-                .map(ProcessManager::take_notifications)
-                .unwrap_or_default(),
-            surfaces: self.surfaces.clone(),
-            surface_actions: self
-                .surfaces
-                .as_ref()
-                .map(SurfaceHost::take_actions)
-                .unwrap_or_default(),
-            pull_requests: self.pull_requests.clone(),
-            pull_request_news: self
-                .pull_requests
-                .as_ref()
-                .map(PullRequestInbox::take_news)
-                .unwrap_or_default(),
-            peer_sessions: self.peer_sessions.clone(),
-            peer_notices: self
-                .peer_sessions
-                .as_ref()
-                .map(PeerInbox::take)
-                .unwrap_or_default(),
+            let permits = &subagents.permits;
+            subagents.pending.retain(|notice| {
+                if notice.is_acknowledged() {
+                    permits.release_notice(notice);
+                    false
+                } else {
+                    true
+                }
+            });
         }
+        self.sources.iter().map(BoundarySource::reserve).collect()
     }
 
     /// Model input and display rows for a batch, rendered as the TUI renders them.
-    fn render(&self, batch: &DeliveryReservation) -> Option<(String, DisplayTranscript)> {
+    fn render(&self, batch: &[Reserved]) -> Option<(String, DisplayTranscript)> {
         BoundaryResults {
             notices: self
                 .subagents
                 .as_ref()
                 .map(|subagents| subagents.pending.as_slice())
                 .unwrap_or_default(),
-            subagents: &batch.subagent_results,
-            workflows: &batch.workflow_results,
-            processes: &batch.process_results,
-            surface_actions: &batch.surface_actions,
-            pull_requests: &batch.pull_request_news,
-            peer_sessions: &batch.peer_notices,
+            reserved: batch,
         }
         .render(self.subagents.as_ref().map(|subagents| &subagents.manager))
         .finish()
     }
 
-    /// Work whose result could still arrive and should hold natural completion.
+    /// Work whose result could still arrive and should hold natural
+    /// completion: a finished result no boundary took, a subagent still
+    /// running unless the host starts the turn that takes its result, and,
+    /// where the prompt waits for its work, a workflow or process task it
+    /// started.
     fn has_outstanding_work(&self) -> bool {
-        let subagents = match self.background_wait {
-            BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
-                self.subagents.as_ref().is_some_and(|subagents| {
-                    subagents
-                        .manager
-                        .has_active_or_pending_notification(&self.session_id)
-                })
-            }
-            BackgroundWait::HostTurns => false,
-        };
-        let finished = self.workflows.has_pending_notification(&self.session_id)
-            || self
-                .processes
-                .as_ref()
-                .is_some_and(ProcessManager::has_pending_notification)
-            || self.surfaces.as_ref().is_some_and(SurfaceHost::has_action)
-            || self
-                .pull_requests
-                .as_ref()
-                .is_some_and(PullRequestInbox::has_news)
-            || self
-                .peer_sessions
-                .as_ref()
-                .is_some_and(PeerInbox::has_notices);
-        let running = match self.background_wait {
-            BackgroundWait::HoldPrompt => {
-                self.workflows
-                    .has_live_started_since(&self.session_id, self.prompt_started)
-                    || self.processes.as_ref().is_some_and(|processes| {
-                        processes.has_live_task_started_since(self.prompt_started)
-                    })
-            }
+        let holds = match self.background_wait {
+            BackgroundWait::HoldPrompt => true,
             BackgroundWait::HostWakes | BackgroundWait::HostTurns => false,
         };
-        subagents || finished || running
+        let started = self.prompt_started;
+        self.sources.iter().any(|source| match source {
+            BoundarySource::Subagents { manager, session } => match self.background_wait {
+                BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
+                    manager.has_active_or_pending_notification(session)
+                }
+                BackgroundWait::HostTurns => false,
+            },
+            BoundarySource::Workflows { tracker, session } => {
+                tracker.has_pending_notification(session)
+                    || (holds && tracker.has_live_started_since(session, started))
+            }
+            BoundarySource::Processes(processes) => {
+                processes.has_pending_notification()
+                    || (holds && processes.has_live_task_started_since(started))
+            }
+            BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
+            BoundarySource::PullRequests(inbox) => inbox.has_news(),
+            BoundarySource::Peers(inbox) => inbox.has_notices(),
+        })
     }
 }
 
@@ -519,70 +453,6 @@ impl Drop for Delegation {
         }
         for notice in subagents.pending.drain(..) {
             subagents.permits.release_notice(&notice);
-        }
-    }
-}
-
-/// Results drained for one boundary. A cancelled boundary must not consume
-/// results it never committed, so dropping an uncommitted batch restores them.
-struct DeliveryReservation {
-    subagents: Option<SubagentManager>,
-    subagent_results: Vec<SubagentNotification>,
-    workflows: WorkflowRunTracker,
-    workflow_results: Vec<WorkflowNotification>,
-    processes: Option<ProcessManager>,
-    process_results: Vec<ProcessNotification>,
-    surfaces: Option<SurfaceHost>,
-    surface_actions: Vec<SurfaceAction>,
-    pull_requests: Option<PullRequestInbox>,
-    pull_request_news: NewsBatch,
-    peer_sessions: Option<PeerInbox>,
-    peer_notices: PeerBatch,
-}
-
-impl DeliveryReservation {
-    fn has_results(&self) -> bool {
-        !self.subagent_results.is_empty()
-            || !self.workflow_results.is_empty()
-            || !self.process_results.is_empty()
-            || !self.surface_actions.is_empty()
-            || !self.pull_request_news.is_empty()
-            || !self.peer_notices.is_empty()
-    }
-
-    /// The SDK applied the input: the results are delivered. Pull request
-    /// news is also removed from disk now, and only now, so a crash before
-    /// this delivers it again rather than never.
-    fn commit(&mut self) {
-        if let Some(inbox) = &self.pull_requests {
-            inbox.acknowledge(&self.pull_request_news);
-        }
-        self.pull_request_news = NewsBatch::default();
-        self.peer_notices = PeerBatch::default();
-        self.subagent_results.clear();
-        self.workflow_results.clear();
-        self.process_results.clear();
-        self.surface_actions.clear();
-    }
-}
-
-impl Drop for DeliveryReservation {
-    fn drop(&mut self) {
-        if let Some(subagents) = &self.subagents {
-            subagents.restore_notifications(&self.subagent_results);
-        }
-        self.workflows.restore_notifications(&self.workflow_results);
-        if let Some(processes) = &self.processes {
-            processes.restore_notifications(&self.process_results);
-        }
-        if let Some(surfaces) = &self.surfaces {
-            surfaces.restore_actions(&self.surface_actions);
-        }
-        if let Some(inbox) = &self.pull_requests {
-            inbox.restore_news(&self.pull_request_news);
-        }
-        if let Some(inbox) = &self.peer_sessions {
-            inbox.restore(&self.peer_notices);
         }
     }
 }

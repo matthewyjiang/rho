@@ -9,7 +9,7 @@ use rho_protocol::{
 
 use super::{PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd};
 use crate::{
-    app::{boundary_results::BoundaryResults, pull_requests::NewsBatch},
+    app::{boundary_results::BoundaryResults, boundary_sources::Reserved},
     display_transcript::{DisplayRow, DisplayTranscript},
 };
 
@@ -18,12 +18,7 @@ use crate::{
 fn rendered(batch: &PeerBatch) -> Option<(String, DisplayTranscript)> {
     BoundaryResults {
         notices: &[],
-        subagents: &[],
-        workflows: &[],
-        processes: &[],
-        surface_actions: &[],
-        pull_requests: &NewsBatch::default(),
-        peer_sessions: batch,
+        reserved: &[Reserved::Peers(PeerInbox::default(), batch.clone())],
     }
     .render(/*manager*/ None)
     .finish()

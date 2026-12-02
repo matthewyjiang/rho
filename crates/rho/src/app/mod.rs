@@ -10,6 +10,7 @@ mod automation;
 pub(crate) mod automation_protocol;
 mod bootstrap;
 pub(crate) mod boundary_results;
+pub(crate) mod boundary_sources;
 mod cli_config;
 pub(crate) mod compaction_report;
 pub(crate) mod config_repository;
