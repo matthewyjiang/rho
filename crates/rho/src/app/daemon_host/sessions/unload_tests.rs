@@ -66,7 +66,7 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     let mut torn_down = Vec::new();
     for session in [&idle, &unsaved] {
         torn_down.push((
-            session.runtime.lock().await.is_none(),
+            session.engine.lock().await.is_none(),
             session.enter().is_none(),
         ));
     }

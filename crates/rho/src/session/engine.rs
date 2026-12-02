@@ -1,9 +1,10 @@
-//! Sessions whose turns another engine than Rho's own loop runs: a
-//! subagent or workflow agent node run on an external agent runtime over
-//! ACP, which keeps its own conversation. Its file records the run's prompt
-//! and final reply, for listings, search and reading, and its header names
-//! the run's artifacts, whose attach journal holds what the run showed, for
-//! clients that replay it.
+//! Sessions whose turns another engine than Rho's own loop runs: an agent
+//! on an external runtime over ACP, which keeps its own conversation. That
+//! is a subagent or workflow agent node's one run, or a daemon session the
+//! agent runs turn by turn. The file records each prompt and final reply,
+//! for listings, search and reading, and its header names the artifacts,
+//! whose attach journal holds what the agent showed, for clients that
+//! replay it.
 //!
 //! The file records the run's agent, which no Rho runtime runs: a build
 //! that predates the engine exports the file but refuses to open it, to
@@ -36,6 +37,17 @@ pub(crate) enum SessionEngine {
     /// A later Rho must not change these fields: a header whose `acp`
     /// engine does not read does not read at all.
     Acp {
+        artifacts: RunArtifacts,
+        permission_mode: rho_protocol::PermissionMode,
+    },
+    /// A daemon session whose turns an agent on an external runtime runs
+    /// over ACP, in `permission_mode`, one agent process per turn: each
+    /// turn after the first resumes the agent's own session, which the
+    /// status among the session's `artifacts` names. Its attach journal
+    /// holds every turn, each from its prompt. Nothing forks it.
+    ///
+    /// A later Rho must not change these fields, as for [`Self::Acp`].
+    AcpSession {
         artifacts: RunArtifacts,
         permission_mode: rho_protocol::PermissionMode,
     },
@@ -128,12 +140,61 @@ impl Session {
         Ok(session)
     }
 
+    /// Creates the file of session `id` in `cwd`'s workspace, which came
+    /// from `provenance` and whose turns agent `agent` (its id and
+    /// fingerprint), on an external runtime, runs in `permission_mode`
+    /// ([`SessionEngine::AcpSession`]). Its artifacts are in the session's
+    /// own folder, which its delete removes; returns their directory too.
+    pub(crate) fn create_on_agent(
+        cwd: &Path,
+        id: &str,
+        agent: (&str, &str),
+        provenance: SessionProvenance,
+        permission_mode: rho_protocol::PermissionMode,
+    ) -> anyhow::Result<(Self, PathBuf)> {
+        let rho_home = crate::paths::rho_dir()?;
+        let session_root = super::layout::session_root_in(&rho_home);
+        let created_at = unix_timestamp_secs();
+        let path = SessionStore::new(&session_root, cwd).create_path(id, created_at)?;
+        let artifacts = path.with_file_name(super::layout::SESSION_AGENT_DIR_NAME);
+        let engine = SessionEngine::AcpSession {
+            artifacts: RunArtifacts::of(&artifacts, &rho_home)?,
+            permission_mode,
+        };
+        let session = Self::from_parts(&session_root, cwd, id.to_owned(), path)?;
+        session.append_session_metadata(
+            id.to_owned(),
+            created_at,
+            Some(agent),
+            provenance,
+            Some(&engine),
+        )?;
+        Ok((session, artifacts))
+    }
+
+    /// Saves `history`, the conversation of a session another engine runs
+    /// on `model`, whose last rows, `shown`, it adds. `history` only ever
+    /// grows, so its length orders the saves.
+    pub(crate) fn save_engine_history(
+        &self,
+        history: &[Message],
+        shown: &[Message],
+        model: ModelIdentity,
+    ) -> anyhow::Result<()> {
+        self.save_snapshot(&self.engine_snapshot(history, model)?, shown)
+    }
+
     /// What runs the turns of the session saved under exactly `id` in
     /// `cwd`'s workspace, read without opening it, which another process may
     /// hold: `None` for Rho's own loop; an error when nothing is saved
     /// under `id` there.
     pub(crate) fn engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<Option<SessionEngine>> {
         agent_identity::read_engine(&resolve_saved(cwd, id)?.path)
+    }
+
+    /// What runs this session's turns: `None` for Rho's own loop.
+    pub(crate) fn engine(&self) -> anyhow::Result<Option<SessionEngine>> {
+        agent_identity::read_engine(&self.path)
     }
 
     /// Saves `prompt` as the first message of a session another engine
@@ -175,7 +236,7 @@ impl Session {
         Ok(SessionSnapshot::new(
             SessionId::from_string(self.id.clone())?,
             // Each save must advance the revision, or the file does not
-            // reopen; the prompt's is 1, the reply's 2.
+            // reopen: each saves one more message, so its count does.
             Revision::from_u64(history.len() as u64),
             history.to_vec(),
             model,

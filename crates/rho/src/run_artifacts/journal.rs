@@ -83,12 +83,14 @@ enum PreviewPublication {
 }
 
 /// Where a run's attach journal starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum JournalStart {
     /// A new journal, the run's first.
+    #[default]
     New,
     /// After what an earlier run under the same id recorded, as a follow-up
-    /// of a finished subagent does, so its attach view shows every turn.
+    /// of a finished subagent, or a later turn of a session an external
+    /// agent runs, does, so its attach view shows every turn.
     Continue,
 }
 

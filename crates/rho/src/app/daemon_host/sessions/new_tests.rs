@@ -104,13 +104,13 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
         let sessions = new_sessions(&home);
         let choosing = load(&sessions, &root, Load::Saved).await;
         let started = load(&sessions, &root, Load::Unsaved).await;
-        let mut choosing_runtime = choosing.runtime.try_lock().unwrap();
-        let choosing_runtime = choosing_runtime.as_mut().unwrap();
-        let mut started_runtime = started.runtime.try_lock().unwrap();
+        let mut choosing_runtime = choosing.engine.try_lock().unwrap();
+        let choosing_runtime = choosing_runtime.as_mut().unwrap().as_rho_mut().unwrap();
+        let mut started_runtime = started.engine.try_lock().unwrap();
         choosing_runtime.reopen_with_started_sessions_record_for_tests(record);
 
         let opened = set_up_started_session(
-            started_runtime.as_mut().unwrap(),
+            started_runtime.as_mut().unwrap().as_rho_mut().unwrap(),
             &Config::default(),
             &choosing.id,
             started_session_defaults(choosing_runtime.started_session_defaults()),

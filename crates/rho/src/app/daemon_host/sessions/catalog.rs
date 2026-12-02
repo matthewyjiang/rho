@@ -27,7 +27,9 @@ use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
-    being_deleted, marks,
+    being_deleted,
+    engine::Engine,
+    marks,
     reopen::{not_found, parse_session},
     stopping,
     store::{store_blocking, store_failed},
@@ -35,7 +37,7 @@ use super::{
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
-    app::{daemon_host::jobs::SessionJob, session_runtime::SessionRuntime},
+    app::daemon_host::jobs::SessionJob,
     session::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionSummary,
@@ -307,7 +309,7 @@ impl Sessions {
             self.turn_ended(&session).await;
         }
         // Free once a turn that just recorded its end released it.
-        let mut slot = Arc::clone(&session.runtime).lock_owned().await;
+        let mut slot = Arc::clone(&session.engine).lock_owned().await;
         // Only the daemon's stop takes the runtime of a session in use.
         let Some(runtime) = slot.take() else {
             return Err(stopping());
@@ -404,15 +406,15 @@ struct HoldToDelete {
 struct HeldToDelete {
     id: SessionId,
     session: Arc<LoadedSession>,
-    slot: OwnedMutexGuard<Option<SessionRuntime>>,
-    runtime: Option<SessionRuntime>,
+    slot: OwnedMutexGuard<Option<Engine>>,
+    runtime: Option<Engine>,
     held: Option<Held>,
 }
 
 impl HeldToDelete {
     /// The session, evicted, with its runtime and its hold, which its
     /// delete drops once the runtime is torn down.
-    fn unloaded(&mut self) -> (Arc<LoadedSession>, SessionRuntime, Held) {
+    fn unloaded(&mut self) -> (Arc<LoadedSession>, Engine, Held) {
         let runtime = self.runtime.take().expect("taken until unloaded");
         let held = self.held.take().expect("held until unloaded");
         (Arc::clone(&self.session), runtime, held)

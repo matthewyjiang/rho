@@ -110,6 +110,14 @@ A [Claude Code](/subagents/claude-cli) or [Antigravity](/subagents/antigravity) 
 
 All subagents, workflow agent nodes, and sessions started by agents share one budget, `agent_concurrency` in your config, 10 by default, across all your projects. Work beyond the budget waits as `queued` and shows its place in line. Claude Code subagents also have their own limit of 2, set with `RHO_CLAUDE_AGENT_CONCURRENCY` in the daemon's environment. A change to `agent_concurrency` applies at once.
 
+### Sessions a Claude Code or Antigravity agent runs {#external-agent-sessions}
+
+A daemon session can run as a [Claude Code](/subagents/claude-cli) or [Antigravity](/subagents/antigravity) agent: name it as the session's `agent` in [`rho/session/new`](/protocol#methods), or in the `sessions` tool's `new`. Each turn is one run of the agent, in a process of its own that ends with the turn. The first turn starts the agent's own session, and every later turn resumes it, after a daemon restart too, so the agent keeps the conversation. The agent must support resuming its sessions; `claude-agent-acp` and `agy` do, and a turn of one that doesn't fails and says so.
+
+Clients follow the session as they follow any other: its prompts, text, reasoning, tool calls and how each turn ended. Its file holds each prompt and reply, for listings and search, and its folder holds the agent's status and attach journal, which a reopen or an attach after a restart replays. Cancelling a turn cancels the agent's. A turn's budget, queueing and time limit work as for other sessions.
+
+The agent runs its definition's model, in the permission mode your config sets when the session opens or reopens. What only Rho's own loop does is refused rather than ignored: changing its model or mode, reloading its hooks or MCP servers, its context and other reports, its conversation tree, and forking it. A permission mode chosen for the sessions a session starts fails such a session's open, since it could be stricter than the agent's. It takes text prompts only, and no added directories, client MCP servers, client system prompt, or leaving out tools or the system prompt. It must be saved. The daemon starts no turns of its own in it, such as wakes for background work, which an agent's session has none of.
+
 ### Sessions other sessions start {#sessions-other-sessions-start}
 
 An agent can start other sessions with its `sessions` tool. Each started session gets no more permissions than the turn that started it, whoever prompts it later. Its turns use the same budget as subagents.

@@ -22,15 +22,15 @@ use super::{
         subagents::TurnBudget,
         wire::state_event,
     },
-    being_deleted, ended_early, grant,
+    being_deleted, ended_early,
+    engine::Engine,
+    grant,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     stopping, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind, TurnLimit,
     TurnSlot, TurnTask,
 };
 use crate::{
-    app::{prompt_content::Prompt, session_runtime::SessionRuntime},
-    session::tree::MessageKey,
-    session_environment::TrustMismatch,
+    app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
 };
 
 /// A turn a prompt started, which its [`TurnTask`] runs.
@@ -38,7 +38,7 @@ pub(super) struct StartedTurn {
     pub(super) id: TurnId,
     pub(super) cancel: CancellationToken,
     /// The turn's place in the queue on the session's runtime.
-    pub(super) runtime: Queued<Option<SessionRuntime>>,
+    pub(super) runtime: Queued<Option<Engine>>,
     /// The turn's place in the daemon-wide budget's queue, for a session
     /// another job started (#1714); `None` runs once it has the runtime.
     pub(super) budget: Option<TurnBudget>,
@@ -173,7 +173,7 @@ impl Sessions {
                 }
                 Entered::SentAgain(sent) => break (sent, /*sent_again*/ true),
                 // Free once the cancelled wait recorded its end.
-                Entered::BehindWakeWait => drop(session.runtime.lock().await),
+                Entered::BehindWakeWait => drop(session.engine.lock().await),
             }
         };
         self.answer_prompt(sent, sent_again).await
@@ -357,7 +357,7 @@ impl Sessions {
         Ok(Entered::Started(StartedTurn {
             id,
             cancel: turn.cancel.clone(),
-            runtime: Queued::join(&session.runtime),
+            runtime: Queued::join(&session.engine),
             budget,
             start,
             message,

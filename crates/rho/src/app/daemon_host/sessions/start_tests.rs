@@ -46,7 +46,7 @@ async fn prompt(
 /// Cancels `session`'s turn and returns once it recorded its end.
 async fn end_turn(session: &LoadedSession) {
     session.cancel_turn();
-    let _ended = timeout(TEST_BUDGET, session.runtime.lock())
+    let _ended = timeout(TEST_BUDGET, session.engine.lock())
         .await
         .expect("the cancelled turn lets go of the runtime");
 }
@@ -76,7 +76,7 @@ async fn a_prompt_sent_again_with_its_key_starts_no_second_turn() {
     let shown = prompts_shown(&session);
 
     // A turn cancelled while it waits for the runtime ends before it began.
-    let held = session.runtime.try_lock().unwrap();
+    let held = session.engine.try_lock().unwrap();
     let unbegun = sessions.prompt(SessionPromptParams {
         author: rho_protocol::PromptAuthor::Person,
         session: session_to_wire(session.id.clone()),
@@ -96,7 +96,7 @@ async fn a_prompt_sent_again_with_its_key_starts_no_second_turn() {
         .await
         .expect("the cancelled turn answers its prompt")
         .map_err(|error| error.error_code());
-    drop(timeout(TEST_BUDGET, session.runtime.lock()).await.unwrap());
+    drop(timeout(TEST_BUDGET, session.engine.lock()).await.unwrap());
     let again_unbegun = prompt(&sessions, &session, "k3").await;
     let shown_after = prompts_shown(&session);
     end_turn(&session).await;

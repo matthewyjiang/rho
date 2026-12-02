@@ -45,8 +45,8 @@ pub(super) fn attach_when_loaded(
         let Some(session) = session.upgrade() else {
             return;
         };
-        let mut runtime = session.runtime.lock().await;
-        let Some(runtime) = runtime.as_mut() else {
+        let mut runtime = session.engine.lock().await;
+        let Some(runtime) = runtime.as_mut().and_then(super::engine::Engine::as_rho_mut) else {
             return;
         };
         match runtime.attach_loaded_tool_sources(&session.config()).await {

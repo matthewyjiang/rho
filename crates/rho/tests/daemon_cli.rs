@@ -42,6 +42,11 @@ mod sessions;
 #[path = "support/daemon_setup.rs"]
 mod setup;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_acp_sessions.rs"]
+mod acp_sessions;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 

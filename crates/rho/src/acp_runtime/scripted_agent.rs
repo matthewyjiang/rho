@@ -6,12 +6,13 @@
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
-        AuthenticateRequest, AuthenticateResponse, CancelNotification, InitializeRequest,
-        InitializeResponse, NewSessionRequest, NewSessionResponse, PermissionOption, PromptRequest,
-        PromptResponse, RequestPermissionRequest, SessionConfigOption, SessionMode,
-        SessionModeState, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
-        SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-        ToolCallUpdate,
+        AgentCapabilities, AuthenticateRequest, AuthenticateResponse, CancelNotification,
+        InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
+        PermissionOption, PromptRequest, PromptResponse, RequestPermissionRequest,
+        ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities, SessionConfigOption,
+        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
+        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -60,6 +61,10 @@ pub(crate) struct Script {
     #[serde(default)]
     pub(crate) steer_error: Option<String>,
     pub(crate) turns: Vec<Vec<Step>>,
+    /// Advertise `sessionCapabilities.resume`, and play these turns, instead
+    /// of `turns`, in a process that resumed its session.
+    #[serde(default)]
+    pub(crate) resumed_turns: Option<Vec<Vec<Step>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -199,6 +204,12 @@ impl ScriptedAgent {
         let config_record = Arc::clone(&record);
         let prompt_record = Arc::clone(&record);
         let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
+        let resume_turns = Arc::clone(&turns);
+        let resume_record = Arc::clone(&record);
+        let resumes = script.resumed_turns.is_some();
+        let resumed_turns = script.resumed_turns.unwrap_or_default();
+        let resume_modes = modes.clone();
+        let resume_config_options = new_config_options.clone();
         let prompt_closed = closed.clone();
         let prompt_cancelled = cancelled.clone();
         let prompt_signals = signals.clone();
@@ -228,11 +239,18 @@ impl ScriptedAgent {
                     match &initialize_error {
                         Some(message) => responder.respond_with_error(fake_error(message)),
                         None => responder.respond(
-                            InitializeResponse::new(ProtocolVersion::V1).meta(
-                                advertise_steering
-                                    .then(|| json!({"steering": {"supported": true}}))
-                                    .and_then(|meta| meta.as_object().cloned()),
-                            ),
+                            InitializeResponse::new(ProtocolVersion::V1)
+                                .agent_capabilities(
+                                    AgentCapabilities::new().session_capabilities(
+                                        SessionCapabilities::new()
+                                            .resume(resumes.then(SessionResumeCapabilities::new)),
+                                    ),
+                                )
+                                .meta(
+                                    advertise_steering
+                                        .then(|| json!({"steering": {"supported": true}}))
+                                        .and_then(|meta| meta.as_object().cloned()),
+                                ),
                         ),
                     }
                 },
@@ -268,6 +286,28 @@ impl ScriptedAgent {
                                 ),
                         ),
                     }
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: ResumeSessionRequest, responder, _cx| {
+                    record_request(&resume_record, "session/resume", &request);
+                    *resume_turns.lock().expect("script turns") =
+                        VecDeque::from(resumed_turns.clone());
+                    responder.respond(
+                        ResumeSessionResponse::new()
+                            .modes(SessionModeState::new(
+                                "agent",
+                                resume_modes
+                                    .iter()
+                                    .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
+                                    .collect(),
+                            ))
+                            .config_options(
+                                (!resume_config_options.is_empty())
+                                    .then(|| resume_config_options.clone()),
+                            ),
+                    )
                 },
                 agent_client_protocol::on_receive_request!(),
             )

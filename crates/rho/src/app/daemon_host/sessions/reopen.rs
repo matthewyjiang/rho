@@ -39,7 +39,7 @@ use crate::{
         jobs::{JobId, JobRecord, SessionJob},
         wire::session_from_wire,
     },
-    session::{InUseBy, Session as StoredSession, SessionInUse, SessionOrigin},
+    session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
 };
 
 impl Sessions {
@@ -294,17 +294,27 @@ fn open_exact(cwd: &Path, id: &SessionId) -> Result<StoredSession, NotOpened> {
 /// [`SavedFor`]). Blocking.
 fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSession, RpcError> {
     // An external agent run's holds what the run showed, not a conversation
-    // Rho can continue: refused from its header, before opening the file
-    // takes its lease. One whose header does not read fails to open below.
-    if purpose == SavedFor::Turns
-        && matches!(StoredSession::engine_by_id(cwd, id.as_str()), Ok(Some(_)))
-    {
-        return Err(RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!(
-                "session {id} is a run on another agent runtime's, which Rho cannot continue; observe it instead"
-            ),
-        ));
+    // Rho can continue, and an engine this Rho does not know runs nothing
+    // here: both refused from the header, before opening the file takes its
+    // lease. One whose header does not read fails to open below.
+    if purpose == SavedFor::Turns {
+        match StoredSession::engine_by_id(cwd, id.as_str()) {
+            Ok(Some(SessionEngine::Acp { .. })) => {
+                return Err(RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!(
+                        "session {id} is a run on another agent runtime's, which Rho cannot continue; observe it instead"
+                    ),
+                ));
+            }
+            Ok(Some(SessionEngine::Unknown)) => {
+                return Err(RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!("session {id} ran on an engine this daemon does not know"),
+                ));
+            }
+            Ok(None | Some(SessionEngine::AcpSession { .. })) | Err(_) => {}
+        }
     }
     let stored = open_exact(cwd, id).map_err(|not_opened| match (purpose, not_opened) {
         // Only a subagent's session is held alone (below), which no fork

@@ -55,6 +55,16 @@ impl PeerWake {
         }
     }
 
+    /// For a session that hears of no turns it starts, as one an agent of
+    /// another runtime runs, which starts none through Rho; its turns still
+    /// tell the session that started them.
+    pub(super) fn without_inbox() -> Self {
+        Self {
+            inbox: None,
+            owed: Mutex::new(None),
+        }
+    }
+
     pub(super) fn inbox(&self) -> Option<&PeerInbox> {
         self.inbox.as_ref()
     }

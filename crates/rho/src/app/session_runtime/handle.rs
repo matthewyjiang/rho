@@ -47,6 +47,12 @@ impl SessionHandle {
         Self(Arc::new(PromptGate::new()))
     }
 
+    /// A handle on no runtime, for a session another engine than Rho's
+    /// loop runs: nothing steers it, and its cancel reaches nothing.
+    pub(in crate::app) fn without_runtime() -> Self {
+        Self::new()
+    }
+
     /// A handle on no runtime, for host tests that publish an empty slot.
     #[cfg(test)]
     pub(in crate::app) fn detached_for_tests() -> Self {

@@ -7,7 +7,7 @@ use rho_protocol::{
     RpcError, SessionMcpReloadAnswer, SessionMcpReloadOutcome, SessionMcpReloadParams,
 };
 
-use super::{inspect::not_loaded, Sessions};
+use super::{engine::agent_runs_it, inspect::not_loaded, Sessions};
 
 impl Sessions {
     /// Reloads the session's MCP servers from the config as it is now. A
@@ -20,8 +20,12 @@ impl Sessions {
     ) -> Result<SessionMcpReloadAnswer, RpcError> {
         let session = self.between_turns(&params.session).await?;
         let global = self.settings.config_to_open().await;
-        let mut runtime = session.runtime.lock().await;
-        let runtime = runtime.as_mut().ok_or_else(not_loaded)?;
+        let mut runtime = session.engine.lock().await;
+        let runtime = runtime
+            .as_mut()
+            .ok_or_else(not_loaded)?
+            .as_rho_mut()
+            .ok_or_else(|| agent_runs_it("MCP servers"))?;
         let outcome = match global {
             Err(error) => SessionMcpReloadOutcome::Refused {
                 reason: error.to_string(),

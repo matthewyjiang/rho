@@ -546,10 +546,14 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
     assert_eq!(host.model, "gpt-5.5");
 }
 
+// Covers: a claude-cli agent binds as a delegated child or a daemon
+// session's root, whose turns the daemon runs one ACP process each, and
+// never as the TUI's or `rho run`'s root, which run Rho's own loop.
+// Owner: agent binding.
 #[test]
-fn claude_runtime_rejects_root_roles() {
-    for role in [AgentRole::InteractiveRoot, AgentRole::AutomationRoot] {
-        let error = AgentBinder::bind(
+fn claude_runtime_binds_only_where_rho_runs_it_over_acp() {
+    let binds = |role| {
+        AgentBinder::bind(
             claude_definition(ModelPolicy::Inherit),
             AgentInvocation {
                 role,
@@ -557,14 +561,18 @@ fn claude_runtime_rejects_root_roles() {
             },
             &Config::default(),
         )
-        .unwrap_err();
-        let message = error.to_string();
-        assert!(
-            message.contains("delegated-only"),
-            "role {role:?}: {message}"
-        );
-        assert!(message.contains("claude-cli"), "role {role:?}: {message}");
-    }
+        .is_ok()
+    };
+    pretty_assertions::assert_eq!(
+        [
+            AgentRole::InteractiveRoot,
+            AgentRole::AutomationRoot,
+            AgentRole::DaemonRoot,
+            AgentRole::Delegated,
+        ]
+        .map(binds),
+        [false, false, true, true]
+    );
 }
 
 #[test]

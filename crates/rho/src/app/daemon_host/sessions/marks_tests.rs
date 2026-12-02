@@ -163,7 +163,7 @@ impl Fixture {
             .expect("the turn saves its prompt")
             .unwrap();
         // The turn holds the runtime until its end is recorded.
-        let ended = timeout(TEST_BUDGET, self.session.runtime.lock());
+        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
         drop(ended.await.expect("the turn ends"));
     }
 
@@ -194,7 +194,7 @@ impl Fixture {
             .await
             .expect("the daemon starts a delivery turn");
         // The turn holds the runtime until its end is recorded.
-        let ended = timeout(TEST_BUDGET, self.session.runtime.lock());
+        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
         drop(ended.await.expect("the delivery turn ends"));
     }
 

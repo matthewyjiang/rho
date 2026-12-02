@@ -30,7 +30,7 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let session = load(&sessions, &root, Load::Saved).await;
-    let ended_turn = session.runtime.try_lock().unwrap();
+    let ended_turn = session.engine.try_lock().unwrap();
 
     let delete = sessions.delete(SessionDeleteParams {
         session: session_to_wire(session.id.clone()),
@@ -49,7 +49,7 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
         .map_err(|error| error.error_code());
 
     let loaded = sessions.loaded().contains_key(&session.id);
-    let has_runtime = session.runtime.lock().await.is_some();
+    let has_runtime = session.engine.lock().await.is_some();
     assert_eq!(
         (refused, session.feed.followed(), loaded, has_runtime),
         (Err(Some(ErrorCode::SessionInUse)), true, true, true)

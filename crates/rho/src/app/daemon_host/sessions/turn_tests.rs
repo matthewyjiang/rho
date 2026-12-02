@@ -87,7 +87,7 @@ fn started_turn(
     let turn = StartedTurn {
         id: turn_of(&session.jobs, &session.job),
         cancel,
-        runtime: Queued::join(&session.runtime),
+        runtime: Queued::join(&session.engine),
         budget: None,
         start,
         message: PromptMessage::default(),
@@ -153,7 +153,7 @@ async fn loaded_session_under(
         &jobs.get(&job).unwrap(),
         Arc::clone(jobs),
         OpenedSession {
-            runtime,
+            engine: super::super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::default()),
             environment: SessionEnvironment::default(),
@@ -443,11 +443,11 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
     let start = began(start).await;
     // Released once the turn recorded its end.
     let messages = session
-        .runtime
+        .engine
         .lock()
         .await
         .as_ref()
-        .map(|runtime| runtime.history_for_tests().len());
+        .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
 
     assert_eq!(
         (start, jobs.get(&job).map(|record| record.state), messages),
@@ -491,11 +491,11 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
         let start = began(start).await;
         // Released once the turn recorded its end.
         let messages = session
-            .runtime
+            .engine
             .lock()
             .await
             .as_ref()
-            .map(|runtime| runtime.history_for_tests().len());
+            .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
         let kind = match start {
             Some(PromptStart::Ended(rho_protocol::TurnOutcome::Failed { error })) => {
                 Some(error.kind)
@@ -578,7 +578,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
-        let runtime = case.busy.then(|| session.runtime.try_lock().unwrap());
+        let runtime = case.busy.then(|| session.engine.try_lock().unwrap());
 
         // The session's own cancel, as a prompt passes it, which the
         // limit's cancel trips.
@@ -612,11 +612,11 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             tokio::time::resume();
         }
         // Released once the turn recorded its end.
-        let messages = tokio::time::timeout(TEST_BUDGET, session.runtime.lock())
+        let messages = tokio::time::timeout(TEST_BUDGET, session.engine.lock())
             .await
             .expect("the limit ends the turn")
             .as_ref()
-            .map(|runtime| runtime.history_for_tests().len());
+            .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
 
         assert_eq!(
             (start, jobs.get(&job).map(|record| record.state), messages),

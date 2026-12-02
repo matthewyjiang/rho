@@ -59,17 +59,14 @@ use super::{
     subagents::Subagents,
     wire::state_event,
 };
-use crate::{
-    app::{
-        pull_requests::Forge,
-        session_events::{LiveEvents, SavedTurn},
-        session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
-    },
-    config::Config,
-    session::tree::ProjectedMessage,
+use crate::app::{
+    pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
 };
+use engine::Engine;
+use opening::EngineParts;
 use owner::Owner;
 
+mod acp_turns;
 mod answer_question;
 mod awaited;
 mod background;
@@ -80,6 +77,7 @@ mod child_feeds;
 mod child_questions;
 mod configure;
 mod cost;
+mod engine;
 mod engine_replay;
 mod feed;
 mod fork;
@@ -99,6 +97,7 @@ mod new;
 mod next_turn;
 mod observe;
 mod open;
+mod opening;
 mod options;
 mod owner;
 mod peer_wake;
@@ -220,11 +219,11 @@ struct LoadedSession {
     /// The job that records the session's turns, in `jobs`.
     job: JobId,
     jobs: Arc<JobRegistry>,
-    /// Held by the turn under way and by the change applying; taken when
-    /// the daemon stops. Fair, so turns and changes take it in the order
-    /// they joined its queue, which each does under the turn lock (see
-    /// [`Queued`]).
-    runtime: Arc<tokio::sync::Mutex<Option<SessionRuntime>>>,
+    /// What runs the session's turns. Held by the turn under way and by the
+    /// change applying; taken when the daemon stops. Fair, so turns and
+    /// changes take it in the order they joined its queue, which each does
+    /// under the turn lock (see [`Queued`]).
+    engine: Arc<tokio::sync::Mutex<Option<Engine>>>,
     handle: SessionHandle,
     /// The config the session's turns read: the one it opened with, which
     /// each turn brings up to date (see [`next_turn`]).
@@ -345,88 +344,11 @@ async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId
     }
 }
 
-/// The rows `runtime` has saved that `live` has not replayed yet, as a turn
-/// of the feed's transcript, or `None` when it has saved none since or they
-/// could not be read.
-fn saved_replay(live: &mut LiveEvents, runtime: &SessionRuntime, job: &JobId) -> Option<SavedTurn> {
-    let saved = runtime.saved_history()?;
-    let rows = saved_rows(&saved, job)?;
-    live.replay(&rows, saved.cwd(), saved.tools())
-}
-
-/// The rows of `saved` along the session's branch, or `None` when they
-/// could not be read.
-fn saved_rows(saved: &SavedHistory<'_>, job: &JobId) -> Option<Vec<ProjectedMessage>> {
-    saved
-        .display_rows()
-        .inspect_err(|error| {
-            tracing::warn!(
-                %job,
-                error = format!("{error:#}"),
-                "could not read the session's saved rows; a reset replays only the turns since, live, until a later turn saves"
-            );
-        })
-        .ok()
-}
-
-/// The feed of a session opened as `runtime` with `config`, whose turns are
-/// recorded on `job`, the mapper that replayed it, and the keyed prompts its
-/// saved rows and job name: the feed begins with the conversation the
-/// session has saved and how the job's last turn ended, which a new session
-/// has neither of, so a client attaching to a reopened session learns that
-/// end (#1661).
-fn opening_feed(
-    job: &JobRecord,
-    runtime: &SessionRuntime,
-    config: &Config,
-    auths: &[String],
-) -> (Feed, LiveEvents, PromptKeys) {
-    let mut live = LiveEvents::new(
-        runtime.workspace_root(),
-        runtime.tools(),
-        runtime.configured_context_window(),
-    );
-    // Titles are not saved with the transcript, so the feed starts with the
-    // one the session's file has.
-    let last = job.moved();
-    let feed = Feed::new(
-        (&last.state).into(),
-        last.turn.clone(),
-        runtime.stored_title(),
-        options::daemon_options(runtime, config, auths),
-        runtime.agent_id().to_string(),
-    );
-    feed.seed_started_session_defaults(options::started_session_defaults(
-        runtime.started_session_defaults(),
-    ));
-    let saved = runtime.saved_history();
-    let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
-    let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
-        saved.message_keys().unwrap_or_else(|error| {
-            tracing::warn!(
-                job = %job.id,
-                error = format!("{error:#}"),
-                "could not read the session's saved message keys; a prompt sent again with the key of a saved message starts a turn"
-            );
-            Vec::new()
-        })
-    });
-    let keys = PromptKeys::loaded(job, &saved_keys);
-    if let Some(turn) = saved
-        .zip(rows)
-        .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))
-    {
-        feed.end_turn(turn);
-        feed.seed_usage(&live.context_usage(runtime.context_estimate()));
-    }
-    // An outcome is recorded with the turn it is of.
-    if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {
-        feed.publish([
-            rho_protocol::SessionEvent::TurnEnded { turn, outcome },
-            state_event(&last),
-        ]);
-    }
-    (feed, live, keys)
+/// Whether a session being added is new to the daemon or one it reopened,
+/// which decides what tearing down a refused add leaves saved.
+enum Freshness {
+    New,
+    Reopened,
 }
 
 impl LoadedSession {
@@ -443,7 +365,7 @@ impl LoadedSession {
         settings: &Arc<ConfigStore>,
     ) -> Self {
         let OpenedSession {
-            mut runtime,
+            engine,
             config,
             global,
             environment,
@@ -451,27 +373,44 @@ impl LoadedSession {
             owner,
             held_context,
         } = opened;
-        let (feed, live, keys) = opening_feed(job, &runtime, &config, auths);
+        let parts = match engine {
+            Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
+            Engine::Acp(turns) => EngineParts::acp(turns, job, settings.agent_path()),
+        };
         let job = job.id.clone();
+        let EngineParts {
+            wake,
+            idle_wake,
+            cache_warm,
+            peer_wake,
+            child_questions,
+            handle,
+            live,
+            mcp,
+            background,
+            feed,
+            keys,
+            engine,
+        } = parts;
         Self {
-            id: runtime.session_id().clone(),
-            wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
-            idle_wake: IdleWatch::of(&runtime),
+            id: engine.session_id().clone(),
+            wake,
+            idle_wake,
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
-            cache_warm: KeepWarm::of(&runtime),
+            cache_warm,
             held_context: Mutex::new(held_context),
-            peer_wake: peer_wake::PeerWake::of(&runtime),
-            child_questions: ChildQuestions::of(&mut runtime),
-            handle: runtime.handle(),
-            workspace: runtime.workspace_root().to_path_buf(),
+            peer_wake,
+            child_questions,
+            handle,
+            workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
-            mcp: Mutex::new(crate::app::session_mcp::SessionMcp::of(&runtime)),
-            background: SessionBackground::of(&runtime),
+            mcp: Mutex::new(mcp),
+            background,
             feed,
             job,
             jobs,
-            runtime: Arc::new(tokio::sync::Mutex::new(Some(runtime))),
+            engine: Arc::new(tokio::sync::Mutex::new(Some(engine))),
             inputs: Mutex::new(Inputs::new(config.questionnaire.expiry.duration())),
             config: next_turn::SessionConfig::new(config, global),
             settings: Arc::clone(settings),
@@ -678,9 +617,20 @@ impl Sessions {
         job: SessionJobRecord,
         opened: OpenedSession,
     ) -> Result<Arc<LoadedSession>, RpcError> {
-        let session = opened.runtime.session_id().clone();
-        let auths = options::available_auths(opened.runtime.credentials()).await;
-        let tool_sources = opened.runtime.tool_sources_loaded();
+        let session = opened.engine.session_id().clone();
+        // A session new to the daemon leaves nothing saved if it is refused;
+        // a reopened one keeps its file.
+        let fresh = match &job {
+            SessionJobRecord::Register(_) => Freshness::New,
+            SessionJobRecord::Reuse(_) => Freshness::Reopened,
+        };
+        let (auths, tool_sources) = match opened.engine.as_rho() {
+            Some(runtime) => (
+                options::available_auths(runtime.credentials()).await,
+                runtime.tool_sources_loaded(),
+            ),
+            None => (Vec::new(), None),
+        };
         let entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
@@ -713,10 +663,12 @@ impl Sessions {
             }
         };
         // Never added, so nothing else holds the runtime or queues on it.
-        if let Some(runtime) =
-            Arc::into_inner(entry.runtime).and_then(tokio::sync::Mutex::into_inner)
+        if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {
-            runtime.shutdown().await;
+            match fresh {
+                Freshness::New => engine.discard_new().await,
+                Freshness::Reopened => engine.shutdown().await,
+            }
         }
         Err(refused)
     }
@@ -864,9 +816,9 @@ impl Sessions {
         }
         let teardowns = sessions.iter().map(|session| async {
             // Free once the session's turn saved and recorded its end.
-            let runtime = session.runtime.lock().await.take();
-            if let Some(runtime) = runtime {
-                runtime.shutdown().await;
+            let engine = session.engine.lock().await.take();
+            if let Some(engine) = engine {
+                engine.shutdown().await;
             }
         });
         let drained = tokio::time::timeout_at(

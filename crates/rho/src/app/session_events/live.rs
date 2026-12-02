@@ -6,13 +6,13 @@ use std::{
 };
 
 use rho_protocol::{
-    display::Presentation, CompactionId, CompactionStatus, CompactionTrigger, ContentBlock,
-    Location, MessageId, PlanEntry, RetryReason, SessionEvent as WireEvent, ToolCallId,
-    ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
+    display::Presentation, CompactionId, CompactionTrigger, ContentBlock, Location, MessageId,
+    PlanEntry, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model, tool::ToolMetadata, CompactionOutcome, ContextEstimate, ProviderErrorKind,
-    ProviderStreamResetReason, RunEvent, SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason,
+    RunEvent, SteeringId, ToolCompletion, UserInput,
 };
 
 use super::{
@@ -149,15 +149,6 @@ pub(crate) struct LiveEvents {
     late_steers: Vec<WireEvent>,
 }
 
-/// How a compaction ended, as [`LiveEvents::compaction_ended`] reports it.
-pub(crate) enum CompactionEnd<'a> {
-    Completed(&'a CompactionOutcome),
-    Cancelled,
-    /// Failed with this error, which clients see: never a provider's raw
-    /// text, which may echo a credential.
-    Failed(String),
-}
-
 /// Whether clients may still be waiting for a call's final status.
 #[derive(Clone, Copy, PartialEq)]
 enum CallState {
@@ -186,8 +177,34 @@ impl LiveEvents {
         tools: SessionTools<'_>,
         configured_window: Option<u64>,
     ) -> Self {
-        let todo = tools.todo_state();
-        let mcp_tools = tools.mcp_report().tool_names();
+        Self::with(
+            workspace,
+            tools.todo_state(),
+            tools.mcp_report().tool_names(),
+            tools::CallLinks::new(tools.processes().cloned(), tools.subagents().cloned()),
+            configured_window,
+        )
+    }
+
+    /// A mapper for a session in `workspace` that has no Rho tools, as one
+    /// an agent of another runtime runs, which maps its events itself.
+    pub(crate) fn without_tools(workspace: &Path) -> Self {
+        Self::with(
+            workspace,
+            TodoState::default(),
+            McpToolNames::default(),
+            tools::CallLinks::new(/*processes*/ None, /*subagents*/ None),
+            /*configured_window*/ None,
+        )
+    }
+
+    fn with(
+        workspace: &Path,
+        todo: TodoState,
+        mcp_tools: McpToolNames,
+        call_links: tools::CallLinks,
+        configured_window: Option<u64>,
+    ) -> Self {
         Self {
             workspace: workspace.to_owned(),
             presenter: InteractiveToolPresenter::new(workspace.to_owned(), mcp_tools.clone()),
@@ -201,10 +218,7 @@ impl LiveEvents {
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
             run_cancelled: false,
-            call_links: tools::CallLinks::new(
-                tools.processes().cloned(),
-                tools.subagents().cloned(),
-            ),
+            call_links,
             previews: HashMap::new(),
             used_tokens: None,
             call_ids: CallIds::default(),
@@ -710,52 +724,6 @@ impl LiveEvents {
         compaction.into_iter().chain(calls).collect()
     }
 
-    /// A compaction starting: the run's automatic one, or one a host runs
-    /// between turns, such as `/compact`, which emits no run events.
-    pub(crate) fn compaction_started(&mut self, trigger: CompactionTrigger) -> Vec<WireEvent> {
-        let id = fresh_compaction_id();
-        self.compaction = Some(id.clone());
-        // Called outside [`Self::map`] too: a compaction ends any message.
-        self.messages.interrupt();
-        vec![WireEvent::Compaction {
-            id,
-            status: CompactionStatus::Started {
-                trigger: Some(trigger),
-            },
-        }]
-    }
-
-    /// The compaction under way ending as `end`, under the id it started
-    /// with; a cancel or failure with no compaction under way reports
-    /// nothing.
-    pub(crate) fn compaction_ended(&mut self, end: CompactionEnd<'_>) -> Vec<WireEvent> {
-        let (id, status, usage) = match end {
-            CompactionEnd::Completed(outcome) => (
-                // A completion whose start was not seen still gets an id.
-                Some(self.compaction.take().unwrap_or_else(fresh_compaction_id)),
-                CompactionStatus::Completed {
-                    counts: crate::compaction::outcome_counts(outcome),
-                },
-                // The compacted context's fill, as ACP reports it.
-                Some(outcome.current_tokens()),
-            ),
-            CompactionEnd::Cancelled => (self.compaction.take(), CompactionStatus::Cancelled, None),
-            CompactionEnd::Failed(error) => (
-                self.compaction.take(),
-                CompactionStatus::Failed { error },
-                None,
-            ),
-        };
-        let Some(id) = id else {
-            return Vec::new();
-        };
-        // Called outside [`Self::map`] too: a compaction ends any message.
-        self.messages.interrupt();
-        std::iter::once(WireEvent::Compaction { id, status })
-            .chain(usage.map(|used| self.fill(used)))
-            .collect()
-    }
-
     /// A progress or result update for a call, sent as a full card when
     /// clients have not seen the call yet. Progress that arrives after a
     /// call finished is dropped, so it cannot reopen the call.
@@ -970,13 +938,9 @@ fn steer_message(id: &SteeringId, message: MessageId, content: Vec<ContentBlock>
     }
 }
 
-/// Each live compaction gets a fresh random id: clients may keep a
-/// session's events across daemon restarts, and an id that restarts per
-/// process would update an earlier card. A replayed compaction's derives
-/// from its saved node instead.
-fn fresh_compaction_id() -> CompactionId {
-    CompactionId::new(format!("compaction-{}", uuid::Uuid::new_v4()))
-}
+#[path = "live_compaction.rs"]
+mod compaction;
+pub(crate) use compaction::CompactionEnd;
 
 #[path = "live_previews.rs"]
 mod previews;

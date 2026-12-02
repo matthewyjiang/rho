@@ -1134,6 +1134,14 @@ pub(super) const ANTIGRAVITY_REPLY: &str = "rho-antigravity-acp-e2e-ok";
 /// that `agy` on its `PATH`.
 #[cfg(unix)]
 pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
+    fake_antigravity_playing(sandbox, "success.json")
+}
+
+/// [`fake_antigravity`], whose `agy acp` plays `script`, a file among the
+/// committed ones in `tests/fixtures/antigravity_acp`, and appends what it
+/// heard and answered to [`fake_antigravity_journal`].
+#[cfg(unix)]
+pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/antigravity_acp");
@@ -1152,8 +1160,8 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
         format!(
             "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             env!("CARGO_BIN_EXE_rho"),
-            fixtures.join("success.json").display(),
-            bin.join("journal.jsonl").display(),
+            fixtures.join(script).display(),
+            fake_antigravity_journal(sandbox).display(),
         ),
     )
     .unwrap();
@@ -1165,6 +1173,17 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
         .filter(|(name, _)| name != "PATH")
         .chain([("PATH".to_owned(), path)])
         .collect()
+}
+
+/// Where the scripted Antigravity of [`fake_antigravity_playing`] appends
+/// each ACP request it heard and each reply it gave, as JSON lines.
+#[cfg(unix)]
+pub(super) fn fake_antigravity_journal(sandbox: &Sandbox) -> PathBuf {
+    sandbox
+        .workspace
+        .parent()
+        .unwrap()
+        .join("fake-agy-bin/journal.jsonl")
 }
 
 /// A daemon session that delegated "Run the tests." to the scripted

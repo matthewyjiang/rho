@@ -52,7 +52,7 @@ pub(super) fn open_sink<P: AcpAgentPolicy>(
             status,
             &request.prompt,
             request.status_tx.take(),
-            request.overrides.live_title.clone(),
+            &request.overrides,
             policy.rate_limit_recorder(),
             policy.label(),
         ),
@@ -81,6 +81,8 @@ fn prepare<P: AcpAgentPolicy>(
         .ok_or("acp: result path has no run directory")?;
     policy.prepare(run_dir)?;
     match &request.system_prompt {
+        // A resumed session has the instructions its first prompt brought.
+        PromptPolicy::Extend(_) if request.overrides.resume.is_some() => Ok(request.prompt.clone()),
         PromptPolicy::Extend(system) if !system.trim().is_empty() => {
             Ok(format!("{system}\n\n{}", request.prompt))
         }
@@ -132,6 +134,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         driver::DriverContext {
             prompt: &prompt,
             cwd: &request.cwd,
+            resume: request.overrides.resume.as_deref(),
             cancellation: &request.cancellation,
             inbox: &mut request.parent_messages,
             renderer,
@@ -267,6 +270,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
                 driver::DriverContext {
                     prompt: &prompt,
                     cwd: &request.cwd,
+                    resume: request.overrides.resume.as_deref(),
                     cancellation: &request.cancellation,
                     inbox: &mut request.parent_messages,
                     renderer: &mut renderer,

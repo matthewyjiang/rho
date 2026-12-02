@@ -1,0 +1,443 @@
+//! Daemon sessions whose turns an agent on an external runtime (Claude
+//! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`]). Each
+//! turn is one run of the agent's process: the first starts the agent's own
+//! session, which keeps the conversation, and each later one resumes it
+//! (`session/resume`). Nothing runs between turns, so an unload or a daemon
+//! restart needs nothing but what the turns saved.
+//!
+//! The session's file holds each prompt and reply, for listings, search and
+//! reading. Its folder holds the agent's status, which names the agent's
+//! session, and its attach journal, every turn's from its prompt, which the
+//! session's feed replays as it reopens. A turn shows clients what its run
+//! records, mapped as an external subagent run's is ([`ExternalEvents`]).
+//!
+//! The agent runs as it was bound, in the permission mode it was bound in,
+//! with its own tools, model and context: Rho's settings, tree, compaction,
+//! steering, MCP servers and hooks do not reach it (see `engine.rs`).
+
+use std::path::{Path, PathBuf};
+
+use rho_protocol as wire;
+use rho_sdk::{
+    model::{ContentBlock, Message, ModelIdentity},
+    CancellationToken, SessionId,
+};
+use rho_tools::cancellation::RunCancellation;
+use tokio::sync::mpsc;
+
+use super::{
+    engine_replay::publish_journal,
+    feed::Feed,
+    open::Opening,
+    turn::{DaemonView, Ran},
+};
+use crate::{
+    app::{
+        agent_binding::{CliRunInputs, ExternalAgent},
+        daemon_host::{jobs::JobRecord, wire::state_event},
+        prompt_content::Prompt,
+        session_events::{external_options, runtime_model, ExternalEvents},
+    },
+    cli_runtime::status_sink::RunObserver,
+    run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart},
+    session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
+    session_environment::Ambient,
+    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+};
+
+/// Opens what runs the turns of the session `opening` names, which `agent`,
+/// on an external runtime, runs: a new session's file is written now.
+pub(super) fn open(opening: Opening, agent: ExternalAgent) -> anyhow::Result<AcpTurns> {
+    let workspace = opening.cwd().to_path_buf();
+    match opening {
+        Opening::New { started_by, .. } => AcpTurns::create(
+            SessionId::new(),
+            workspace,
+            agent,
+            SessionProvenance {
+                origin: SessionOrigin::Daemon,
+                parent: None,
+                started_by: started_by.map(|session| session.to_string()),
+            },
+        ),
+        Opening::Saved(file) => {
+            let engine = file
+                .engine()?
+                .ok_or_else(|| anyhow::anyhow!("the session was saved by Rho's own loop"))?;
+            AcpTurns::reopen(file, engine, agent)
+        }
+        Opening::Fork(_) => anyhow::bail!(
+            "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
+        ),
+    }
+}
+
+/// A loaded session an agent on an external runtime runs.
+pub(super) struct AcpTurns {
+    id: SessionId,
+    workspace: PathBuf,
+    agent: ExternalAgent,
+    file: StoredSession,
+    /// The agent's status and attach journal.
+    artifacts: PathBuf,
+    /// The conversation the file holds: each prompt, and each reply.
+    history: Vec<Message>,
+    model: ModelIdentity,
+    /// The agent's own session, once a turn started one.
+    agent_session: Option<String>,
+}
+
+impl AcpTurns {
+    /// A new session `id` in `workspace`, from `provenance`, run by `agent`,
+    /// with its file written now.
+    pub(super) fn create(
+        id: SessionId,
+        workspace: PathBuf,
+        agent: ExternalAgent,
+        provenance: SessionProvenance,
+    ) -> anyhow::Result<Self> {
+        let (file, artifacts) = StoredSession::create_on_agent(
+            &workspace,
+            id.as_str(),
+            (
+                agent.agent().id().as_str(),
+                &agent.agent().fingerprint().to_string(),
+            ),
+            provenance,
+            agent.permission_mode().into(),
+        )?;
+        Ok(Self {
+            model: model_of(&agent),
+            id,
+            workspace,
+            agent,
+            file,
+            artifacts,
+            history: Vec::new(),
+            agent_session: None,
+        })
+    }
+
+    /// Saved session `file`, which `engine` runs, reopened to run more
+    /// turns as `agent`: its conversation, and the agent's session its
+    /// last turn left.
+    pub(super) fn reopen(
+        file: StoredSession,
+        engine: SessionEngine,
+        agent: ExternalAgent,
+    ) -> anyhow::Result<Self> {
+        let artifacts = match engine {
+            SessionEngine::AcpSession { artifacts, .. } => {
+                artifacts.directory(&crate::paths::rho_dir()?)
+            }
+            SessionEngine::Acp { .. } | SessionEngine::Unknown => {
+                anyhow::bail!("the session is not one an agent runs turn by turn")
+            }
+        };
+        let history = file
+            .active_display_history()?
+            .into_iter()
+            .map(|row| row.message)
+            .collect();
+        let agent_session = subagent::read_status(&artifacts.join(RESULT_FILE_NAME))
+            .and_then(|status| status.runtime_session_id);
+        Ok(Self {
+            id: SessionId::from_string(file.id())?,
+            workspace: file.cwd().to_path_buf(),
+            model: model_of(&agent),
+            agent,
+            file,
+            artifacts,
+            history,
+            agent_session,
+        })
+    }
+
+    /// Deletes the session, its file and the agent's artifacts, as for a
+    /// new session whose open was refused.
+    pub(super) fn discard(self) {
+        let id = self.id.clone();
+        // Its lease goes with it, so the delete takes the file.
+        drop(self);
+        if let Err(error) = StoredSession::delete_exact(id.as_str()) {
+            tracing::warn!(
+                session = %id,
+                error = format!("{error:#}"),
+                "could not delete a session whose open was refused"
+            );
+        }
+    }
+
+    pub(super) fn session_id(&self) -> &SessionId {
+        &self.id
+    }
+
+    pub(super) fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+
+    pub(super) fn agent_id(&self) -> &str {
+        self.agent.agent().id().as_str()
+    }
+
+    /// The options the session shows: the agent's model and mode, which
+    /// nobody changes.
+    pub(super) fn options(&self) -> wire::SessionOptions {
+        let identity = self.agent.agent().artifact_identity();
+        external_options(
+            &identity.provider,
+            identity.model.as_deref(),
+            self.agent.permission_mode().into(),
+        )
+    }
+
+    /// The feed of the session, its turns recorded on `job`: what the
+    /// agent showed in the turns before, from its attach journal, then how
+    /// the job's last turn ended, which a new session has neither of.
+    pub(super) fn opening_feed(&self, job: &JobRecord) -> Feed {
+        let last = job.moved();
+        let feed = Feed::new(
+            (&last.state).into(),
+            last.turn.clone(),
+            StoredSession::title(&self.workspace, self.id.as_str()).unwrap_or_else(|error| {
+                tracing::debug!(%error, "could not read the session's title");
+                None
+            }),
+            self.options(),
+            self.agent_id().to_owned(),
+        );
+        let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
+        if journal.exists() {
+            match AttachmentReader::new(journal).read_new() {
+                Ok(events) => publish_journal(&feed, &events),
+                Err(error) => tracing::warn!(
+                    session = %self.id,
+                    error = format!("{error:#}"),
+                    "could not read the agent's journal; the session shows only its new turns"
+                ),
+            }
+        }
+        if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {
+            feed.publish([
+                wire::SessionEvent::TurnEnded { turn, outcome },
+                state_event(&last),
+            ]);
+        }
+        feed
+    }
+
+    /// Runs `prompt`'s turn, which `view` shows, as one run of the agent,
+    /// in `environment`, until it ends or `cancel` stops it.
+    pub(super) async fn run_turn(
+        &mut self,
+        view: &mut DaemonView,
+        prompt: Prompt,
+        environment: Ambient,
+        cancel: &CancellationToken,
+    ) -> Result<Ran, wire::TurnError> {
+        let Prompt { person, context } = prompt;
+        let shown = text_of(&person)?;
+        let sent = text_of(&context.before(person))?;
+        if cancel.is_cancelled() {
+            return Ok(Ran::Cancelled);
+        }
+        let asked = Message::user_text(&shown);
+        self.history.push(asked.clone());
+        if let Err(error) =
+            self.file
+                .save_engine_history(&self.history, &[asked], self.model.clone())
+        {
+            self.history.pop();
+            return Err(failed(format!("could not save the prompt: {error:#}")));
+        }
+        let (status, reply) = self.run(view, sent, environment, cancel).await?;
+        if let Some(agent_session) = &status.runtime_session_id {
+            self.agent_session = Some(agent_session.clone());
+        }
+        if let Some(reply) = reply {
+            let answered = Message::assistant_text(&reply);
+            self.history.push(answered.clone());
+            // The journal still holds the reply, which a reopen shows. Kept
+            // out of the history the file did not take, so the next save's
+            // revision still follows the file's.
+            if let Err(error) =
+                self.file
+                    .save_engine_history(&self.history, &[answered], self.model.clone())
+            {
+                self.history.pop();
+                tracing::warn!(
+                    session = %self.id,
+                    error = format!("{error:#}"),
+                    "could not save the agent's reply to the session's file"
+                );
+            }
+        }
+        match status.state {
+            // A run's status keeps its answer, not why the agent stopped.
+            RunState::Ok => Ok(Ran::Completed(wire::TurnOutcome::Answered {
+                text: status.result.unwrap_or_default(),
+                stop: wire::AnswerStop::EndTurn,
+            })),
+            RunState::Error => Err(failed(
+                status
+                    .error
+                    .unwrap_or_else(|| "the agent's run failed".to_owned()),
+            )),
+            // A cancel reached it, or the run returned before it ended.
+            RunState::Stopped | RunState::Queued | RunState::Starting | RunState::Running => {
+                Ok(Ran::Cancelled)
+            }
+        }
+    }
+
+    /// Runs the agent once on `prompt`, showing what it records, and
+    /// returns its final status and its reply, if it gave one.
+    async fn run(
+        &self,
+        view: &mut DaemonView,
+        prompt: String,
+        environment: Ambient,
+        cancel: &CancellationToken,
+    ) -> Result<(RunStatus, Option<String>), wire::TurnError> {
+        let output_file = self.artifacts.join(RESULT_FILE_NAME);
+        // Each turn after the first continues the journal.
+        let journal = match self.artifacts.join(ATTACHMENT_FILE_NAME).exists() {
+            true => JournalStart::Continue,
+            false => JournalStart::New,
+        };
+        subagent::ensure_private_directory(&self.artifacts)
+            .map_err(|error| failed(format!("could not make the agent's folder: {error}")))?;
+        // Keeps the agent's session id, which a reopen reads from here: a
+        // turn that ends before it resumed the session must not forget it.
+        let started = RunStatus {
+            runtime_session_id: self.agent_session.clone(),
+            ..self.agent.agent().artifact_identity().starting_status()
+        };
+        subagent::initialize_status(&output_file, &started)
+            .map_err(|error| failed(format!("could not write the agent's status: {error}")))?;
+        let (status_tx, status) = tokio::sync::watch::channel(started.clone());
+        let cancellation = RunCancellation::new();
+        let (news, mut heard) = mpsc::unbounded_channel();
+        let observer: Box<dyn RunObserver> = Box::new(TurnObserver {
+            news,
+            mapped: ExternalEvents::default(),
+        });
+        let inputs = CliRunInputs {
+            prompt,
+            output_file,
+            cwd: self.workspace.clone(),
+            cancellation: cancellation.clone(),
+            status_tx: Some(status_tx),
+            started_status: Some(started),
+            environment,
+        };
+        let resume = self.agent_session.clone();
+        let run = async move {
+            let mut launch = self.agent.launch(inputs);
+            let overrides = launch.overrides_mut();
+            overrides.observer = Some(observer);
+            overrides.resume = resume;
+            overrides.journal = journal;
+            launch.run().await
+        };
+        tokio::pin!(run);
+        let mut reply = None;
+        let mut cancelled = false;
+        let ran = loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled(), if !cancelled => {
+                    cancelled = true;
+                    cancellation.cancel();
+                }
+                Some(news) = heard.recv() => show(view, news, &mut reply),
+                ran = &mut run => break ran,
+            }
+        };
+        // What the run recorded as it ended.
+        while let Ok(news) = heard.try_recv() {
+            show(view, news, &mut reply);
+        }
+        ran.map_err(|error| failed(format!("{error:#}")))?;
+        let status = status.borrow().clone();
+        Ok((status, reply))
+    }
+}
+
+/// What a turn's run tells the turn as it records it.
+enum TurnNews {
+    Shown(Vec<wire::SessionEvent>),
+    Replied(String),
+}
+
+/// Shows `news` to the turn's clients through `view`, noting the reply.
+fn show(view: &mut DaemonView, news: TurnNews, reply: &mut Option<String>) {
+    match news {
+        TurnNews::Shown(events) => {
+            let prompt = events
+                .iter()
+                .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
+            view.inserted(&events);
+            view.session.feed.publish(events);
+            // The run recorded its prompt: the turn began.
+            if prompt {
+                view.began();
+            }
+        }
+        TurnNews::Replied(text) => *reply = Some(text),
+    }
+}
+
+/// Hears one turn's run, on the run's own task, and tells the turn.
+struct TurnObserver {
+    news: mpsc::UnboundedSender<TurnNews>,
+    mapped: ExternalEvents,
+}
+
+impl RunObserver for TurnObserver {
+    fn recorded(&mut self, event: &AttachmentEvent) {
+        let events = self.mapped.map(event);
+        if !events.is_empty() {
+            // The turn went away: nobody shows the run any more.
+            let _ = self.news.send(TurnNews::Shown(events));
+        }
+    }
+
+    fn ended(&mut self, reply: Option<&str>) {
+        if let Some(reply) = reply {
+            let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
+        }
+    }
+}
+
+/// The text of `input`: an agent of another runtime takes text alone.
+fn text_of(input: &rho_sdk::UserInput) -> Result<String, wire::TurnError> {
+    input
+        .blocks()
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text(text) => Ok(text.as_str()),
+            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => Err(failed(
+                "an agent of another runtime takes text prompts only".to_owned(),
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|texts| texts.join("\n\n"))
+}
+
+fn failed(message: String) -> wire::TurnError {
+    wire::TurnError {
+        kind: wire::TurnErrorKind::Other,
+        message,
+    }
+}
+
+/// The model the session's file records its turns on.
+fn model_of(agent: &ExternalAgent) -> ModelIdentity {
+    let identity = agent.agent().artifact_identity();
+    ModelIdentity::new(
+        identity.provider.clone(),
+        identity.runtime.as_str(),
+        runtime_model(identity.model.as_deref()),
+    )
+}

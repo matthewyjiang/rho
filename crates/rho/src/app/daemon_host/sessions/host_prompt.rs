@@ -34,7 +34,7 @@ pub(super) fn apply_when_free(
         let Some(held) = Held::change(session, &mut turn) else {
             return;
         };
-        (held, Queued::join(&session.runtime))
+        (held, Queued::join(&session.engine))
     };
     tokio::spawn(async move {
         let mut runtime = tokio::select! {
@@ -42,7 +42,9 @@ pub(super) fn apply_when_free(
             () = stopping.cancelled() => return,
             runtime = queued.acquire() => runtime,
         };
-        if let Some(runtime) = runtime.as_mut() {
+        // An agent's session refuses a client's system prompt as it opens;
+        // one an attach brings later reaches no agent either.
+        if let Some(runtime) = runtime.as_mut().and_then(super::engine::Engine::as_rho_mut) {
             if let Err(error) = runtime.set_host_prompt(prompt) {
                 tracing::warn!(
                     session = %runtime.session_id(),

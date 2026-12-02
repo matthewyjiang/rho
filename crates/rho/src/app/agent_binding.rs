@@ -18,12 +18,16 @@ mod model_override;
 pub(crate) use model_override::ModelOverride;
 #[path = "agent_binding_cli_sessions.rs"]
 mod cli_sessions;
-pub(crate) use cli_sessions::CliRunInputs;
 pub(in crate::app) use cli_sessions::Launch;
+pub(crate) use cli_sessions::{CliRunInputs, ExternalAgent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentRole {
     InteractiveRoot,
+    /// The root of a daemon session: an interactive root that an agent on
+    /// an external runtime (Claude Code, Antigravity) may run too, since
+    /// the daemon runs its turns one ACP process each.
+    DaemonRoot,
     AutomationRoot,
     Delegated,
     Workflow,
@@ -669,7 +673,9 @@ fn apply_fast_mode(
     }
     config.fast_mode = match role {
         AgentRole::Delegated | AgentRole::Workflow => fast,
-        AgentRole::InteractiveRoot | AgentRole::AutomationRoot => config.fast_mode || fast,
+        AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => {
+            config.fast_mode || fast
+        }
     };
     Ok(())
 }
@@ -805,10 +811,10 @@ fn bind_claude_runtime(
     host_config: &Config,
 ) -> anyhow::Result<BoundRuntime> {
     match invocation.role {
-        AgentRole::Delegated | AgentRole::Workflow => {}
+        AgentRole::Delegated | AgentRole::Workflow | AgentRole::DaemonRoot => {}
         AgentRole::InteractiveRoot | AgentRole::AutomationRoot => {
             anyhow::bail!(
-                "agent '{}': runtime claude-cli is delegated-only; use it through the agent tool, not as an interactive or automation root",
+                "agent '{}': runtime claude-cli runs through the agent tool or as a daemon session, not as an interactive or automation root",
                 definition.id
             );
         }

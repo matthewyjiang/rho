@@ -15,15 +15,17 @@
 //! (see `engine_replay`).
 
 use rho_protocol::{
-    Cursor, DetachReason, RpcError, SessionAttachResponse, SessionObserveParams, Subscription,
+    Cursor, DetachReason, ErrorCode, RpcError, SessionAttachResponse, SessionObserveParams,
+    Subscription,
 };
 use rho_sdk::SessionId;
 
 use super::{
     attach_response,
+    engine::Engine,
     engine_replay::{self, saved_engine},
     open::open_to_read,
-    opening_feed,
+    opening::opening_feed,
     options::available_auths,
     reopen::{parse_session, saved_to_read, saved_workspace},
     worktree::{Restore, Restored},
@@ -118,17 +120,24 @@ impl Sessions {
             JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone())
         });
         let opened = open_to_read(stored, &self.subagents, &self.settings, &job.id).await?;
+        // Read through `engine_replay` before this when an agent ran it.
+        let Engine::Rho(runtime) = opened.engine else {
+            return Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!("session {id} is run by an agent, whose journal shows it"),
+            ));
+        };
         let (feed, _, _) = opening_feed(
             &job,
-            &opened.runtime,
+            &runtime,
             &opened.config,
-            &available_auths(opened.runtime.credentials()).await,
+            &available_auths(runtime.credentials()).await,
         );
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);
         feed.close(DetachReason::NotLoaded);
-        let observed = attach_response(opened.runtime.workspace_root(), feed.attach(after));
-        opened.runtime.shutdown().await;
+        let observed = attach_response(runtime.workspace_root(), feed.attach(after));
+        runtime.shutdown().await;
         Ok(observed)
     }
 }

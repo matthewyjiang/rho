@@ -12,6 +12,9 @@ pub(super) const SESSION_WEB_DIR_NAME: &str = "web";
 pub(super) const SESSION_SUBAGENTS_DIR_NAME: &str = "subagents";
 /// Originals of tool results elided by compaction, inside a folder-layout session.
 pub(super) const SESSION_RECALL_DIR_NAME: &str = "recall";
+/// The artifacts of the agent an external runtime runs a session's turns
+/// on: its status and attach journal (see `SessionEngine::AcpSession`).
+pub(super) const SESSION_AGENT_DIR_NAME: &str = "agent";
 
 /// One durable session unit on disk: folder layout or legacy flat transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
