@@ -239,9 +239,13 @@ fn load_error(identity: &str, value: &Json) -> Option<String> {
     if let Err(error) = validate_identity(identity) {
         return Some(error.to_string());
     }
-    entries::to_item(value)
-        .and_then(|item| decode_table::<McpServerConfig>(&item))
-        .err()
+    mcp_server_from_json(value).err()
+}
+
+/// The server a `[mcp.servers]` table holding `value` configures, read as
+/// the daemon loads `config.toml`.
+pub(crate) fn mcp_server_from_json(value: &Json) -> Result<McpServerConfig, String> {
+    entries::to_item(value).and_then(|item| decode_table::<McpServerConfig>(&item))
 }
 
 /// The map of a server that holds secrets of `kind`.

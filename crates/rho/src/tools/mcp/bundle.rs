@@ -13,6 +13,7 @@ use super::{
     config::{McpConfig, McpServerConfig},
     report::{self, LiveServerFacts, McpLiveServerState},
     session::{self, ConnectResult, ConnectedServer, McpLaunch, McpSession, SessionMaintenance},
+    stdio_watch::McpStdio,
     tool::{McpTool, McpToolSlot},
     McpCatalog, McpConnectOutcome, McpLoadMode, McpServerReport, McpSessionOptions,
     McpSessionReport, McpToolReport, McpTransportSummary,
@@ -269,7 +270,9 @@ async fn start(
         let server = server.clone();
         async move {
             let transport = McpTransportSummary::from_server(&server);
-            let result = session::connect_server_bounded(&identity, &server, options).await;
+            let result =
+                session::connect_server_bounded(&identity, &server, options, &McpStdio::Unwatched)
+                    .await;
             (identity, server, transport, result)
         }
     });

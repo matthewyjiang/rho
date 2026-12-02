@@ -171,6 +171,10 @@ impl SettingsService for DaemonHost {
         mcp_secrets::set(params).await
     }
 
+    async fn mcp_probe(&self, params: McpProbeParams) -> Result<McpProbeResponse, RpcError> {
+        mcp_probe::probe(params, self.sessions.settings()).await
+    }
+
     async fn mcp_secret_delete(
         &self,
         params: McpSecretDeleteParams,

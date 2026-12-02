@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::{
     methods::{
         BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB,
-        CONFIG_TABLE_SET, HELLO, MCP_CONFIG_SET, SESSION_ANSWER, SESSION_HOLD,
+        CONFIG_TABLE_SET, HELLO, MCP_CONFIG_SET, MCP_PROBE, SESSION_ANSWER, SESSION_HOLD,
         SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
     },
     ClientCapability, ClientInfo, ClientRole, ErrorCode, HelloParams, ProtocolVersion, RpcError,
@@ -161,6 +161,7 @@ fn needed_by(method: &str) -> Option<ClientCapability> {
         | SYNC_COMPARE
         | CONFIG_TABLE_SET
         | MCP_CONFIG_SET
+        | MCP_PROBE
         | BROWSER_INPUT
         | BROWSER_NAVIGATE
         | BROWSER_TAB

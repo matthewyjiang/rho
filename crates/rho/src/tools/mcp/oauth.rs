@@ -42,6 +42,18 @@ pub(crate) enum McpAuthorizationMode {
     NonInteractive,
 }
 
+/// A server needs a browser login, which a non-interactive context cannot
+/// open, and has no stored OAuth credentials to use instead.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "no stored OAuth credentials and this context cannot open a browser. \
+     Start Rho interactively in a terminal to authorize `{identity}`, \
+     then rerun this command."
+)]
+pub(crate) struct McpLoginRequired {
+    identity: String,
+}
+
 /// Whether the process still has a terminal on both ends of the conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalAttachment {
@@ -243,11 +255,12 @@ async fn authorize(
 
     match mode {
         McpAuthorizationMode::Interactive => {}
-        McpAuthorizationMode::NonInteractive => bail!(
-            "no stored OAuth credentials and this context cannot open a browser. \
-             Start Rho interactively in a terminal to authorize `{identity}`, \
-             then rerun this command."
-        ),
+        McpAuthorizationMode::NonInteractive => {
+            return Err(McpLoginRequired {
+                identity: identity.to_owned(),
+            }
+            .into())
+        }
     }
 
     let manager = tokio::time::timeout(LOGIN_BUDGET, log_in(identity, manager, oauth, prompt))

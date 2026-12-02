@@ -19,40 +19,41 @@ use crate::{
         ConfigTableGet, ConfigTableGetParams, ConfigTableSet, ConfigTableSetParams, HooksFileGet,
         HooksFileGetParams, HooksFileSet, HooksFileSetParams, HooksList, HooksListParams,
         McpConfigGet, McpConfigGetParams, McpConfigSet, McpConfigSetParams, McpList, McpListParams,
-        McpSecretDelete, McpSecretDeleteParams, McpSecretSet, McpSecretSetParams, ModelRefresh,
-        ModelRefreshParams, Restart, RestartParams, RestartResponse, SessionAnswer,
-        SessionAnswerParams, SessionAnswerQuestion, SessionAnswerQuestionByAgent,
-        SessionAnswerQuestionByAgentParams, SessionAnswerQuestionParams, SessionBackgroundHold,
-        SessionBackgroundHoldParams, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundListParams, SessionBackgroundStop, SessionBackgroundStopParams,
-        SessionCancel, SessionCancelParams, SessionConfigure, SessionConfigureParams,
-        SessionDelete, SessionDeleteParams, SessionFork, SessionForkParams, SessionHold,
-        SessionHoldParams, SessionHooksReload, SessionHooksReloadParams, SessionId, SessionInspect,
-        SessionInspectParams, SessionList, SessionListDetailed, SessionListParams,
-        SessionMarkMethod, SessionMarkParams, SessionMcp, SessionMcpCatalogParams,
-        SessionMcpCatalogRead, SessionMcpComplete, SessionMcpCompleteParams, SessionMcpParams,
-        SessionMcpReload, SessionMcpReloadParams, SessionMcpResourceParams, SessionMcpResourceRead,
-        SessionNew, SessionNewParams, SessionProcesses, SessionProcessesParams, SessionPrompt,
-        SessionPromptAnswered, SessionPromptParams, SessionPromptSent, SessionPromptSentParams,
-        SessionPullRequestLink, SessionPullRequestLinkParams, SessionPullRequestList,
-        SessionPullRequestListParams, SessionPullRequestShow, SessionPullRequestShowParams,
-        SessionPullRequestUnlink, SessionPullRequestUnlinkParams, SessionRename,
-        SessionRenameParams, SessionReportParams, SessionReportRead, SessionSearch,
-        SessionSearchParams, SessionSteer, SessionSteerParams, SessionSurfaceAction,
-        SessionSurfaceActionParams, SessionUnsteer, SessionUnsteerParams, Status, Stop,
-        WorktreePrune, WorktreePruneParams, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
+        McpProbe, McpProbeParams, McpSecretDelete, McpSecretDeleteParams, McpSecretSet,
+        McpSecretSetParams, ModelRefresh, ModelRefreshParams, Restart, RestartParams,
+        RestartResponse, SessionAnswer, SessionAnswerParams, SessionAnswerQuestion,
+        SessionAnswerQuestionByAgent, SessionAnswerQuestionByAgentParams,
+        SessionAnswerQuestionParams, SessionBackgroundHold, SessionBackgroundHoldParams,
+        SessionBackgroundList, SessionBackgroundListAnswered, SessionBackgroundListParams,
+        SessionBackgroundStop, SessionBackgroundStopParams, SessionCancel, SessionCancelParams,
+        SessionConfigure, SessionConfigureParams, SessionDelete, SessionDeleteParams, SessionFork,
+        SessionForkParams, SessionHold, SessionHoldParams, SessionHooksReload,
+        SessionHooksReloadParams, SessionId, SessionInspect, SessionInspectParams, SessionList,
+        SessionListDetailed, SessionListParams, SessionMarkMethod, SessionMarkParams, SessionMcp,
+        SessionMcpCatalogParams, SessionMcpCatalogRead, SessionMcpComplete,
+        SessionMcpCompleteParams, SessionMcpParams, SessionMcpReload, SessionMcpReloadParams,
+        SessionMcpResourceParams, SessionMcpResourceRead, SessionNew, SessionNewParams,
+        SessionProcesses, SessionProcessesParams, SessionPrompt, SessionPromptAnswered,
+        SessionPromptParams, SessionPromptSent, SessionPromptSentParams, SessionPullRequestLink,
+        SessionPullRequestLinkParams, SessionPullRequestList, SessionPullRequestListParams,
+        SessionPullRequestShow, SessionPullRequestShowParams, SessionPullRequestUnlink,
+        SessionPullRequestUnlinkParams, SessionRename, SessionRenameParams, SessionReportParams,
+        SessionReportRead, SessionSearch, SessionSearchParams, SessionSteer, SessionSteerParams,
+        SessionSurfaceAction, SessionSurfaceActionParams, SessionUnsteer, SessionUnsteerParams,
+        Status, Stop, WorktreePrune, WorktreePruneParams, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST,
         AUTH_LOGIN_CANCEL, AUTH_LOGOUT, CONFIG_REGISTER, CONFIG_SCHEMA, CONFIG_SET,
         CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_RESTART, DAEMON_STATUS, DAEMON_STOP,
         HOOKS_FILE_GET, HOOKS_FILE_SET, HOOKS_LIST, MCP_CONFIG_GET, MCP_CONFIG_SET, MCP_LIST,
-        MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER, SESSION_ANSWER_QUESTION,
-        SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST,
-        SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE, SESSION_DELETE, SESSION_FORK,
-        SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT, SESSION_LIST, SESSION_LIST_DETAILED,
-        SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD,
-        SESSION_MCP_RESOURCE, SESSION_NEW, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
-        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER,
-        SESSION_SURFACE_ACTION, SESSION_UNSTEER, WORKTREE_PRUNE,
+        MCP_PROBE, MCP_SECRET_DELETE, MCP_SECRET_SET, MODEL_REFRESH, SESSION_ANSWER,
+        SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_BACKGROUND_HOLD,
+        SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE,
+        SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
+        SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
+        SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
+        SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT, SESSION_PULL_REQUEST_LINK,
+        SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
+        SESSION_RENAME, SESSION_REPORT, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
+        SESSION_UNSTEER, WORKTREE_PRUNE,
     },
     methods::{
         PluginsInstall, PluginsInstallParams, PluginsList, PluginsListParams, PluginsRemove,
@@ -120,6 +121,7 @@ pub(crate) enum ServiceCall {
     SetMcpConfig(McpConfigSetParams),
     SetMcpSecret(McpSecretSetParams),
     DeleteMcpSecret(McpSecretDeleteParams),
+    ProbeMcpServer(McpProbeParams),
     ListHooks(HooksListParams),
     ReadHooksFile(HooksFileGetParams),
     WriteHooksFile(HooksFileSetParams),
@@ -243,6 +245,7 @@ impl ServiceCall {
             MCP_SECRET_DELETE => {
                 decode_params::<McpSecretDelete>(params).map(Self::DeleteMcpSecret)
             }
+            MCP_PROBE => decode_params::<McpProbe>(params).map(Self::ProbeMcpServer),
             HOOKS_LIST => decode_params::<HooksList>(params).map(Self::ListHooks),
             HOOKS_FILE_GET => decode_params::<HooksFileGet>(params).map(Self::ReadHooksFile),
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
@@ -342,6 +345,7 @@ impl ServiceCall {
             | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
             | Self::DeleteMcpSecret(_)
+            | Self::ProbeMcpServer(_)
             | Self::RefreshModels(_)
             | Self::Sync(_) => None,
         }
@@ -545,6 +549,9 @@ impl ServiceCall {
             }
             Self::DeleteMcpSecret(params) => {
                 encode_result::<McpSecretDelete>(&service.mcp_secret_delete(params).await?)
+            }
+            Self::ProbeMcpServer(params) => {
+                encode_result::<McpProbe>(&service.mcp_probe(params).await?)
             }
             Self::GetConfigTable(params) => {
                 encode_result::<ConfigTableGet>(&service.get_config_table(params).await?)
