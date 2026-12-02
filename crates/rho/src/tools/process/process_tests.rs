@@ -739,7 +739,9 @@ async fn wait_for_exit_notification(manager: &ProcessManager) -> Vec<ProcessNoti
         if !notifications.is_empty() {
             return notifications;
         }
-        tokio::time::timeout(Duration::from_secs(2), notified)
+        // A hang guard, not a latency check: `exit 0` exits in 0.3-0.4 s on
+        // windows-latest, but a busy runner took over 2 s to start PowerShell.
+        tokio::time::timeout(Duration::from_secs(15), notified)
             .await
             .expect("process should become terminal");
     }
