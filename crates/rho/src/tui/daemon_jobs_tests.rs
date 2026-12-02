@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{JobId, JobKind, JobState, JobSummary, SessionId};
+use rho_protocol::{
+    Ask, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive, JobState, JobSummary,
+    ModelRef, SessionId,
+};
 
 use super::rail_jobs;
 
@@ -98,6 +101,69 @@ fn the_rail_takes_the_sessions_live_and_just_ended_runs() {
         (
             vec!["run-early", "run-live", "run-queued", "run-fresh"],
             vec!["workflow", "owed"],
+        )
+    );
+}
+
+// Covers: a session the followed session started shows while its turn is
+// under way or it waits on a person, and for a while once it ended or went
+// idle between turns, but not for good: between turns it otherwise waits on
+// nobody, unlike a run still idle.
+// Owner: daemon agent rail (pure selection)
+#[test]
+fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
+    let started = |id: &str, state, updated_at| JobSummary {
+        state,
+        updated_at,
+        session: Some(SessionId::new(format!("session-{id}"))),
+        ..job(id, JobKind::Session, Some("mine"))
+    };
+    let jobs = [
+        session("mine", "s1"),
+        started("working", JobState::Running, 0),
+        started("asking", JobState::WaitingForInput, 0),
+        started("waiting", JobState::Queued, 0),
+        started("just_idle", JobState::Idle, NOW - 3),
+        started("long_idle", JobState::Idle, NOW - 60),
+        started("long_done", JobState::Completed, NOW - 60),
+        // Its subagent asked a question after its turn ended.
+        JobSummary {
+            live: Some(JobLive {
+                title: None,
+                model: ModelRef {
+                    provider: "xai".into(),
+                    model: "grok-fixture".into(),
+                },
+                turn_elapsed_ms: None,
+                usage: None,
+                inputs: vec![InputRequest {
+                    id: InputRequestId(1),
+                    ask: Ask::Unknown,
+                    tool_call: None,
+                    timeout: None,
+                    asker: InputAsker::Subagent,
+                    subagent: None,
+                }],
+            }),
+            ..started("idle_asking", JobState::Idle, NOW - 60)
+        },
+        run("idle_run", "mine", JobState::Idle, NOW - 60),
+    ];
+
+    assert_eq!(
+        (
+            rail_jobs(&jobs, "s1", JobKind::Session, NOW)
+                .into_iter()
+                .map(|job| job.id.as_str())
+                .collect::<Vec<_>>(),
+            rail_jobs(&jobs, "s1", JobKind::Subagent, NOW)
+                .into_iter()
+                .map(|job| job.id.as_str())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            vec!["working", "asking", "waiting", "just_idle", "idle_asking"],
+            vec!["idle_run"],
         )
     );
 }

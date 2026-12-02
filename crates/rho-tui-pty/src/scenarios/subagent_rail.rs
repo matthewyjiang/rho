@@ -2,15 +2,15 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::{
     assert_helpers::{assert_cancelled_rail_click, mouse_row_text},
-    DEFAULT_SIZE, STARTUP, STREAM,
+    DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
     harness::WaitTimeout,
-    keys::MouseButton,
+    keys::{Key, MouseButton},
     scenario::{Scenario, Step},
     PtyHarness,
 };
@@ -27,7 +27,7 @@ fn is_rail_row(line: &str, role: &str) -> bool {
 /// offers only runs the rail lists, and a daemon session's rail learns of a
 /// run from the daemon's jobs, after the card that started it shows.
 fn wait_for_rail_row(harness: &mut PtyHarness, role: &'static str) -> Result<()> {
-    harness.wait_for_screen("the subagent's rail row", super::SETTLE, |screen| {
+    harness.wait_for_screen("the subagent's rail row", SETTLE, |screen| {
         screen
             .rows_text()
             .iter()
@@ -159,5 +159,91 @@ pub(super) const SUBAGENT_FOLLOW_UP_RAIL_SCENARIO: Scenario = Scenario::new(
     "Show a followed-up run on the rail again while it works",
     DEFAULT_SIZE,
     SUBAGENT_FOLLOW_UP_RAIL_STEPS,
+    /*smoke*/ false,
+);
+
+/// What the fixture titles every session it starts.
+const STARTED_TITLE: &str = "Fixture session title";
+
+/// A draft the scenario leaves in the composer.
+const DRAFT: &str = "half a thought";
+
+/// Clicks the rail row of the session the turn started.
+fn click_started_session(harness: &mut PtyHarness) -> Result<()> {
+    let row = harness
+        .screen()
+        .rows_text()
+        .iter()
+        .position(|line| is_rail_row(line, STARTED_TITLE))
+        .context("the started session's rail row went away")? as u16
+        + 1;
+    harness.mouse(MouseButton::Left, 3, row, true)?;
+    harness.mouse(MouseButton::Left, 3, row, false)?;
+    Ok(())
+}
+
+/// Deletes the draft the scenario typed.
+fn clear_draft(harness: &mut PtyHarness) -> Result<()> {
+    for _ in 0..DRAFT.len() {
+        harness.inject_key(&Key::Backspace)?;
+    }
+    Ok(())
+}
+
+/// Waits until the rail counts the session the turn started among the
+/// agents working.
+fn wait_for_started_session(harness: &mut PtyHarness) -> Result<()> {
+    wait_for_rail_row(harness, STARTED_TITLE)?;
+    harness.wait_for_text("1 agent working", SETTLE)
+}
+
+// Covers: a session the followed session started with `sessions new` is a
+// row of the agent rail, by its title, and counts in the status line's
+// agents while its turn works; a click on its row follows that session,
+// whose turn this TUI then shows, unless a draft would be lost to it.
+// Owner: daemon agent rail.
+const STARTED_SESSION_RAIL_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    // The session it starts runs `fixture delay`, for 30 seconds.
+    Step::Phase("start_session"),
+    Step::SubmitText(
+        r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"fixture delay"}]"#,
+    ),
+    Step::WaitText {
+        text: "sessions calls complete: 1",
+        timeout: STREAM,
+    },
+    Step::Custom(wait_for_started_session),
+    Step::Phase("click_with_a_draft"),
+    Step::TypeText(DRAFT),
+    Step::Custom(click_started_session),
+    Step::WaitText {
+        text: "send or clear the draft first",
+        timeout: SETTLE,
+    },
+    Step::AssertText(DRAFT),
+    Step::Phase("click_its_row"),
+    Step::Custom(clear_draft),
+    Step::WaitTextGone {
+        text: DRAFT,
+        timeout: SETTLE,
+    },
+    Step::Custom(click_started_session),
+    Step::WaitText {
+        text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const STARTED_SESSION_RAIL_SCENARIO: Scenario = Scenario::new(
+    "started_session_rail",
+    "Show a session the session started on the agent rail and follow it from there",
+    DEFAULT_SIZE,
+    STARTED_SESSION_RAIL_STEPS,
     /*smoke*/ false,
 );

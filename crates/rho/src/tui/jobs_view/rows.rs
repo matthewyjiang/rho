@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, JobId, JobKind, JobState, JobSummary};
+use rho_protocol::{JobId, JobState, JobSummary};
 
-use crate::{
-    agent::{AgentRuntime, DEFAULT_AGENT_ID},
-    tui::{elapsed::format_elapsed, session_picker::short_session_id, usage_cost},
+use crate::tui::{
+    daemon_job::{self, needs_input, ChildAgent},
+    elapsed::format_elapsed,
+    usage_cost,
 };
 
 /// One project's jobs.
@@ -38,45 +39,6 @@ pub(super) struct Row {
     pub(super) facts: Vec<String>,
 }
 
-/// The agent a child runs as, and what runs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ChildAgent {
-    id: String,
-    engine: Option<WireRuntime>,
-}
-
-impl ChildAgent {
-    /// The agent of `child`, when the daemon knows it.
-    fn of(child: &ChildInfo) -> Option<Self> {
-        Some(Self {
-            id: child.agent.clone()?,
-            engine: child.engine,
-        })
-    }
-
-    /// How a row names the agent: not at all for rho's default agent, as
-    /// a session a client started is not named; by its runtime's name for
-    /// the agent a runtime runs sessions as; else by its id, then the
-    /// runtime that runs it unless that is rho's own loop.
-    pub(super) fn label(&self) -> Option<String> {
-        let runtime = match self.engine.map(AgentRuntime::try_from) {
-            None | Some(Ok(AgentRuntime::Rho)) => None,
-            Some(Ok(runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity))) => {
-                if runtime.session_agent() == Some(self.id.as_str()) {
-                    return Some(runtime.display_name().to_owned());
-                }
-                Some(runtime.display_name())
-            }
-            Some(Err(_)) => Some("another runtime"),
-        };
-        match runtime {
-            Some(runtime) => Some(format!("{} ({runtime})", self.id)),
-            None if self.id == DEFAULT_AGENT_ID => None,
-            None => Some(self.id.clone()),
-        }
-    }
-}
-
 /// What a job is doing, as its row says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
@@ -97,16 +59,6 @@ impl Status {
             Self::Ended => "ended",
         }
     }
-}
-
-/// Whether `job` waits on a person: its own turn's request, or a question
-/// one of its subagents asked it.
-pub(super) fn needs_input(job: &JobSummary) -> bool {
-    job.state == JobState::WaitingForInput
-        || job
-            .live
-            .as_ref()
-            .is_some_and(|live| !live.inputs.is_empty())
 }
 
 /// Whether the view lists `job`: one under way, one the daemon follows,
@@ -195,11 +147,7 @@ fn row(job: &JobSummary, depth: usize) -> Row {
         depth,
         status: status(job),
         agent: job.child.as_ref().and_then(ChildAgent::of),
-        // The live title is the newest; a child's is kept once it ends.
-        title: live
-            .and_then(|live| live.title.clone())
-            .or_else(|| job.child.as_ref().and_then(|child| child.title.clone()))
-            .unwrap_or_else(|| untitled(job)),
+        title: daemon_job::title(job),
         facts,
     }
 }
@@ -220,22 +168,6 @@ fn status(job: &JobSummary) -> Status {
         // `JobState` is non-exhaustive; the daemon follows a job it lists
         // with a state this rho does not know.
         _ => Status::Running,
-    }
-}
-
-/// What a job with no title yet is called: its kind and the id a person
-/// names it by.
-fn untitled(job: &JobSummary) -> String {
-    let named = |kind: &str, id: Option<&str>| match id {
-        Some(id) => format!("{kind} {}", short_session_id(id)),
-        None => format!("{kind} {}", short_session_id(job.id.as_str())),
-    };
-    match job.kind {
-        JobKind::Session => named("session", job.session.as_ref().map(|id| id.as_str())),
-        JobKind::Subagent => named("subagent", job.run.as_deref()),
-        JobKind::Workflow => named("workflow", job.workflow_run.as_deref()),
-        // `JobKind` is non-exhaustive.
-        _ => named("job", None),
     }
 }
 

@@ -435,6 +435,15 @@ impl App {
                             self.activate_subagent_row(&target);
                         }
                         SessionRailPointer::Subagent(
+                            super::subagent_panel::SubagentPointerTarget::Session(session),
+                        ) => {
+                            // Attaching switches sessions, which only the
+                            // event loop can do.
+                            self.input_ui.request_pointer_action(
+                                super::app_state::PointerAction::AttachSession(session),
+                            );
+                        }
+                        SessionRailPointer::Subagent(
                             super::subagent_panel::SubagentPointerTarget::OpenAttachPicker,
                         ) => {
                             let _ = self.execute_attach_command();

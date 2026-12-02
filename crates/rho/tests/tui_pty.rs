@@ -1027,6 +1027,14 @@ fn a_followed_up_subagent_is_back_on_the_rail() {
     assert_pass("subagent_follow_up_rail");
 }
 
+// Covers: a session the session started is on the agent rail, counts among
+// its agents, and a click on its row follows it.
+// Owner: daemon agent rail.
+#[test]
+fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
+    assert_pass("started_session_rail");
+}
+
 // Covers: /attach must open a full-screen picker of running subagents by role.
 // Owner: interactive TUI
 #[test]

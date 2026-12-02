@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
+use rho_protocol::SessionId;
 
-use super::{SubagentPanel, SubagentPointerTarget};
+use super::{RailState, StartedSession, SubagentPanel, SubagentPointerTarget};
 use crate::{
     subagent::{RunState, RunStatus},
     tools::agent::SubagentSnapshot,
@@ -77,4 +78,51 @@ fn finished_subagent_rows_are_not_clickable() {
     let area = Rect::new(0, 0, 80, 1);
     assert_eq!(panel.attach_target_at(area, 1, 0), None);
     assert!(panel.candidates().is_empty());
+}
+
+// Covers: a session the followed session started is a rail row after the
+// runs: it counts among the agents while its turn works or waits on a
+// person, a click on it follows the session, and `/attach`, which opens
+// runs, does not offer it; between turns it no longer counts.
+// Owner: pure unit (agent rail rows)
+#[test]
+fn a_started_session_is_an_agent_rail_row() {
+    let session = SessionId::new("5054a7c5-68a7-4d13-8a3e-0f6d944aa81b");
+    let started = |state| StartedSession {
+        session: session.clone(),
+        agent: None,
+        title: "Bench the parser".into(),
+        state,
+        elapsed: Some(Duration::from_secs(2)),
+    };
+    let mut panel = SubagentPanel::default();
+    panel.ingest(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
+    let area = Rect::new(0, 0, 80, 2);
+    let seen = |panel: &mut SubagentPanel, state| {
+        panel.ingest_sessions(vec![started(state)]);
+        (
+            panel.count(),
+            panel.attach_target_at(area, 1, 1),
+            panel
+                .candidates()
+                .into_iter()
+                .map(|candidate| candidate.run_id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let followed = Some(SubagentPointerTarget::Session(session.clone()));
+    let runs = vec!["aa0001".to_owned()];
+
+    assert_eq!(
+        [
+            seen(&mut panel, RailState::Working),
+            seen(&mut panel, RailState::NeedsInput),
+            seen(&mut panel, RailState::Idle),
+        ],
+        [
+            (2, followed.clone(), runs.clone()),
+            (2, followed, runs.clone()),
+            (1, None, runs),
+        ]
+    );
 }

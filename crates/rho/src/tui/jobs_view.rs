@@ -31,6 +31,7 @@ use rho_protocol::{
 
 use super::{
     approval::ApprovalPrompt,
+    daemon_job::{needs_input, ChildAgent},
     daemon_launch::{DaemonLaunch, DaemonTarget},
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
@@ -44,7 +45,7 @@ use crate::{
 
 mod rows;
 
-use rows::{groups, needs_input, ChildAgent, Group, Row, Status};
+use rows::{groups, Group, Row, Status};
 
 const BROWSE_FOOTER: &str =
     "↑↓ · Enter attach · m message · c cancel · n new · / filter · Tab next ask · Esc close";
@@ -861,9 +862,23 @@ impl App {
     /// Follows the session a closed `/jobs` asked to attach to. Only
     /// between turns: a session switch leaves the turn under way behind.
     pub(super) async fn attach_from_jobs_view(&mut self, terminal: &mut DefaultTerminal) {
-        let Some(Attach(session)) = self.jobs_view_attach.take() else {
+        if let Some(Attach(session)) = self.jobs_view_attach.take() {
+            self.attach_session(session, terminal).await;
+        }
+    }
+
+    /// Follows `session`, between turns, saying why when it cannot. A draft
+    /// in the composer refuses it, since following a session clears the
+    /// composer: a click attaches with one, where `/jobs` took its place.
+    pub(super) async fn attach_session(
+        &mut self,
+        session: SessionId,
+        terminal: &mut DefaultTerminal,
+    ) {
+        if !self.input_ui.text().is_empty() || !self.input_ui.attachments().is_empty() {
+            self.set_status("could not attach session: send or clear the draft first");
             return;
-        };
+        }
         // A saved session attaches as `/resume` does, with its checks, but
         // from any workspace. One the daemon has open and has not saved
         // yet, as a session just started, has no file to find: it is
