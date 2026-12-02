@@ -136,7 +136,25 @@ The starting session can answer a started session's questions with the tool's `a
 
 A frontend can choose the permission mode and model the sessions a session starts open in, for example auto mode for one lead session's workers. It also applies to sessions that session's subagents and workflow nodes start, and each started session keeps it, so the sessions it starts open the same way. The choice is saved with the starting session, so it survives the daemon restarting; without one, started sessions use your config. See [What started sessions run with](/protocol#what-started-sessions-run-with).
 
-The `sessions` tool doesn't refuse a session for the budget: a session started past it waits `queued` like a subagent run, and the tool's `list` and `wait` show its place in line. A turn that waits for a person, or for sessions or subagents it started, gives its slot back while it waits, so those can run, and its tools work on without one. A subagent waiting for an answer to its question gives its slot back too, so the session that answers it can run. Before its next model request or compaction either takes a slot again, in line: meanwhile its job shows `queued` again with its place in line. So no more than `agent_concurrency` started sessions and subagents make those requests at once; small side calls, such as a turn's title, aren't counted. The tool also caps how many sessions each session may have running or queued at once, at 64 (the highest `agent_concurrency` can be), since each is opened before its turn queues, and how deep they may nest, as the [MCP server's limits](/mcp-server#limits) do.
+The `sessions` tool doesn't refuse a session for the budget: a session started past it waits `queued` like a subagent run, and the tool's `list` and `wait` show its place in line. A turn that waits for a person, or for sessions or subagents it started, gives its slot back while it waits, so those can run, and its tools work on without one. A subagent waiting for an answer to its question gives its slot back too, so the session that answers it can run. Before its next model request or compaction either takes a slot again, in line: meanwhile its job shows `queued` again with its place in line. Small side calls, such as a turn's title, aren't counted.
+
+A Claude Code or Antigravity session's agent makes its own model requests, which Rho can't hold back. So its turn gives its slot back only while both hold:
+
+- the turn waits for sessions or subagents it started, or for a person to answer an approval or question that one of Rho's tools asks;
+- the agent waits in a call of a tool Rho serves it, such as `sessions` `wait`, or, on Antigravity, in an `await` of a call still running, with no tool call of its own in progress.
+
+The agent makes no request until it has the answer, while a call of its own, such as a Claude Code `Task` subagent, may. So an approval the agent asks for a tool call of its own keeps the slot: that call counts as in progress. The turn takes a slot again, in line, the job `queued` meanwhile, before each answer goes back to the agent, an Antigravity call's answer that it is still running included, since agy goes on while that call runs. It keeps that slot until it gives it back again.
+
+So no more than `agent_concurrency` started sessions and subagents make those requests at once, except that a Claude Code or Antigravity agent's requests can run without a slot:
+
+- after an Antigravity answer that had to go back before the slot came free, to reach agy within its 3-minute limit on an MCP call. The daemon logs a warning naming `behavior.agent_concurrency` and its limit, and the turn's transcript says so, once until the turn has a slot again. Until then the turn's later answers wait in no line: each takes a slot only if one is free at once, which ends the overrun, and goes back without waiting otherwise;
+- while a tool call of the agent's own that it started after the turn gave its slot back runs;
+- while a call the agent reported completed goes on working: a Claude Code Bash or `Task` call run in the background may report completed while its work, model requests included, goes on;
+- should the budget ever end a wait without a slot, which the daemon logs as an error.
+
+In each case, the turn takes a slot again before the next answer goes back.
+
+The tool also caps how many sessions each session may have running or queued at once, at 64 (the highest `agent_concurrency` can be), since each is opened before its turn queues, and how deep they may nest, as the [MCP server's limits](/mcp-server#limits) do.
 
 ### Workflow runs
 

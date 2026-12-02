@@ -71,6 +71,7 @@ mod acp_background;
 mod acp_instructions;
 mod acp_tools;
 mod acp_turns;
+mod agent_activity;
 mod answer_question;
 mod awaited;
 mod background;

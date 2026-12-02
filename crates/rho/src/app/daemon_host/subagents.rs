@@ -167,6 +167,11 @@ impl TurnLine {
         };
         (queued, listing)
     }
+
+    /// The budget's limit now: `behavior.agent_concurrency`.
+    pub(super) fn limit(&self) -> usize {
+        self.concurrency.total_limit()
+    }
 }
 
 /// A job's place in line, listed for `rho/job/list` until dropped.

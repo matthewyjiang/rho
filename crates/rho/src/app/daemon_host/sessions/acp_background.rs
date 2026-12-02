@@ -29,9 +29,14 @@
 //! them once, where the agent got the results, and a reopen replays them
 //! from the agent's journal. A card loses the typed side a Rho session's
 //! card keeps (the subagent's session to open), which the journal does not
-//! record. Nothing is sent into a turn while a served call runs
-//! ([`CallsInFlight`]): `process` `poll` or `agents` `status` may hand the
-//! agent the result itself, which a delivery would then send again.
+//! record. Nothing is sent into a turn while a served call runs, a parked
+//! one included, or while one of the agent's requests to the served tools
+//! has yet to get its answer
+//! ([`super::agent_activity::Activity::served_tools_busy`]): `process`
+//! `poll` or `agents` `status` may hand the agent the result itself, which a
+//! delivery would then send again, and a delivery sent while a call's
+//! answer waits to go back, as for a slot in the agent budget, would reach
+//! the agent ahead of it.
 //!
 //! How the session waits follows from whether the daemon wakes it
 //! ([`IdleDelivery`], decided as it opens; see [`idle_delivery`]):
@@ -72,7 +77,8 @@ use crate::{
 };
 
 use super::{
-    acp_tools::{CallsInFlight, ServedTools},
+    acp_tools::ServedTools,
+    agent_activity::AgentActivity,
     background::{SessionBackground, Sources},
 };
 
@@ -235,21 +241,25 @@ pub(super) struct TurnDelivery {
     delivery: BackgroundDelivery,
     messages: ParentMessageHandle,
     in_flight: Option<InFlight>,
-    /// The served calls running, which hold back what is sent mid-turn.
-    calls: CallsInFlight,
+    /// What the agent does with the served tools, which holds back what is
+    /// sent mid-turn.
+    activity: AgentActivity,
 }
 
 impl TurnDelivery {
-    /// Starts delivering `delivery` into a turn whose served calls `calls`
-    /// counts: the turn's side, and what its run takes, with what waits
-    /// rendered for its prompt.
-    pub(super) fn start(delivery: BackgroundDelivery, calls: CallsInFlight) -> (Self, TurnMailbox) {
+    /// Starts delivering `delivery` into a turn whose agent's use of the
+    /// served tools `activity` tells: the turn's side, and what its run
+    /// takes, with what waits rendered for its prompt.
+    pub(super) fn start(
+        delivery: BackgroundDelivery,
+        activity: AgentActivity,
+    ) -> (Self, TurnMailbox) {
         let (messages, inbox) = message_channel();
         let mut turn = Self {
             delivery,
             messages,
             in_flight: None,
-            calls,
+            activity,
         };
         let prompt_results = turn.due(Moment::TurnStart).map(|(message, in_flight)| {
             turn.in_flight = Some(in_flight);
@@ -265,8 +275,8 @@ impl TurnDelivery {
     }
 
     /// Sends each result into the turn as it arrives, one at a time, each
-    /// committed once the run delivered it, and none while a served call
-    /// runs. Returns once the run takes no more; cancel-safe, since a
+    /// committed once the run delivered it, and none while the served tools
+    /// are busy. Returns once the run takes no more; cancel-safe, since a
     /// delivery in flight stays for [`Self::finish`].
     async fn deliver(&mut self) {
         loop {
@@ -281,8 +291,11 @@ impl TurnDelivery {
                 continue;
             }
             // A call that hands the agent a result runs first; what it left
-            // is looked at once it, and every other call, ended.
-            self.calls.none().await;
+            // is looked at once it, and every other call, ended, and every
+            // answer went back.
+            self.activity
+                .until(|activity| !activity.served_tools_busy())
+                .await;
             // Subscribed before the look, so a result in between still
             // wakes the wait.
             let arrived = self.delivery.arrivals();

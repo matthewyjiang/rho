@@ -51,6 +51,27 @@ fn on_antigravity(
     environment: ClientEnvironment,
     parent: Option<SessionId>,
 ) -> SessionNewQuery {
+    on_runtime(AgentRuntime::Antigravity, sandbox, environment, parent)
+}
+
+/// A new daemon session on Claude Code in the sandbox's workspace, from
+/// `environment`, started by session `parent` if any.
+fn on_claude_code(
+    sandbox: &Sandbox,
+    environment: ClientEnvironment,
+    parent: Option<SessionId>,
+) -> SessionNewQuery {
+    on_runtime(AgentRuntime::ClaudeCli, sandbox, environment, parent)
+}
+
+/// A new daemon session on `runtime` in the sandbox's workspace, from
+/// `environment`, started by session `parent` if any.
+fn on_runtime(
+    runtime: AgentRuntime,
+    sandbox: &Sandbox,
+    environment: ClientEnvironment,
+    parent: Option<SessionId>,
+) -> SessionNewQuery {
     SessionNewQuery::new(
         SessionNewParams {
             cwd: sandbox.workspace.clone(),
@@ -61,7 +82,7 @@ fn on_antigravity(
             grant: None,
             worktree: false,
         },
-        Some(AgentRuntime::Antigravity),
+        Some(runtime),
     )
 }
 
@@ -726,10 +747,8 @@ async fn new_claude_session(
     client: &Client,
     environment: ClientEnvironment,
 ) -> SessionId {
-    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
-    opening.runtime = Some(AgentRuntime::ClaudeCli);
     client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNewQueried>(&on_claude_code(sandbox, environment, /*parent*/ None))
         .await
         .expect("the agent's session opens")
         .session
@@ -1314,3 +1333,6 @@ mod instructions;
 
 #[path = "daemon_acp_tools.rs"]
 mod tools;
+
+#[path = "daemon_acp_budget.rs"]
+mod budget;

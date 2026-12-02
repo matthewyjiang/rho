@@ -22,7 +22,8 @@ use super::{
         jobs::{JobId, JobRegistry, TurnEnd},
         wire::state_event,
     },
-    budget, cost,
+    budget::{self, Lending},
+    cost,
     engine::Engine,
     held_context::UnsentContext,
     marks,
@@ -247,7 +248,7 @@ impl TurnTask {
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
-                    let Ok(_slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
+                    let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
                     else {
                         return Ok(Ran::Cancelled);
                     };
@@ -273,6 +274,16 @@ impl TurnTask {
                             }
                         }
                     };
+                    // Its agent makes its own model requests, so it lends
+                    // its slot only while the agent waits on the served
+                    // tools alone. Boxed: nested unboxed, the agent's run
+                    // overflowed the daemon's worker stack ("thread
+                    // 'tokio-rt-worker' has overflowed its stack") on every
+                    // ACP turn in a debug build, failing 23 `daemon_cli`
+                    // ACP end-to-end tests with "the prompt starts a turn:
+                    // Closed".
+                    let lending = Lending::WhileAgentBlocked;
+                    let run = slot.run_budgeted(&session, lending, Box::pin(run));
                     tokio::pin!(run);
                     // No runtime of Rho's hears the daemon's stop
                     // (`handle.close()`), so the turn cancels its agent's
@@ -319,7 +330,8 @@ impl TurnTask {
                                 }
                             }
                         };
-                        slot.lend_while_waiting(&session, turn).await
+                        slot.run_budgeted(&session, Lending::WhileWaiting, turn)
+                            .await
                     };
                     within_limit(&session, limit, &cancel, turn).await
                 };

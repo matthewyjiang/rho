@@ -514,6 +514,10 @@ async fn open_runtime(
             // config leaves it, as a Rho session's are. The daemon wakes it
             // for their results as it would a Rho session opened so, which
             // gates `watch_pull_request` and peer notices as below.
+            // Shared with the served tools, which count the agent's activity
+            // on it and take a slot back for a turn that lent it before each
+            // answer to the agent (see `budget.rs`).
+            let model_slot = Arc::new(ModelSlot::default());
             let tools = acp_tools::ToolsSetup {
                 config: config.clone(),
                 config_path: config_path.clone(),
@@ -524,6 +528,7 @@ async fn open_runtime(
                 questions,
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),
+                model_slot: Arc::clone(&model_slot),
             };
             let turns = acp_turns::open(opening, external, opener, tools)?;
             return Ok(OpenedSession {
@@ -538,8 +543,10 @@ async fn open_runtime(
                 owner: None,
                 held_context: PromptContext::default(),
                 browser: None,
-                // Its agent's own process calls the model.
-                model_slot: Arc::default(),
+                // Its agent's own process calls the model, so no runtime
+                // waits on it: its turns lend and take back their slot
+                // around the agent's requests to the served tools instead.
+                model_slot,
             });
         }
         Err(rho) => rho,
