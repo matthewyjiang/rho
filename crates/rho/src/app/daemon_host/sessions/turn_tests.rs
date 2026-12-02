@@ -161,6 +161,7 @@ async fn loaded_session_under(
             owner: None,
             held_context: Default::default(),
             browser: None,
+            model_slot: Arc::default(),
         },
         /*auths*/ &[],
         &WakeDir::in_home(root),

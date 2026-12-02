@@ -292,6 +292,7 @@ impl SessionRuntime {
                 hooks: self.built.hooks.as_ref(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
+                model_requests: self.build.host.model_requests.clone(),
             },
             *max_steps,
         )

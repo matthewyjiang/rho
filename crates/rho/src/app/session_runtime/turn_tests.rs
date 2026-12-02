@@ -172,6 +172,7 @@ fn agent_runtime(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            model_requests: None,
         },
         /*max_steps*/ None,
     )

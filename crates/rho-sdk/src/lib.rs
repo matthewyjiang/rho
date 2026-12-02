@@ -155,6 +155,7 @@ pub mod provider;
 mod provider_steering;
 mod reasoning;
 mod request_context;
+mod request_gate;
 mod run;
 mod secret;
 mod session;
@@ -200,6 +201,7 @@ pub use persistence::{
 };
 pub use reasoning::{ParseReasoningLevelError, ReasoningLevel};
 pub use request_context::RequestContext;
+pub use request_gate::{ModelRequestGate, ModelRequestGateFuture, ModelRequestPermit};
 pub use run::{Run, SteeringHandle};
 pub use secret::SecretString;
 pub use session::{Session, SessionRequestPrefix, SessionState, UserInput};

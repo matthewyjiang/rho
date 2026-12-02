@@ -45,6 +45,10 @@ The provider receives the run's shared cancellation token. The runtime also race
 
 Provider events are forwarded in arrival order into the run event stream. Usage events are accumulated across steps. Raw reasoning is emitted as ephemeral `ReasoningDelta` events but is not copied into completed assistant history or snapshots. Provider-produced reasoning summaries may be persisted.
 
+## Admitting model requests
+
+`RhoBuilder::model_request_gate_shared(gate)` installs a host-owned `ModelRequestGate`. The runtime awaits `admit(&SessionId)` before every provider request attempt, retries included, and before each automatic compaction, and holds the `ModelRequestPermit` it returns until that attempt or compaction ends; a request's permit is dropped before any wait to retry. While a request waits, the run still takes steering and serves its background jobs, and a cancel ends the wait with the run cancelled. Hosts use it to bound how many requests run at once across runtimes. A gate must resolve once capacity frees, never on the request it admits, and a dropped wait must give back anything it took. Without a gate, requests go at once.
+
 ## Provider-native replay and handoff
 
 `ProviderContextBlock` can contain opaque provider-native data. Each block is tagged with the exact `ModelIdentity` that produced it. Canonical `ModelRequest` history still contains these tagged blocks so an adapter can lower enriched messages. The adapter must use the handoff helpers or equivalent `ProviderContextBlock::is_replayable_to` filtering before constructing an upstream wire request:

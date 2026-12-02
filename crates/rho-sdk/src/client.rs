@@ -189,6 +189,7 @@ pub struct RhoBuilder {
     force_publish_live_history: bool,
     tool_visibility: Option<Arc<dyn crate::tool::ToolVisibility>>,
     request_context: Option<Arc<dyn crate::RequestContext>>,
+    model_request_gate: Option<Arc<dyn crate::ModelRequestGate>>,
 }
 
 impl RhoBuilder {
@@ -209,6 +210,13 @@ impl RhoBuilder {
     /// owns persistence; conversation history and compaction input stay unchanged.
     pub fn request_context(mut self, source: impl crate::RequestContext + 'static) -> Self {
         self.request_context = Some(Arc::new(source));
+        self
+    }
+
+    /// Installs the gate every provider request waits on before it is sent
+    /// (see [`crate::ModelRequestGate`]). Without one, requests go at once.
+    pub fn model_request_gate_shared(mut self, gate: Arc<dyn crate::ModelRequestGate>) -> Self {
+        self.model_request_gate = Some(gate);
         self
     }
 
@@ -474,6 +482,7 @@ impl RhoBuilder {
             tool_visibility: self.tool_visibility,
             checkpoint_store: None,
             request_context: self.request_context,
+            model_request_gate: self.model_request_gate,
         })
     }
 }
@@ -511,6 +520,8 @@ pub struct Rho {
     /// Per-session step checkpoints; see [`crate::Session::set_checkpoint_store`].
     pub(crate) checkpoint_store: Option<Arc<dyn crate::SessionStore>>,
     pub(crate) request_context: Option<Arc<dyn crate::RequestContext>>,
+    /// Waited on before each provider request; `None` sends them at once.
+    pub(crate) model_request_gate: Option<Arc<dyn crate::ModelRequestGate>>,
 }
 
 impl Rho {

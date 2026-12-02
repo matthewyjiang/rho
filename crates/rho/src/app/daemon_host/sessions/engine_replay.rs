@@ -73,7 +73,11 @@ pub(super) async fn read(
     .await?;
     let ended = run.and_then(|job| match &job.state {
         JobState::Ended(end) => Some(end.clone()),
-        JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
+        JobState::Idle
+        | JobState::Queued
+        | JobState::Running
+        | JobState::Requeued
+        | JobState::WaitingForInput => None,
     });
     let feed = replay(&status, &events, permission_mode, ended);
     feed.close(DetachReason::NotLoaded);

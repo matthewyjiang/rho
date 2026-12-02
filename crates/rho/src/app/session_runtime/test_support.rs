@@ -280,6 +280,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             session_use: super::SessionUse::Run(crate::app::session_assembly::SignIn::Required),
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,
             cache_warming: crate::app::session_runtime::CacheWarming::None,
+            model_requests: None,
         },
         run: RunShape {
             role: SessionRole::Daemon,

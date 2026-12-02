@@ -214,6 +214,63 @@ async fn a_started_session_lends_its_slot_to_the_subagents_it_waits_on() {
     );
 }
 
+// Covers: a started session's turn that lent its slot to a subagent it
+// started takes a slot again before its next model request: with a one-slot
+// budget, while the subagent runs, the turn's job is `queued` again, first
+// in line, and the turn ends once the subagent frees the slot.
+// Owner: daemon shared agent budget, started-session model requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_sessions_model_request_waits_for_a_slot() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let child = start_child(&sandbox, &client, &parent).await;
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": blocked().to_string()},
+    });
+
+    sandbox.prompt_tool_call(&client, &child, &delegate).await;
+    let waiting = sandbox
+        .poll_until(
+            "the turn to wait for a slot while its subagent runs",
+            async || {
+                let jobs = client
+                    .request::<JobList>(&JobListParams {})
+                    .await
+                    .unwrap()
+                    .jobs;
+                let turn = jobs
+                    .iter()
+                    .find(|job| job.session.as_ref() == Some(&child))?;
+                let subagent = jobs
+                    .iter()
+                    .find(|job| job.parent.as_ref() == Some(&turn.id))?;
+                (subagent.state == JobState::Running && turn.state == JobState::Queued)
+                    .then_some(turn.queue)
+            },
+        )
+        .await;
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    let ended = settled_job(&sandbox, &client, &child).await;
+
+    assert_eq!(
+        (waiting, ended.state),
+        (
+            Some(QueuePlace {
+                budget: Budget::AgentConcurrency,
+                limit: 1,
+                position: 1,
+            }),
+            JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a started session's turn waiting for a person lends its slot, so
 // with a one-slot budget another started session runs meanwhile, while the
 // first still waits for its answer (#1714).

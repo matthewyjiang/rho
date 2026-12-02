@@ -309,8 +309,7 @@ impl TurnTask {
                                 }
                             }
                         };
-                        slot.lend_while_waiting(&session.jobs, &session.job, turn)
-                            .await
+                        slot.lend_while_waiting(&session, turn).await
                     };
                     within_limit(&session, limit, &cancel, turn).await
                 };

@@ -262,6 +262,9 @@ struct LoadedSession {
     /// The session's way to the daemon's browser, when the daemon has one,
     /// whose changes [`browser`] reports to the feed.
     browser: Option<crate::browser::SessionBrowser>,
+    /// The agent budget's say over its turns' model requests (see
+    /// `budget.rs`).
+    model_slot: Arc<budget::ModelSlot>,
     /// Shared inventory handles; reads never wait for the active turn.
     mcp: Mutex<crate::app::session_mcp::SessionMcp>,
     /// The session's background processes, workflow runs and subagents;
@@ -389,6 +392,7 @@ impl LoadedSession {
             owner,
             held_context,
             browser,
+            model_slot,
         } = opened;
         let parts = match engine {
             Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
@@ -429,6 +433,7 @@ impl LoadedSession {
             background,
             feed,
             browser,
+            model_slot,
             job,
             jobs,
             engine: Arc::new(tokio::sync::Mutex::new(Some(engine))),
