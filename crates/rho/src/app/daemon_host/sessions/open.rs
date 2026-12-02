@@ -53,6 +53,7 @@ use super::{
     setup::{Base, Setup},
     Owner,
 };
+use crate::acp_runtime::person::Attendance;
 use crate::{
     agent::{AgentCapabilities, AgentCatalog, AgentDefinition, DEFAULT_AGENT_ID},
     app::{
@@ -188,6 +189,9 @@ enum Purpose<'a> {
         sign_in: SignIn,
         setup: SessionSetup,
         services: RunServices<'a>,
+        /// Whether a person answers what an agent of another runtime that
+        /// runs the session asks.
+        attendance: Attendance,
     },
     /// Only reading what it saved.
     Read,
@@ -269,6 +273,7 @@ pub(super) async fn open_session(
         Opening::Fork(parent) => Base::Forked(parent),
     };
     let setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let attendance = attendance(&opening, with).map_err(open_failed)?;
     let sign_in = match with.setup.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
@@ -281,6 +286,7 @@ pub(super) async fn open_session(
             sign_in,
             setup: with.setup.clone(),
             services,
+            attendance,
         },
         subagents.pool_for(job.clone()),
         settings,
@@ -288,6 +294,22 @@ pub(super) async fn open_session(
     )
     .await
     .map_err(open_failed)
+}
+
+/// Whether a person attends the session `opening` opens as `with` says: one
+/// a person opened, under no session-control limit, and that no session
+/// started, now or when it was saved. An agent of another runtime asks that
+/// person what its policy leaves to one; nobody answers in a session an
+/// agent started or opened.
+fn attendance(opening: &Opening, with: &OpenWith) -> anyhow::Result<Attendance> {
+    let started = match opening {
+        Opening::New { started_by, .. } => started_by.is_some(),
+        Opening::Saved(stored) | Opening::Fork(stored) => stored.started_by()?.is_some(),
+    };
+    Ok(match (with.grant.is_root(), started) {
+        (true, false) => Attendance::Attended,
+        (true, true) | (false, _) => Attendance::Unattended,
+    })
 }
 
 /// The error for a session the daemon could not open: `SignInRequired`
@@ -391,13 +413,19 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, services) = match purpose {
+    let (session_use, requested, services, attendance) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
             services,
-        } => (SessionUse::Run(sign_in), setup, Some(services)),
-        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None),
+            attendance,
+        } => (SessionUse::Run(sign_in), setup, Some(services), attendance),
+        Purpose::Read => (
+            SessionUse::Read,
+            SessionSetup::default(),
+            None,
+            Attendance::Unattended,
+        ),
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
@@ -470,7 +498,7 @@ async fn open_runtime(
                     "unsaved session: it keeps its conversation between turns",
                 ));
             }
-            let turns = acp_turns::open(opening, external)?;
+            let turns = acp_turns::open(opening, external, attendance)?;
             return Ok(OpenedSession {
                 engine: Engine::Acp(Box::new(turns)),
                 config,

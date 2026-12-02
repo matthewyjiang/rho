@@ -66,6 +66,7 @@ use engine::Engine;
 use opening::EngineParts;
 use owner::Owner;
 
+mod acp_asks;
 mod acp_turns;
 mod answer_question;
 mod awaited;

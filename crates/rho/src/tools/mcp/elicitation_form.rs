@@ -32,7 +32,7 @@ use rmcp::model::{
 /// into the declared type. Both are declines: a half-built form asks the user
 /// the wrong question, and a wrongly typed answer breaks the server's contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FormError {
+pub(crate) struct FormError {
     reason: String,
 }
 
@@ -43,7 +43,7 @@ impl FormError {
         }
     }
 
-    pub(super) fn reason(&self) -> &str {
+    pub(crate) fn reason(&self) -> &str {
         &self.reason
     }
 }
@@ -76,13 +76,13 @@ struct FormField {
 /// One elicitation schema, prepared as questions plus the typing rules needed to
 /// read the answers back.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ElicitationForm {
+pub(crate) struct ElicitationForm {
     questions: Vec<HostQuestion>,
     fields: Vec<FormField>,
 }
 
 impl ElicitationForm {
-    pub(super) fn from_schema(schema: &ElicitationSchema) -> Result<Self, FormError> {
+    pub(crate) fn from_schema(schema: &ElicitationSchema) -> Result<Self, FormError> {
         if schema.properties.is_empty() {
             return Err(FormError::new(
                 "elicitation schema declares no properties to ask about",
@@ -104,7 +104,7 @@ impl ElicitationForm {
         Ok(Self { questions, fields })
     }
 
-    pub(super) fn questions(&self) -> &[HostQuestion] {
+    pub(crate) fn questions(&self) -> &[HostQuestion] {
         &self.questions
     }
 
@@ -113,7 +113,7 @@ impl ElicitationForm {
     /// An optional field the user left empty is omitted rather than sent as an
     /// empty string, because the schema means "absent", not "blank". A required
     /// field left empty fails the whole form.
-    pub(super) fn content(
+    pub(crate) fn content(
         &self,
         response: &HostInputResponse,
     ) -> Result<serde_json::Value, FormError> {

@@ -133,6 +133,23 @@
           "type": "object"
         },
         {
+          "description": "An agent on another runtime that runs the session's turns, such as\nClaude Code (`claude-cli`) or Antigravity (`antigravity`), asking\nbefore one of its own tools: a trust boundary Rho does not fence\nitself.",
+          "properties": {
+            "kind": {
+              "const": "external_agent",
+              "type": "string"
+            },
+            "runtime": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "runtime"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -6370,6 +6387,23 @@
             "kind",
             "action",
             "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of an [`ApprovalSource::ExternalAgent`]'s own tool calls, which\nthe agent describes as `title`, such as a command line or the file\nan edit writes.",
+          "properties": {
+            "kind": {
+              "const": "agent_tool",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "title"
           ],
           "type": "object"
         },

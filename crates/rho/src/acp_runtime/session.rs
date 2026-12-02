@@ -139,6 +139,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             inbox: &mut request.parent_messages,
             renderer,
             sink,
+            person: request.overrides.person.as_ref(),
         },
     );
     tokio::pin!(driver);
@@ -275,6 +276,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
                     inbox: &mut request.parent_messages,
                     renderer: &mut renderer,
                     sink: &mut sink,
+                    person: request.overrides.person.as_ref(),
                 },
             )
             .await

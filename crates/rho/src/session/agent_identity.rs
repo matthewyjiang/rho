@@ -144,6 +144,15 @@ pub(super) fn read_engine(path: &Path) -> anyhow::Result<Option<SessionEngine>> 
     }
 }
 
+/// The session that started this one through session control, by id, as
+/// its header records it; `None` for one nothing started that way.
+pub(super) fn read_started_by(path: &Path) -> anyhow::Result<Option<String>> {
+    match read_header(path)? {
+        SessionEntry::Session { started_by, .. } => Ok(started_by),
+        _ => anyhow::bail!("session file does not start with session metadata"),
+    }
+}
+
 /// The session a fork forks, or `None` for a session that is not a fork.
 pub(super) fn read_forked_from(path: &Path) -> anyhow::Result<Option<SessionTarget>> {
     match read_header(path)? {

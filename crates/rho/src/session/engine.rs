@@ -197,6 +197,12 @@ impl Session {
         agent_identity::read_engine(&self.path)
     }
 
+    /// The session that started this one through session control, by id;
+    /// `None` for one a person or an agent outside any session opened.
+    pub(crate) fn started_by(&self) -> anyhow::Result<Option<String>> {
+        agent_identity::read_started_by(&self.path)
+    }
+
     /// Saves `prompt` as the first message of a session another engine
     /// runs on `model`, as the run starts.
     pub(crate) fn save_engine_prompt(

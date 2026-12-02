@@ -11,9 +11,12 @@
 //! session's feed replays as it reopens. A turn shows clients what its run
 //! records, mapped as an external subagent run's is ([`ExternalEvents`]).
 //!
-//! The agent runs as it was bound, in the permission mode it was bound in,
-//! with its own tools, model and context: Rho's settings, tree, compaction,
-//! steering, MCP servers and hooks do not reach it (see `engine.rs`).
+//! The agent runs as it was bound, with its own tools, model and context:
+//! Rho's tree, compaction, steering, MCP servers and hooks do not reach it
+//! (see `engine.rs`). Its permission mode, and an Antigravity agent's model,
+//! change from the next turn on; the session's folder keeps them
+//! ([`AGENT_SETTINGS_FILE`]). A person who attends the session answers what
+//! the agent asks them (see `acp_asks.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -26,12 +29,14 @@ use rho_tools::cancellation::RunCancellation;
 use tokio::sync::mpsc;
 
 use super::{
+    acp_asks::{AllowedForSession, TurnAsks},
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
     turn::{DaemonView, Ran},
 };
 use crate::{
+    acp_runtime::person::{Attendance, Person},
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, wire::state_event},
@@ -39,21 +44,43 @@ use crate::{
         session_events::{external_options, runtime_model, ExternalEvents},
     },
     cli_runtime::status_sink::RunObserver,
+    permission::PermissionMode,
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart},
     session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
     session_environment::Ambient,
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
+/// The settings a session an agent runs keeps in its folder, which its
+/// turns take over the agent's bound ones.
+const AGENT_SETTINGS_FILE: &str = "settings.json";
+
+/// What [`AGENT_SETTINGS_FILE`] keeps.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct AgentSettings {
+    /// [`PermissionMode::as_str`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+}
+
 /// Opens what runs the turns of the session `opening` names, which `agent`,
-/// on an external runtime, runs: a new session's file is written now.
-pub(super) fn open(opening: Opening, agent: ExternalAgent) -> anyhow::Result<AcpTurns> {
+/// on an external runtime, runs, `attendance` saying whether a person
+/// answers what it asks: a new session's file is written now.
+pub(super) fn open(
+    opening: Opening,
+    mut agent: ExternalAgent,
+    attendance: Attendance,
+) -> anyhow::Result<AcpTurns> {
+    // Refused here, not as every turn starts.
+    agent.set_permission_mode(agent.permission_mode(), attendance)?;
     let workspace = opening.cwd().to_path_buf();
     match opening {
         Opening::New { started_by, .. } => AcpTurns::create(
             SessionId::new(),
             workspace,
-            agent,
+            (agent, attendance),
             SessionProvenance {
                 origin: SessionOrigin::Daemon,
                 parent: None,
@@ -64,7 +91,7 @@ pub(super) fn open(opening: Opening, agent: ExternalAgent) -> anyhow::Result<Acp
             let engine = file
                 .engine()?
                 .ok_or_else(|| anyhow::anyhow!("the session was saved by Rho's own loop"))?;
-            AcpTurns::reopen(file, engine, agent)
+            AcpTurns::reopen(file, engine, (agent, attendance))
         }
         Opening::Fork(_) => anyhow::bail!(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
@@ -85,6 +112,8 @@ pub(super) struct AcpTurns {
     model: ModelIdentity,
     /// The agent's own session, once a turn started one.
     agent_session: Option<String>,
+    attendance: Attendance,
+    allowed: AllowedForSession,
 }
 
 impl AcpTurns {
@@ -93,7 +122,7 @@ impl AcpTurns {
     pub(super) fn create(
         id: SessionId,
         workspace: PathBuf,
-        agent: ExternalAgent,
+        (agent, attendance): (ExternalAgent, Attendance),
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
         let (file, artifacts) = StoredSession::create_on_agent(
@@ -115,6 +144,8 @@ impl AcpTurns {
             artifacts,
             history: Vec::new(),
             agent_session: None,
+            attendance,
+            allowed: AllowedForSession::default(),
         })
     }
 
@@ -124,7 +155,7 @@ impl AcpTurns {
     pub(super) fn reopen(
         file: StoredSession,
         engine: SessionEngine,
-        agent: ExternalAgent,
+        (mut agent, attendance): (ExternalAgent, Attendance),
     ) -> anyhow::Result<Self> {
         let artifacts = match engine {
             SessionEngine::AcpSession { artifacts, .. } => {
@@ -141,6 +172,7 @@ impl AcpTurns {
             .collect();
         let agent_session = subagent::read_status(&artifacts.join(RESULT_FILE_NAME))
             .and_then(|status| status.runtime_session_id);
+        restore_settings(&mut agent, attendance, &artifacts);
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
@@ -150,6 +182,8 @@ impl AcpTurns {
             artifacts,
             history,
             agent_session,
+            attendance,
+            allowed: AllowedForSession::default(),
         })
     }
 
@@ -180,15 +214,52 @@ impl AcpTurns {
         self.agent.agent().id().as_str()
     }
 
-    /// The options the session shows: the agent's model and mode, which
-    /// nobody changes.
+    /// The options the session shows: the agent's model, and its mode
+    /// among those its runtime's fence takes.
     pub(super) fn options(&self) -> wire::SessionOptions {
         let identity = self.agent.agent().artifact_identity();
-        external_options(
+        let mut options = external_options(
             &identity.provider,
             identity.model.as_deref(),
             self.agent.permission_mode().into(),
-        )
+        );
+        options.permission_mode.available = self
+            .agent
+            .permission_modes(self.attendance)
+            .into_iter()
+            .map(wire::PermissionMode::from)
+            .collect();
+        options
+    }
+
+    /// Runs later turns in `mode`, kept with the session; one the agent's
+    /// runtime refuses is refused, and the mode stays as it was.
+    pub(super) fn set_permission_mode(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
+        self.agent.set_permission_mode(mode, self.attendance)?;
+        self.keep_settings()
+    }
+
+    /// Runs later turns on `model`, kept with the session, for an agent
+    /// whose runtime takes a model per run; refused for another. The agent
+    /// refuses a model it does not offer as the next turn starts.
+    pub(super) fn set_model(&mut self, model: String) -> anyhow::Result<()> {
+        if !self.agent.set_model(model) {
+            anyhow::bail!("its agent's definition alone sets its model");
+        }
+        self.model = model_of(&self.agent);
+        self.keep_settings()
+    }
+
+    /// Saves the agent's mode and model in the session's folder.
+    fn keep_settings(&self) -> anyhow::Result<()> {
+        let settings = AgentSettings {
+            permission_mode: Some(self.agent.permission_mode().as_str().to_owned()),
+            model: self.agent.agent().artifact_identity().model,
+        };
+        subagent::ensure_private_directory(&self.artifacts)?;
+        let path = self.artifacts.join(AGENT_SETTINGS_FILE);
+        std::fs::write(&path, serde_json::to_vec(&settings)?)
+            .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
     }
 
     /// The feed of the session, its turns recorded on `job`: what the
@@ -250,7 +321,19 @@ impl AcpTurns {
             self.history.pop();
             return Err(failed(format!("could not save the prompt: {error:#}")));
         }
-        let (status, reply) = self.run(view, sent, environment, cancel).await?;
+        let (status, reply, left_plan_for) = self.run(view, sent, environment, cancel).await?;
+        // The agent left plan mode as the person approved: so do its later
+        // turns, and the session's clients see it.
+        if let Some(mode) = left_plan_for {
+            if let Err(error) = self.set_permission_mode(mode) {
+                tracing::warn!(
+                    session = %self.id,
+                    error = format!("{error:#}"),
+                    "could not keep the mode an approved plan moved the agent to"
+                );
+            }
+            view.session.feed.update_options(self.options());
+        }
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
@@ -290,15 +373,17 @@ impl AcpTurns {
         }
     }
 
-    /// Runs the agent once on `prompt`, showing what it records, and
-    /// returns its final status and its reply, if it gave one.
+    /// Runs the agent once on `prompt`, showing what it records and
+    /// putting what it asks to the person who attends the session, and
+    /// returns its final status, its reply, if it gave one, and the mode a
+    /// plan the person approved moved it to.
     async fn run(
-        &self,
+        &mut self,
         view: &mut DaemonView,
         prompt: String,
         environment: Ambient,
         cancel: &CancellationToken,
-    ) -> Result<(RunStatus, Option<String>), wire::TurnError> {
+    ) -> Result<(RunStatus, Option<String>, Option<PermissionMode>), wire::TurnError> {
         let output_file = self.artifacts.join(RESULT_FILE_NAME);
         // Each turn after the first continues the journal.
         let journal = match self.artifacts.join(ATTACHMENT_FILE_NAME).exists() {
@@ -332,12 +417,23 @@ impl AcpTurns {
             environment,
         };
         let resume = self.agent_session.clone();
+        let (person, mut person_asks) = match self.attendance {
+            Attendance::Attended => {
+                let (person, asks) = Person::channel();
+                (Some(person), Some(asks))
+            }
+            Attendance::Unattended => (None, None),
+        };
+        let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
+        let agent = &self.agent;
+        let allowed = &mut self.allowed;
         let run = async move {
-            let mut launch = self.agent.launch(inputs);
+            let mut launch = agent.launch(inputs);
             let overrides = launch.overrides_mut();
             overrides.observer = Some(observer);
             overrides.resume = resume;
             overrides.journal = journal;
+            overrides.person = person;
             launch.run().await
         };
         tokio::pin!(run);
@@ -350,7 +446,12 @@ impl AcpTurns {
                     cancelled = true;
                     cancellation.cancel();
                 }
+                // Before asks: an ask names a tool call the run showed.
                 Some(news) = heard.recv() => show(view, news, &mut reply),
+                Some(asked) = async { person_asks.as_mut()?.recv().await } => {
+                    asks.put(&view.session, asked, allowed);
+                }
+                Some(answer) = asks.answer() => asks.answered(answer, allowed),
                 ran = &mut run => break ran,
             }
         };
@@ -360,7 +461,7 @@ impl AcpTurns {
         }
         ran.map_err(|error| failed(format!("{error:#}")))?;
         let status = status.borrow().clone();
-        Ok((status, reply))
+        Ok((status, reply, asks.left_plan_for))
     }
 }
 
@@ -407,6 +508,40 @@ impl RunObserver for TurnObserver {
         if let Some(reply) = reply {
             let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
         }
+    }
+}
+
+/// Takes back into `agent` the settings the session's folder `artifacts`
+/// keeps, each its runtime still takes; one it does not, or a folder that
+/// cannot be read, leaves the agent's bound setting.
+fn restore_settings(agent: &mut ExternalAgent, attendance: Attendance, artifacts: &Path) {
+    let path = artifacts.join(AGENT_SETTINGS_FILE);
+    let settings = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<AgentSettings>(&bytes).map_err(anyhow::Error::from),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => Err(error.into()),
+    };
+    let restored = settings.and_then(
+        |AgentSettings {
+             permission_mode,
+             model,
+         }| {
+            if let Some(mode) = permission_mode {
+                let mode = mode.parse::<PermissionMode>()?;
+                agent.set_permission_mode(mode, attendance)?;
+            }
+            if let Some(model) = model {
+                agent.set_model(model);
+            }
+            Ok(())
+        },
+    );
+    if let Err(error) = restored {
+        tracing::warn!(
+            path = %path.display(),
+            error = format!("{error:#}"),
+            "could not restore the session's agent settings; keeping the agent's"
+        );
     }
 }
 

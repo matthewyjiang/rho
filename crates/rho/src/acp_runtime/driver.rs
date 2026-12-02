@@ -1,8 +1,10 @@
 //! Foreground ACP driver. All terminal writes remain in session::settle.
 
 use super::{
+    elicitation::AgentForm,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
-    permission::{choose_option, is_allowed},
+    permission::{choose_option, is_allowed, Asking, PermissionDecision},
+    person::{Attendance, Person, PersonAnswer, PersonAsk},
     policy::AcpAgentPolicy,
     steering,
     turn::{classify_stop, TurnClassification},
@@ -18,14 +20,15 @@ use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
-        CancelNotification, NewSessionRequest, NewSessionResponse, RequestPermissionOutcome,
-        RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
-        ResumeSessionResponse, SessionNotification, SessionUpdate, ToolCallContent, ToolCallId,
-        ToolCallStatus,
+        CancelNotification, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
+        NewSessionRequest, NewSessionResponse, RequestPermissionOutcome, RequestPermissionRequest,
+        RequestPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
+        SessionNotification, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus,
     },
     v1::{ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
 };
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::display::NotificationDelivery;
 use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
@@ -106,6 +109,9 @@ pub(super) struct DriverContext<'a> {
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
     pub(super) sink: &'a mut StatusSink,
+    /// Who answers what the agent asks a person; `None` when nobody
+    /// attends the run.
+    pub(super) person: Option<&'a Person>,
 }
 
 pub(super) async fn run<P: AcpAgentPolicy>(
@@ -121,7 +127,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         inbox,
         renderer,
         sink,
+        person,
     } = context;
+    let attendance = match person {
+        Some(_) => Attendance::Attended,
+        None => Attendance::Unattended,
+    };
     // Reborrow so a post-connection cancel outcome can still render.
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let policy = Arc::new(Mutex::new(policy));
@@ -145,7 +156,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let features = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                result = handshake::initialize(&cx, &policy) => result?,
+                result = handshake::initialize(&cx, &policy, attendance) => result?,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
             // Only startup is bounded: once the session exists, turns have
@@ -191,7 +202,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person }, &events_tx, &mut events_rx).await
         }).await;
     match outcome {
         Ok(outcome) => Ok(outcome),
@@ -297,6 +308,7 @@ async fn turns<P: AcpAgentPolicy>(
         inbox,
         renderer,
         sink,
+        person,
         ..
     } = context;
     let session_id = session.session_id().to_string();
@@ -313,6 +325,8 @@ async fn turns<P: AcpAgentPolicy>(
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
     let mut tracking = UpdateTracking::default();
+    // What the agent asked the person and waits on, answered as each settles.
+    let mut asks = FuturesUnordered::new();
     let mut steering = if features.steering && inbox.is_some() {
         Steering::Idle
     } else {
@@ -349,7 +363,8 @@ async fn turns<P: AcpAgentPolicy>(
             },
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
-                    dispatch_update(dispatch.into_raw(), policy, renderer, sink, &mut tracking, cancelled_by_us, events_tx).await?;
+                    let asking = Asker { person, cancellation, cancelled_by_us };
+                    asks.extend(dispatch_update(dispatch.into_raw(), policy, renderer, sink, &mut tracking, asking, events_tx).await?);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
                             let request = steering::request(session.session_id(), &frame_parent_message(&text))?;
@@ -402,6 +417,7 @@ async fn turns<P: AcpAgentPolicy>(
                 }
                 _ => return Err(error("acp: unhandled session message")),
             },
+            Some(settled) = asks.next() => settle_ask(settled, policy, &mut tracking)?,
             Some(event) = events_rx.recv() => render(renderer, sink, event),
             _ = connection.incoming_closed() => return Err(error("acp: connection closed before session/prompt response")),
         }
@@ -474,15 +490,139 @@ fn is_turn_content(update: &SessionUpdate) -> bool {
     }
 }
 
-async fn dispatch_update<P: AcpAgentPolicy>(
+/// Who a session's asks go to while one update is dispatched.
+#[derive(Clone, Copy)]
+struct Asker<'a> {
+    person: Option<&'a Person>,
+    cancellation: &'a RunCancellation,
+    /// The turn is being cancelled: every ask is answered `cancelled`.
+    cancelled_by_us: bool,
+}
+
+/// An ask put to the person, settled once they answer, the run stops, or
+/// the ask is withdrawn.
+type PendingAsk<'a> = Pin<Box<dyn Future<Output = SettledAsk> + Send + 'a>>;
+
+/// An ask the person settled, with the request it answers.
+struct SettledAsk {
+    reply: AskReply,
+    /// `None` when nobody answers any more.
+    answer: Option<PersonAnswer>,
+}
+
+enum AskReply {
+    Permission {
+        responder: Responder<RequestPermissionResponse>,
+        request: Box<RequestPermissionRequest>,
+        asking: Asking,
+    },
+    Form {
+        responder: Responder<CreateElicitationResponse>,
+        form: AgentForm,
+    },
+}
+
+impl<'a> Asker<'a> {
+    /// `ask` put to `person`, settled as `reply` once they answer.
+    fn put(self, person: &Person, ask: PersonAsk, reply: AskReply) -> PendingAsk<'a> {
+        let answer = person.ask(ask);
+        let cancellation = self.cancellation;
+        Box::pin(async move {
+            let answer = tokio::select! {
+                biased;
+                // A stopped run takes no answer; the agent hears `cancelled`.
+                _ = cancellation.cancelled() => None,
+                answer = answer => answer,
+            };
+            SettledAsk { reply, answer }
+        })
+    }
+}
+
+/// Answers the agent's request the person settled. A plan they approved
+/// first moves the policy to the mode the agent leaves plan mode for, so
+/// the agent's switch to it keeps the run.
+fn settle_ask<P: AcpAgentPolicy>(
+    settled: SettledAsk,
+    policy: &Mutex<P>,
+    tracking: &mut UpdateTracking,
+) -> Result<(), Error> {
+    let SettledAsk { reply, answer } = settled;
+    match reply {
+        AskReply::Permission {
+            responder,
+            request,
+            asking,
+        } => {
+            let outcome = match answer {
+                Some(PersonAnswer::Allow) => {
+                    let approved = match asking {
+                        Asking::Tool => true,
+                        Asking::PlanExit => policy.lock().expect("ACP policy").leave_plan(),
+                    };
+                    let decision = match approved {
+                        true => PermissionDecision::AllowOnce,
+                        false => PermissionDecision::Reject,
+                    };
+                    choose_option(decision, &request.options)
+                }
+                Some(PersonAnswer::Deny | PersonAnswer::Form(_)) => {
+                    choose_option(PermissionDecision::Reject, &request.options)
+                }
+                None => RequestPermissionOutcome::Cancelled,
+            };
+            if !is_allowed(&outcome, &request.options) {
+                tracking
+                    .rejected
+                    .insert(request.tool_call.tool_call_id.clone());
+            }
+            responder.respond(RequestPermissionResponse::new(outcome))
+        }
+        AskReply::Form { responder, form } => responder.respond(form.response(answer)),
+    }
+}
+
+/// What the person is asked for `request`, as `asking` says.
+fn person_ask(request: &RequestPermissionRequest, asking: Asking) -> PersonAsk {
+    let call = &request.tool_call;
+    let tool_call = call.tool_call_id.to_string();
+    match asking {
+        Asking::Tool => PersonAsk::Tool {
+            tool_call,
+            title: call
+                .fields
+                .title
+                .clone()
+                .unwrap_or_else(|| "a tool call".to_owned()),
+        },
+        Asking::PlanExit => PersonAsk::PlanExit {
+            tool_call,
+            plan: call
+                .fields
+                .raw_input
+                .as_ref()
+                .and_then(|input| input.get("plan"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        },
+    }
+}
+
+/// Handles one session message, and returns what it asked the person,
+/// which the turn waits on alongside its updates.
+async fn dispatch_update<'a, P: AcpAgentPolicy>(
     dispatch: Dispatch,
     policy: &Mutex<P>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
     tracking: &mut UpdateTracking,
-    cancelled_by_us: bool,
+    asker: Asker<'a>,
     events: &mpsc::UnboundedSender<AgentEvent>,
-) -> Result<(), Error> {
+) -> Result<Option<PendingAsk<'a>>, Error> {
+    let cancelled_by_us = asker.cancelled_by_us;
+    // At most one request per message; the closures below share it.
+    let pending = Mutex::new(None);
     MatchDispatch::new(dispatch)
         .if_notification(async |notification: SessionNotification| {
             let (mut update, required_mode, status) = {
@@ -510,16 +650,29 @@ async fn dispatch_update<P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let outcome = if cancelled_by_us {
-                RequestPermissionOutcome::Cancelled
-            } else {
-                choose_option(
-                    policy
-                        .lock()
-                        .expect("ACP policy")
-                        .decide_permission(&request),
-                    &request.options,
-                )
+            let decision = policy
+                .lock()
+                .expect("ACP policy")
+                .decide_permission(&request);
+            let outcome = match (decision, asker.person) {
+                _ if cancelled_by_us => RequestPermissionOutcome::Cancelled,
+                (PermissionDecision::AskPerson(asking), Some(person)) => {
+                    let ask = person_ask(&request, asking);
+                    let reply = AskReply::Permission {
+                        responder,
+                        request: Box::new(request),
+                        asking,
+                    };
+                    *pending.lock().expect("pending ask") = Some(asker.put(person, ask, reply));
+                    return Ok(());
+                }
+                // Nobody attends to ask: it fails closed.
+                (
+                    PermissionDecision::AskPerson(_)
+                    | PermissionDecision::AllowOnce
+                    | PermissionDecision::Reject,
+                    _,
+                ) => choose_option(decision, &request.options),
             };
             if !is_allowed(&outcome, &request.options) {
                 tracking
@@ -529,9 +682,26 @@ async fn dispatch_update<P: AcpAgentPolicy>(
             responder.respond(RequestPermissionResponse::new(outcome))
         })
         .await
+        .if_request(async |request: CreateElicitationRequest, responder| {
+            // Only a run a person attends advertised forms.
+            let Some(person) = asker.person.filter(|_| !cancelled_by_us) else {
+                return responder
+                    .respond(CreateElicitationResponse::new(ElicitationAction::Cancel));
+            };
+            match AgentForm::of(&request) {
+                Ok((form, ask)) => {
+                    let reply = AskReply::Form { responder, form };
+                    *pending.lock().expect("pending ask") = Some(asker.put(person, ask, reply));
+                    Ok(())
+                }
+                Err(declined) => responder.respond(declined),
+            }
+        })
+        .await
         .if_request(async |request: UntypedMessage, responder| {
             answer_extension(policy, request, responder, events)
         })
         .await
-        .otherwise_ignore()
+        .otherwise_ignore()?;
+    Ok(pending.into_inner().expect("pending ask"))
 }

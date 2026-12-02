@@ -1,0 +1,171 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_bash_1",
+          "title": "`touch go`",
+          "kind": "execute",
+          "status": "pending",
+          "rawInput": {
+            "command": "touch go"
+          },
+          "_meta": {
+            "claudeCode": {
+              "toolName": "Bash"
+            }
+          }
+        }
+      },
+      {
+        "step": "permission",
+        "call": {
+          "toolCallId": "toolu_bash_1",
+          "title": "`touch go`",
+          "kind": "execute",
+          "rawInput": {
+            "command": "touch go"
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow-always",
+            "name": "Yes, and don't ask again for touch commands",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ]
+      },
+      {
+        "step": "extension",
+        "method": "elicitation/create",
+        "params": {
+          "mode": "form",
+          "sessionId": "scripted-session",
+          "toolCallId": "toolu_ask_1",
+          "message": "Which color?",
+          "requestedSchema": {
+            "type": "object",
+            "properties": {
+              "question_0": {
+                "type": "string",
+                "title": "Color",
+                "oneOf": [
+                  {
+                    "const": "Red",
+                    "title": "Red"
+                  },
+                  {
+                    "const": "Blue",
+                    "title": "Blue"
+                  }
+                ]
+              },
+              "question_0_custom": {
+                "type": "string",
+                "title": "Other",
+                "description": "Type your own answer, or add a note to the option you chose above (optional)."
+              }
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-asks-first"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ],
+  "resumed_turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_bash_2",
+          "title": "`touch go`",
+          "kind": "execute",
+          "status": "pending",
+          "rawInput": {
+            "command": "touch go"
+          },
+          "_meta": {
+            "claudeCode": {
+              "toolName": "Bash"
+            }
+          }
+        }
+      },
+      {
+        "step": "permission",
+        "call": {
+          "toolCallId": "toolu_bash_2",
+          "title": "`touch go`",
+          "kind": "execute",
+          "rawInput": {
+            "command": "touch go"
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow-once",
+            "name": "Yes",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow-always",
+            "name": "Yes, and don't ask again for touch commands",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "No",
+            "kind": "reject_once"
+          }
+        ]
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-asks-resumed"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

@@ -196,18 +196,13 @@ pub(super) enum Actor<'a> {
     BuiltInTool(&'a str),
     HostTool(&'a str),
     Rho,
+    /// An agent on another runtime, by its runtime's name.
+    ExternalAgent(&'a str),
 }
 
 /// "`actor` wants to `kind`'s verb"; `None` is a capability this rho
 /// cannot name.
 pub(super) fn title(actor: Actor<'_>, kind: Option<CapabilityKind>) -> String {
-    // Host-provided tools are a different trust boundary from SDK built-ins.
-    // Put the provenance marker first so narrow-title truncation keeps it.
-    let actor = match actor {
-        Actor::BuiltInTool(name) => sanitize_controls(name),
-        Actor::HostTool(name) => format!("host {}", sanitize_controls(name)),
-        Actor::Rho => "rho".into(),
-    };
     let verb = match kind {
         Some(CapabilityKind::Write) => "write",
         Some(CapabilityKind::Process) => "run a command",
@@ -217,6 +212,19 @@ pub(super) fn title(actor: Actor<'_>, kind: Option<CapabilityKind>) -> String {
         Some(CapabilityKind::InstructionDiscovery) => "discover instructions",
         Some(CapabilityKind::SessionControl) => "control another session",
         Some(_) | None => "use a capability",
+    };
+    title_doing(actor, verb)
+}
+
+/// "`actor` wants to `verb`".
+pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
+    // Host-provided tools are a different trust boundary from SDK built-ins.
+    // Put the provenance marker first so narrow-title truncation keeps it.
+    let actor = match actor {
+        Actor::BuiltInTool(name) => sanitize_controls(name),
+        Actor::HostTool(name) => format!("host {}", sanitize_controls(name)),
+        Actor::Rho => "rho".into(),
+        Actor::ExternalAgent(runtime) => format!("agent {}", sanitize_controls(runtime)),
     };
     format!("{actor} wants to {verb}")
 }

@@ -32,6 +32,9 @@ pub(super) struct TestPolicy {
     pub(super) cwd: PathBuf,
     pub(super) decision: PermissionDecision,
     pub(super) mode: Option<String>,
+    /// The mode an approved plan moves the agent to; `None` for a policy
+    /// that never leaves plan mode.
+    pub(super) plan_exit_to: Option<String>,
     pub(super) auth: Option<String>,
     pub(super) config: Vec<SessionConfigChoice>,
     pub(super) argv: Vec<OsString>,
@@ -44,6 +47,7 @@ impl TestPolicy {
             cwd: cwd.into(),
             decision: PermissionDecision::AllowOnce,
             mode: None,
+            plan_exit_to: None,
             auth: None,
             config: vec![],
             argv: vec![],
@@ -92,6 +96,15 @@ impl AcpAgentPolicy for TestPolicy {
     }
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
+    }
+    fn leave_plan(&mut self) -> bool {
+        match self.plan_exit_to.take() {
+            Some(mode) => {
+                self.mode = Some(mode);
+                true
+            }
+            None => false,
+        }
     }
     fn answer_extension(&self, method: &str, _params: &Value) -> Option<ExtensionAnswer> {
         (method == "fake/ask").then(|| ExtensionAnswer {

@@ -4,9 +4,11 @@
 //! belong to the owning runtime, never to this driver.
 
 mod driver;
+mod elicitation;
 mod handshake;
 pub(crate) mod one_shot;
 pub(crate) mod permission;
+pub(crate) mod person;
 pub(crate) mod policy;
 mod session;
 mod steering;
@@ -40,6 +42,9 @@ pub(crate) mod scripted_agent;
 #[cfg(test)]
 mod test_support;
 
+#[cfg(test)]
+#[path = "attended_tests.rs"]
+mod attended_tests;
 #[cfg(all(test, unix))]
 #[path = "process_tests.rs"]
 mod process_tests;

@@ -9,8 +9,8 @@ use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
 use super::render::{
-    format_direct_invocation, sanitize_controls, session_control_details, title, Actor,
-    ApprovalDetails, ApprovalPrompt,
+    format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
+    Actor, ApprovalDetails, ApprovalPrompt,
 };
 
 impl ApprovalPrompt {
@@ -20,11 +20,17 @@ impl ApprovalPrompt {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
             ApprovalSource::Rho => Actor::Rho,
+            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(runtime),
             // `Unknown`, or a source a newer daemon sends.
             _ => Actor::Rho,
         };
+        let title = match &ask.operation {
+            // An agent's own tool, which its details name.
+            Operation::AgentTool { .. } => title_doing(actor, "use its tool"),
+            operation => title(actor, kind(operation)),
+        };
         Self {
-            title: title(actor, kind(&ask.operation)),
+            title,
             details: details(&ask.operation),
             reason: ask.reason.clone(),
         }
@@ -41,6 +47,8 @@ fn kind(operation: &Operation) -> Option<CapabilityKind> {
         Operation::Network { .. } => Some(CapabilityKind::Network),
         Operation::LoadSkill { .. } => Some(CapabilityKind::Skill),
         Operation::ControlSession { .. } => Some(CapabilityKind::SessionControl),
+        // Its title, not a capability, says what it does.
+        Operation::AgentTool { .. } => None,
         // `Unknown`, or an operation a newer daemon sends.
         _ => None,
     }
@@ -98,6 +106,10 @@ fn details(operation: &Operation) -> ApprovalDetails {
             workspace,
             text.as_deref(),
         ),
+        Operation::AgentTool { title } => ApprovalDetails {
+            primary: vec![sanitize_controls(title)],
+            meta: Vec::new(),
+        },
         // `Unknown`, or an operation a newer daemon sends: the title says
         // this rho cannot name it.
         _ => ApprovalDetails::default(),

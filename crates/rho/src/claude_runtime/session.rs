@@ -18,6 +18,7 @@ use crate::{
 };
 
 use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape, SessionPersistence};
+use crate::acp_runtime::person::Attendance;
 
 /// Claude Code labels for the shared artifact sink. ACP session ids are
 /// Claude session ids, so the bundled CLI resumes them.
@@ -98,6 +99,10 @@ pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result
         },
         permission_mode,
         inherit_claude_config,
+        match overrides.person {
+            Some(_) => Attendance::Attended,
+            None => Attendance::Unattended,
+        },
         cwd.clone(),
         rate_limit_state_path,
     );

@@ -1,4 +1,5 @@
 use super::*;
+use crate::acp_runtime::person::Attendance;
 use agent_client_protocol::v1::schema::UsageUpdate;
 use pretty_assertions::assert_eq;
 
@@ -26,6 +27,7 @@ fn delegated_session_carries_identity_and_fence_in_meta() {
         ),
         PermissionMode::Bypass,
         /*inherit_claude_config*/ false,
+        Attendance::Unattended,
         dir.path().into(),
         None,
     );

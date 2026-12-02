@@ -11,6 +11,19 @@ pub(crate) enum PermissionDecision {
     AllowOnce,
     /// Select `reject_once`, else answer `cancelled`; never `reject_always`.
     Reject,
+    /// Put the request to the person who attends the run, as `Asking`
+    /// says, and answer as they do; reject it when nobody attends.
+    AskPerson(Asking),
+}
+
+/// What an ask put to a person is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asking {
+    /// A tool call.
+    Tool,
+    /// Leaving plan mode: the agent's `allow_once` approves its plan and
+    /// moves it to the mode [`super::AcpAgentPolicy::leave_plan`] names.
+    PlanExit,
 }
 
 pub(crate) fn choose_option(
@@ -21,7 +34,8 @@ pub(crate) fn choose_option(
         PermissionDecision::AllowOnce => options
             .iter()
             .find(|option| option.kind == PermissionOptionKind::AllowOnce),
-        PermissionDecision::Reject => None,
+        // Only a person's answer settles an ask; unsettled, it fails closed.
+        PermissionDecision::Reject | PermissionDecision::AskPerson(_) => None,
     };
     allowed
         .or_else(|| {

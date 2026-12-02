@@ -23,6 +23,10 @@ pub(crate) struct CliSessionOverrides {
     /// Where the run's attach journal starts, for a run whose launcher
     /// wrote its starting status: after an earlier turn's, for a later turn.
     pub(crate) journal: crate::run_artifacts::JournalStart,
+    /// Who answers what an ACP agent asks a person: set for a run a person
+    /// attends, which then advertises forms and puts asks its policy
+    /// leaves to a person to them ([`crate::acp_runtime::person`]).
+    pub(crate) person: Option<crate::acp_runtime::person::Person>,
 }
 
 pub(crate) type BeforeSpawn =

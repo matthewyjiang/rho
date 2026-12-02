@@ -40,7 +40,11 @@ use rho_protocol::{
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
-use super::engine::agent_runs_it;
+use super::{
+    acp_turns::AcpTurns,
+    engine::{agent_runs_it, Engine},
+    LoadedSession,
+};
 use super::{being_deleted, options::available_auths, queued::Queued, stopping, Held, Sessions};
 use crate::{
     app::{
@@ -179,9 +183,14 @@ impl Sessions {
         let Some(runtime) = runtime.as_mut() else {
             return Err(stopping());
         };
-        let runtime = runtime
-            .as_rho_mut()
-            .ok_or_else(|| agent_runs_it("settings"))?;
+        let runtime = match runtime {
+            Engine::Rho(runtime) => runtime,
+            Engine::Acp(turns) => {
+                let changed = agent_change(&session, turns, change);
+                drop(held);
+                return changed.map(|options| (options, None));
+            }
+        };
         // Read under the runtime's lock, which a credential write's refresh
         // waits for (see `Sessions::models_changed`): a refresh queued
         // before this ran first, and one queued after runs once this is
@@ -287,6 +296,46 @@ impl Sessions {
         drop(held);
         applied.map(|()| (options, rewound))
     }
+}
+
+/// Applies `change` to `turns`, an agent's session, for its next turn on:
+/// its permission mode, or an Antigravity agent's model. Anything else is
+/// the agent's own. Answers with the session's options, which its clients
+/// are told.
+fn agent_change(
+    session: &LoadedSession,
+    turns: &mut AcpTurns,
+    change: Change,
+) -> Result<wire::SessionOptions, RpcError> {
+    let changed = match change {
+        Change::PermissionMode(mode) => turns.set_permission_mode(mode),
+        Change::Model { model, .. } if model.provider == turns.options().model.current.provider => {
+            turns.set_model(model.model)
+        }
+        Change::Model { model, .. } => Err(anyhow::anyhow!(
+            "its agent runs on {}, not {}",
+            turns.options().model.current.provider,
+            model.provider
+        )),
+        Change::Reasoning(_)
+        | Change::FastMode { .. }
+        | Change::StartedSessionPermissionMode(_)
+        | Change::StartedSessionModel(_)
+        | Change::Context { .. }
+        | Change::AgentCatalog
+        | Change::AddDirectory(_)
+        | Change::ModelCatalog
+        | Change::SelectNode(_)
+        | Change::RewindWorkspace { .. } => return Err(agent_runs_it("settings")),
+    };
+    changed.map_err(|error| {
+        RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("could not change the session: {error:#}"),
+        )
+    })?;
+    session.feed.update_options(turns.options());
+    Ok(session.feed.options())
 }
 
 /// What applying a change left to do.
