@@ -178,6 +178,43 @@ impl EventKind for DetachedFromTarget {
     const METHOD: &'static str = "Target.detachedFromTarget";
 }
 
+/// `Target.setDiscoverTargets`: send [`TargetInfoChanged`] and the other
+/// target events for every target, browser-wide.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetDiscoverTargets {
+    pub discover: bool,
+}
+
+impl Command for SetDiscoverTargets {
+    const METHOD: &'static str = "Target.setDiscoverTargets";
+    type Response = Empty;
+}
+
+/// `Target.targetCreated`: a target opened, such as a tab a page opened.
+/// Sent only while `Target.setDiscoverTargets` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetCreated {
+    pub target_info: TargetInfo,
+}
+
+impl EventKind for TargetCreated {
+    const METHOD: &'static str = "Target.targetCreated";
+}
+
+/// `Target.targetInfoChanged`: a target's title or URL changed, as when
+/// its page navigated or retitled itself. Sent only while
+/// `Target.setDiscoverTargets` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInfoChanged {
+    pub target_info: TargetInfo,
+}
+
+impl EventKind for TargetInfoChanged {
+    const METHOD: &'static str = "Target.targetInfoChanged";
+}
+
 /// `Target.targetCrashed`: a tab's renderer crashed. The browser itself is
 /// still up. Sent only while `Target.setDiscoverTargets` is on.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

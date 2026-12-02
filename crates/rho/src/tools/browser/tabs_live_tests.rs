@@ -316,3 +316,33 @@ async fn an_agent_call_waits_out_a_person_and_learns_they_drove() {
         (true, (true, true), (false, true), false, (true, true))
     );
 }
+
+// Covers: a tab shows loading until the last of its overlapping loads
+// ends, as when a person navigates again before the first page loaded, or
+// the agent navigates while a person's load runs on. Otherwise clients
+// show a page as loaded while it still loads.
+// Owner: session tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_tab_shows_loading_until_its_last_load_ends() {
+    let (_home, _browsers, session, _) = started().await;
+    let mut held = session.hold().await.unwrap();
+    held.tabs.open(&held.context).await.unwrap();
+    held.show_tabs().await;
+    let browser = held.browser.clone();
+    let context = held.context.id().clone();
+    let loading = || -> Vec<bool> {
+        let view = browser.view();
+        let tabs = view.borrow().tabs.iter().map(|tab| tab.loading).collect();
+        tabs
+    };
+    let open = held.tabs.get(None).unwrap();
+    let first = show_loading(&browser, &context, open, None);
+    let second = show_loading(&browser, &context, open, None);
+    drop(first);
+    let after_first = loading();
+    drop(second);
+    let after_second = loading();
+
+    assert_eq!((after_first, after_second), (vec![true], vec![false]));
+}

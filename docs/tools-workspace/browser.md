@@ -105,6 +105,12 @@ When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's
 earlier tabs and references are gone.
 
+You can take a session's browser over from a client such as rho-ui and drive
+its tabs yourself: click, type, scroll, navigate, and open or close tabs. While
+you drive it, the agent's browser calls wait. They go on once you hand the
+browser back or your client disconnects, and the model is told that a person
+drove the browser, so references from its earlier reads may be stale.
+
 Each session may have 10 tabs open. A tab a page opens past that is closed,
 and the reply says so. A load gives up after 30 seconds and
 stops loading, so the tab shows what had loaded by then. Any other call to

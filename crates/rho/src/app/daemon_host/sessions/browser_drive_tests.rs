@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, BrowserControlDriver, BrowserControlParams, ConnectionId};
+use rho_protocol::{
+    self as wire, BrowserControlDriver, BrowserControlParams, BrowserInput, BrowserInputParams,
+    ConnectionId, ErrorCode,
+};
 use tempfile::TempDir;
 
 use super::super::{
@@ -30,7 +33,8 @@ fn told_driver(session: &LoadedSession) -> Option<wire::BrowserDriver> {
         })
 }
 
-// Covers: taking the browser over tells the session's clients a person
+// Covers: a person's input is refused with `NotDriver` until they take the
+// browser over; taking it over tells the session's clients a person
 // drives, even before the browser ever started; and when the connection
 // that took it leaves, the browser goes back to the agent, while another
 // connection leaving changes nothing. Owner: daemon browser driving.
@@ -48,7 +52,17 @@ async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
     watch_browser(&session);
     let id = wire::SessionId::new(session.id.to_string());
     let (person, other) = (ConnectionId::new(1), ConnectionId::new(2));
+    let input = BrowserInputParams::new(
+        id.clone(),
+        "tab-1",
+        BrowserInput::Text { text: "hi".into() },
+    );
 
+    let refused = sessions
+        .browser_input(input)
+        .await
+        .err()
+        .and_then(|error| error.error_code());
     let take_over = BrowserControlParams::new(id, BrowserControlDriver::User);
     sessions.control_browser(person, take_over).await.unwrap();
     until(
@@ -66,5 +80,8 @@ async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
     )
     .await;
 
-    assert_eq!(after_other_left, Some(wire::BrowserDriver::User));
+    assert_eq!(
+        (refused, after_other_left),
+        (Some(ErrorCode::NotDriver), Some(wire::BrowserDriver::User))
+    );
 }

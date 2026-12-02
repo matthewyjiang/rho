@@ -173,7 +173,7 @@ async fn the_agent_waits_while_a_person_drives() {
     turn(left).await;
 
     assert_eq!(
-        (waiting, after_other_left, session.view().borrow().driver),
+        (waiting, after_other_left, session.driver()),
         (true, true, Driver::Agent)
     );
 }
