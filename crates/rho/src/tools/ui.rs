@@ -16,11 +16,16 @@ use rho_sdk::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use super::{
+    code_mode::ContextExposure,
+    sdk_registry::{ToolBundle, ToolCaller},
+};
 
 mod host;
 
-pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
+pub(crate) use host::{
+    SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer, UnawaitedActions,
+};
 
 pub(crate) const TOOL_NAME: &str = "ui";
 
@@ -204,28 +209,43 @@ impl Tool for UiTool {
     }
 }
 
-/// The `ui` tool over `surfaces`. Its description is the Express prompt,
-/// some 16,000 characters, so it stays out of context until `tool_search`
-/// loads it.
+/// How an agent of another runtime is told what `ui` does: without the
+/// Express notation, which its instructions carry instead
+/// (`prompt/agent_session.rs`), since Claude Code cuts an MCP tool's
+/// description past 4,096 characters; and without an action delivered
+/// later, which no turn of such a session takes yet.
+const EXTERNAL_AGENT_DESCRIPTION: &str = "Show the user a small interface in rho's transcript, \
+     such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
+     wait for what they do on it.\n\n\
+     One call shows or updates one surface. The `surface` argument names the block's default \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. With \
+     `wait: true` the result is the user's next action on the surface instead: its `name`, \
+     `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
+     tells you what the user chose. Use `wait: true` whenever you need the user's answer: an \
+     action taken after the call returned is not delivered to you. Function calls to the client \
+     are not available.\n\n\
+     The A2UI Express notation is in your instructions, under \"User interface\".";
+
+/// The A2UI Express notation `ui` takes, for the instructions of an agent
+/// whose `ui` description leaves it out ([`ToolCaller::ExternalAgent`]).
+pub(crate) fn express_notation() -> String {
+    host::express_prompt()
+}
+
+/// The `ui` tool over `surfaces`. For rho's loop, its description is the
+/// Express prompt, some 16,000 characters, so it stays out of context
+/// until `tool_search` loads it.
 pub(super) struct UiBundle {
     tools: Vec<Arc<dyn Tool>>,
 }
 
 impl UiBundle {
-    pub(super) fn new(surfaces: SurfaceHost) -> Self {
-        let description = format!(
-            "Show the user a small interface in the transcript, such as a confirmation, a form \
-             or a result card, written in A2UI Express, and optionally wait for what they do on \
-             it.\n\n\
-             One call shows or updates one surface. The `surface` argument names the block's \
-             default surface; without it a new surface gets an id, which the result returns as \
-             `surfaceId`. With `wait: true` the result is the user's next action on the surface \
-             instead: its `name`, `sourceComponentId` and resolved `context`. Give each button \
-             an event action, so the action tells you what the user chose. An action taken \
-             after the call returned reaches you later, as a message naming the surface. \
-             Function calls to the client are not available.\n\n{}",
-            host::express_prompt()
-        );
+    /// The `ui` tool over `surfaces`, described for `caller`.
+    pub(super) fn new(surfaces: SurfaceHost, caller: ToolCaller) -> Self {
+        let description = match caller {
+            ToolCaller::RhoLoop => rho_loop_description(),
+            ToolCaller::ExternalAgent => EXTERNAL_AGENT_DESCRIPTION.to_owned(),
+        };
         Self {
             tools: vec![Arc::new(UiTool {
                 surfaces,
@@ -233,6 +253,23 @@ impl UiBundle {
             })],
         }
     }
+}
+
+/// What `ui` does, and the Express notation, for rho's own loop.
+fn rho_loop_description() -> String {
+    format!(
+        "Show the user a small interface in the transcript, such as a confirmation, a form \
+         or a result card, written in A2UI Express, and optionally wait for what they do on \
+         it.\n\n\
+         One call shows or updates one surface. The `surface` argument names the block's \
+         default surface; without it a new surface gets an id, which the result returns as \
+         `surfaceId`. With `wait: true` the result is the user's next action on the surface \
+         instead: its `name`, `sourceComponentId` and resolved `context`. Give each button \
+         an event action, so the action tells you what the user chose. An action taken \
+         after the call returned reaches you later, as a message naming the surface. \
+         Function calls to the client are not available.\n\n{}",
+        host::express_prompt()
+    )
 }
 
 impl ToolBundle for UiBundle {

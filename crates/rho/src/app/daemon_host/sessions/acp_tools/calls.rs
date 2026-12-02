@@ -2,19 +2,23 @@
 //! turn's tool host, on a task the ACP driver spawned; what it asks a
 //! person it hands the turn ([`ServedAsk`]), which puts it to the person as
 //! the session's input request and hands the answer back
-//! ([`ServedApproval::answer`], [`ServedQuestion::answer`]).
+//! ([`ServedApproval::answer`], [`ServedQuestion::answer`]). Each draws its
+//! card in the run's journal as it runs (see `cards.rs`).
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use futures_util::future::BoxFuture;
 use rho_sdk::{
-    tool::ToolOutput, ApprovalDecision, HostInputRefusal, HostInputResponse, PendingApproval,
-    PendingToolHostInput, ToolCallId, ToolHost, ToolHostCall, ToolHostEvent,
+    tool::{Tool as RhoTool, ToolOutput},
+    ApprovalDecision, HostInputRefusal, HostInputResponse, PendingApproval, PendingToolHostInput,
+    ToolCallId, ToolCompletion, ToolHost, ToolHostCall, ToolHostEvent,
 };
+use rho_tools::cancellation::RunCancellation;
 use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
+use super::cards::CallCard;
 use crate::acp_runtime::agent_tools::{AgentToolCall, AgentTools};
 
 /// What a served call hands the turn.
@@ -73,10 +77,17 @@ impl ServedQuestion {
 /// call then fails with.
 pub(super) type TurnHost = Result<ToolHost, String>;
 
+/// The served tools, by name.
+pub(super) type ToolsByName = Arc<HashMap<String, Arc<dyn RhoTool>>>;
+
 /// One turn's side of the served tools: what its run serves the agent.
 pub(super) struct TurnCalls {
     listed: Arc<[Tool]>,
-    names: Arc<HashSet<String>>,
+    /// The tools, whose start metadata draws each call's first card.
+    tools: ToolsByName,
+    /// The session's working directory, which the cards' titles show paths
+    /// relative to.
+    cwd: PathBuf,
     /// The turn's host as it stands: the turn swaps it when its mode
     /// changes, as when the agent leaves plan mode. A call runs on the one
     /// it started on.
@@ -87,13 +98,15 @@ pub(super) struct TurnCalls {
 impl TurnCalls {
     pub(super) fn new(
         listed: Arc<[Tool]>,
-        names: Arc<HashSet<String>>,
+        tools: ToolsByName,
+        cwd: PathBuf,
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
     ) -> Self {
         Self {
             listed,
-            names,
+            tools,
+            cwd,
             host,
             asks,
         }
@@ -106,40 +119,68 @@ impl AgentTools for TurnCalls {
     }
 
     fn serves(&self, name: &str) -> bool {
-        self.names.contains(name)
+        self.tools.contains_key(name)
     }
 
     fn call(&self, call: AgentToolCall) -> BoxFuture<'static, CallToolResult> {
-        let host = self.host.borrow().clone();
-        Box::pin(run_call(host, self.asks.clone(), call))
+        // The binding refuses a tool it does not serve before it calls.
+        let Some(tool) = self.tools.get(&call.name) else {
+            let message = format!("Unknown tool: {}", call.name);
+            return Box::pin(std::future::ready(failed(message)));
+        };
+        let AgentToolCall {
+            name,
+            arguments,
+            cancellation,
+            cards,
+        } = call;
+        // The card's key, the agent's own id for the call, so the input
+        // requests it opens name the call's card.
+        let id = ToolCallId::from_string(cards.key().to_string()).unwrap_or_default();
+        let arguments = Value::Object(arguments);
+        // Drawn before the call can ask anything, which names its card.
+        let card = CallCard::start(
+            cards,
+            self.cwd.clone(),
+            id.clone(),
+            &name,
+            &arguments,
+            tool.start_metadata(&arguments),
+        );
+        let started = ToolHostCall::new(name, arguments).with_id(id.clone());
+        Box::pin(run_call(
+            self.host.borrow().clone(),
+            self.asks.clone(),
+            id,
+            started,
+            cancellation,
+            card,
+        ))
     }
 }
 
-/// Runs `call` on `host`, handing what it asks to the turn through `asks`.
+/// Runs call `id`, `call`, on `host` until it ends or `cancellation`
+/// fires, handing what it asks to the turn through `asks` and drawing its
+/// `card` as it goes.
 async fn run_call(
     host: TurnHost,
     asks: mpsc::UnboundedSender<ServedAsk>,
-    call: AgentToolCall,
+    id: ToolCallId,
+    call: ToolHostCall,
+    cancellation: RunCancellation,
+    mut card: CallCard,
 ) -> CallToolResult {
-    let AgentToolCall {
-        name,
-        arguments,
-        tool_call,
-        cancellation,
-    } = call;
-    let host = match host {
-        Ok(host) => host,
-        Err(why) => return failed(why),
+    let started = match &host {
+        Ok(host) => host.start(call).map_err(|error| error.to_string()),
+        Err(why) => Err(why.clone()),
     };
-    // The agent's own id for the call, so the input requests it opens name
-    // the card the agent shows for it.
-    let id = tool_call
-        .and_then(|id| ToolCallId::from_string(id.to_string()).ok())
-        .unwrap_or_default();
-    let started = host.start(ToolHostCall::new(name, Value::Object(arguments)).with_id(id.clone()));
     let mut run = match started {
         Ok(run) => run,
-        Err(error) => return failed(error.to_string()),
+        Err(why) => {
+            let failure = failed_output(why);
+            card.finished(&failure);
+            return result_of(&failure);
+        }
     };
     // However the call ends, dropped with its run too, the turn withdraws
     // what it still asks.
@@ -158,16 +199,25 @@ async fn run_call(
                 Some(ToolHostEvent::HostInputRequested(input)) => {
                     let _ = asks.send(ServedAsk::Question { call: id.clone(), input });
                 }
-                // The agent shows the call on its own card, which rho's
-                // progress does not reach.
-                Some(ToolHostEvent::Progress(_)) => {}
+                Some(ToolHostEvent::Progress(progress)) => card.progress(&progress),
                 // An event a newer SDK adds.
                 Some(_) => {}
                 None => break,
             },
         }
     }
-    result_of(run.outcome().await)
+    let completion = match run.outcome().await {
+        Ok(output) => ToolCompletion::Completed(output),
+        Err(error) => failed_output(error.to_string()),
+    };
+    card.finished(&completion);
+    result_of(&completion)
+}
+
+/// A call's failure with `message`, as its card draws it: the SDK builds a
+/// run's failures alone, so as the call's failed output.
+fn failed_output(message: String) -> ToolCompletion {
+    ToolCompletion::Completed(ToolOutput::text(message).failed())
 }
 
 /// Tells the turn its call ended, as it drops.
@@ -183,12 +233,17 @@ impl Drop for EndedCall {
     }
 }
 
-/// The MCP result of a call that ended with `outcome`: its text and
+/// The MCP result of a call that ended with `completion`: its text and
 /// images, an error for a tool's failure.
-fn result_of(outcome: Result<ToolOutput, rho_sdk::Error>) -> CallToolResult {
-    let output = match outcome {
-        Ok(output) => output,
-        Err(error) => return failed(error.to_string()),
+fn result_of(completion: &ToolCompletion) -> CallToolResult {
+    let output = match completion {
+        ToolCompletion::Completed(output) => output,
+        ToolCompletion::Failure(failure) => return failed(failure.message().to_owned()),
+        // Neither is built for a served call, whose tool is served and
+        // whose failures are its output (`failed_output`).
+        ToolCompletion::Unavailable => return failed("tool is unavailable".to_owned()),
+        // A result a newer SDK adds, which cannot be shown as success.
+        _ => return failed("the call ended without a result".to_owned()),
     };
     let mut content = Vec::new();
     if !output.content().is_empty() || output.images().is_empty() {

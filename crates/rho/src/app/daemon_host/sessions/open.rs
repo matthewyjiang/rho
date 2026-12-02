@@ -515,6 +515,7 @@ async fn open_runtime(
                 services,
                 available: available_tools,
                 questions,
+                surfaces,
             };
             let turns = acp_turns::open(opening, external, opener, tools)?;
             return Ok(OpenedSession {

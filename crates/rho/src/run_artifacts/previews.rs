@@ -78,6 +78,7 @@ impl PreviewReader {
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
             | AttachmentEvent::ToolPreview { .. }
+            | AttachmentEvent::ToolContent { .. }
             | AttachmentEvent::Notice(_)
             | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)

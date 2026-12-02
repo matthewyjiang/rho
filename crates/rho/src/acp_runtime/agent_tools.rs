@@ -22,7 +22,9 @@
 //! resume, this binding can go.
 //!
 //! What a tool does, and whether it may, is the [`AgentTools`] owner's: the
-//! binding only checks the envelope.
+//! binding only checks the envelope. Each call draws its own card in the
+//! run's journal, under the agent's tool call ([`CallCards`]), in place of
+//! the card the agent shows for it.
 
 use std::sync::{Arc, OnceLock};
 
@@ -42,6 +44,9 @@ use rmcp::model::{
     ListToolsResult, ProtocolVersion, RequestMetaObject, ServerCapabilities, ServerConfig, Tool,
 };
 use serde_json::{json, Map, Value};
+use tokio::sync::mpsc;
+
+use crate::cli_runtime::agent_event::{AgentEvent, ServedCard};
 
 /// The name the agent knows the server by, which it prefixes the tools'
 /// names with: Claude Code calls them `mcp__rho__<tool>`.
@@ -81,13 +86,41 @@ pub(crate) trait AgentTools: Send + Sync {
 pub(crate) struct AgentToolCall {
     pub(crate) name: String,
     pub(crate) arguments: Map<String, Value>,
-    /// The agent's tool call this call runs for, as the agent reports it
-    /// in its session updates, when it said.
-    pub(crate) tool_call: Option<ToolCallId>,
     /// Fires once the run that served the call ends. Cancellation is per
     /// run only: the binding does not take MCP's per-request
     /// `notifications/cancelled`.
     pub(crate) cancellation: RunCancellation,
+    /// Where the call draws its card.
+    pub(crate) cards: CallCards,
+}
+
+/// Where one call draws its card: the run's journal, which its clients
+/// follow and a reopen replays, under the agent's tool call, whose own card
+/// the run holds back (see [`AgentEvent::ServedToolCall`]). The run draws
+/// what it hears before each later message of the agent's, so the agent's
+/// end of the call never overtakes the card. Once the run ended, nothing
+/// draws.
+#[derive(Clone, Debug)]
+pub(crate) struct CallCards {
+    key: ToolCallId,
+    events: mpsc::UnboundedSender<AgentEvent>,
+}
+
+impl CallCards {
+    /// The card's key: the agent's tool call, or one of the run's own for a
+    /// call the agent named none for.
+    pub(crate) fn key(&self) -> &ToolCallId {
+        &self.key
+    }
+
+    /// Draws `card` on the call's card.
+    pub(crate) fn draw(&self, card: ServedCard) {
+        // The run ended: nobody follows it any more.
+        let _ = self.events.send(AgentEvent::Served {
+            call: self.key.clone(),
+            card,
+        });
+    }
 }
 
 /// One run's server on its agent's connection.
@@ -98,6 +131,8 @@ pub(super) struct Served {
     session: OnceLock<SessionId>,
     /// Fires as the run ends, for every call still running.
     calls_over: RunCancellation,
+    /// What the run renders: where calls draw their cards.
+    events: mpsc::UnboundedSender<AgentEvent>,
 }
 
 /// Ends a run's calls when dropped, however the run ends: returning,
@@ -111,8 +146,12 @@ impl Drop for EndsCalls {
 }
 
 impl Served {
-    /// The run's server, and the guard that ends its calls with the run.
-    pub(super) fn new(tools: Arc<dyn AgentTools>) -> (Arc<Self>, EndsCalls) {
+    /// The run's server, whose calls draw their cards through `events`, which
+    /// the run renders, and the guard that ends its calls with the run.
+    pub(super) fn new(
+        tools: Arc<dyn AgentTools>,
+        events: mpsc::UnboundedSender<AgentEvent>,
+    ) -> (Arc<Self>, EndsCalls) {
         let calls_over = RunCancellation::new();
         let served = Self {
             tools,
@@ -120,6 +159,7 @@ impl Served {
             server_id: McpServerAcpId::new(format!("rho-{}", uuid::Uuid::new_v4().simple())),
             session: OnceLock::new(),
             calls_over: calls_over.clone(),
+            events,
         };
         (Arc::new(served), EndsCalls(calls_over))
     }
@@ -211,11 +251,17 @@ impl Served {
                     let message = format!("Unknown tool: {}", params.name);
                     return mcp_error(ErrorCode::INVALID_PARAMS, message, None);
                 }
+                let key = tool_call_id.unwrap_or_else(|| {
+                    ToolCallId::new(format!("rho-call-{}", uuid::Uuid::new_v4().simple()))
+                });
                 let call = AgentToolCall {
                     name: params.name.into_owned(),
                     arguments: params.arguments.unwrap_or_default(),
-                    tool_call: tool_call_id,
                     cancellation: self.calls_over.clone(),
+                    cards: CallCards {
+                        key,
+                        events: self.events.clone(),
+                    },
                 };
                 to_value(self.tools.call(call).await)
             }

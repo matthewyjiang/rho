@@ -214,3 +214,41 @@ fn a_call_waits_only_while_a_client_that_draws_surfaces_follows() {
         (true, true, true)
     );
 }
+
+// Covers: where no turn delivers an action no call waits on, as in a
+// session an agent of another runtime runs, the client is told so instead
+// of the action queueing unseen; a waiting call still gets its action
+// Owner: surface host
+#[tokio::test]
+async fn a_host_that_refuses_unawaited_actions_hands_only_waiting_calls_theirs() {
+    let host = SurfaceHost::default();
+    host.set_unawaited_actions(UnawaitedActions::Refused);
+    let _viewer = host.viewer();
+    let content = host.show("call-1", &request(CONFIRM, "s")).unwrap();
+    let button = component_id(&content, "Button");
+    let merge = pressed("s", &button, "merge");
+
+    let unawaited = host.act("s", &merge, None).is_err();
+    let (_, mut waiting) = host
+        .show_waiting("call-2", &request(r#"question = Text("Merge now?")"#, "s"))
+        .unwrap();
+    let awaited = host.act("s", &merge, None).is_ok();
+
+    assert_eq!(
+        (
+            unawaited,
+            awaited,
+            waiting.action().await.ok(),
+            host.has_action()
+        ),
+        (
+            true,
+            true,
+            Some(SurfaceAction {
+                surface: "s".to_owned(),
+                action: merge["action"].clone(),
+            }),
+            false,
+        )
+    );
+}

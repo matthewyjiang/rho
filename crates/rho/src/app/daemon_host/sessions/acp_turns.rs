@@ -241,6 +241,12 @@ impl AcpTurns {
         &self.id
     }
 
+    /// The A2UI surfaces of the `ui` tool the session serves the agent, if
+    /// it does.
+    pub(super) fn served_surfaces(&self) -> Option<crate::tools::ui::SurfaceHost> {
+        self.tools.as_ref()?.surfaces()
+    }
+
     /// Stops what the tools the session serves the agent started.
     pub(super) async fn shutdown(self) {
         if let Some(tools) = self.tools {

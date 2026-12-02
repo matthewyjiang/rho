@@ -1,0 +1,172 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_rho_ui",
+          "title": "mcp__rho__ui",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {
+            "express": "root = Column([Text(\"Merge?\"), Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))])",
+            "surface": "merge",
+            "wait": true
+          },
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__ui"
+            }
+          }
+        }
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_ui",
+          "requestId": "ui",
+          "method": "tools/call",
+          "params": {
+            "name": "ui",
+            "arguments": {
+              "express": "root = Column([Text(\"Merge?\"), Button(Text(\"Merge\"), action=Event(\"merge\", {branch: \"fix\"}))])",
+              "surface": "merge",
+              "wait": true
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "toolu_rho_ui",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "the person pressed Merge"
+              }
+            }
+          ],
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__ui"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "toolu_rho_rho",
+          "title": "mcp__rho__rho",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {
+            "action": "info"
+          },
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__rho"
+            }
+          }
+        }
+      },
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_rho",
+          "requestId": "rho",
+          "method": "tools/call",
+          "params": {
+            "name": "rho",
+            "arguments": {
+              "action": "info"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "toolu_rho_rho",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "the agent's own result"
+              }
+            }
+          ],
+          "_meta": {
+            "claudeCode": {
+              "toolName": "mcp__rho__rho"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-ui-done"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

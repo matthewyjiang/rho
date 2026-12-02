@@ -34,7 +34,7 @@ impl AgentTools for Echo {
         let heard = json!({
             "name": call.name,
             "arguments": call.arguments,
-            "toolCall": call.tool_call,
+            "toolCall": call.cards.key(),
         });
         Box::pin(
             async move { CallToolResult::success(vec![ContentBlock::text(heard.to_string())]) },

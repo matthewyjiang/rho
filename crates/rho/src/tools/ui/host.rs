@@ -120,6 +120,18 @@ pub(crate) struct SurfaceAction {
     pub(crate) action: Value,
 }
 
+/// What becomes of an action on a surface that no call waits on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UnawaitedActions {
+    /// It waits for a turn to deliver it, as a Rho session's next turn
+    /// does.
+    #[default]
+    Queued,
+    /// The client is told no: nothing would deliver it, as in a session an
+    /// agent of another runtime runs, whose turns take no such message yet.
+    Refused,
+}
+
 /// A session's surfaces, shared by its `ui` tool, its replay and its host.
 #[derive(Clone)]
 pub(crate) struct SurfaceHost(Arc<Shared>);
@@ -145,7 +157,8 @@ pub(crate) struct SurfaceViewer {
 ///
 /// Dropping it ends the wait. An action [`SurfaceHost::act`] handed it
 /// that the call did not take, as when its turn is cancelled in between,
-/// goes back to the host, first in line for a turn to deliver.
+/// goes back to the host, first in line for a turn to deliver, or is
+/// dropped where no turn would ([`UnawaitedActions::Refused`]).
 pub(super) struct Waiting {
     host: SurfaceHost,
     action: oneshot::Receiver<SurfaceAction>,
@@ -181,6 +194,8 @@ struct State {
     waiting: HashMap<String, oneshot::Sender<SurfaceAction>>,
     /// Actions no call waited for, until a turn delivers them.
     actions: VecDeque<SurfaceAction>,
+    /// Whether an action no call waits on is kept for a turn.
+    unawaited: UnawaitedActions,
 }
 
 impl std::fmt::Debug for SurfaceHost {
@@ -198,6 +213,7 @@ impl Default for SurfaceHost {
                 shown: HashMap::new(),
                 waiting: HashMap::new(),
                 actions: VecDeque::new(),
+                unawaited: UnawaitedActions::default(),
             }),
             acted: Arc::new(Notify::new()),
             viewers: Arc::new(()),
@@ -274,9 +290,16 @@ impl SurfaceHost {
         }
     }
 
+    /// Sets what becomes of an action no call waits on, for the session's
+    /// owner: one whose turns cannot deliver it refuses it.
+    pub(crate) fn set_unawaited_actions(&self, unawaited: UnawaitedActions) {
+        self.state().unawaited = unawaited;
+    }
+
     /// Takes what the user did on `surface`: `message` is A2UI's `action`
     /// message, from a client. The call waiting on the surface gets it;
-    /// with none, it waits for a turn to deliver it. The error says why the
+    /// with none, it waits for a turn to deliver it, or is refused where
+    /// none would ([`UnawaitedActions::Refused`]). The error says why the
     /// session has no use for the message.
     pub(crate) fn act(
         &self,
@@ -298,6 +321,15 @@ impl SurfaceHost {
                 Ok(()) => return Ok(()),
                 // Its call stopped waiting, as a cancelled turn's does.
                 Err(unsent) => action = unsent,
+            }
+        }
+        match state.unawaited {
+            UnawaitedActions::Queued => {}
+            UnawaitedActions::Refused => {
+                return Err(format!(
+                    "no call is waiting on surface `{surface}`, and this session's agent takes an \
+                     action only through a call that waits on its surface"
+                ));
             }
         }
         state.actions.push_back(action);
@@ -324,12 +356,24 @@ impl SurfaceHost {
     }
 
     /// Puts back actions a turn took and did not deliver, ahead of any
-    /// that arrived since.
+    /// that arrived since. Where nothing would deliver them
+    /// ([`UnawaitedActions::Refused`]), as for one a cancelled call had
+    /// already taken, they are dropped.
     pub(crate) fn restore_actions(&self, actions: &[SurfaceAction]) {
         if actions.is_empty() {
             return;
         }
         let mut state = self.state();
+        match state.unawaited {
+            UnawaitedActions::Queued => {}
+            UnawaitedActions::Refused => {
+                tracing::debug!(
+                    dropped = actions.len(),
+                    "surface actions no turn can deliver were dropped"
+                );
+                return;
+            }
+        }
         for action in actions.iter().rev() {
             state.actions.push_front(action.clone());
         }

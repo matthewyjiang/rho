@@ -65,6 +65,21 @@ const SERVED_TOOLS: &str = "
 rho serves you tools of its own through the MCP server `rho`, which lists them as `mcp__rho__<name>`, such as `mcp__rho__questionnaire`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
 ";
 
+/// What `ui` does for an agent that runs a daemon session on another
+/// runtime: a Rho session's guidance (`tool_sources_context`), without
+/// `tool_search`, which the agent does not have, and with how the person's
+/// actions reach it: only through a call that waits, since nothing delivers
+/// one taken after the call returned. The Express notation follows
+/// ([`crate::tools::ui::express_notation`]): the tool's own description
+/// leaves it out, since Claude Code cuts an MCP tool's description past
+/// 4,096 characters, and nothing else would load it when the agent needs it.
+const UI_TOOL: &str = "
+# User interface
+
+`mcp__rho__ui` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer: an action taken after a call returned is not delivered to you. Write the call's `express` block in A2UI Express:
+
+";
+
 /// How a child's result reaches an agent that runs a daemon session on
 /// another runtime: rho tells it nothing, so it asks.
 const CHECKED_COMPLETIONS: &str = "rho does not tell you when a child finishes: before you need a child's result, check on it with `agents` (action `status`), which hands over the result once the run finished. Do not declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.";
@@ -86,6 +101,11 @@ pub(crate) fn agent_session_instructions(
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
         text.push_str(SERVED_TOOLS);
+        if served.serves("ui") {
+            text.push_str(UI_TOOL);
+            text.push_str(crate::tools::ui::express_notation().trim_end());
+            text.push('\n');
+        }
         if served.serves("agent") {
             push_delegation_guidance(&mut text, CHECKED_COMPLETIONS);
         }
