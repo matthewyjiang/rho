@@ -72,7 +72,7 @@ fn every_child_job_is_described_by_its_parent() {
     assert_eq!(
         roles,
         [
-            (ParentJob::None, None),
+            (ParentJob::Client, None),
             (ParentJob::Agent, Some(wire::ChildRole::Started)),
             (ParentJob::Agent, Some(wire::ChildRole::Delegated)),
             (ParentJob::Agent, Some(wire::ChildRole::Delegated)),

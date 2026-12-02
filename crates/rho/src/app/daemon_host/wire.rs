@@ -171,7 +171,7 @@ pub(super) fn job_summary(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ParentJob {
     /// The job has none: a client started it.
-    None,
+    Client,
     /// The job names a parent the daemon no longer knows.
     Forgotten,
     /// The parent drives a workflow run.
@@ -196,7 +196,7 @@ impl ParentJob {
         records
             .iter()
             .map(|record| match &record.parent {
-                None => Self::None,
+                None => Self::Client,
                 Some(parent) => kinds.get(parent).copied().unwrap_or(Self::Forgotten),
             })
             .collect()
@@ -210,7 +210,7 @@ impl ParentJob {
 /// drive outlives it.
 fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole> {
     match (subject, parent) {
-        (_, ParentJob::None) | (JobSubject::Workflow { .. }, _) => None,
+        (_, ParentJob::Client) | (JobSubject::Workflow { .. }, _) => None,
         (
             JobSubject::Session { .. },
             ParentJob::Forgotten | ParentJob::Workflow | ParentJob::Agent,

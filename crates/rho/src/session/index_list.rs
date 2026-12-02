@@ -9,8 +9,8 @@ use rusqlite::params;
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_index, reconcile_all_workspaces, summary_from_row, sync_workspace, workspace_key,
-    SessionSummary, SessionTarget, SUMMARY_COLUMNS,
+    open_index, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
+    SessionTarget, SUMMARY_COLUMNS,
 };
 
 /// Lists sessions across every workspace under `session_root`.
@@ -47,16 +47,16 @@ pub(in crate::session) fn list_all_sessions(
         .collect())
 }
 
-/// The saved sessions `parent` owns: those whose header names it as their
-/// parent, in any workspace. Syncs the parent's workspace first, as a
-/// delete does before it follows the same rows, so a child saved there that
-/// the index has not seen yet is found; a child saved in another workspace
-/// is found by the row its creation recorded.
+/// The saved sessions `parent` owns, oldest first: those whose header names
+/// it as their parent, in any workspace, the rows a delete of it follows;
+/// those whose file is gone are skipped. Reads the index only: a caller
+/// syncs `parent`'s workspace first, so a child saved there that the index
+/// has not seen yet is found; a child saved in another workspace is found
+/// by the row its creation recorded.
 pub(in crate::session) fn child_summaries(
     session_root: &Path,
     parent: &SessionTarget,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    sync_workspace(session_root, &parent.cwd)?;
     let connection = open_index(session_root)?;
     let connection = connection
         .lock()
@@ -72,7 +72,8 @@ pub(in crate::session) fn child_summaries(
              from sessions
              where parent_workspace_key = ?1 and parent_id = ?2
          )
-         where rn = 1"
+         where rn = 1
+         order by created_at asc, id asc"
     ))?;
     let rows = statement.query_map(
         params![workspace_key(&parent.cwd), parent.id],

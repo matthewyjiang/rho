@@ -7512,7 +7512,7 @@
       "anyOf": [
         {
           "const": "subagent",
-          "description": "A subagent its owner's `agent` tool ran, which a job described it\nas [`super::ChildRole::Delegated`] while the daemon listed it.",
+          "description": "A subagent its owner's `agent` tool ran; while a daemon runs it,\nits job's role is [`super::ChildRole::Delegated`].",
           "type": "string"
         },
         {

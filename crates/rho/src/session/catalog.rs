@@ -82,6 +82,7 @@ fn owned_in_root(
     else {
         return Ok(None);
     };
+    index::sync_workspace(root, &cwd).map_err(CatalogError::Store)?;
     let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
         .map_err(CatalogError::Store)?;
     Ok(Some(page(

@@ -139,8 +139,8 @@ impl OwnedSession {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OwnedAs {
-    /// A subagent its owner's `agent` tool ran, which a job described it
-    /// as [`super::ChildRole::Delegated`] while the daemon listed it.
+    /// A subagent its owner's `agent` tool ran; while a daemon runs it,
+    /// its job's role is [`super::ChildRole::Delegated`].
     Subagent,
     /// A fork of its owner, a side conversation a client opened beside it
     /// ([`super::SESSION_FORK`]).

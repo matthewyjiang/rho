@@ -1,8 +1,8 @@
 //! The session catalog over the socket (#1670, #1667): `rho/session/list`
 //! and `rho/session/list_detailed`, `rho/session/owned`,
-//! `rho/session/rename`, and `rho/session/delete`, over the session store's catalog, titles, and
-//! delete, which ACP's `session/list` and `session/delete` and `rho
-//! sessions` use too.
+//! `rho/session/rename`, and `rho/session/delete`, over the session
+//! store's catalog, titles, and delete, which ACP's `session/list` and
+//! `session/delete` and `rho sessions` use too.
 //!
 //! A rename tells a loaded session's attached clients the new title. A
 //! delete must unload a loaded session first, since its runtime holds the
