@@ -594,8 +594,7 @@ impl LoadedSession {
         }
         // Once the job follows, so a starter that looks once told finds the
         // session waiting.
-        self.peer_wake
-            .tell_questions(|| self.feed.title(), questions);
+        self.peer_wake.tell_questions(self.feed.name(), questions);
         inputs.send_answers();
         for (id, after) in inputs.take_timeouts() {
             tokio::spawn(super::time_out(Arc::downgrade(self), id, after));

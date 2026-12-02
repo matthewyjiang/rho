@@ -563,7 +563,7 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
         .take()
         .notices
         .into_iter()
-        .map(|notice| (notice.session, notice.title))
+        .map(|notice| (notice.session, notice.name))
         .collect();
     assert_eq!(
         peers,

@@ -24,12 +24,15 @@ use crate::app::{
     session_runtime::SessionEvent,
 };
 
+/// What every prompt of these tests asks.
+const PROMPT: &str = "hello";
+
 fn prompt_params(session: &LoadedSession, key: Option<IdempotencyKey>) -> SessionPromptParams {
     SessionPromptParams {
         author: wire::PromptAuthor::Person,
         session: session_to_wire(session.id.clone()),
         content: vec![ContentBlock::Text {
-            text: "hello".into(),
+            text: PROMPT.into(),
         }],
         timeout_ms: None,
         environment: std::iter::empty::<(String, String)>().collect(),
@@ -96,7 +99,8 @@ fn cards(session: &LoadedSession) -> Vec<Option<String>> {
 fn ended(session: &LoadedSession) -> PeerNotice {
     PeerNotice {
         session: session.id.to_string(),
-        title: None,
+        // Untitled: named by its first message.
+        name: Some(PROMPT.into()),
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
     }
 }
@@ -104,7 +108,8 @@ fn ended(session: &LoadedSession) -> PeerNotice {
 fn asking(session: &LoadedSession, request: u64) -> PeerNotice {
     PeerNotice {
         session: session.id.to_string(),
-        title: None,
+        // Untitled: named by its first message.
+        name: Some(PROMPT.into()),
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
             ask: "ask".into(),

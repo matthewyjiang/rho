@@ -517,7 +517,7 @@ impl LoadedSession {
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
         if let Some((owed, end)) = told {
-            owed.tell_ended(self.feed.title(), end);
+            owed.tell_ended(self.feed.name(), end);
         }
         self.report_activity();
     }

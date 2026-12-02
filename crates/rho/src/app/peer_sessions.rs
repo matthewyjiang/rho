@@ -85,8 +85,8 @@ struct State {
 pub(crate) struct PeerNotice {
     /// The started session's id.
     pub(crate) session: String,
-    /// Its title, once it has one.
-    pub(crate) title: Option<String>,
+    /// What names it: its title, else its first message.
+    pub(crate) name: Option<String>,
     pub(crate) event: PeerEvent,
 }
 
@@ -301,20 +301,20 @@ impl Expectation {
     /// Tells the starter that the turn waits for an answer to question
     /// `request`, which asks `ask`; the turn still owes the notice of its
     /// end.
-    pub(crate) fn tell_waiting(&self, title: Option<String>, request: InputRequestId, ask: String) {
+    pub(crate) fn tell_waiting(&self, name: Option<String>, request: InputRequestId, ask: String) {
         self.inbox.queue(PeerNotice {
             session: self.session.clone(),
-            title,
+            name,
             event: PeerEvent::WaitingForInput { request, ask },
         });
     }
 
     /// Tells the starter that the turn ended as `end`. Queued before the
     /// turn stops owing it, so [`PeerInbox::outstanding`] holds throughout.
-    pub(crate) fn tell_ended(self, title: Option<String>, end: PeerTurnEnd) {
+    pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd) {
         self.inbox.queue(PeerNotice {
             session: self.session.clone(),
-            title,
+            name,
             event: PeerEvent::TurnEnded(end),
         });
     }
@@ -369,8 +369,8 @@ impl PeerNotice {
     /// The session's line of the model's text: who it is, its state as
     /// `sessions wait` names it, and what the state leaves out.
     fn summary(&self) -> String {
-        let name = match self.title.as_deref() {
-            Some(title) => format!("session {} ({})", self.session, detail_line(title)),
+        let name = match self.name.as_deref() {
+            Some(name) => format!("session {} ({})", self.session, detail_line(name)),
             None => format!("session {}", self.session),
         };
         let Reading { state, said, .. } = self.reading();
@@ -501,7 +501,7 @@ impl PeerNotice {
             ),
         };
         let name = self
-            .title
+            .name
             .as_deref()
             .map_or_else(|| self.session.clone(), detail_line);
         NotificationCard {
