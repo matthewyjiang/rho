@@ -10441,7 +10441,7 @@
           "$ref": "#/$defs/AgentRuntime"
         },
         "unavailable": {
-          "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason may\nstill open, and fails its first turn instead.",
+          "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason is\nrefused with [`crate::ErrorCode::SessionOpenFailed`].",
           "type": [
             "string",
             "null"

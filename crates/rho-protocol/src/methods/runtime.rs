@@ -78,8 +78,8 @@ pub struct RuntimeInfo {
     pub runtime: AgentRuntime,
     /// Why this machine cannot run a session on it now, for a person, such
     /// as a program that is not installed on the client's `PATH`. Absent
-    /// when it can. A [`super::SESSION_NEW`] on a runtime with a reason may
-    /// still open, and fails its first turn instead.
+    /// when it can. A [`super::SESSION_NEW`] on a runtime with a reason is
+    /// refused with [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
     /// The models a session on it may run.

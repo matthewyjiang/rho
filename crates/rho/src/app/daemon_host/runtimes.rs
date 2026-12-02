@@ -37,7 +37,7 @@ pub(super) fn list(params: RuntimeListParams) -> Result<wire::RuntimeListRespons
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
 /// is not on the `PATH`. Signed out is not a reason: the agent signs in
 /// itself, and its first turn says so.
-fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
+pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
     match runtime {
         AgentRuntime::Rho => None,
         AgentRuntime::ClaudeCli => crate::claude_runtime::executable::resolve(ambient)
