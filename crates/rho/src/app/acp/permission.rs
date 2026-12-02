@@ -135,7 +135,9 @@ fn tool_kind_for_operation(operation: &Operation) -> ToolKind {
         Operation::WritePath { .. } => ToolKind::Edit,
         Operation::RunProcess { .. } => ToolKind::Execute,
         Operation::Network { .. } => ToolKind::Fetch,
-        Operation::LoadSkill { .. } | Operation::ControlSession { .. } => ToolKind::Other,
+        Operation::LoadSkill { .. }
+        | Operation::ControlSession { .. }
+        | Operation::AgentTool { .. } => ToolKind::Other,
         // `Unknown`, or an operation a newer daemon sends.
         _ => ToolKind::Other,
     }

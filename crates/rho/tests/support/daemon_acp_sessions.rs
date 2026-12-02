@@ -6,10 +6,15 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionFork, SessionNew, SessionPrompt},
-    Client, ClientEnvironment, ClientError, ContentBlock, ErrorCode, JobListParams, JobState,
-    PermissionMode, SessionCancelParams, SessionChange, SessionConfigureParams, SessionEvent,
-    SessionForkParams, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
+    methods::{
+        JobList, SessionAnswer, SessionCancel, SessionConfigure, SessionFork, SessionNew,
+        SessionPrompt,
+    },
+    ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError, ContentBlock,
+    ErrorCode, InputAnswer, InputRequest, JobListParams, JobState, ModelRef, Operation,
+    PermissionMode, SessionAnswerParams, SessionCancelParams, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionForkParams, SessionId, SessionNewParams,
+    SessionPromptParams, SessionSetup, ToolCallId,
 };
 
 use super::sessions::{
@@ -256,10 +261,9 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
     );
 }
 
-// Covers: what only Rho's own loop can do is refused for a session an
-// agent runs, rather than silently ignored: a permission mode a person
-// sets, which may be stricter than the agent's, and a fork, whose
-// conversation the agent keeps.
+// Covers: what an agent's session cannot do is refused rather than
+// silently ignored: a permission mode its runtime cannot enforce, and a
+// fork, whose conversation the agent keeps.
 // Owner: daemon sessions on an external runtime (engine refusals).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agents_session_refuses_what_only_rhos_loop_does() {
@@ -275,7 +279,7 @@ async fn an_agents_session_refuses_what_only_rhos_loop_does() {
         .request::<SessionConfigure>(&SessionConfigureParams {
             session: session.clone(),
             change: SessionChange::PermissionMode {
-                mode: PermissionMode::Plan,
+                mode: PermissionMode::Supervised,
             },
         })
         .await
@@ -412,4 +416,343 @@ fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
             }
         })
         .collect()
+}
+
+/// A daemon session `agent` runs, opened by a person from `environment`.
+async fn new_session_of(
+    sandbox: &Sandbox,
+    client: &Client,
+    agent: &str,
+    environment: ClientEnvironment,
+) -> SessionId {
+    client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment,
+            agent: Some(agent.to_owned()),
+            setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: false,
+        })
+        .await
+        .expect("the agent's session opens")
+        .session
+}
+
+/// The environment of a client whose `claude-agent-acp` plays `script`, a
+/// file among the committed ones in `tests/fixtures/claude_acp`, signed
+/// in, appending what it heard and answered to [`fake_claude_journal`];
+/// `claude-asker` is among the sandbox's agents.
+fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_acp");
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::copy(
+        fixtures.join("claude-asker.md"),
+        agents.join("claude-asker.md"),
+    )
+    .unwrap();
+    let bin = sandbox.workspace.parent().unwrap().join("fake-claude-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let adapter = bin.join("claude-agent-acp");
+    std::fs::write(
+        &adapter,
+        format!(
+            "#!/bin/sh\nif [ \"${{1-}}\" = \"--cli\" ]; then printf '%s\\n' '{{\"loggedIn\":true}}'; exit 0; fi\nprintf '%s\\n' \"${{ANTHROPIC_MODEL-}}\" >> '{}'\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            bin.join(CLAUDE_MODELS).display(),
+            env!("CARGO_BIN_EXE_rho"),
+            fixtures.join(script).display(),
+            fake_claude_journal(sandbox).display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), path)])
+        .collect()
+}
+
+/// The file in the fake Claude's folder where each of its processes notes
+/// the model it was started on (`ANTHROPIC_MODEL`), a line each.
+const CLAUDE_MODELS: &str = "models";
+
+/// Where the scripted Claude of [`fake_claude_playing`] appends what it
+/// heard and answered, as JSON lines.
+fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
+    sandbox
+        .workspace
+        .parent()
+        .unwrap()
+        .join("fake-claude-bin/journal.jsonl")
+}
+
+/// What [`journaled`] reads of each entry for a method.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    /// The request's `params` at this field.
+    Param(&'a str),
+    /// The result the agent's reply carried.
+    Reply,
+}
+
+/// What the scripted agent's journal shows of `method`, as `part` says.
+fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(journal)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            match (part, entry.get("request"), entry.get("reply")) {
+                (Part::Param(field), Some(request), _) if request["method"] == method => {
+                    Some(request["params"][field].clone())
+                }
+                (Part::Reply, _, Some(reply)) if reply["method"] == method => {
+                    Some(reply["result"].clone())
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The next input request `follower` sees open.
+async fn next_input(follower: &mut Follower) -> InputRequest {
+    follower
+        .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+        .await;
+    match follower.events.last().map(|(_, event)| event) {
+        Some(SessionEvent::InputRequested { request }) => (**request).clone(),
+        other => panic!("expected an input request, saw {other:?}"),
+    }
+}
+
+async fn answer(client: &Client, session: &SessionId, request: &InputRequest, answer: InputAnswer) {
+    client
+        .request::<SessionAnswer>(&SessionAnswerParams {
+            session: session.clone(),
+            request: request.id,
+            answer,
+        })
+        .await
+        .expect("the request takes the answer");
+}
+
+// Covers: in a Claude Code session a person opened in Supervised, what the
+// agent asks reaches the person as the session's input requests, answered
+// with `rho/session/answer`: a tool call as an approval its agent asks,
+// whose allow-for-session the agent hears as `allow_once` and which a later
+// turn's same tool call then takes without asking, and an `AskUserQuestion`
+// form as questions, whose answers go back as the form's content. A mode a
+// person sets applies from the next turn, whose fence (Plan) rejects the
+// tool call. Owner: daemon sessions on an external runtime (attended asks).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_answers_what_an_agents_session_asks() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_asks.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_session_of(&sandbox, &client, "claude-asker", environment.clone()).await;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+
+    prompt(&client, &session, "Go.", &environment).await;
+    let approval = next_input(&mut follower).await;
+    answer(&client, &session, &approval, InputAnswer::AllowForSession).await;
+    let question = next_input(&mut follower).await;
+    let picked = [("question_0".to_owned(), vec!["Blue".to_owned()])].into();
+    answer(
+        &client,
+        &session,
+        &question,
+        InputAnswer::Answers { answers: picked },
+    )
+    .await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    prompt(&client, &session, "Again.", &environment).await;
+    let again = settled_job(&sandbox, &client, &session).await.state;
+    let planned = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::PermissionMode {
+                mode: PermissionMode::Plan,
+            },
+        })
+        .await
+        .expect("the agent takes Plan")
+        .options
+        .permission_mode
+        .current;
+    prompt(&client, &session, "Plan it.", &environment).await;
+    let in_plan = settled_job(&sandbox, &client, &session).await.state;
+    let journal = fake_claude_journal(&sandbox);
+    let questions = match &question.ask {
+        Ask::Question(ask) => ask.questions.iter().map(|q| q.id.clone()).collect(),
+        other => panic!("expected questions, saw {other:?}"),
+    };
+
+    assert_eq!(
+        (
+            (approval.ask, approval.tool_call),
+            questions,
+            [first, again, in_plan],
+            planned,
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/request_permission", Part::Reply),
+            journaled(&journal, "elicitation/create", Part::Reply),
+            journaled(&journal, "initialize", Part::Param("clientCapabilities"))
+                .into_iter()
+                .map(|capabilities| capabilities["elicitation"].clone())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            (
+                Ask::Approval(ApprovalAsk {
+                    source: ApprovalSource::ExternalAgent {
+                        runtime: "claude-cli".into(),
+                    },
+                    operation: Operation::AgentTool {
+                        title: "`touch go`".into(),
+                    },
+                    reason: "the agent asks before this tool call".into(),
+                }),
+                Some(ToolCallId::new("toolu_bash_1")),
+            ),
+            vec!["question_0".to_owned(), "question_0_custom".to_owned()],
+            [JobState::Completed; 3],
+            PermissionMode::Plan,
+            vec![
+                serde_json::json!("default"),
+                serde_json::json!("default"),
+                serde_json::json!("plan"),
+            ],
+            vec![
+                serde_json::json!({"outcome": {"outcome": "selected", "optionId": "allow-once"}}),
+                serde_json::json!({"outcome": {"outcome": "selected", "optionId": "allow-once"}}),
+                serde_json::json!({"outcome": {"outcome": "selected", "optionId": "reject"}}),
+            ],
+            vec![serde_json::json!({"action": "accept", "content": {"question_0": "Blue"}})],
+            vec![serde_json::json!({"form": {}}); 3],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an Antigravity session takes a permission mode and a model a
+// person sets from its next turn on, as `session/set_mode` and the `model`
+// option, and keeps both after a daemon restart reopens it, even once the
+// config's mode is one the agent refuses (Supervised): the open checks the
+// mode the session keeps, not the config's.
+// Owner: daemon sessions on an external runtime (settings).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agents_session_keeps_the_mode_and_model_a_person_sets() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = new_agent_session(&sandbox, &client, environment.clone()).await;
+    for change in [
+        SessionChange::PermissionMode {
+            mode: PermissionMode::Plan,
+        },
+        SessionChange::Model {
+            model: ModelRef {
+                provider: "antigravity".into(),
+                model: "gemini-3.8-flash".into(),
+            },
+            auth: None,
+            setup: false,
+        },
+    ] {
+        client
+            .request::<SessionConfigure>(&SessionConfigureParams {
+                session: session.clone(),
+                change,
+            })
+            .await
+            .expect("the agent takes the change");
+    }
+    prompt(&client, &session, "Remember ZEBRA.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    prompt(&client, &session, "Still there?", &environment).await;
+    let reopened = settled_job(&sandbox, &client, &session).await.state;
+    let journal = fake_antigravity_journal(&sandbox);
+
+    assert_eq!(
+        (
+            reopened,
+            journaled(&journal, "session/set_mode", Part::Param("modeId")),
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
+        ),
+        (
+            JobState::Completed,
+            vec![serde_json::json!("plan"); 2],
+            vec![serde_json::json!("gemini-3.8-flash"); 2],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Claude Code session runs its next turn on a model a person
+// picks, which its agent's process for that turn starts on, and shows it.
+// Owner: daemon sessions on an external runtime (settings).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_session_of(&sandbox, &client, "claude-asker", environment.clone()).await;
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    let shown = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::Model {
+                model: ModelRef {
+                    provider: "claude-code".into(),
+                    model: "claude-next".into(),
+                },
+                auth: None,
+                setup: false,
+            },
+        })
+        .await
+        .expect("the agent takes the model")
+        .options
+        .model
+        .current
+        .model;
+    prompt(&client, &session, "Second.", &environment).await;
+    let second = settled_job(&sandbox, &client, &session).await.state;
+    let models =
+        std::fs::read_to_string(fake_claude_journal(&sandbox).with_file_name(CLAUDE_MODELS))
+            .unwrap_or_default();
+
+    assert_eq!(
+        (
+            [first, second],
+            shown.as_str(),
+            models.lines().collect::<Vec<_>>()
+        ),
+        (
+            [JobState::Completed; 2],
+            "claude-next",
+            vec!["", "claude-next"]
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
 }

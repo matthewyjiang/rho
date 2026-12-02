@@ -517,6 +517,7 @@ fn operation(operation: &Operation) -> String {
                 .map(|text| format!(": {}", one_line(text)))
                 .unwrap_or_default()
         ),
+        Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),
         // `Operation` is non-exhaustive.
         _ => "do something this rho cannot name".to_owned(),
     }

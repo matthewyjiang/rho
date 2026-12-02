@@ -1,0 +1,45 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-replies-first"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ],
+  "resumed_turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-replies-resumed"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

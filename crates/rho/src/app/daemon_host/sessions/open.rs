@@ -47,7 +47,7 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
-    acp_turns,
+    acp_turns::{self, Opener},
     engine::Engine,
     pull_request_wake::PullRequestWake,
     setup::{Base, Setup},
@@ -188,6 +188,9 @@ enum Purpose<'a> {
         sign_in: SignIn,
         setup: SessionSetup,
         services: RunServices<'a>,
+        /// Who opens it, which an agent of another runtime that runs the
+        /// session asks what its policy leaves to a person.
+        opener: Opener,
     },
     /// Only reading what it saved.
     Read,
@@ -269,6 +272,10 @@ pub(super) async fn open_session(
         Opening::Fork(parent) => Base::Forked(parent),
     };
     let setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
+    let opener = match with.grant.is_root() {
+        true => Opener::Person,
+        false => Opener::SessionControl,
+    };
     let sign_in = match with.setup.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
@@ -281,6 +288,7 @@ pub(super) async fn open_session(
             sign_in,
             setup: with.setup.clone(),
             services,
+            opener,
         },
         subagents.pool_for(job.clone()),
         settings,
@@ -391,13 +399,19 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, services) = match purpose {
+    let (session_use, requested, services, opener) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
             services,
-        } => (SessionUse::Run(sign_in), setup, Some(services)),
-        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None),
+            opener,
+        } => (
+            SessionUse::Run(sign_in),
+            setup,
+            Some(services),
+            Some(opener),
+        ),
+        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None, None),
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
@@ -448,9 +462,9 @@ async fn open_runtime(
             // What Rho's loop alone takes, refused rather than left unused.
             let refused =
                 |what: &str| anyhow::anyhow!("an agent of another runtime takes no {what}");
-            if let SessionUse::Read = session_use {
+            let Some(opener) = opener else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
-            }
+            };
             // Its agent keeps its own tools and instructions, which a client
             // that leaves Rho's out must not get instead.
             if left_out != crate::app::session_runtime::LeftOut::default() {
@@ -470,7 +484,7 @@ async fn open_runtime(
                     "unsaved session: it keeps its conversation between turns",
                 ));
             }
-            let turns = acp_turns::open(opening, external)?;
+            let turns = acp_turns::open(opening, external, opener)?;
             return Ok(OpenedSession {
                 engine: Engine::Acp(Box::new(turns)),
                 config,

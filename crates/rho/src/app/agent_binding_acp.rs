@@ -2,7 +2,8 @@
 //!
 //! Antigravity runs as a delegated child or a daemon session's root, takes a
 //! pass-through model string, and supports only Plan and Bypass, which bind
-//! checks so launch never reaches spawn.
+//! checks so launch never reaches spawn. A daemon session's open checks the
+//! mode instead (`acp_turns`), since the session may keep another.
 
 use crate::{
     agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},
@@ -27,8 +28,18 @@ pub(super) fn bind_antigravity_runtime(
         invocation,
         "gemini-3.8-flash",
     )?;
-    AntigravityFence::new(host_config.permission_mode, &config.tools)
-        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+    match invocation.role {
+        // A daemon session's open checks the mode it runs in, which may be
+        // one the session keeps rather than this one.
+        AgentRole::DaemonRoot => {}
+        AgentRole::Delegated
+        | AgentRole::Workflow
+        | AgentRole::InteractiveRoot
+        | AgentRole::AutomationRoot => {
+            AntigravityFence::new(host_config.permission_mode, &config.tools)
+                .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+        }
+    }
     Ok(BoundRuntime::Antigravity {
         model: config.model.clone(),
         tools: config.tools.clone(),

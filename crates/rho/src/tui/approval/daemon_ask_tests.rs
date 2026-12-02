@@ -49,3 +49,28 @@ fn a_session_control_ask_names_its_target() {
         ]
     );
 }
+
+// Covers: an agent of another runtime's ask names the agent by its runtime
+// and shows the tool call's title, with control characters made harmless.
+// Owner: TUI approval prompt for daemon asks.
+#[test]
+fn an_external_agents_ask_names_the_agent_and_its_tool_call() {
+    let prompt = ApprovalPrompt::of_daemon_ask(&ApprovalAsk {
+        source: ApprovalSource::ExternalAgent {
+            runtime: "claude-cli".into(),
+        },
+        operation: Operation::AgentTool {
+            title: "rm -rf build\u{1b}[2J".into(),
+        },
+        reason: "the agent asks before this tool call".into(),
+    });
+
+    assert_eq!(
+        (prompt.title, prompt.details.primary, prompt.details.meta),
+        (
+            "agent claude-cli wants to use its tool".to_owned(),
+            vec![r"rm -rf build\u{1b}[2J".to_owned()],
+            Vec::<String>::new(),
+        )
+    );
+}

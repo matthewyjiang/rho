@@ -15,7 +15,10 @@ use agent_client_protocol::v1::schema::{
 use serde_json::{json, Map, Value};
 
 use crate::{
-    acp_runtime::{permission::PermissionDecision, AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer},
+    acp_runtime::{
+        permission::PermissionDecision, person::Attendance, AcpAgentPolicy, AcpSpawnPlan,
+        ExtensionAnswer,
+    },
     agent::PromptPolicy,
     cli_runtime::{
         status_sink::{RateLimitRecorder, RuntimeLabel},
@@ -79,11 +82,17 @@ impl ClaudeAcpPolicy {
         shape: ClaudeSessionShape,
         permission_mode: PermissionMode,
         inherit_claude_config: bool,
+        attendance: Attendance,
         cwd: PathBuf,
         rate_limit_state_path: Option<PathBuf>,
     ) -> Self {
         Self {
-            fence: ClaudeFence::new(permission_mode, &shape.tools, inherit_claude_config),
+            fence: ClaudeFence::new(
+                permission_mode,
+                &shape.tools,
+                inherit_claude_config,
+                attendance,
+            ),
             shape,
             cwd,
             rate_limit_state_path,
@@ -109,8 +118,17 @@ impl ClaudeAcpPolicy {
     fn meta(&self, fence: &ClaudeFence) -> Meta {
         let shape = &self.shape;
         let mut options = Map::new();
-        options.insert("tools".into(), json!(fence::tool_base_names(&shape.tools)));
-        let allowed = fence::allowed_tool_entries(&shape.tools);
+        let mut tools = fence::tool_base_names(&shape.tools);
+        for &added in fence.added_tools() {
+            if !tools.iter().any(|tool| tool == added) {
+                tools.push(added.to_owned());
+            }
+        }
+        options.insert("tools".into(), json!(tools));
+        let allowed = match fence.allows_declared_tools() {
+            true => fence::allowed_tool_entries(&shape.tools),
+            false => Vec::new(),
+        };
         if !allowed.is_empty() {
             options.insert("allowedTools".into(), json!(allowed));
         }
@@ -211,13 +229,21 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
 
     /// Claude asks only outside its own approvals: in Plan and `default`
     /// that is outside the fence, and under `bypassPermissions` it is a
-    /// bypass-immune safety check or ask rule. `claude -p` denied those too.
-    fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
-        PermissionDecision::Reject
+    /// bypass-immune safety check or ask rule. Unattended, Rho rejects
+    /// each, as `claude -p` did; attended, the fence says which the person
+    /// answers.
+    fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
+        self.fence()
+            .map_or(PermissionDecision::Reject, |fence| fence.decide(request))
     }
 
-    /// Rho advertises no elicitation, so the adapter sends no requests Rho
-    /// can answer.
+    fn leave_plan(&mut self, to: PermissionMode) -> bool {
+        self.fence.as_mut().is_ok_and(|fence| fence.leave_plan(to))
+    }
+
+    /// A form (`AskUserQuestion`) arrives as `elicitation/create`, which
+    /// the driver puts to the person; the adapter sends no other request
+    /// Rho answers.
     fn answer_extension(&self, _method: &str, _params: &Value) -> Option<ExtensionAnswer> {
         None
     }

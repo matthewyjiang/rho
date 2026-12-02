@@ -15,7 +15,7 @@ use crate::{
 
 pub(super) fn approval(n: u64) -> SessionEvent {
     SessionEvent::ApprovalRequested {
-        id: ApprovalId::nth_for_tests(n),
+        id: ApprovalId::nth(n),
         request: ApprovalRequest::new(
             CapabilityRequest::write_path(
                 "/workspace/file.rs",
@@ -29,13 +29,13 @@ pub(super) fn approval(n: u64) -> SessionEvent {
 
 pub(super) fn approval_withdrawn(n: u64) -> SessionEvent {
     SessionEvent::ApprovalWithdrawn {
-        id: ApprovalId::nth_for_tests(n),
+        id: ApprovalId::nth(n),
     }
 }
 
 pub(super) fn plan(n: u64) -> SessionEvent {
     SessionEvent::PlanApprovalRequested {
-        id: PlanApprovalId::nth_for_tests(n),
+        id: PlanApprovalId::nth(n),
         request: PlanApprovalRequest {
             call_id: ToolCallId::from_string("call").unwrap(),
             plan: "the plan".into(),
@@ -46,7 +46,7 @@ pub(super) fn plan(n: u64) -> SessionEvent {
 
 pub(super) fn plan_withdrawn(n: u64) -> SessionEvent {
     SessionEvent::PlanApprovalWithdrawn {
-        id: PlanApprovalId::nth_for_tests(n),
+        id: PlanApprovalId::nth(n),
     }
 }
 

@@ -260,6 +260,43 @@ impl Inputs {
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => return,
         };
+        let tool_call = tool_call.map(wire_tool_call);
+        self.open(asker, control, waiting, ask, tool_call, now);
+    }
+
+    /// Opens the turn's approval `id` for a tool call of an agent on
+    /// another runtime, `tool_call`, which `ask` describes: the agent runs
+    /// its own tools, so the runtime has no [`rho_sdk::ApprovalRequest`]
+    /// for it. Its answer goes to `control` as Rho's approvals' do.
+    pub(super) fn open_agent_approval(
+        &mut self,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        id: ApprovalId,
+        ask: wire::ApprovalAsk,
+        tool_call: wire::ToolCallId,
+        now: SystemTime,
+    ) {
+        self.open(
+            Asker::Turn,
+            control,
+            Waiting::Approval(id),
+            wire::Ask::Approval(ask),
+            Some(tool_call),
+            now,
+        );
+    }
+
+    /// Opens request `waiting`, shown as `ask` on `tool_call`'s card, for
+    /// `asker`, whose answers go to `control`, at `now`.
+    fn open(
+        &mut self,
+        asker: Asker,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        waiting: Waiting,
+        ask: wire::Ask,
+        tool_call: Option<wire::ToolCallId>,
+        now: SystemTime,
+    ) {
         let id = InputRequestId(self.next);
         self.next += 1;
         // Ids count up, so any request still open is older and shows first.
@@ -304,7 +341,7 @@ impl Inputs {
             request: Box::new(wire::InputRequest {
                 id,
                 ask,
-                tool_call: tool_call.map(wire_tool_call),
+                tool_call,
                 timeout: wire_timeout,
                 asker: wire_asker,
                 subagent,

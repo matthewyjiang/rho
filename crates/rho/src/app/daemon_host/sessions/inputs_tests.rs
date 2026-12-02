@@ -82,7 +82,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
             approval(0),
             InputAnswer::AllowOnce,
             Outcome::Turn(TurnControl::RespondApproval {
-                id: ApprovalId::nth_for_tests(0),
+                id: ApprovalId::nth(0),
                 decision: ApprovalDecision::AllowOnce,
             }),
         ),
@@ -90,7 +90,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
             approval(0),
             InputAnswer::Deny { reason: None },
             Outcome::Turn(TurnControl::RespondApproval {
-                id: ApprovalId::nth_for_tests(0),
+                id: ApprovalId::nth(0),
                 decision: ApprovalDecision::Deny {
                     reason: "denied by user".into(),
                 },
@@ -108,7 +108,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
                 feedback: None,
             },
             Outcome::Turn(TurnControl::AnswerPlan {
-                id: PlanApprovalId::nth_for_tests(0),
+                id: PlanApprovalId::nth(0),
                 answer: PlanExitDecision::approve(PermissionMode::Auto),
             }),
         ),
@@ -118,7 +118,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
                 feedback: Some("smaller steps".into()),
             },
             Outcome::Turn(TurnControl::AnswerPlan {
-                id: PlanApprovalId::nth_for_tests(0),
+                id: PlanApprovalId::nth(0),
                 answer: PlanExitDecision::keep_planning()
                     .with_feedback(Some("smaller steps".into())),
             }),
@@ -476,7 +476,7 @@ fn only_the_first_answer_to_an_open_request_wins() {
             [
                 None,
                 Some(TurnControl::RespondApproval {
-                    id: ApprovalId::nth_for_tests(0),
+                    id: ApprovalId::nth(0),
                     decision: ApprovalDecision::AllowOnce,
                 }),
                 None,

@@ -25,11 +25,11 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ApprovalId(pub(super) u64);
 
-#[cfg(test)]
 impl ApprovalId {
-    /// The id a turn gives its `n`th approval, counting from 0, for host
-    /// tests that play the turn.
-    pub(crate) fn nth_for_tests(n: u64) -> Self {
+    /// The id a turn gives its `n`th approval, counting from 0: as Rho's
+    /// loop counts them, and as a turn an agent of another runtime runs
+    /// counts its own.
+    pub(crate) fn nth(n: u64) -> Self {
         Self(n)
     }
 }
@@ -38,11 +38,11 @@ impl ApprovalId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PlanApprovalId(pub(super) u64);
 
-#[cfg(test)]
 impl PlanApprovalId {
-    /// The id a turn gives its `n`th plan approval, counting from 0, for
-    /// host tests that play the turn.
-    pub(crate) fn nth_for_tests(n: u64) -> Self {
+    /// The id a turn gives its `n`th plan approval, counting from 0: as Rho's
+    /// loop counts them, and as a turn an agent of another runtime runs
+    /// counts its own.
+    pub(crate) fn nth(n: u64) -> Self {
         Self(n)
     }
 }

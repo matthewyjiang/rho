@@ -82,7 +82,7 @@ flowchart TD
    - Omitting `tools` means no tools. There is no `tools: all`
    - `model:` is a Claude model alias such as `opus`, or a full Claude model name. It is not a Rho `@alias`. In `/agents`, the Model row offers the aliases Rho knows (`fable`, `opus`, `sonnet`, `haiku`) plus a Claude Code default row; a definition that pins a full model name keeps its own row
    - optional `reasoning:` maps to Claude `effort` (`low`/`medium`/`high`/`xhigh`/`max`); omit to inherit Claude's default; `off` and `minimal` are rejected
-   - Auto and Allow edits run only when every `tools:` entry is a proven no-prompt Claude built-in for that Rho approval class and `inherit_claude_config` is false. Claude runs read-only tools and `allowedTools` entries without asking, so specifiers such as `Bash(git *)`, write/process tools, unknown Claude/plugin/MCP names, or inherited Claude settings refuse spawn. See [Permission modes](#permission-modes). Supervised always refuses, because Rho cannot ask a human to approve a Claude tool call
+   - Auto and Allow edits run only when every `tools:` entry is a proven no-prompt Claude built-in for that Rho approval class and `inherit_claude_config` is false. Claude runs read-only tools and `allowedTools` entries without asking, so specifiers such as `Bash(git *)`, write/process tools, unknown Claude/plugin/MCP names, or inherited Claude settings refuse spawn. See [Permission modes](#permission-modes). Supervised refuses, because a delegated run cannot ask a human to approve a Claude tool call; a daemon session you open yourself can (see [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions))
 
 4. **Confirm setup** in the TUI:
 
@@ -135,6 +135,8 @@ Every run sets its Claude session mode with ACP `session/set_mode`, because the 
 | Supervised | - | - | refused before spawn |
 
 Auto and Allow edits reproduce Claude's `dontAsk`: read-only tools and `allowedTools` entries run, and anything that would ask is refused. Loading no settings keeps user, project, and local hooks and allow rules from widening the child; org-managed Claude policy still applies. Because Claude runs those tools without asking Rho, these modes also refuse spawn unless every declared tool is a bare built-in proven to stay inside that Rho approval class and `inherit_claude_config` is false. Plan and Bypass keep Claude's own behaviour for those modes (`bypassPermissions` just runs; it is not Claude's classifier `auto`). Under `bypassPermissions`, Claude asks only for its bypass-immune safety checks and explicit `ask` rules, and Rho rejects those, as `claude -p` did.
+
+A [daemon session you open yourself](/daemon#external-agent-sessions) is attended, and you answer what Claude asks instead of Rho rejecting it: Supervised runs Claude's `default` mode, loading no settings files (no allow rules, and so no deny rules or hooks either: you are asked before each tool anyway) and running no declared tool unasked, so Claude asks you before each tool outside its read-only set; Plan loads no settings either and adds `ExitPlanMode` to the declared tools, so Claude can ask you to approve its plan, which moves the session to Supervised; Bypass asks you its bypass-immune checks. Auto and Allow edits answer as above.
 
 ## Execution details
 

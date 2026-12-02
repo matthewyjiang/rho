@@ -153,11 +153,94 @@ fn rho_permission_modes_map_to_the_claude_fence() {
     ];
     for (mode, tools, inherit, expected) in cases {
         assert_eq!(
-            ClaudeFence::new(mode, &tools, inherit).map(|fence| shape(&fence)),
+            ClaudeFence::new(mode, &tools, inherit, Attendance::Unattended)
+                .map(|fence| shape(&fence)),
             expected,
             "{mode:?} {tools:?} inherit={inherit}"
         );
     }
+}
+
+// Covers: in a run a person attends, no declared tool runs unasked, but in
+// Auto; Supervised opens in Claude's `default` mode with no settings and
+// puts every ask to the person; Plan loads no settings either, adds
+// `ExitPlanMode`, and puts only a plan exit to them, leading to
+// Supervised, whose answers an approved plan moves the fence to in the
+// `default` mode; Bypass asks the person; Auto keeps rejecting.
+// Owner: Claude fence (who answers Claude's asks).
+#[test]
+fn attended_runs_put_asks_to_the_person_by_mode() {
+    use agent_client_protocol::v1::schema::{ToolCallUpdate, ToolCallUpdateFields};
+    let request = |kind, input: serde_json::Value| {
+        RequestPermissionRequest::new(
+            "session",
+            ToolCallUpdate::new(
+                "call",
+                ToolCallUpdateFields::new().kind(kind).raw_input(input),
+            ),
+            vec![],
+        )
+    };
+    let write = request(ToolKind::Edit, serde_json::json!({"file_path": "a.rs"}));
+    // As claude-agent-acp 0.114.0 sent it, with no plan in its input.
+    let plan_exit = request(ToolKind::SwitchMode, serde_json::json!({}));
+    let ask = |mode| {
+        let mut fence = ClaudeFence::new(mode, &tools(&["Read"]), false, Attendance::Attended)
+            .expect("the mode binds attended");
+        let opened = (
+            shape(&fence),
+            fence.allows_declared_tools(),
+            fence.added_tools(),
+        );
+        let asked = (fence.decide(&write), fence.decide(&plan_exit));
+        let left = fence.leave_plan(PermissionMode::Supervised);
+        (opened, asked, left, shape(&fence), fence.decide(&write))
+    };
+    let person = PermissionDecision::AskPerson(Asking::Tool);
+    let reject = PermissionDecision::Reject;
+    assert_eq!(
+        [
+            ask(PermissionMode::Supervised),
+            ask(PermissionMode::Plan),
+            ask(PermissionMode::Bypass),
+            ask(PermissionMode::Auto),
+        ],
+        [
+            (
+                (("default", &[][..]), false, &[][..]),
+                (person, person),
+                false,
+                ("default", &[][..]),
+                person
+            ),
+            (
+                (("plan", &[][..]), false, &["ExitPlanMode"][..]),
+                (
+                    reject,
+                    PermissionDecision::AskPerson(Asking::PlanExit {
+                        to: PermissionMode::Supervised
+                    })
+                ),
+                true,
+                ("default", &[][..]),
+                person
+            ),
+            (
+                (("bypassPermissions", &["project"][..]), false, &[][..]),
+                (person, person),
+                false,
+                ("bypassPermissions", &["project"][..]),
+                person
+            ),
+            (
+                (("default", &[][..]), true, &[][..]),
+                (reject, reject),
+                false,
+                ("default", &[][..]),
+                reject
+            ),
+        ]
+    );
 }
 
 // Covers: the built-in allowlist lists base names once and never nested

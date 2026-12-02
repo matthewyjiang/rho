@@ -16,3 +16,17 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   0.100.0 recordings (2026-11-04). The delegated runs and the advisor both
   play it.
 - `error.json`: partial text, then `max_turn_requests`.
+- `claude-asker.md`: agent with tools `Read` and `Bash` for the daemon session
+  a person attends (`tests/support/daemon_acp_sessions.rs`).
+- `session_asks.json`: that session, one `claude-agent-acp` process per turn,
+  advertising `sessionCapabilities.resume`. The first process asks to run
+  `touch go` (kind `execute`, with claude-agent-acp's `allow_once`,
+  `allow_always`, and `reject_once` options), then sends an `AskUserQuestion`
+  form (`elicitation/create`, one titled single select and its free-text
+  companion, as claude-agent-acp 0.114.0 sends it), then replies
+  `rho-claude-asks-first`. Each process that resumes the session asks to run
+  `touch go` again and replies `rho-claude-asks-resumed`.
+- `session_replies.json`: that session's agent replying
+  `rho-claude-replies-first` in its first process and
+  `rho-claude-replies-resumed` in each process that resumes it, asking
+  nothing.

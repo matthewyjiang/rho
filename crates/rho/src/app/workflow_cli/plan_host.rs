@@ -349,6 +349,7 @@ fn resolve_agent(
                 *permission_mode,
                 tools,
                 *inherit_claude_config,
+                crate::acp_runtime::person::Attendance::Unattended,
             )?;
             ResolvedAgent {
                 model: model.clone(),

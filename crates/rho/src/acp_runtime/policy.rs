@@ -56,6 +56,16 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
         Vec::new()
     }
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
+    /// The person approved the plan of a [`Asking::PlanExit`] ask into
+    /// `to`, the mode it named, and the agent is about to hear so: the
+    /// policy now fences `to`, which [`Self::session_mode`] then names.
+    /// `false` keeps the policy as it was, for a policy that never asks to
+    /// leave plan mode, and the agent hears a rejection instead.
+    ///
+    /// [`Asking::PlanExit`]: super::permission::Asking::PlanExit
+    fn leave_plan(&mut self, _to: crate::permission::PermissionMode) -> bool {
+        false
+    }
     /// Answer any blocking extension request, including methods without a
     /// session id or underscore prefix. None replies method_not_found.
     fn answer_extension(&self, method: &str, params: &Value) -> Option<ExtensionAnswer>;

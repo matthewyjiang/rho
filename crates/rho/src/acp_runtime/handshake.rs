@@ -1,10 +1,11 @@
 //! Bounded setup steps. Prompt turns themselves have no runtime time limit.
 
-use super::policy::AcpAgentPolicy;
+use super::{person::Attendance, policy::AcpAgentPolicy};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
-        AuthenticateRequest, Implementation, InitializeRequest, NewSessionResponse,
+        AuthenticateRequest, ClientCapabilities, ElicitationCapabilities,
+        ElicitationFormCapabilities, Implementation, InitializeRequest, NewSessionResponse,
         ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionConfigSelectOptions,
         SessionConfigValueId, SessionModeId, SessionModeState, SessionUpdate,
         SetSessionConfigOptionRequest, SetSessionModeRequest,
@@ -39,10 +40,20 @@ pub(super) async fn bounded<T>(
 /// The `initialize` Rho sends as a client: it names Rho, with the version
 /// `rho --version` prints, and keeps the constructor's capability defaults,
 /// which advertise no filesystem, terminal, or subagent support. Do not
-/// enable capabilities we cannot fulfill.
-pub(super) fn initialize_request() -> InitializeRequest {
-    InitializeRequest::new(ProtocolVersion::V1)
-        .client_info(Implementation::new("rho", env!("CARGO_PKG_VERSION")).title("Rho"))
+/// enable capabilities we cannot fulfill: only a run a person attends
+/// advertises form elicitation, so an agent nobody attends never waits on
+/// a question.
+pub(super) fn initialize_request(attendance: Attendance) -> InitializeRequest {
+    let request = InitializeRequest::new(ProtocolVersion::V1)
+        .client_info(Implementation::new("rho", env!("CARGO_PKG_VERSION")).title("Rho"));
+    match attendance {
+        Attendance::Attended => {
+            request.client_capabilities(ClientCapabilities::new().elicitation(
+                ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()),
+            ))
+        }
+        Attendance::Unattended => request,
+    }
 }
 
 /// Optional agent extensions the driver uses, read from `initialize`.
@@ -83,10 +94,11 @@ impl<'a> From<&'a ResumeSessionResponse> for SetUp<'a> {
 pub(super) async fn initialize<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     policy: &Mutex<P>,
+    attendance: Attendance,
 ) -> Result<AgentFeatures, Error> {
     let response = bounded(
         "initialize",
-        cx.send_request(initialize_request()).block_task(),
+        cx.send_request(initialize_request(attendance)).block_task(),
     )
     .await?;
     if response.protocol_version != ProtocolVersion::V1 {

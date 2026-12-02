@@ -239,6 +239,11 @@ pub enum ApprovalSource {
     HostTool { name: String },
     /// Rho itself, as when it builds a prompt.
     Rho,
+    /// An agent on another runtime that runs the session's turns, such as
+    /// Claude Code (`claude-cli`) or Antigravity (`antigravity`), asking
+    /// before one of its own tools: a trust boundary Rho does not fence
+    /// itself.
+    ExternalAgent { runtime: String },
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -291,6 +296,12 @@ pub enum Operation {
         workspace: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+    },
+    /// One of an [`ApprovalSource::ExternalAgent`]'s own tool calls, which
+    /// the agent describes as `title`, such as a command line or the file
+    /// an edit writes.
+    AgentTool {
+        title: String,
     },
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
