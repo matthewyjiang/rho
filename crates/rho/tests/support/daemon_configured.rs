@@ -2,7 +2,7 @@
 //! session: `rho/mcp/list` and `rho/hooks/list`, for a client's settings
 //! screen.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -11,7 +11,7 @@ use rho_protocol::{
     HooksListParams, McpListParams, McpServerSource, McpTransport,
 };
 
-use super::sessions::Sandbox;
+use super::sessions::{plain_canonical, Sandbox};
 
 const MCP_SERVERS: &str = r#"
 [mcp.servers.fs]
@@ -45,12 +45,6 @@ fn write(path: &Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
-/// `path` as the file system resolves it, so the daemon's canonical home
-/// and the sandbox's name compare equal.
-fn resolved(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap()
-}
-
 // Covers: a client reads the MCP servers and hooks files the daemon's
 // configuration sets up without opening a session: an invalid server is
 // listed with its error rather than failing the request, and the project's
@@ -66,7 +60,7 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
         &format!("{config}{MCP_SERVERS}"),
     );
     let user_hooks = sandbox.isolated.rho_home().join("hooks.toml");
-    let project_hooks = sandbox.workspace.join(".rho/hooks.toml");
+    let project_hooks = sandbox.workspace.join(".rho").join("hooks.toml");
     write(&user_hooks, USER_HOOKS);
     write(&project_hooks, PROJECT_HOOKS);
     write(&sandbox.workspace.join("fmt"), "#!/bin/sh\n");
@@ -131,20 +125,22 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
                         .into_iter()
                         .map(|hook| (hook.id, hook.status))
                         .collect::<Vec<_>>();
-                    (resolved(&file.path), file.scope, file.status, hooks)
+                    (file.path, file.scope, file.status, hooks)
                 })
                 .collect::<Vec<_>>(),
         );
     }
+    // The daemon's home is the `RHO_HOME` it was given; the workspace is
+    // canonical, without its verbatim prefix on Windows.
     let user = (
-        resolved(&user_hooks),
+        user_hooks.clone(),
         HooksFileScope::User,
         HooksFileStatus::Loaded,
         vec![("user:log".to_owned(), HookStatus::Active)],
     );
     let project = |status, hook_status| {
         (
-            resolved(&project_hooks),
+            plain_canonical(&project_hooks),
             HooksFileScope::Project,
             status,
             vec![("project:fmt".to_owned(), hook_status)],

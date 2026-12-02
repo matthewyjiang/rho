@@ -17,11 +17,13 @@ use super::{
     diagnostics::contract,
     HookConfigError,
 };
-use crate::workspace::ProjectTrust;
+use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
 
 /// The user's hooks file under `rho_home`, then, given `project_root`, the
 /// project's, loaded only under `trust` as a session loads it. Each is
-/// listed whether or not it exists.
+/// listed whether or not it exists, by the path people write: a project
+/// root comes from a canonical workspace, so verbatim (`\\?\C:\…`) on
+/// Windows.
 pub(crate) fn configured_files(
     rho_home: Option<&Path>,
     project_root: Option<&Path>,
@@ -30,7 +32,14 @@ pub(crate) fn configured_files(
     let user = rho_home.map(|home| (HooksFileScope::User, HooksFileRead::user(home)));
     let project =
         project_root.map(|root| (HooksFileScope::Project, HooksFileRead::project(root, trust)));
-    let files = user.into_iter().chain(project).collect::<Vec<_>>();
+    let files = user
+        .into_iter()
+        .chain(project)
+        .map(|(scope, mut file)| {
+            file.path = without_verbatim_prefix(file.path);
+            (scope, file)
+        })
+        .collect::<Vec<_>>();
     // The first invalid file is the one a session fails on.
     let invalid = files
         .iter()
