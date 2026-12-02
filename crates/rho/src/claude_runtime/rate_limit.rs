@@ -159,7 +159,7 @@ pub(crate) struct RateLimitState {
     #[serde(default = "rate_limit_state_version")]
     pub(crate) version: u32,
     pub(crate) windows: Vec<RateLimitObservation>,
-    /// Last successful `/usage` PTY probe, whole seconds. Stream merges leave this alone.
+    /// Last successful `/usage` read, whole seconds. Stream merges leave this alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_probe_unix: Option<i64>,
     /// Same probe instant as unix-epoch nanoseconds. Missing on caches written
