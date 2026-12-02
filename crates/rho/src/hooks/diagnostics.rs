@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     activity::{HookActivity, HookOutcome},
-    catalog::{HookCatalog, HookSpawnContract},
+    catalog::{HookCatalog, HookSpawnContract, HookState},
     config::{ConfiguredHookEvent, HookConfigError, WorkflowHookEventKind},
     dispatch::HookEngine,
     HookPipeline, HookPorts,
@@ -30,13 +30,8 @@ use super::{
 /// What a hook will execute, ready to show before trust is granted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookContractView {
-    /// Whether the session runs it now: false for a pending hook, true for
-    /// a stale one.
-    pub active: bool,
-    /// How it differs from what the session runs, when its file changed
-    /// since the session loaded its hooks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drift: Option<HookDrift>,
+    /// Whether the session runs it, and how it differs from its file.
+    pub status: HookListedStatus,
     pub id: String,
     pub event: String,
     pub tools: String,
@@ -48,10 +43,17 @@ pub struct HookContractView {
     pub warning: Option<String>,
 }
 
-/// How a listed hook differs from what its session runs.
+/// Whether a session runs a hook a report lists, as [`HookStatus`] tells
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HookDrift {
+pub enum HookListedStatus {
+    /// The session runs it as its file defines it.
+    Active,
+    /// It belongs to the project's file, which the session does not trust.
+    Untrusted,
+    /// Its file sets `enabled = false`, so it does not run.
+    Off,
     /// Its file defines it, but the session does not run it yet.
     Pending,
     /// Its file defines it, but the session started without a hook of its
@@ -131,17 +133,7 @@ pub struct HookSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListedHook {
     contract: HookSpawnContract,
-    status: ListedStatus,
-}
-
-/// Whether a session runs a listed hook, as [`HookStatus`] tells it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ListedStatus {
-    Active,
-    Untrusted,
-    Pending,
-    NeedsReopen,
-    Stale,
+    status: HookListedStatus,
 }
 
 impl HookSnapshot {
@@ -165,8 +157,10 @@ impl HookSnapshot {
     /// so; otherwise it is pending when a reload would load it, and needs a
     /// reopen when the files define a kind of hook the session started
     /// without (see [`HookPorts`]), which refuses the whole reload. One the
-    /// session runs that the files no longer define is stale. Files that do
-    /// not load are reported as `invalid` with the hooks the session runs.
+    /// session runs that the files no longer define is stale, which is how
+    /// a hook its file has since turned off reads, beside the file's `off`
+    /// hook, until a reload. Files that do not load are reported as
+    /// `invalid` with the hooks the session runs.
     pub(super) fn checked(
         running: Option<&HookPipeline>,
         files: Result<HookCatalog, HookConfigError>,
@@ -191,35 +185,30 @@ impl HookSnapshot {
             }
         };
         let runs: Vec<HookSpawnContract> = current
-            .map(|catalog| {
-                catalog
-                    .spawn_contract()
-                    .into_iter()
-                    .filter(|contract| contract.active)
-                    .collect()
-            })
+            .map(|catalog| that_run(&catalog.spawn_contract()))
             .unwrap_or_default();
         let reloadable = ports.missing(&files).is_none();
         let defined = files.spawn_contract();
+        // Stale unless the files would run it the same, so a hook turned
+        // off or untrusted since is stale beside its new listing.
+        let would_run = that_run(&defined);
         let stale: Vec<ListedHook> = runs
             .iter()
-            .filter(|contract| !defined.contains(contract))
+            .filter(|contract| !would_run.contains(contract))
             .map(|contract| ListedHook {
                 contract: contract.clone(),
-                status: ListedStatus::Stale,
+                status: HookListedStatus::Stale,
             })
             .collect();
         let hooks = defined
             .into_iter()
-            .map(|contract| {
-                let status = if !contract.active {
-                    ListedStatus::Untrusted
-                } else if runs.contains(&contract) {
-                    ListedStatus::Active
-                } else if reloadable {
-                    ListedStatus::Pending
-                } else {
-                    ListedStatus::NeedsReopen
+            .map(|(state, contract)| {
+                let status = match state {
+                    HookState::Untrusted => HookListedStatus::Untrusted,
+                    HookState::Off => HookListedStatus::Off,
+                    HookState::Runs if runs.contains(&contract) => HookListedStatus::Active,
+                    HookState::Runs if reloadable => HookListedStatus::Pending,
+                    HookState::Runs => HookListedStatus::NeedsReopen,
                 };
                 ListedHook { contract, status }
             })
@@ -245,11 +234,11 @@ impl HookSnapshot {
             hooks: catalog
                 .spawn_contract()
                 .into_iter()
-                .map(|contract| ListedHook {
-                    status: if contract.active {
-                        ListedStatus::Active
-                    } else {
-                        ListedStatus::Untrusted
+                .map(|(state, contract)| ListedHook {
+                    status: match state {
+                        HookState::Runs => HookListedStatus::Active,
+                        HookState::Off => HookListedStatus::Off,
+                        HookState::Untrusted => HookListedStatus::Untrusted,
                     },
                     contract,
                 })
@@ -298,6 +287,15 @@ impl HookSnapshot {
     }
 }
 
+/// The contracts of `listed` that a session runs.
+fn that_run(listed: &[(HookState, HookSpawnContract)]) -> Vec<HookSpawnContract> {
+    listed
+        .iter()
+        .filter(|(state, _)| *state == HookState::Runs)
+        .map(|(_, contract)| contract.clone())
+        .collect()
+}
+
 fn skipped_untrusted(catalog: &HookCatalog) -> Option<SkippedHooksFile> {
     catalog.skipped_untrusted().map(|skipped| SkippedHooksFile {
         path: skipped.path.clone(),
@@ -343,16 +341,8 @@ impl std::fmt::Debug for HookInspector {
 /// Renders one listed hook's resolved spawn contract.
 fn contract_view(hook: &ListedHook) -> HookContractView {
     let contract = &hook.contract;
-    let (active, drift) = match hook.status {
-        ListedStatus::Active => (true, None),
-        ListedStatus::Untrusted => (false, None),
-        ListedStatus::Pending => (false, Some(HookDrift::Pending)),
-        ListedStatus::NeedsReopen => (false, Some(HookDrift::NeedsReopen)),
-        ListedStatus::Stale => (true, Some(HookDrift::Stale)),
-    };
     HookContractView {
-        active,
-        drift,
+        status: hook.status,
         id: contract.id.clone(),
         event: contract.event.wire_name().to_owned(),
         tools: contract.tools.describe(),
@@ -372,11 +362,12 @@ fn contract_view(hook: &ListedHook) -> HookContractView {
 /// A listed hook as the typed report carries it.
 fn listed_contract(hook: &ListedHook) -> HookContract {
     let status = match hook.status {
-        ListedStatus::Active => HookStatus::Active,
-        ListedStatus::Untrusted => HookStatus::Untrusted,
-        ListedStatus::Pending => HookStatus::Pending,
-        ListedStatus::NeedsReopen => HookStatus::NeedsReopen,
-        ListedStatus::Stale => HookStatus::Stale,
+        HookListedStatus::Active => HookStatus::Active,
+        HookListedStatus::Untrusted => HookStatus::Untrusted,
+        HookListedStatus::Off => HookStatus::Off,
+        HookListedStatus::Pending => HookStatus::Pending,
+        HookListedStatus::NeedsReopen => HookStatus::NeedsReopen,
+        HookListedStatus::Stale => HookStatus::Stale,
     };
     contract(&hook.contract, status)
 }

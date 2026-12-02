@@ -73,6 +73,8 @@
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
 //! | [`HOOKS_FILE_GET`] | [`HooksFileGetParams`] | [`HooksFileGetResponse`] |
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
+//! | [`HOOKS_CONFIG_GET`] | [`HooksConfigGetParams`] | [`HooksConfigGetResponse`] |
+//! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
 //! | [`PLUGINS_LIST`] | [`PluginsListParams`] | [`PluginsListResponse`] |
 //! | [`PLUGINS_INSTALL`] | [`PluginsInstallParams`] | [`PluginsInstallResponse`] |
 //! | [`PLUGINS_UPDATE`] | [`PluginsUpdateParams`] | [`PluginsUpdateResponse`] |
@@ -127,6 +129,7 @@ mod config_table;
 mod daemon;
 mod event;
 mod grant;
+mod hooks_config;
 mod hooks_file;
 mod hooks_list;
 mod input;
@@ -216,6 +219,11 @@ pub use event::{
     ToolCallId, ToolCallUpdate, ToolContent, ToolKind, ToolStatus, TurnId,
 };
 pub use grant::{GrantAccess, GrantWorkspaces, SessionGrant};
+pub use hooks_config::{
+    HookConfigChange, HookConfigEntry, HooksConfigGetParams, HooksConfigGetResponse,
+    HooksConfigScope, HooksConfigSetParams, HooksConfigSetResponse, HOOKS_CONFIG_GET,
+    HOOKS_CONFIG_SET,
+};
 pub use hooks_file::{
     HooksFileGetParams, HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse,
     HOOKS_FILE_GET, HOOKS_FILE_SET,
@@ -650,6 +658,8 @@ protocol! {
         HooksList = HOOKS_LIST: HooksListParams => HooksListResponse,
         HooksFileGet = HOOKS_FILE_GET: HooksFileGetParams => HooksFileGetResponse,
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,
+        HooksConfigGet = HOOKS_CONFIG_GET: HooksConfigGetParams => HooksConfigGetResponse,
+        HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
         PluginsList = PLUGINS_LIST: PluginsListParams => PluginsListResponse,
         PluginsInstall = PLUGINS_INSTALL: PluginsInstallParams => PluginsInstallResponse,
         PluginsUpdate = PLUGINS_UPDATE: PluginsUpdateParams => PluginsUpdateResponse,

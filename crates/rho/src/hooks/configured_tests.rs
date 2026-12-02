@@ -16,6 +16,8 @@ const USER_HOOKS: &str =
 const PROJECT_HOOKS: &str =
     "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\n";
 const BROKEN: &str = "version = 1\n[[hook]]\nid = \n";
+const USER_HOOKS_ONE_OFF: &str = "version = 1\n\n[[hook]]\nid = \"log\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n\n[[hook]]\nid = \"quiet\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = false\n";
+const PROJECT_HOOKS_OFF: &str = "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\nenabled = false\n";
 
 /// What a listed file shows a settings page, with each error reduced to
 /// whether there is one and a disabling file named by its scope.
@@ -69,7 +71,9 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
 // Covers: each hooks file is listed on its own, so a broken file reports its
 // error, as untrusted when the project is, without hiding the other file's
 // hooks, which are disabled when that broken file stops a session loading
-// any. The daemon test `configured` covers trust from a client.
+// any. A hook its file turns off is listed off, unless its file is
+// untrusted or disabled, which wins. The daemon test `configured` covers
+// trust from a client.
 // Owner: host hook discovery.
 #[test]
 fn each_hooks_file_is_listed_with_its_own_status() {
@@ -116,6 +120,32 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             expected: [
                 ("disabled by project", &[("user:log", HookStatus::Disabled)]),
                 ("invalid", &[]),
+            ],
+        },
+        Case {
+            name: "hooks turned off in a loaded and an untrusted file",
+            user: Some(USER_HOOKS_ONE_OFF),
+            project: Some(PROJECT_HOOKS_OFF),
+            trust: ProjectTrust::Untrusted,
+            expected: [
+                (
+                    "loaded",
+                    &[
+                        ("user:log", HookStatus::Active),
+                        ("user:quiet", HookStatus::Off),
+                    ],
+                ),
+                ("untrusted", &[("project:fmt", HookStatus::Untrusted)]),
+            ],
+        },
+        Case {
+            name: "a hook turned off in a disabled file",
+            user: Some(BROKEN),
+            project: Some(PROJECT_HOOKS_OFF),
+            trust: ProjectTrust::Trusted,
+            expected: [
+                ("invalid", &[]),
+                ("disabled by user", &[("project:fmt", HookStatus::Disabled)]),
             ],
         },
     ];

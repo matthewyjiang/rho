@@ -28,9 +28,12 @@ trust questions.
 
 A daemon client, such as a settings screen, lists these files and the hooks they
 define without a session through
-[`rho/hooks/list`](/protocol#configured-mcp-servers-and-hooks), and reads or
+[`rho/hooks/list`](/protocol#configured-mcp-servers-and-hooks), reads or
 replaces the user's file as text through
-[`rho/hooks/file/get` and `rho/hooks/file/set`](/protocol#the-user-s-hooks-file).
+[`rho/hooks/file/get` and `rho/hooks/file/set`](/protocol#the-user-s-hooks-file),
+and adds, edits, or removes one hook of the user's or a project's file
+through
+[`rho/hooks/config/get` and `rho/hooks/config/set`](/protocol#editing-hooks-one-at-a-time).
 
 ## A first hook
 
@@ -89,6 +92,7 @@ the session's hooks report never does.
 | `command` | Required. Argv only; there are no shell strings. If you want a shell, say so: `["/bin/sh", "./.rho/hooks/x.sh"]`. |
 | `timeout` | Required, for example `2s`. Must be positive and at most 10 minutes. |
 | `env` | Optional list of environment variable **names** to pass through. |
+| `enabled` | Optional, `true` by default. `false` keeps the hook in its file without running it. It is still validated, so turning it back on cannot surface a new error. Needs rho 3.10; older rho rejects the whole file, so rho writes the key only when false. |
 
 Unknown keys are an error, so a typo cannot quietly disable a hook. Every
 configuration error names the file, the hook ID, and the field.

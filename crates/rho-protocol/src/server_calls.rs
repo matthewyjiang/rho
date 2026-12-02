@@ -5,6 +5,10 @@
 
 use serde_json::Value;
 
+use crate::methods::{
+    HooksConfigGet, HooksConfigGetParams, HooksConfigSet, HooksConfigSetParams, HOOKS_CONFIG_GET,
+    HOOKS_CONFIG_SET,
+};
 use crate::methods::{Replace, ReplaceParams, StatusAnswered, DAEMON_REPLACE};
 use crate::methods::{
     RuntimeList, RuntimeListParams, SessionNewQueried, SessionNewQuery, RUNTIME_LIST,
@@ -131,6 +135,8 @@ pub(crate) enum ServiceCall {
     ListHooks(HooksListParams),
     ReadHooksFile(HooksFileGetParams),
     WriteHooksFile(HooksFileSetParams),
+    GetHooksConfig(HooksConfigGetParams),
+    SetHooksConfig(HooksConfigSetParams),
     ListPlugins(PluginsListParams),
     InstallPlugin(PluginsInstallParams),
     UpdatePlugins(PluginsUpdateParams),
@@ -257,6 +263,8 @@ impl ServiceCall {
             HOOKS_LIST => decode_params::<HooksList>(params).map(Self::ListHooks),
             HOOKS_FILE_GET => decode_params::<HooksFileGet>(params).map(Self::ReadHooksFile),
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
+            HOOKS_CONFIG_GET => decode_params::<HooksConfigGet>(params).map(Self::GetHooksConfig),
+            HOOKS_CONFIG_SET => decode_params::<HooksConfigSet>(params).map(Self::SetHooksConfig),
             PLUGINS_LIST => decode_params::<PluginsList>(params).map(Self::ListPlugins),
             PLUGINS_INSTALL => decode_params::<PluginsInstall>(params).map(Self::InstallPlugin),
             PLUGINS_UPDATE => decode_params::<PluginsUpdate>(params).map(Self::UpdatePlugins),
@@ -341,6 +349,8 @@ impl ServiceCall {
             | Self::ListHooks(_)
             | Self::ReadHooksFile(_)
             | Self::WriteHooksFile(_)
+            | Self::GetHooksConfig(_)
+            | Self::SetHooksConfig(_)
             | Self::ListPlugins(_)
             | Self::InstallPlugin(_)
             | Self::UpdatePlugins(_)
@@ -525,6 +535,12 @@ impl ServiceCall {
             }
             Self::WriteHooksFile(params) => {
                 encode_result::<HooksFileSet>(&service.write_hooks_file(params).await?)
+            }
+            Self::GetHooksConfig(params) => {
+                encode_result::<HooksConfigGet>(&service.read_hooks_config(params).await?)
+            }
+            Self::SetHooksConfig(params) => {
+                encode_result::<HooksConfigSet>(&service.write_hooks_config(params).await?)
             }
             Self::ListPlugins(params) => {
                 encode_result::<PluginsList>(&service.list_plugins(params).await?)

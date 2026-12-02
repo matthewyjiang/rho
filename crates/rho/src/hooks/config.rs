@@ -127,6 +127,14 @@ struct RawHook {
     timeout: String,
     #[serde(default)]
     env: Vec<String>,
+    /// `false` keeps the hook in its file without running it. It is still
+    /// validated, so turning it back on cannot surface a new error.
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
+}
+
+const fn enabled_by_default() -> bool {
+    true
 }
 
 /// One validated hook, resolved against the file that declared it.
@@ -143,6 +151,9 @@ pub struct HookDefinition {
     pub(crate) timeout: Duration,
     pub(crate) env: Vec<String>,
     pub(crate) working_directory: PathBuf,
+    /// Whether its file lets it run (`enabled`, true by default). A catalog
+    /// keeps a hook that is off apart from those that run.
+    pub(crate) enabled: bool,
 }
 
 impl HookDefinition {
@@ -331,6 +342,7 @@ fn validate(
         working_directory: project_root
             .map(Path::to_path_buf)
             .unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")).to_path_buf()),
+        enabled: raw.enabled,
     })
 }
 

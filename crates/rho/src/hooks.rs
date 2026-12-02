@@ -40,6 +40,7 @@ mod config;
 mod configured;
 mod diagnostics;
 mod dispatch;
+mod entries;
 mod matcher;
 mod protocol;
 
@@ -50,13 +51,16 @@ use crate::{
     workspace::ProjectTrusts,
 };
 
-pub(crate) use catalog::{check_user_hooks, user_hooks_path};
+pub(crate) use catalog::{
+    check_project_hooks, check_user_hooks, project_hooks_path, user_hooks_path,
+};
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
 pub use config::HookConfigError;
-pub(crate) use diagnostics::{HookContractView, HookDrift};
+pub(crate) use diagnostics::{HookContractView, HookListedStatus};
 pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;
+pub(crate) use entries::{apply_hook_changes, hook_entries, HookEditError};
 
 /// Marker that tells a nested Rho it is running inside a hook program.
 ///
@@ -418,7 +422,7 @@ pub(crate) fn configured_for_cwd(
 
 /// The project whose `.rho/hooks.toml` applies to `cwd`: its repository's
 /// root, else `cwd` itself.
-fn project_root(cwd: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn project_root(cwd: &std::path::Path) -> std::path::PathBuf {
     crate::workspace::project_ancestor_dirs(cwd)
         .into_iter()
         .next()

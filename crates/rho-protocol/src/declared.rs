@@ -11,8 +11,8 @@ use serde_json::Value;
 use crate::{
     methods::{
         BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB,
-        CONFIG_TABLE_SET, HELLO, MCP_CONFIG_SET, MCP_PROBE, SESSION_ANSWER, SESSION_HOLD,
-        SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
+        CONFIG_TABLE_SET, HELLO, HOOKS_CONFIG_SET, HOOKS_FILE_SET, MCP_CONFIG_SET, MCP_PROBE,
+        SESSION_ANSWER, SESSION_HOLD, SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
     },
     ClientCapability, ClientInfo, ClientRole, ErrorCode, HelloParams, ProtocolVersion, RpcError,
     SessionSetup, Surfaces,
@@ -141,13 +141,18 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 ///   pointing the server elsewhere, and the revision of a put that fills a
 ///   guessed secret tells whether the guess was right.
 ///
+/// So is writing a hook (`rho/hooks/config/set`, or the whole user's file
+/// with `rho/hooks/file/set`): a hook runs a command with
+/// the user's authority, outside any sandbox, whenever its event fires, so
+/// a model must not add one for itself.
+///
 /// So is driving a session's browser (`rho/browser/input`, `navigate`,
 /// `tab`, `control` and `close`), which acts for the person watching it;
 /// watching stays open.
 ///
-/// Reading the tables and the MCP servers stays open. An agent connection
-/// may still change settings (`rho/config/set` and the other settings
-/// methods) and reconfigure a session (`rho/session/configure`): agents
+/// Reading the tables, the MCP servers, and the hooks stays open. An agent
+/// connection may still change settings (`rho/config/set` and the other
+/// settings methods) and reconfigure a session (`rho/session/configure`): agents
 /// legitimately tune the sessions they run. A role is declared, not
 /// authenticated, so a gate keeps a client to its part; it stops no process
 /// that opens the socket or reads the credential store or `config.toml`
@@ -162,6 +167,8 @@ fn needed_by(method: &str) -> Option<ClientCapability> {
         | CONFIG_TABLE_SET
         | MCP_CONFIG_SET
         | MCP_PROBE
+        | HOOKS_CONFIG_SET
+        | HOOKS_FILE_SET
         | BROWSER_INPUT
         | BROWSER_NAVIGATE
         | BROWSER_TAB

@@ -252,8 +252,9 @@ This is the same family as `RHO_TRUST_PROJECT_AGENTS` and
 Before you grant trust, read the spawn contract with `/hooks` or
 `rho(action="hooks")`. Rho parses valid project definitions for inspection but
 keeps them inactive. Diagnostics show the resolved argv, working directory,
-timeout, and exact environment for every hook, with `active: false` on project
-hooks that have not been trusted.
+timeout, and exact environment for every hook, with `status: "untrusted"` on
+project hooks that have not been trusted. A hook whose file sets
+`enabled = false` is listed with `status: "off"`.
 
 Project hooks must name their program by path (`./relative` or absolute), never
 a bare `PATH` name, so trusting a workspace cannot silently bind whatever `PATH`
@@ -333,7 +334,7 @@ skipped, the resolved spawn contract for each hook, and recent activity:
   "files": ["/home/you/.rho/hooks.toml"],
   "hooks": [
     {
-      "active": true,
+      "status": "active",
       "id": "user:deny-force-push",
       "event": "before_tool_use",
       "tools": "bash, powershell",
@@ -355,6 +356,12 @@ skipped, the resolved spawn contract for each hook, and recent activity:
   ]
 }
 ```
+
+Each hook's `status` says whether the session runs it: `active`; `untrusted`
+or `off` as above; `pending`, defined by its file but not loaded yet;
+`needs_reopen`, defined by its file but of a kind the session started without,
+so it loads only once the session is opened again; or `stale`, still run by the
+session though its file no longer defines it so.
 
 `/hooks` opens a single-pane overlay with the resolved spawn contract and
 reloads the hooks files first. `rho(action="hooks")` also includes recent

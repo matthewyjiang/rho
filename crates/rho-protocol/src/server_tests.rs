@@ -27,10 +27,10 @@ use crate::{
         SessionAttachParams, SessionDetachedParams, SessionEvent, SessionEventEnvelope,
         SessionEventParams, SessionId, SessionOptions, StreamId, AUTH_LOGIN_FINISHED,
         AUTH_LOGIN_PROMPT, CONFIG_CHANGED, CONFIG_TABLE_GET, CONFIG_TABLE_SET, DAEMON_STATUS,
-        DAEMON_STOP, DAEMON_STOPPING, MCP_CONFIG_SET, MCP_PROBE, MODEL_CHANGED, MODEL_LIST,
-        SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_DETACHED, SESSION_EVENT, SESSION_FORK,
-        SESSION_HOLD, SESSION_LIST, SESSION_NEW, SESSION_PROMPT, SYNC_COMPARE, SYNC_EXPORT,
-        SYNC_RECIPIENT,
+        DAEMON_STOP, DAEMON_STOPPING, HOOKS_CONFIG_SET, HOOKS_FILE_SET, MCP_CONFIG_SET, MCP_PROBE,
+        MODEL_CHANGED, MODEL_LIST, SESSION_ANSWER, SESSION_ANSWER_QUESTION, SESSION_DETACHED,
+        SESSION_EVENT, SESSION_FORK, SESSION_HOLD, SESSION_LIST, SESSION_NEW, SESSION_PROMPT,
+        SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
     },
     methods::{
         BrowserFrameParams, BrowserInput, BrowserInputParams, BrowserInputResponse,
@@ -432,7 +432,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             ],
         ),
         (
-            "an agent's connection may not answer, hold, export or compare secrets, write MCP servers, or probe one, and keeps its other methods",
+            "an agent's connection may not answer, hold, export or compare secrets, write MCP servers or hooks, or probe a server, and keeps its other methods",
             // The double serves no sync method, so a recipient request that
             // passes the gate is refused by the service.
             vec![
@@ -443,8 +443,10 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(5, SYNC_COMPARE),
                 request_line(6, MCP_CONFIG_SET),
                 request_line(7, MCP_PROBE),
-                request_line(8, DAEMON_STATUS),
-                request_line(9, SYNC_RECIPIENT),
+                request_line(8, HOOKS_CONFIG_SET),
+                request_line(9, HOOKS_FILE_SET),
+                request_line(10, DAEMON_STATUS),
+                request_line(11, SYNC_RECIPIENT),
             ],
             vec![
                 (id(1), Ok(())),
@@ -454,8 +456,10 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(5), Err(Some(ErrorCode::CapabilityRequired))),
                 (id(6), Err(Some(ErrorCode::CapabilityRequired))),
                 (id(7), Err(Some(ErrorCode::CapabilityRequired))),
-                (id(8), Ok(())),
-                (id(9), Err(Some(ErrorCode::MethodNotFound))),
+                (id(8), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(9), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(10), Ok(())),
+                (id(11), Err(Some(ErrorCode::MethodNotFound))),
             ],
         ),
         (

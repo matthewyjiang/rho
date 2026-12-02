@@ -266,6 +266,11 @@ pub use methods::{
     SESSION_OWNED, SESSION_RENAME, SESSION_SEARCH,
 };
 pub use methods::{
+    HookConfigChange, HookConfigEntry, HooksConfigGetParams, HooksConfigGetResponse,
+    HooksConfigScope, HooksConfigSetParams, HooksConfigSetResponse, HOOKS_CONFIG_GET,
+    HOOKS_CONFIG_SET,
+};
+pub use methods::{
     HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse, HOOKS_LIST,
 };
 pub use methods::{

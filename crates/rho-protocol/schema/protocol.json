@@ -4046,6 +4046,64 @@
       ],
       "type": "object"
     },
+    "HookConfigChange": {
+      "description": "One change of a [`HOOKS_CONFIG_SET`]. The daemon reads it, so it has no\n`Unknown`.",
+      "oneOf": [
+        {
+          "description": "Write the whole hook `id`: `value`, which must not hold `id`. A hook\nthe file holds keeps its place and the comments around and inside\nit: a key `value` keeps is rewritten in place, one it leaves out is\nremoved, and a new one goes last. A new `id` is added as the file's\nlast `[[hook]]`. An `enabled` of `true`, the default, is not\nwritten, since rho before 3.10 refuses the key.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "put",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "op",
+            "id",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Remove the hook `id`, which the file must hold.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HookConfigEntry": {
+      "description": "One `[[hook]]` of a hooks file.",
+      "properties": {
+        "id": {
+          "description": "Its `id`, as the file holds it.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The table as the file holds it, as JSON, without its `id`: every key\nit sets, in file order, including any the daemon would refuse. A hook\nthat would not load is still returned; [`super::HOOKS_LIST`] says why."
+        }
+      },
+      "required": [
+        "id",
+        "value"
+      ],
+      "type": "object"
+    },
     "HookContract": {
       "description": "What one hook executes, shown so a person can judge it before trusting\nit.",
       "properties": {
@@ -4268,6 +4326,11 @@
           "type": "string"
         },
         {
+          "const": "off",
+          "description": "Its file sets `enabled = false`, so it does not run. The file's\nstatus wins over it: a hook of an untrusted file is\n[`HookStatus::Untrusted`], and one of a disabled file\n[`HookStatus::Disabled`], whether or not it is on.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4363,6 +4426,117 @@
         }
       ],
       "description": "A problem with a hook that does not stop it from running."
+    },
+    "HooksConfigGetParams": {
+      "description": "Params of [`HOOKS_CONFIG_GET`].",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/HooksConfigScope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "HooksConfigGetResponse": {
+      "description": "Result of [`HOOKS_CONFIG_GET`].",
+      "properties": {
+        "hooks": {
+          "description": "In file order; empty when there is no file.",
+          "items": {
+            "$ref": "#/$defs/HookConfigEntry"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Where the file is, or would be, on the daemon's machine, without the\nverbatim prefix a Windows path resolves with.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it with the next [`HOOKS_CONFIG_SET`]. It is the revision\n[`super::HOOKS_FILE_GET`] gives the same file: it changes with any\nbyte of the file, comments included, and an absent file has its own."
+        }
+      },
+      "required": [
+        "path",
+        "revision",
+        "hooks"
+      ],
+      "type": "object"
+    },
+    "HooksConfigScope": {
+      "description": "Which hooks file a [`HOOKS_CONFIG_GET`] or [`HOOKS_CONFIG_SET`] is about.\nThe daemon reads it, so it has no `Unknown`.",
+      "oneOf": [
+        {
+          "description": "The user's `~/.rho/hooks.toml`.",
+          "properties": {
+            "type": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The `.rho/hooks.toml` of the project a session opened in `workspace`\nloads: its repository's root, else `workspace` itself, as\n[`super::HOOKS_LIST`] finds it. `workspace` is the absolute path of\nan existing directory, parsed as `rho/session/new` parses its `cwd`.\nA project whose file is the user's, such as the home outside a\nrepository, is refused with [`crate::ErrorCode::InvalidParams`].",
+          "properties": {
+            "type": {
+              "const": "project",
+              "type": "string"
+            },
+            "workspace": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "workspace"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HooksConfigSetParams": {
+      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the\nwhole file must still load as a session would load it, and a change the\ndaemon refuses leaves the file as it was.",
+      "properties": {
+        "changes": {
+          "description": "Applied in order.",
+          "items": {
+            "$ref": "#/$defs/HookConfigChange"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The revision the changes were made against. A stale one is refused\nwith [`crate::ErrorCode::ConfigConflict`]."
+        },
+        "scope": {
+          "$ref": "#/$defs/HooksConfigScope"
+        }
+      },
+      "required": [
+        "scope",
+        "revision",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "HooksConfigSetResponse": {
+      "description": "Result of [`HOOKS_CONFIG_SET`].",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the changes."
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "type": "object"
     },
     "HooksFile": {
       "description": "One hooks file and the hooks it defines.",
@@ -12494,7 +12668,7 @@
           "type": "array"
         },
         "hooks": {
-          "description": "Every hook the files define: those that load in the order they run,\nthe user's file then the project's, each in file order; then those of\nthe skipped file; then the [`HookStatus::Stale`] ones the session\nstill runs. An edited hook is listed twice under its id, pending and\nstale, so key hooks by more than their id. Each hook is checked on its\nown: hooks the session runs in another order than the file now lists\nthem stay active.",
+          "description": "Every hook the files define: those that load in the order they run,\nthe user's file then the project's, each in file order; then the\n[`HookStatus::Off`] ones their files turn off, in the same order;\nthen those of the skipped file; then the [`HookStatus::Stale`] ones\nthe session still runs. An edited hook is listed twice under its id, pending and\nstale, so key hooks by more than their id. Each hook is checked on its\nown: hooks the session runs in another order than the file now lists\nthem stay active.",
           "items": {
             "$ref": "#/$defs/HookContract"
           },
@@ -17482,6 +17656,22 @@
       },
       "result": {
         "$ref": "#/$defs/HelloAnswer"
+      }
+    },
+    "rho/hooks/config/get": {
+      "params": {
+        "$ref": "#/$defs/HooksConfigGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HooksConfigGetResponse"
+      }
+    },
+    "rho/hooks/config/set": {
+      "params": {
+        "$ref": "#/$defs/HooksConfigSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HooksConfigSetResponse"
       }
     },
     "rho/hooks/file/get": {
