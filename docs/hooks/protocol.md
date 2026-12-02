@@ -254,7 +254,9 @@ Before you grant trust, read the spawn contract with `/hooks` or
 keeps them inactive. Diagnostics show the resolved argv, working directory,
 timeout, and exact environment for every hook, with `status: "untrusted"` on
 project hooks that have not been trusted. A hook whose file sets
-`enabled = false` is listed with `status: "off"`.
+`enabled = false` is listed with `status: "off"`. The file's status wins over
+the hook's own: an off hook in an untrusted project file is listed as
+`untrusted`, and one in a file that does not load as `disabled`.
 
 Project hooks must name their program by path (`./relative` or absolute), never
 a bare `PATH` name, so trusting a workspace cannot silently bind whatever `PATH`
