@@ -319,6 +319,18 @@ impl ExternalLaunch {
         }
     }
 
+    /// Where the run takes messages for its turn in flight: none unless its
+    /// caller sets an inbox, as a daemon session does for the results of
+    /// its agent's background work.
+    pub(in crate::app) fn parent_messages_mut(
+        &mut self,
+    ) -> &mut Option<crate::cli_runtime::parent_messages::ParentMessageInbox> {
+        match self {
+            Self::ClaudeCli(request) => &mut request.parent_messages,
+            Self::Antigravity(request) => &mut request.parent_messages,
+        }
+    }
+
     /// Runs the agent once, to the run's end.
     pub(in crate::app) async fn run(self) -> anyhow::Result<()> {
         match self {

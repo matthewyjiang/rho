@@ -5,6 +5,8 @@
 use std::path::Path;
 
 use super::{
+    acp_background,
+    acp_tools::ServedTools,
     acp_turns::AcpTurns,
     background::SessionBackground,
     cache_warm::KeepWarm,
@@ -163,22 +165,28 @@ impl EngineParts {
     }
 
     /// An agent of another runtime running the session's turns, recorded on
-    /// `job`, under the config at `config_path`: its opening feed, and none
-    /// of the watchers and views of Rho's own loop.
-    pub(super) fn acp(turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
+    /// `job`, under the config at `config_path`: its opening feed, the
+    /// background work and subagents' questions of the tools it is served,
+    /// and none of the other watchers and views of Rho's own loop: nothing
+    /// wakes it between turns yet (see `acp_background`).
+    pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
+        let background = acp_background::background(
+            turns.session_id().to_string(),
+            turns.served().map(ServedTools::set),
+        );
         Self {
             wake: None,
             idle_wake: None,
             cache_warm: None,
             peer_wake: PeerWake::without_inbox(),
-            child_questions: None,
+            child_questions: turns
+                .served_mut()
+                .and_then(ServedTools::take_child_questions)
+                .map(ChildQuestions::served),
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),
-            background: SessionBackground::external(
-                turns.session_id().as_str(),
-                turns.served_surfaces(),
-            ),
+            background,
             feed: turns.opening_feed(job),
             keys: PromptKeys::loaded(job, /*saved*/ &[]),
             engine: Engine::Acp(turns),

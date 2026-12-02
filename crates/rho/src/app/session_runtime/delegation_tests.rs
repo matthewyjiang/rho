@@ -7,10 +7,11 @@ use rho_sdk::{
     BoundaryInputRequest, InputBoundary, Rho, RunEvent, SessionOptions, UserInput,
 };
 
-use super::{BackgroundSources, BackgroundWait, Delegation};
+use super::{BackgroundWait, Delegation};
 use crate::{
     app::{
         agent_executor::AgentRunHandle,
+        background_delivery::BackgroundSources,
         peer_sessions::{PeerInbox, PeerTurnEnd},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
         subagent_manager::SubagentManager,
@@ -553,7 +554,10 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
     tell("first", None);
     tell("second", None);
 
-    let reserved = fixture.host.collect();
+    let reserved = {
+        let delivery = crate::app::notification_delivery::lock();
+        fixture.host.delivery.collect(&delivery)
+    };
     tell("second", Some("newer"));
     tell("third", None);
     drop(reserved);

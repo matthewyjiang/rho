@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
 
+use crate::tools::sdk_registry::{ToolCaller, EXTERNAL_RESULT_DELIVERY};
+
 /// How long a stopped process may exit on its own before it is killed.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(2);
 
@@ -22,6 +24,8 @@ pub(crate) enum KeepWarmOffer {
 pub struct Process {
     manager: ProcessManager,
     keep_warm: KeepWarmOffer,
+    /// Whose loop calls it, which decides how it says results arrive.
+    caller: ToolCaller,
 }
 
 impl Process {
@@ -29,11 +33,18 @@ impl Process {
         Self {
             manager,
             keep_warm: KeepWarmOffer::Hidden,
+            caller: ToolCaller::RhoLoop,
         }
     }
 
     pub(crate) fn with_keep_warm(mut self, offer: KeepWarmOffer) -> Self {
         self.keep_warm = offer;
+        self
+    }
+
+    /// Described for `caller`'s loop.
+    pub(crate) fn with_caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
         self
     }
 
@@ -67,7 +78,12 @@ impl Process {
     }
 }
 
-const DESCRIPTION: &str = "Manage a background process: start requires command; poll and stop require process_id. Start kind defaults to task, for work you wait on (builds, tests, training runs): its result is delivered when it exits, waking you if idle. Use kind service for dev servers, watchers, and anything you will not wait on: it never keeps you waiting or wakes you, and its exit result arrives with your next turn. Do not poll in a loop.";
+/// What `process` is, whoever calls it; its spec adds how results reach
+/// its caller.
+const DESCRIPTION: &str = "Manage a background process: start requires command; poll and stop require process_id. Start kind defaults to task, for work you wait on (builds, tests, training runs): ";
+
+/// [`DESCRIPTION`]'s end for rho's own loop.
+const RHO_LOOP_DELIVERY: &str = "its result is delivered when it exits, waking you if idle. Use kind service for dev servers, watchers, and anything you will not wait on: it never keeps you waiting or wakes you, and its exit result arrives with your next turn. Do not poll in a loop.";
 
 const KEEP_WARM_DESCRIPTION: &str = " Set keep_warm on a task start only when you will end your turn and idle on it for more than about 5 minutes; Rho then sends small capped requests that keep the provider prompt cache warm until it exits. Not for quick commands, services, or while you keep working.";
 
@@ -129,7 +145,14 @@ impl ProcessArgs {
 
 impl Tool for Process {
     fn spec(&self) -> ToolSpec {
-        let mut description = DESCRIPTION.to_string();
+        let mut description = DESCRIPTION.to_owned();
+        match self.caller {
+            ToolCaller::RhoLoop => description.push_str(RHO_LOOP_DELIVERY),
+            ToolCaller::ExternalAgent => {
+                let delivery = format!("its result is delivered when it exits. Use kind service for dev servers, watchers, and anything you will not wait on: nothing waits on it, and its exit result is delivered the same way. {EXTERNAL_RESULT_DELIVERY} To wait for a task within this turn, poll with wait_seconds; do not poll in a tight loop.");
+                description.push_str(&delivery);
+            }
+        }
         let mut input_schema = json!({
             "type": "object",
             "properties": {

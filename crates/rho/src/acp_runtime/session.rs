@@ -9,9 +9,12 @@ use super::{
 };
 use crate::{
     cli_runtime::{
-        agent_event::render::EventRenderer, parent_messages::ParentMessageInbox, read_log_tail,
-        status_sink::StatusSink, stream_effect::TerminalResult, BeforeSpawn, CliExecutable,
-        CliSessionOverrides, OwnedChild,
+        agent_event::render::EventRenderer,
+        parent_messages::{ParentMessage, ParentMessageInbox},
+        read_log_tail,
+        status_sink::StatusSink,
+        stream_effect::TerminalResult,
+        BeforeSpawn, CliExecutable, CliSessionOverrides, OwnedChild,
     },
     run_artifacts::RunArtifactIdentity,
     session_environment::Ambient,
@@ -78,12 +81,15 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 }
 
 /// The run's first prompt as the agent gets it: the overrides' preamble,
-/// which nothing records, then the prompt.
-fn sent_prompt(request: &AcpSessionRequest) -> String {
-    match &request.overrides.preamble {
+/// which nothing records, then the prompt; and the background results it
+/// carries ahead of that, as a content block of their own, which show once
+/// it is sent. Takes the results from the overrides.
+fn sent_prompt(request: &mut AcpSessionRequest) -> (String, Option<ParentMessage>) {
+    let prompt = match &request.overrides.preamble {
         Some(preamble) => format!("{preamble}\n\n{}", request.prompt),
         None => request.prompt.clone(),
-    }
+    };
+    (prompt, request.overrides.prompt_results.take())
 }
 
 pub(super) async fn run_child<P: AcpAgentPolicy>(
@@ -96,7 +102,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         return Ok(stopped());
     }
     prepare(request, &mut policy)?;
-    let prompt = sent_prompt(request);
+    let (prompt, prompt_results) = sent_prompt(request);
     let executable = match request.overrides.executable.take() {
         Some(executable) => executable,
         None => policy.resolve_executable(&request.environment)?,
@@ -134,6 +140,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             renderer,
             sink,
             person: request.overrides.person.as_ref(),
+            prompt_results,
         },
         request.overrides.agent_tools.clone(),
     );
@@ -268,7 +275,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
     let mut renderer = EventRenderer::new(request.cwd.clone());
     let outcome = match prepare(&request, &mut policy) {
         Ok(()) => {
-            let prompt = sent_prompt(&request);
+            let (prompt, prompt_results) = sent_prompt(&mut request);
             driver::run(
                 channel,
                 policy,
@@ -281,6 +288,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
                     renderer: &mut renderer,
                     sink: &mut sink,
                     person: request.overrides.person.as_ref(),
+                    prompt_results,
                 },
                 request.overrides.agent_tools.clone(),
             )

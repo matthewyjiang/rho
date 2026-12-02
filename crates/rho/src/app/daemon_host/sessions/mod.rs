@@ -67,6 +67,7 @@ use opening::EngineParts;
 use owner::Owner;
 
 mod acp_asks;
+mod acp_background;
 mod acp_instructions;
 mod acp_tools;
 mod acp_turns;

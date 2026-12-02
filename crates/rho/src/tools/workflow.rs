@@ -11,15 +11,21 @@ use serde::Deserialize;
 
 use crate::workflow::{ArtifactKind, ArtifactRef, NodeState, PlanId, RunId, RunLifecycle};
 
-use super::{sdk_registry::StaticToolBundle, workflow_output::bounded_result};
+use super::{
+    sdk_registry::{StaticToolBundle, ToolCaller, EXTERNAL_RESULT_DELIVERY},
+    workflow_output::bounded_result,
+};
 
 pub(crate) const NAME: &str = "workflow";
 
 pub(crate) fn sdk_bundle(
     service: Arc<dyn WorkflowToolService>,
     max_output_bytes: usize,
+    caller: ToolCaller,
 ) -> StaticToolBundle {
-    StaticToolBundle::new(vec![Arc::new(WorkflowTool::new(service, max_output_bytes))])
+    StaticToolBundle::new(vec![Arc::new(
+        WorkflowTool::new(service, max_output_bytes).with_caller(caller),
+    )])
 }
 
 /// Typed operations accepted by the model-facing workflow tool.
@@ -172,6 +178,8 @@ pub(crate) trait WorkflowToolService: Send + Sync {
 pub(crate) struct WorkflowTool {
     service: Arc<dyn WorkflowToolService>,
     max_output_bytes: usize,
+    /// Whose loop calls it, which decides how it says results arrive.
+    caller: ToolCaller,
 }
 
 impl WorkflowTool {
@@ -179,7 +187,14 @@ impl WorkflowTool {
         Self {
             service,
             max_output_bytes: max_output_bytes.max(1),
+            caller: ToolCaller::RhoLoop,
         }
+    }
+
+    /// Described for `caller`'s loop.
+    fn with_caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
+        self
     }
 }
 
@@ -187,7 +202,10 @@ impl Tool for WorkflowTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
             name: NAME.into(),
-            description: "Validate, freeze, run, inspect, cancel, or resume a Rho workflow. Start plans a file and runs it in one call. Run, start, and resume run in the background and return immediately with a run id. Completions arrive automatically at the next turn boundary (batched); do not poll in a loop. Use status for a live check or after delivery, and cancel to stop. Results are bounded summaries; read artifacts separately.".into(),
+            description: format!("Validate, freeze, run, inspect, cancel, or resume a Rho workflow. Start plans a file and runs it in one call. Run, start, and resume run in the background and return immediately with a run id. {} Use status for a live check or after delivery, and cancel to stop. Results are bounded summaries; read artifacts separately.", match self.caller {
+                ToolCaller::RhoLoop => "Completions arrive automatically at the next turn boundary (batched); do not poll in a loop.".to_owned(),
+                ToolCaller::ExternalAgent => format!("Completions are delivered as results (batched). {EXTERNAL_RESULT_DELIVERY} Do not poll in a loop."),
+            }),
             input_schema: workflow_schema(),
         }
     }

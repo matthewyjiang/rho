@@ -14,11 +14,10 @@ use super::{
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
-    parent_messages::{frame_parent_message, ParentMessageInbox},
+    parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
     stream_effect::{StatusPatch, StreamEffect},
 };
-use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
@@ -32,7 +31,6 @@ use agent_client_protocol::{
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
 };
 use futures_util::{stream::FuturesUnordered, StreamExt};
-use rho_protocol::display::NotificationDelivery;
 use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
 use std::{
@@ -115,6 +113,10 @@ pub(super) struct DriverContext<'a> {
     /// Who answers what the agent asks a person; `None` when nobody
     /// attends the run.
     pub(super) person: Option<&'a Person>,
+    /// Background results the first prompt carries, as a content block
+    /// ahead of `prompt`, delivered once it is sent
+    /// ([`crate::cli_runtime::CliSessionOverrides::prompt_results`]).
+    pub(super) prompt_results: Option<ParentMessage>,
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
@@ -134,6 +136,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         renderer,
         sink,
         person,
+        prompt_results,
     } = context;
     let attendance = Attendance::of(person);
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -235,7 +238,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results }, &events_tx, &mut events_rx).await
         }).await;
     match outcome {
         Ok(outcome) => Ok(outcome),
@@ -285,18 +288,18 @@ enum Steering {
     Off,
     /// Ready for the next parent message.
     Idle,
-    /// A `_session/steering` request in flight, with the text it carries.
-    InFlight(String, SteerReply),
+    /// A `_session/steering` request in flight, with the message it carries.
+    InFlight(ParentMessage, SteerReply),
     /// Declined while Rho's prompt was still running, so the agent had not
     /// queued its turn yet. Steered again on the turn's next output, or sent
     /// as the next turn if the turn ends first.
-    Held(String),
+    Held(ParentMessage),
     /// The steer failed; sent as the next turn.
-    Declined(String),
+    Declined(ParentMessage),
 }
 
 impl Steering {
-    fn take_in_flight(&mut self) -> Option<(String, SteerReply)> {
+    fn take_in_flight(&mut self) -> Option<(ParentMessage, SteerReply)> {
         match std::mem::replace(self, Self::Idle) {
             Self::InFlight(text, reply) => Some((text, reply)),
             other => {
@@ -306,7 +309,7 @@ impl Steering {
         }
     }
 
-    fn take_held(&mut self) -> Option<String> {
+    fn take_held(&mut self) -> Option<ParentMessage> {
         match std::mem::replace(self, Self::Idle) {
             Self::Held(text) => Some(text),
             other => {
@@ -316,7 +319,7 @@ impl Steering {
         }
     }
 
-    fn take_declined(&mut self) -> Option<String> {
+    fn take_declined(&mut self) -> Option<ParentMessage> {
         match std::mem::replace(self, Self::Idle) {
             Self::Held(text) | Self::Declined(text) => Some(text),
             other => {
@@ -343,11 +346,26 @@ async fn turns<P: AcpAgentPolicy>(
         renderer,
         sink,
         person,
+        prompt_results,
         ..
     } = context;
     let session_id = session.session_id().to_string();
     sink.mark_running();
-    session.send_prompt(prompt)?;
+    match &prompt_results {
+        // A block of their own, ahead of the prompt, so the agent reads
+        // where they end and the person's text begins.
+        Some(results) => {
+            session.send_prompt_blocks(vec![results.framed().into(), prompt.to_owned().into()])?
+        }
+        None => session.send_prompt(prompt)?,
+    }
+    // The prompt carried them.
+    for event in prompt_results
+        .into_iter()
+        .flat_map(|results| results.settle(Delivered::NextTurn))
+    {
+        sink.apply_effect(StreamEffect::Attachment(event));
+    }
     // Recorded once the prompt is out, never before: a later turn resumes the
     // session this names, and one that never took a prompt holds no
     // conversation to resume.
@@ -390,7 +408,7 @@ async fn turns<P: AcpAgentPolicy>(
             }
             text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us => match text {
                 Some(text) => {
-                    let request = steering::request(session.session_id(), &frame_parent_message(&text))?;
+                    let request = steering::request(session.session_id(), &text.framed())?;
                     steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
                 }
                 None => steering = Steering::Off,
@@ -408,7 +426,7 @@ async fn turns<P: AcpAgentPolicy>(
                     asks.extend(dispatch_update(dispatch.into_raw(), Deciders { policy, served }, renderer, sink, &mut tracking, asking, events_tx).await?);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
-                            let request = steering::request(session.session_id(), &frame_parent_message(&text))?;
+                            let request = steering::request(session.session_id(), &text.framed())?;
                             steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
                         }
                     }
@@ -444,14 +462,16 @@ async fn turns<P: AcpAgentPolicy>(
                         // Atomic with sends: a racing message either becomes
                         // the next turn (port stays open) or is rejected.
                         if let Some(text) = steering.take_declined().or_else(|| inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close)) {
-                            session.send_prompt(frame_parent_message(&text))?;
+                            // The run's answer is the last turn's reply; the host keeps this one too.
+                            sink.turn_replied(renderer.result_text());
+                            session.send_prompt(text.framed())?;
                             tracking.turn_live = false;
-                            sink.apply_effect(StreamEffect::Attachment(AttachmentEvent::Message(Box::new(parent_message_card(text, NotificationDelivery::Queued, "sent as the next agent turn".into())))));
+                            for event in text.settle(Delivered::NextTurn) { sink.apply_effect(StreamEffect::Attachment(event)); }
                             continue;
                         }
-                    } else if steering.take_declined().is_some() {
+                    } else if let Some(text) = steering.take_declined() {
                         // It was waiting for a next turn that will not come.
-                        render(renderer, sink, AgentEvent::Notice("acp: a parent message was not delivered: the run ended before its next turn".into()));
+                        render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
                     }
                     if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
                     return Ok(DriverOutcome { classification, session_id: Some(session_id), result_text: renderer.result_text().to_owned(), turns: renderer.turns() });
@@ -467,20 +487,16 @@ async fn turns<P: AcpAgentPolicy>(
 
 /// Journal an injected message, or keep it for the next turn.
 fn settle_steer(
-    text: String,
+    text: ParentMessage,
     reply: Result<Value, Error>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
 ) -> Steering {
     match reply.as_ref().map(steering::delivery) {
         Ok(steering::Delivery::Injected) => {
-            sink.apply_effect(StreamEffect::Attachment(AttachmentEvent::Message(
-                Box::new(parent_message_card(
-                    text,
-                    NotificationDelivery::Received,
-                    "steered into the running turn".into(),
-                )),
-            )));
+            for event in text.settle(Delivered::Steered) {
+                sink.apply_effect(StreamEffect::Attachment(event));
+            }
             Steering::Idle
         }
         Ok(steering::Delivery::NextTurn) => Steering::Held(text),

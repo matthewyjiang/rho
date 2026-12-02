@@ -33,8 +33,10 @@ use crate::app::{
 pub(super) struct ChildQuestions {
     /// The queue the session's subagents ask on, until the watcher takes it.
     asked: Mutex<Option<mpsc::Receiver<SubagentHostInputRequest>>>,
-    /// Tells the session's hooks a question waits (#1721).
-    hooks: HookDispatcher,
+    /// Tells the session's hooks a question waits (#1721): those of Rho's
+    /// loop. A session an agent of another runtime runs has no dispatcher
+    /// of its hooks outside a tool call, so they hear nothing of it.
+    hooks: Option<HookDispatcher>,
     /// Cancelled when the session is dropped.
     dropped: CancellationToken,
 }
@@ -46,9 +48,20 @@ impl ChildQuestions {
         let asked = runtime.host_takes_child_questions()?;
         Some(Self {
             asked: Mutex::new(Some(asked)),
-            hooks: runtime.hooks(),
+            hooks: Some(runtime.hooks()),
             dropped: CancellationToken::new(),
         })
+    }
+
+    /// Takes over the questions arriving on `asked`: those of the subagents
+    /// of the tools a session serves the agent of another runtime that runs
+    /// it (see `acp_tools`).
+    pub(super) fn served(asked: mpsc::Receiver<SubagentHostInputRequest>) -> Self {
+        Self {
+            asked: Mutex::new(Some(asked)),
+            hooks: None,
+            dropped: CancellationToken::new(),
+        }
     }
 }
 
@@ -95,7 +108,7 @@ async fn take_questions(
     session: Weak<LoadedSession>,
     id: SessionId,
     mut asked: mpsc::Receiver<SubagentHostInputRequest>,
-    hooks: HookDispatcher,
+    hooks: Option<HookDispatcher>,
 ) {
     // Where the session's input requests send the answers to these
     // questions, as a turn's go to the turn.
@@ -118,7 +131,9 @@ async fn take_questions(
                 session.change_inputs(|inputs| {
                     inputs.note(asker, &control, &event, SystemTime::now());
                 });
-                hooks.question_requested(&id, &request);
+                if let Some(hooks) = &hooks {
+                    hooks.question_requested(&id, &request);
+                }
             }
             answer = answers.recv() => {
                 let Some(session) = session.upgrade() else {

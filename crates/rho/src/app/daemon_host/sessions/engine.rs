@@ -56,12 +56,17 @@ impl Engine {
         }
     }
 
-    /// Whether work the session's turns started runs on, or holds a result:
-    /// none of an agent's, whose process ends with its turn.
+    /// Whether work the session's turns started runs on, or holds a result
+    /// or a child's notice no turn took, which a teardown would stop or
+    /// drop. An agent's own process ends with its turn, but what the tools
+    /// rho serves it started runs on; only that counts, not a result, which
+    /// no turn will come for (see `acp_background::has_live_work`).
     pub(super) fn has_background_work(&self) -> bool {
         match self {
             Self::Rho(runtime) => runtime.has_background_work(),
-            Self::Acp(_) => false,
+            Self::Acp(turns) => turns.served().is_some_and(|served| {
+                super::acp_background::has_live_work(turns.session_id().as_str(), served.set())
+            }),
         }
     }
 

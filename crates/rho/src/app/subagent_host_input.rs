@@ -137,7 +137,7 @@ impl SubagentHostInputBridge {
     /// Installs a queue of its own as the parent's side, and returns it.
     #[cfg(test)]
     pub(crate) fn bind_parent(&self) -> mpsc::Receiver<SubagentHostInputRequest> {
-        let (sender, receiver) = mpsc::channel(Self::QUEUE_CAPACITY);
+        let (sender, receiver) = Self::queue();
         self.bind_parent_to(sender);
         receiver
     }
@@ -151,7 +151,17 @@ impl SubagentHostInputBridge {
 
     /// How many questionnaires a parent's queue holds before a child's
     /// request waits for room.
-    pub(crate) const QUEUE_CAPACITY: usize = HOST_INPUT_QUEUE_CAPACITY;
+    const QUEUE_CAPACITY: usize = HOST_INPUT_QUEUE_CAPACITY;
+
+    /// A parent's queue of the questionnaires: the side a manager sends
+    /// them to (`SubagentManager::bind_host_input_to`), and the side its
+    /// host takes them from.
+    pub(crate) fn queue() -> (
+        mpsc::Sender<SubagentHostInputRequest>,
+        mpsc::Receiver<SubagentHostInputRequest>,
+    ) {
+        mpsc::channel(Self::QUEUE_CAPACITY)
+    }
 
     /// True once a host takes the questionnaires.
     pub(crate) fn is_bound(&self) -> bool {

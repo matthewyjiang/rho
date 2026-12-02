@@ -17,7 +17,9 @@
 //! turn on; the session's folder keeps them
 //! ([`AGENT_SETTINGS_FILE`]). A person who attends the session answers what
 //! the agent asks them (see `acp_asks.rs`). The session serves the agent
-//! tools of rho's, whose calls run in the session (see `acp_tools.rs`).
+//! tools of rho's, whose calls run in the session (see `acp_tools.rs`), and
+//! delivers the results of the work they start into its turns (see
+//! `acp_background.rs`).
 //!
 //! Its agent names no session, so rho's title agent names it from its first
 //! message, as a session of rho's is named (see `session_runtime/title.rs`):
@@ -38,7 +40,7 @@ use tokio::sync::mpsc;
 
 use super::{
     acp_asks::{AllowedForSession, TurnAsks},
-    acp_instructions,
+    acp_background, acp_instructions,
     acp_tools::{ServedTools, ToolsSetup, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
@@ -256,10 +258,14 @@ impl AcpTurns {
         &self.id
     }
 
-    /// The A2UI surfaces of the `ui` tool the session serves the agent, if
-    /// it does.
-    pub(super) fn served_surfaces(&self) -> Option<crate::tools::ui::SurfaceHost> {
-        self.tools.as_ref()?.surfaces()
+    /// The tools of rho's the session serves the agent, if any.
+    pub(super) fn served(&self) -> Option<&ServedTools> {
+        self.tools.as_ref()
+    }
+
+    /// [`Self::served`], to change them.
+    pub(super) fn served_mut(&mut self) -> Option<&mut ServedTools> {
+        self.tools.as_mut()
     }
 
     /// Stops what the tools the session serves the agent started.
@@ -405,7 +411,7 @@ impl AcpTurns {
         if let Some(title) = self.request_title(&view.session).await {
             spawn_title(&view.session, title);
         }
-        let (status, reply, left_plan_for) = self.run(view, sent, environment, cancel).await?;
+        let (status, replies, left_plan_for) = self.run(view, sent, environment, cancel).await?;
         // The agent left plan mode as the person approved: so do its later
         // turns, and the session's clients see it.
         if let Some(mode) = left_plan_for {
@@ -421,21 +427,27 @@ impl AcpTurns {
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
-        if let Some(reply) = reply {
-            let answered = Message::assistant_text(&reply);
-            self.history.push(answered.clone());
-            // The journal still holds the reply, which a reopen shows. Kept
+        // Every reply the run gave, in order: a follow-up turn the run sent
+        // for background results adds one after the first.
+        if !replies.is_empty() {
+            let answered: Vec<Message> = replies
+                .iter()
+                .map(|reply| Message::assistant_text(reply.as_str()))
+                .collect();
+            let kept = self.history.len();
+            self.history.extend(answered.iter().cloned());
+            // The journal still holds the replies, which a reopen shows. Kept
             // out of the history the file did not take, so the next save's
             // revision still follows the file's.
             if let Err(error) =
                 self.file
-                    .save_engine_history(&self.history, &[answered], self.model.clone())
+                    .save_engine_history(&self.history, &answered, self.model.clone())
             {
-                self.history.pop();
+                self.history.truncate(kept);
                 tracing::warn!(
                     session = %self.id,
                     error = format!("{error:#}"),
-                    "could not save the agent's reply to the session's file"
+                    "could not save the agent's replies to the session's file"
                 );
             }
         }
@@ -490,15 +502,15 @@ impl AcpTurns {
 
     /// Runs the agent once on `prompt`, showing what it records and
     /// putting what it asks to the person who attends the session, and
-    /// returns its final status, its reply, if it gave one, and the mode a
-    /// plan the person approved moved it to.
+    /// returns its final status, its replies, one for each of its turns that
+    /// gave one, and the mode a plan the person approved moved it to.
     async fn run(
         &mut self,
         view: &mut DaemonView,
         prompt: String,
         environment: Ambient,
         cancel: &CancellationToken,
-    ) -> Result<(RunStatus, Option<String>, Option<PermissionMode>), wire::TurnError> {
+    ) -> Result<(RunStatus, Vec<String>, Option<PermissionMode>), wire::TurnError> {
         let output_file = self.artifacts.join(RESULT_FILE_NAME);
         // Each turn after the first continues the journal.
         let journal = match self.artifacts.join(ATTACHMENT_FILE_NAME).exists() {
@@ -541,6 +553,13 @@ impl AcpTurns {
             Attendance::Unattended => (None, None),
         };
         let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
+        // What the served tools' background work left, and leaves while the
+        // turn runs, reaches the agent.
+        let (delivery, mailbox) = self
+            .tools
+            .as_mut()
+            .map(ServedTools::deliver_into_turn)
+            .unzip();
         let guide = match &self.tools {
             Some(tools) => Some(tools.guide().await),
             None => None,
@@ -564,10 +583,14 @@ impl AcpTurns {
             overrides.person = person;
             overrides.agent_tools = agent_tools;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
+            if let Some(mailbox) = mailbox {
+                mailbox.install(&mut launch);
+            }
             launch.run().await.map(|()| unkept)
         };
+        let run = acp_background::alongside(delivery, run);
         tokio::pin!(run);
-        let mut reply = None;
+        let mut replies = Vec::new();
         let mut cancelled = false;
         let ran = loop {
             tokio::select! {
@@ -577,7 +600,7 @@ impl AcpTurns {
                     cancellation.cancel();
                 }
                 // Before asks: an ask names a tool call the run showed.
-                Some(news) = heard.recv() => show(view, news, &mut reply),
+                Some(news) = heard.recv() => show(view, news, &mut replies),
                 Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
                     Heard::LeftPlan(mode) => left_plan_for = Some(mode),
@@ -598,10 +621,15 @@ impl AcpTurns {
                 ran = &mut run => break ran,
             }
         };
+        let (ran, held) = ran;
+        drop(served);
+        if let Some(tools) = &mut self.tools {
+            tools.keep_notices(held);
+        }
         // What the run recorded as it ended, and a plan exit it told the
         // person of as it did; an ask still unread asks nobody now.
         while let Ok(news) = heard.try_recv() {
-            show(view, news, &mut reply);
+            show(view, news, &mut replies);
         }
         while let Some(Ok(told)) = heard_by_person.as_mut().map(|heard| heard.try_recv()) {
             match told {
@@ -614,7 +642,7 @@ impl AcpTurns {
         if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
             unkept.keep();
         }
-        Ok((status, reply, left_plan_for))
+        Ok((status, replies, left_plan_for))
     }
 }
 
@@ -624,8 +652,8 @@ enum TurnNews {
     Replied(String),
 }
 
-/// Shows `news` to the turn's clients through `view`, noting the reply.
-fn show(view: &mut DaemonView, news: TurnNews, reply: &mut Option<String>) {
+/// Shows `news` to the turn's clients through `view`, noting each reply.
+fn show(view: &mut DaemonView, news: TurnNews, replies: &mut Vec<String>) {
     match news {
         TurnNews::Shown(events) => {
             let prompt = events
@@ -638,7 +666,7 @@ fn show(view: &mut DaemonView, news: TurnNews, reply: &mut Option<String>) {
                 view.began();
             }
         }
-        TurnNews::Replied(text) => *reply = Some(text),
+        TurnNews::Replied(text) => replies.push(text),
     }
 }
 
@@ -655,6 +683,10 @@ impl RunObserver for TurnObserver {
             // The turn went away: nobody shows the run any more.
             let _ = self.news.send(TurnNews::Shown(events));
         }
+    }
+
+    fn replied(&mut self, reply: &str) {
+        let _ = self.news.send(TurnNews::Replied(reply.to_owned()));
     }
 
     fn ended(&mut self, reply: Option<&str>) {

@@ -8,6 +8,7 @@ pub(crate) mod agent_executor;
 mod attach;
 mod automation;
 pub(crate) mod automation_protocol;
+pub(crate) mod background_delivery;
 mod bootstrap;
 pub(crate) mod boundary_results;
 pub(crate) mod boundary_sources;

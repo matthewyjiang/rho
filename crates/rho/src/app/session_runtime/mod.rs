@@ -82,6 +82,7 @@ mod turn;
 mod workflow;
 mod workspace_rewind;
 
+use crate::app::background_delivery::HeldNotices;
 pub(crate) use added_dirs::AddDirError;
 pub(crate) use agent::AgentTask;
 pub(crate) use approval_policy::{
@@ -96,7 +97,6 @@ pub(crate) use build::{
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
 pub(crate) use delegation::BackgroundWait;
-use delegation::HeldNotices;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
@@ -411,9 +411,7 @@ impl SessionRuntime {
             QuestionSupport::Available => {}
             QuestionSupport::Unavailable => return None,
         }
-        let (sender, receiver) = tokio::sync::mpsc::channel(
-            crate::app::subagent_host_input::SubagentHostInputBridge::QUEUE_CAPACITY,
-        );
+        let (sender, receiver) = crate::app::subagent_host_input::SubagentHostInputBridge::queue();
         self.child_questions = Some(sender);
         self.send_child_questions_to_host();
         Some(receiver)
@@ -444,14 +442,13 @@ impl SessionRuntime {
     /// Whether background work the session's prompts started still runs or
     /// holds a result for the next prompt, which [`Self::shutdown`] would
     /// stop or drop (#1661). A finished service's result is not counted;
-    /// see [`delegation::BackgroundSources::has_work`].
+    /// see [`crate::app::background_delivery::BackgroundSources::has_work`].
     pub(crate) fn has_background_work(&self) -> bool {
-        let session_id = self.built.session.id().to_string();
-        delegation::BackgroundSources::of(&self.built.tools).has_work(&session_id)
-            || self
-                .held_notices
-                .as_ref()
-                .is_some_and(delegation::HeldNotices::has_undelivered)
+        crate::app::background_delivery::has_work(
+            &self.built.session.id().to_string(),
+            &self.built.tools,
+            self.held_notices.as_ref(),
+        )
     }
 
     /// Cancels any prompt, saves the partial follow-up of a compaction

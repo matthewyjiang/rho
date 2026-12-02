@@ -3,7 +3,8 @@
 //! person it hands the turn ([`ServedAsk`]), which puts it to the person as
 //! the session's input request and hands the answer back
 //! ([`ServedApproval::answer`], [`ServedQuestion::answer`]). Each draws its
-//! card in the run's journal as it runs (see `cards.rs`).
+//! card in the run's journal as it runs (see `cards.rs`), and counts as in
+//! flight until it ends ([`CallsInFlight`]).
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
@@ -73,6 +74,44 @@ impl ServedQuestion {
     }
 }
 
+/// How many of the session's served calls run now. The session's background
+/// delivery sends nothing into a turn while one does (see `acp_background`):
+/// a call such as `process` `poll` or `agents` `status` may hand the agent
+/// the very result a delivery would send it again.
+#[derive(Clone)]
+pub(in crate::app::daemon_host::sessions) struct CallsInFlight(Arc<watch::Sender<usize>>);
+
+impl Default for CallsInFlight {
+    fn default() -> Self {
+        Self(Arc::new(watch::Sender::new(0)))
+    }
+}
+
+impl CallsInFlight {
+    /// Counts a call in flight until the guard it returns drops.
+    pub(in crate::app::daemon_host::sessions) fn enter(&self) -> InFlightCall {
+        self.0.send_modify(|running| *running += 1);
+        InFlightCall(self.clone())
+    }
+
+    /// Resolves once no call is in flight: at once when none is.
+    pub(in crate::app::daemon_host::sessions) async fn none(&self) {
+        let mut running = self.0.subscribe();
+        // `self` holds the sender, so the wait ends only on a count of none.
+        let _ = running.wait_for(|running| *running == 0).await;
+    }
+}
+
+/// A call [`CallsInFlight`] counts, until it drops.
+pub(in crate::app::daemon_host::sessions) struct InFlightCall(CallsInFlight);
+
+impl Drop for InFlightCall {
+    fn drop(&mut self) {
+        let Self(CallsInFlight(running)) = self;
+        running.send_modify(|running| *running -= 1);
+    }
+}
+
 /// The host a turn's calls run on, or why the turn has none, which each
 /// call then fails with.
 pub(super) type TurnHost = Result<ToolHost, String>;
@@ -93,6 +132,8 @@ pub(super) struct TurnCalls {
     /// it started on.
     host: watch::Receiver<TurnHost>,
     asks: mpsc::UnboundedSender<ServedAsk>,
+    /// Counts each call while it runs.
+    in_flight: CallsInFlight,
 }
 
 impl TurnCalls {
@@ -102,6 +143,7 @@ impl TurnCalls {
         cwd: PathBuf,
         host: watch::Receiver<TurnHost>,
         asks: mpsc::UnboundedSender<ServedAsk>,
+        in_flight: CallsInFlight,
     ) -> Self {
         Self {
             listed,
@@ -109,6 +151,7 @@ impl TurnCalls {
             cwd,
             host,
             asks,
+            in_flight,
         }
     }
 }
@@ -155,13 +198,16 @@ impl AgentTools for TurnCalls {
             started,
             cancellation,
             card,
+            // In flight from now until the call's future ends or drops.
+            self.in_flight.enter(),
         ))
     }
 }
 
 /// Runs call `id`, `call`, on `host` until it ends or `cancellation`
 /// fires, handing what it asks to the turn through `asks` and drawing its
-/// `card` as it goes.
+/// `card` as it goes. It holds `_in_flight` throughout, so the turn's
+/// delivery of background results waits for it (see `acp_background`).
 async fn run_call(
     host: TurnHost,
     asks: mpsc::UnboundedSender<ServedAsk>,
@@ -169,6 +215,7 @@ async fn run_call(
     call: ToolHostCall,
     cancellation: RunCancellation,
     mut card: CallCard,
+    _in_flight: InFlightCall,
 ) -> CallToolResult {
     let started = match &host {
         Ok(host) => host.start(call).map_err(|error| error.to_string()),

@@ -10,7 +10,10 @@ use std::sync::{Mutex, MutexGuard};
 
 static DELIVERY: Mutex<()> = Mutex::new(());
 
-pub(crate) fn lock() -> MutexGuard<'static, ()> {
+/// The delivery gate, held; what a collection that must run under it takes.
+pub(crate) type DeliveryLock = MutexGuard<'static, ()>;
+
+pub(crate) fn lock() -> DeliveryLock {
     DELIVERY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
