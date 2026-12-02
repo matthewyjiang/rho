@@ -28,9 +28,9 @@ use crate::{
 /// even when two changes race.
 //
 // Holding a std lock across the fsync blocks one runtime worker and any
-// `job/list` or `status` caller for the write, and, for a session's turn
-// progress, which records under the session's feed lock (see
-// `Feed::publish_change`), that session's attaches and pushes. Measured on
+// `job/list` or `status` caller for the write, and, for a move a session's
+// or subagent run's feed tells, which records under that feed's lock (see
+// `Feed::publish_change`), that feed's attaches and pushes. Measured on
 // ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
 // 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
 // profile says otherwise. The lock is a leaf: nothing under it takes
@@ -621,16 +621,17 @@ impl JobRegistry {
     /// tells its clients an answer the conversation lacks nor that the turn
     /// ended. The job keeps the turn's record, which a prompt sent again
     /// with its key still finds.
+    /// Returns where it left the job.
     pub(in crate::app::daemon_host) fn conversation_moved(
         &self,
         id: &JobId,
-    ) -> Result<(), TransitionError> {
+    ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::ConversationMoved)?;
         persist(&self.store, record);
         self.changed.notify_waiters();
-        Ok(())
+        Ok(record.moved())
     }
 
     /// Forgets job `id` and deletes its record. A record that cannot be

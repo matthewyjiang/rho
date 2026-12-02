@@ -18,7 +18,10 @@ use rho_sdk::{CancellationToken, UserInput};
 use tokio::time::Instant;
 
 use super::{
-    super::jobs::{JobId, JobRegistry, TurnEnd},
+    super::{
+        jobs::{JobId, JobRegistry, TurnEnd},
+        wire::state_event,
+    },
     budget, cost,
     engine::Engine,
     held_context::UnsentContext,
@@ -433,23 +436,28 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
             .saved_history()
             .is_some_and(|saved| saved.display_rows().is_err());
     let usage = cost::priced(vec![usage], &session.id).await;
-    // A move waits for the turn under way, so the job is at rest.
-    if let Err(error) = session.jobs.conversation_moved(&session.job) {
-        tracing::warn!(job = %session.job, %error, "could not rest the job after its conversation moved");
-    }
-    session.feed.restart(saved);
+    // A move waits for the turn under way, so the job is at rest. Rested
+    // as the feed restarts, so a client that finds the job idle in the job
+    // list attaches to the new stream, idle.
+    // One that could not rest, as one whose next turn began meanwhile,
+    // tells where it is instead.
+    session.feed.restart(saved, || {
+        let moved = session
+            .jobs
+            .conversation_moved(&session.job)
+            .inspect_err(|error| {
+                tracing::warn!(job = %session.job, %error, "could not rest the job after its conversation moved");
+            })
+            .ok()
+            .or_else(|| session.jobs.get(&session.job).map(|record| record.moved()));
+        moved.map(|moved| state_event(&moved))
+    });
     session.cache_warm_conversation_moved();
-    let rests = wire::SessionEvent::State {
-        state: wire::JobState::Idle,
-        turn: None,
-    };
     let unread = unread.then(|| wire::SessionEvent::Notice {
         text: "could not read the conversation's saved rows; the next turn still continues from it"
             .into(),
     });
-    session
-        .feed
-        .publish([rests].into_iter().chain(usage).chain(unread));
+    session.feed.publish(usage.into_iter().chain(unread));
 }
 
 /// Runs `title`, the job naming `session`, beside its turn (see

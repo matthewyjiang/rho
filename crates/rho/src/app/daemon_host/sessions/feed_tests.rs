@@ -306,12 +306,18 @@ fn a_restart_replays_the_moved_conversation_to_every_cursor() {
     let before = cursor(&feed, 1);
     let _attached = feed.attach(before.as_ref());
 
-    feed.restart(Some(saved(&["first saved"])));
+    feed.restart(Some(saved(&["first saved"])), || {
+        notices(&["told with the move"])
+    });
     feed.publish(notices(&["told after"]));
 
     let moved = (
         Replay::Reset,
-        vec![(0, shown("first saved")), (1, notice("told after"))],
+        vec![
+            (0, shown("first saved")),
+            (1, notice("told with the move")),
+            (2, notice("told after")),
+        ],
     );
     assert_eq!(
         (replay(&feed, before), replay(&feed, None), feed.followed()),

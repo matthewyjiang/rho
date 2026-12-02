@@ -25,7 +25,7 @@ use rho_sdk::SessionId;
 use tokio::sync::watch;
 
 use super::{attach_response, feed::Feed};
-use crate::app::daemon_host::jobs::JobState;
+use crate::app::daemon_host::jobs::{JobState, Moved, TransitionError};
 
 /// The streams of the runs under way, by the session each writes.
 #[derive(Clone, Default)]
@@ -139,21 +139,47 @@ impl ChildStream {
         }
     }
 
-    /// Tells the clients following the run that its job is now in `state`.
-    pub(in crate::app::daemon_host) fn moved(&mut self, state: &JobState) {
-        self.state = state.into();
-        self.publish([self.state_event()]);
+    /// Moves the run's job with `change`, and tells the clients following
+    /// the run where it left the job: a job that ended ends the run's turn
+    /// as `outcome`, if any, in one publish, as a session's turn ends.
+    /// Holds the run's feed meanwhile (see [`Feed::publish_change`]), so an
+    /// observe that found the move in the job list sees it too.
+    pub(in crate::app::daemon_host) fn record(
+        &mut self,
+        change: impl FnOnce() -> Result<Moved, TransitionError>,
+        outcome: Option<TurnOutcome>,
+    ) -> Result<Moved, TransitionError> {
+        let feed = self.feed.borrow().clone();
+        let tell = || {
+            let moved = change();
+            let events = match &moved {
+                Ok(moved) => self.moved_to(&moved.state, outcome),
+                Err(_) => Vec::new(),
+            };
+            (moved, events)
+        };
+        match feed {
+            Some(feed) => feed.publish_change(tell),
+            None => tell().0,
+        }
     }
 
-    /// Ends the run's turn as `outcome`, if it has one to tell, with its
-    /// job in `state`, in one publish, as a session's turn ends.
-    pub(in crate::app::daemon_host) fn end(
+    /// Notes the run's job is in `state`, and returns the events that tell
+    /// its clients so.
+    fn moved_to(
         &mut self,
-        outcome: Option<TurnOutcome>,
         state: &JobState,
-    ) {
+        outcome: Option<TurnOutcome>,
+    ) -> Vec<wire::SessionEvent> {
         self.state = state.into();
-        self.publish(turn_end(&self.turn, outcome, self.state));
+        match state {
+            JobState::Ended(_) => turn_end(&self.turn, outcome, self.state).collect(),
+            JobState::Idle
+            | JobState::Queued
+            | JobState::Running
+            | JobState::Requeued
+            | JobState::WaitingForInput => vec![self.state_event()],
+        }
     }
 
     /// Tells the clients following the run its title is `title`, unless
