@@ -270,10 +270,11 @@ async fn start(
         let server = server.clone();
         async move {
             let transport = McpTransportSummary::from_server(&server);
+            let begun = options.sightings.begin(&identity);
             let result =
                 session::connect_server_bounded(&identity, &server, options, &McpStdio::Unwatched)
                     .await;
-            let ended = std::time::SystemTime::now();
+            let ended = options.sightings.end(begun);
             (identity, server, transport, result, ended)
         }
     });
