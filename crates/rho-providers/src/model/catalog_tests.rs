@@ -535,7 +535,7 @@ fn login_groups_include_meta_and_merge_openai_codex() {
         .iter()
         .find(|group| group.id == "meta")
         .expect("meta login group");
-    assert_eq!(meta.prompt, "Meta Model API");
+    assert_eq!(meta.prompt, "Meta");
     assert_eq!(meta.methods.len(), 2);
     assert_eq!(meta.methods[0].target.auth, "meta-api-key");
     assert_eq!(meta.methods[0].prompt, "API Key");

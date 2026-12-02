@@ -9,7 +9,8 @@
 //! those sessions read (`auth.rs`), reports and chooses that store
 //! (`store.rs`), runs the interactive logins clients start, relaying each
 //! to its client (`logins.rs`), fetches the provider model lists its
-//! clients pick models from (`models.rs`), and lists the MCP servers and
+//! clients pick models from (`models.rs`), lists the providers a setup
+//! screen offers to sign in to (`providers.rs`), and lists the MCP servers and
 //! hooks its configuration sets up without a session (`configured.rs`). It
 //! re-executes the daemon in place on `rho/daemon/restart` and once a
 //! replaced executable finds it idle (`upgrade.rs`, #1713), and the daemon
@@ -51,6 +52,7 @@ mod mcp_probe;
 mod mcp_secrets;
 mod models;
 mod plugins;
+mod providers;
 mod runtimes;
 mod sessions;
 mod settings;
@@ -444,6 +446,13 @@ impl Service for DaemonHost {
         params: rho_protocol::RuntimeListParams,
     ) -> Result<rho_protocol::RuntimeListResponse, RpcError> {
         runtimes::list(params)
+    }
+
+    async fn list_providers(
+        &self,
+        params: ProviderListParams,
+    ) -> Result<ProviderListResponse, RpcError> {
+        providers::list(params).await
     }
 
     async fn fork_session(

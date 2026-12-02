@@ -244,6 +244,17 @@ pub fn generic_login_method_prompt(auth: &str) -> Option<&'static str> {
     provider::resolve_auth_mode(auth).map(|(_, mode)| login_method_prompt(mode.auth_kind))
 }
 
+/// The name a cross-provider login group gives the method of `auth` where
+/// its kind's generic prompt would not tell the group's methods apart, as
+/// OpenCode's "Zen pay-as-you-go"; `None` for a method shown by its kind.
+pub fn named_login_method_prompt(auth: &str) -> Option<&'static str> {
+    CROSS_PROVIDER_LOGIN_GROUPS
+        .iter()
+        .flat_map(|group| group.methods)
+        .find(|method| method.auth == auth)
+        .and_then(|method| method.prompt)
+}
+
 pub fn login_group(id: &str) -> Option<LoginGroup> {
     login_groups().into_iter().find(|group| group.id == id)
 }

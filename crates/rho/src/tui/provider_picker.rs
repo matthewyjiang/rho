@@ -230,8 +230,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // Only rows whose own visible text says "API" or "key" (custom host
-        // details, "Meta Model API"); no group may match through a generic
-        // auth word or auth-id stem it nests.
+        // details); no group may match through a generic auth word or
+        // auth-id stem it nests.
         let custom_hosts = vec![
             super::super::custom_provider_login::NEW_CUSTOM_CHAT_COMPLETIONS_HOST_VALUE,
             super::super::custom_provider_login::NEW_CUSTOM_RESPONSES_HOST_VALUE,
@@ -244,7 +244,7 @@ mod tests {
             ("muse", vec!["meta"]),
             ("zen", vec!["opencode"]),
             ("runtime", vec!["anthropic", "google"]),
-            ("api", [custom_hosts.as_slice(), &["meta"]].concat()),
+            ("api", custom_hosts.clone()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),
         ] {

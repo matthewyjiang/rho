@@ -3,7 +3,7 @@
 //! next prompt, against a provider that checks every key over real HTTP.
 //! Also the credential store the daemon reports and a client chooses, and
 //! the model list a client reads without a session, which follows a key
-//! another client saves.
+//! another client saves, and the provider list a setup screen reads.
 
 use std::{
     process::Command,
@@ -13,16 +13,16 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        AuthChooseStore, AuthKey, AuthLogout, JobList, ModelListMethod, ModelRefresh,
+        AuthChooseStore, AuthKey, AuthLogout, JobList, ModelListMethod, ModelRefresh, ProviderList,
         SessionPrompt, Status,
     },
-    AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
+    AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse, AuthKind,
     AuthLogoutParams, AuthLogoutResponse, Client, ClientEnvironment, ClientError, ContentBlock,
     CredentialStoreKind, CredentialStoreStatus, DaemonNotification, EnvironmentOverride, ErrorCode,
     JobListParams, JobState, ModelList, ModelListKind, ModelListParams, ModelListRefresh, ModelRef,
     ModelRefreshOutcome, ModelRefreshParams, ModelRefreshResponse, ModelRefreshTarget,
-    Notifications, RpcError, SessionId, SessionPromptParams, StatusParams, StoreSelectedBy,
-    TurnError, TurnErrorKind, TurnOutcome,
+    Notifications, ProviderEntry, ProviderListParams, RpcError, SessionId, SessionPromptParams,
+    SignInMethod, StatusParams, StoreSelectedBy, TurnError, TurnErrorKind, TurnOutcome,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use serde_json::Value;
@@ -535,6 +535,43 @@ async fn a_clients_model_list_follows_a_key_another_client_saves() {
                 catalog: None,
             }),
         ),
+        "log:\n{}",
+        fixture.sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `rho/provider/list` answers over the daemon's socket with the
+// custom providers of the daemon's own `config.toml`, offering the custom
+// `mock` host's key-free way in beside its key, so a machine with only such
+// a host can finish setup.
+// Owner: daemon provider list, over the real socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_provider_list_offers_the_daemons_custom_providers() {
+    let valid = Arc::new(Mutex::new(FIRST_KEY.to_owned()));
+    let fixture = Fixture::start(&valid, &[]).await;
+    let client = fixture.sandbox.connect().await;
+
+    let listed = client
+        .request::<ProviderList>(&ProviderListParams::new())
+        .await
+        .map_err(rpc_error)
+        .map(|response| {
+            response
+                .providers
+                .into_iter()
+                .find(|entry| entry.id == "mock")
+        });
+
+    assert_eq!(
+        listed,
+        Ok(Some(ProviderEntry::new(
+            "mock",
+            "mock",
+            vec![
+                SignInMethod::new("none", "mock", "No sign-in", AuthKind::Keyless),
+                SignInMethod::new(AUTH, "mock", "API key", AuthKind::ApiKey),
+            ],
+        ))),
         "log:\n{}",
         fixture.sandbox.isolated.daemon_log()
     );

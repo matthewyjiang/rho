@@ -79,7 +79,7 @@ const providerItems: DefaultTheme.SidebarItem[] = [
   { text: 'Poolside', link: '/providers/poolside' },
   { text: 'Moonshot and Kimi Code', link: '/providers/moonshot-kimi' },
   { text: 'Qwen Token Plan', link: '/providers/qwen-token-plan' },
-  { text: 'Meta Model API', link: '/providers/meta' },
+  { text: 'Meta', link: '/providers/meta' },
   { text: 'MiniMax', link: '/providers/minimax' },
   { text: 'Mistral AI', link: '/providers/mistral' },
   { text: 'TypeSafe', link: '/providers/typesafe' },
