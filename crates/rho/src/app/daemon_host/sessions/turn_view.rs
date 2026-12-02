@@ -195,7 +195,12 @@ impl DaemonView {
             };
             let event = match event {
                 Some(SessionEvent::TitleRequested(title)) => {
-                    tokio::spawn(report_title(Arc::downgrade(&self.session), *title));
+                    tokio::spawn(report_title(
+                        Arc::downgrade(&self.session),
+                        Arc::clone(&self.session.jobs),
+                        self.session.job.clone(),
+                        *title,
+                    ));
                     continue;
                 }
                 Some(event) => event,

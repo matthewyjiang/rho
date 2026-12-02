@@ -18,8 +18,15 @@ use rho_sdk::{CancellationToken, UserInput};
 use tokio::time::Instant;
 
 use super::{
-    super::jobs::TurnEnd, budget, cost, engine::Engine, held_context::UnsentContext, marks,
-    opening::saved_replay, options::available_auths, start::StartedTurn, LoadedSession,
+    super::jobs::{JobId, JobRegistry, TurnEnd},
+    budget, cost,
+    engine::Engine,
+    held_context::UnsentContext,
+    marks,
+    opening::saved_replay,
+    options::available_auths,
+    start::StartedTurn,
+    LoadedSession,
 };
 use crate::{
     app::{
@@ -449,17 +456,23 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
 /// Generates the title the session's first prompt asked for, which saves
 /// it, and tells the session's clients (#1670). It runs beside the turn
 /// and lands seconds into it; a session the daemon unloaded by then is
-/// titled all the same, with no clients to tell. Holds the session weakly,
-/// so a pending title never keeps an unloaded session's feed alive; a
-/// session reloaded once the title saved starts its feed with it, and
-/// reports it on attach.
-async fn report_title(session: Weak<LoadedSession>, title: TitleJob) {
-    if let Some(title) = title.generate().await {
-        if let Some(session) = session.upgrade() {
-            session
-                .feed
-                .publish([wire::SessionEvent::TitleChanged { title }]);
-        }
+/// titled all the same, with no clients to tell, and its job `job` in
+/// `jobs` records the title for the job list. Holds the session weakly, so
+/// a pending title never keeps an unloaded session's feed alive; a session
+/// reloaded once the title saved starts its feed with it, and reports it on
+/// attach.
+async fn report_title(
+    session: Weak<LoadedSession>,
+    jobs: Arc<JobRegistry>,
+    job: JobId,
+    title: TitleJob,
+) {
+    let Some(title) = title.generate().await else {
+        return;
+    };
+    match session.upgrade() {
+        Some(session) => session.retitle(title),
+        None => jobs.set_title(&job, &title),
     }
 }
 

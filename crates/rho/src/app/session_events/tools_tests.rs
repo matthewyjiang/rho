@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Location, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus};
+use rho_protocol::{
+    Location, SessionCall, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus,
+};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use serde_json::json;
 
@@ -218,20 +220,40 @@ async fn a_finished_call_links_what_it_started() {
 }
 
 // Covers: a `sessions` call that succeeded names the one session it acted
-// on, whose id its result gives, live and on replay alike, even with the
-// line that follows a control result; a failed call, a `list`, and a
-// history read, whose `session` is a search handle, name none, even under
-// an id an earlier call that would have named one started with.
+// on, whose id its result gives, and whether it started it (a `new`) or
+// found it there, live and on replay alike, even with the line that
+// follows a control result; a failed call, a `list`, and a history read,
+// whose `session` is a search handle, name none, even under an id an
+// earlier call that would have named one started with. A miss leaves a
+// client guessing which call started a session.
 // Owner: session event session links
 #[test]
 fn a_finished_sessions_call_names_its_session() {
-    let named = ToolContent::Session(SessionRef::new(rho_protocol::SessionId::new("s1")));
+    let named = |call| {
+        Some(ToolContent::Session(
+            SessionRef::new(rho_protocol::SessionId::new("s1")).called(call),
+        ))
+    };
     let told = "{\n  \"session\": \"s1\"\n}\nrho tells you when this turn ends or asks a question.";
     let prompt = json!({"action": "prompt", "session": "s1", "prompt": "go", "cursor": null});
+    let new = json!({"action": "new", "workspace": "/work", "prompt": "go"});
     let list = json!({"action": "list"});
     let history = json!({"action": "read", "session": "s1", "anchor": "m1"});
     let cases = [
-        ("prompt", &prompt, ToolStatus::Completed, told, Some(named)),
+        (
+            "new",
+            &new,
+            ToolStatus::Completed,
+            told,
+            named(SessionCall::Started),
+        ),
+        (
+            "prompt",
+            &prompt,
+            ToolStatus::Completed,
+            told,
+            named(SessionCall::Named),
+        ),
         ("failed prompt", &prompt, ToolStatus::Failed, told, None),
         (
             "list",

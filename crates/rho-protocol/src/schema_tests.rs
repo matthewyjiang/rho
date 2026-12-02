@@ -346,6 +346,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "SessionActivity",
             reads_as(unseen(), SessionActivity::Unknown),
         ),
+        ("SessionCall", reads_as(unseen(), SessionCall::Unknown)),
         (
             "SessionCapability",
             reads_as(unseen(), SessionCapability::Unknown),

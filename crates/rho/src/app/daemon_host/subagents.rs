@@ -239,6 +239,12 @@ impl ChildObserver for ChildJobs {
         }
         tracing::info!(parent = %self.parent, %job, run = %run_id, "subagent run started");
         lock(&self.queues).insert(job.clone(), queue);
+        tokio::spawn(record_title(
+            job.clone(),
+            status.clone(),
+            Arc::clone(&self.jobs),
+            self.stopping.clone(),
+        ));
         tokio::spawn(follow(
             job,
             status,
@@ -353,6 +359,28 @@ pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Op
         TurnEnd::Interrupted => None,
         // A run has no time limit of the daemon's.
         TurnEnd::TimedOut { .. } => None,
+    }
+}
+
+/// Records on job `job` the title its run's `status` names, once it does:
+/// a follow-up's from the start, as it keeps the title of the run it
+/// follows up, and otherwise one generated beside the run, which may land
+/// after the run ended. A run is titled at most once. Gives up once the
+/// status closes untitled, or the daemon stops.
+async fn record_title(
+    job: JobId,
+    mut status: watch::Receiver<RunStatus>,
+    jobs: Arc<JobRegistry>,
+    stopping: CancellationToken,
+) {
+    let titled = tokio::select! {
+        titled = status.wait_for(|status| status.title.is_some()) => {
+            titled.ok().and_then(|status| status.title.clone())
+        }
+        () = stopping.cancelled() => None,
+    };
+    if let Some(title) = titled {
+        jobs.set_title(&job, &title);
     }
 }
 

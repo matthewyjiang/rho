@@ -123,13 +123,18 @@ pub(super) fn job_summary(
         worktree_removed_at: _,
         resume_after_restart: _,
         agent,
+        title,
         keeping: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
         let child = wire::ChildInfo::new(role);
-        match agent {
+        let child = match agent {
             Some(agent) => child.running_as(agent.id, agent.engine),
+            None => child,
+        };
+        match title {
+            Some(title) => child.titled(title),
             None => child,
         }
     });

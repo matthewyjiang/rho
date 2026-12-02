@@ -260,8 +260,8 @@ impl JobRegistry {
         );
     }
 
-    /// Resolves after the next change to any job: one added, moved, or
-    /// forgotten. Enable it before reading the jobs it should follow, so a
+    /// Resolves after the next change to any job: one added, moved,
+    /// titled, or forgotten. Enable it before reading the jobs it should follow, so a
     /// change in between is not missed.
     pub(in crate::app::daemon_host) fn changed(&self) -> tokio::sync::futures::Notified<'_> {
         self.changed.notified()
@@ -393,6 +393,21 @@ impl JobRegistry {
         if record.agent.as_ref() != Some(&agent) {
             record.agent = Some(agent);
             persist(&self.store, record);
+        }
+    }
+
+    /// Records that job `id` shows as `title` now. Not a transition:
+    /// `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_title(&self, id: &JobId, title: &str) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.title.as_deref() != Some(title) {
+            record.title = Some(title.to_owned());
+            persist(&self.store, record);
+            // The job list shows it, even with nothing else live.
+            self.changed.notify_waiters();
         }
     }
 

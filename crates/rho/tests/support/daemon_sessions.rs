@@ -1022,6 +1022,108 @@ async fn a_prompted_session_is_titled_for_its_clients() {
     );
 }
 
+// Covers: a child job lists the title it shows as, a subagent's task and a
+// started session's title, once it ended and after the daemon restarted,
+// when nothing has it loaded and no live state remains to read it from,
+// and a rename of the unloaded started session then. A miss lists a
+// finished child untitled, or by a title it no longer has.
+// Owner: daemon child jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_child_keeps_its_title_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let mut titling = sandbox.rho("tool-call");
+    titling.env("RHO_TUI_TEST_MODE", "matrix");
+    let (mut daemon, client) = sandbox.spawn_daemon(titling, &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    for call in [
+        serde_json::json!({
+            "id": "delegate",
+            "name": "agent",
+            "arguments": {"agent_id": "explorer", "prompt": "Look around."},
+        }),
+        serde_json::json!({
+            "id": "start",
+            "name": "sessions",
+            "arguments": {"action": "new", "workspace": sandbox.workspace, "prompt": "Say hi."},
+        }),
+    ] {
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
+    // Titled in the background, which may land after the child ended.
+    // By title: the two may start within the second that orders jobs.
+    let titles = async |client: &Client| {
+        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let mut titles = jobs
+            .jobs
+            .into_iter()
+            .filter(|job| job.parent.as_ref() == Some(&parent.id))
+            .filter(|job| job.state != JobState::Idle && !job.state.in_progress())
+            .filter_map(|job| job.child)
+            .map(|child| (child.role, child.title))
+            .collect::<Vec<_>>();
+        titles.sort_by(|(_, left), (_, right)| left.cmp(right));
+        titles
+    };
+    let last = std::sync::Mutex::new(Vec::new());
+    let before = sandbox
+        .poll_until_seeing(
+            "both children to end titled",
+            || format!(" (last seen: {:?})", last.lock().unwrap()),
+            async || {
+                let titles = titles(&client).await;
+                last.lock().unwrap().clone_from(&titles);
+                (titles.len() == 2 && titles.iter().all(|(_, title)| title.is_some()))
+                    .then_some(titles)
+            },
+        )
+        .await;
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let restarted = titles(&client).await;
+    let started = client
+        .request::<JobList>(&JobListParams {})
+        .await
+        .unwrap()
+        .jobs
+        .into_iter()
+        .find(|job| job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started))
+        .and_then(|job| job.session)
+        .expect("the started session's job is listed");
+    client
+        .request::<rho_protocol::methods::SessionRename>(&rho_protocol::SessionRenameParams {
+            session: started,
+            title: "Renamed child".to_owned(),
+        })
+        .await
+        .unwrap();
+
+    // The fixture titles a run and a session apart.
+    let run = (ChildRole::Delegated, Some("Fixture run title".to_owned()));
+    let titled = vec![
+        run.clone(),
+        (ChildRole::Started, Some("Fixture session title".to_owned())),
+    ];
+    assert_eq!(
+        (before, restarted, titles(&client).await),
+        (
+            titled.clone(),
+            titled,
+            vec![run, (ChildRole::Started, Some("Renamed child".to_owned()))],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// How a test ends a turn the fixture holds open.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
