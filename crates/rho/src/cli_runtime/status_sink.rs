@@ -56,6 +56,12 @@ pub(crate) trait RunObserver: Send {
     /// event the run streams.
     fn recorded(&mut self, event: &AttachmentEvent);
 
+    /// Called as the run sends the agent a follow-up turn, with the reply
+    /// of the turn that just ended, which [`Self::ended`] will not give: it
+    /// gives the last turn's alone. Must not block. A host that keeps only
+    /// the run's answer ignores it.
+    fn replied(&mut self, _reply: &str) {}
+
     /// Called once, right after [`Self::recorded`] heard how the run ended,
     /// with the reply the run gives its parent, if it gave one. May write a
     /// file, as the run's journal is written on the same task.
@@ -142,6 +148,15 @@ impl StatusSink {
         if let Some(observer) = self.observer.as_mut() {
             observer.recorded(end);
             observer.ended(reply);
+        }
+    }
+
+    /// Tells the observer, if any, the reply of the turn that just ended,
+    /// as the run sends a follow-up turn ([`RunObserver::replied`]): none
+    /// for a turn that gave no text.
+    pub(crate) fn turn_replied(&mut self, reply: &str) {
+        if let (Some(observer), false) = (self.observer.as_mut(), reply.is_empty()) {
+            observer.replied(reply);
         }
     }
 

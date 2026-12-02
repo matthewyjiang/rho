@@ -79,31 +79,32 @@ impl Sources {
 }
 
 impl SessionBackground {
+    /// The background work of the session Rho's loop runs as `runtime`.
     pub(super) fn of(runtime: &SessionRuntime) -> Self {
-        Self {
-            session_id: runtime.session_id().to_string(),
-            wait: runtime.background_wait(),
-            sources: Mutex::new(Sources::of(runtime)),
-            workflows: runtime.tools().workflow_tracker().clone(),
-            replaced: watch::Sender::new(0),
-            dropped: CancellationToken::new(),
-        }
+        Self::of_sources(
+            runtime.session_id().to_string(),
+            runtime.background_wait(),
+            Sources::of(runtime),
+            runtime.tools().workflow_tracker().clone(),
+        )
     }
 
-    /// The background work of session `session_id`, which an agent of
-    /// another runtime runs: none, since nothing reports its tools' work
-    /// to it, and nothing wakes it. Only `surfaces`, those of the `ui`
-    /// tool it is served, if any, take what its clients do on them.
-    pub(super) fn external(session_id: &str, surfaces: Option<SurfaceHost>) -> Self {
+    /// The background work of session `session_id`, whatever runs its
+    /// turns, which waits for it as `wait`: from `sources`, and the
+    /// workflow runs `workflows` tracks. A session an agent of another
+    /// runtime runs takes those of the tools it is served (see
+    /// `acp_background`).
+    pub(super) fn of_sources(
+        session_id: String,
+        wait: BackgroundWait,
+        sources: Sources,
+        workflows: WorkflowRunTracker,
+    ) -> Self {
         Self {
-            session_id: session_id.to_owned(),
-            // Holds `surfaces` out of what wakes the session.
-            wait: BackgroundWait::HoldPrompt,
-            sources: Mutex::new(Sources {
-                surfaces,
-                ..Sources::default()
-            }),
-            workflows: WorkflowRunTracker::new(),
+            session_id,
+            wait,
+            sources: Mutex::new(sources),
+            workflows,
             replaced: watch::Sender::new(0),
             dropped: CancellationToken::new(),
         }
@@ -118,18 +119,16 @@ impl SessionBackground {
         processes: Option<ProcessManager>,
         subagents: Option<SubagentManager>,
     ) -> Self {
-        Self {
-            session_id: session_id.to_owned(),
+        Self::of_sources(
+            session_id.to_owned(),
             wait,
-            sources: Mutex::new(Sources {
+            Sources {
                 processes,
                 subagents,
                 ..Sources::default()
-            }),
-            workflows: WorkflowRunTracker::new(),
-            replaced: watch::Sender::new(0),
-            dropped: CancellationToken::new(),
-        }
+            },
+            WorkflowRunTracker::new(),
+        )
     }
 
     /// Takes the tools `runtime` has now, as after a configure.

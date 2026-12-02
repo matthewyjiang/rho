@@ -18,14 +18,12 @@ use serde_json::{json, Value};
 
 use super::{
     code_mode::ContextExposure,
-    sdk_registry::{ToolBundle, ToolCaller},
+    sdk_registry::{ToolBundle, ToolCaller, EXTERNAL_RESULT_DELIVERY},
 };
 
 mod host;
 
-pub(crate) use host::{
-    SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer, UnawaitedActions,
-};
+pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
 
 pub(crate) const TOOL_NAME: &str = "ui";
 
@@ -212,19 +210,23 @@ impl Tool for UiTool {
 /// How an agent of another runtime is told what `ui` does: without the
 /// Express notation, which its instructions carry instead
 /// (`prompt/agent_session.rs`), since Claude Code cuts an MCP tool's
-/// description past 4,096 characters; and without an action delivered
-/// later, which no turn of such a session takes yet.
-const EXTERNAL_AGENT_DESCRIPTION: &str = "Show the user a small interface in rho's transcript, \
+/// description past 4,096 characters, and with how an action taken after
+/// the call returned reaches it ([`EXTERNAL_RESULT_DELIVERY`]).
+fn external_agent_description() -> String {
+    format!(
+        "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
      surface; without it a new surface gets an id, which the result returns as `surfaceId`. With \
      `wait: true` the result is the user's next action on the surface instead: its `name`, \
      `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
-     tells you what the user chose. Use `wait: true` whenever you need the user's answer: an \
-     action taken after the call returned is not delivered to you. Function calls to the client \
-     are not available.\n\n\
-     The A2UI Express notation is in your instructions, under \"User interface\".";
+     tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
+     action taken after the call returned is delivered as a result naming the surface. \
+     {EXTERNAL_RESULT_DELIVERY} Function calls to the client are not available.\n\n\
+     The A2UI Express notation is in your instructions, under \"User interface\"."
+    )
+}
 
 /// The A2UI Express notation `ui` takes, for the instructions of an agent
 /// whose `ui` description leaves it out ([`ToolCaller::ExternalAgent`]).
@@ -244,7 +246,7 @@ impl UiBundle {
     pub(super) fn new(surfaces: SurfaceHost, caller: ToolCaller) -> Self {
         let description = match caller {
             ToolCaller::RhoLoop => rho_loop_description(),
-            ToolCaller::ExternalAgent => EXTERNAL_AGENT_DESCRIPTION.to_owned(),
+            ToolCaller::ExternalAgent => external_agent_description(),
         };
         Self {
             tools: vec![Arc::new(UiTool {

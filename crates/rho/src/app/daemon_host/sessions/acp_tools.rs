@@ -19,8 +19,7 @@
 //! clients draw A2UI surfaces, as a Rho session gets it. It keeps its own
 //! files, shell, web search and plan. What needs rho's own loop (`codemode`,
 //! `tool_search`, plan exit, MCP reloads) stays out, as does what needs the
-//! daemon to wake the session (`watch_pull_request`): nothing tells the
-//! agent of its children's completions, which it reads with `agents`.
+//! daemon to wake the idle session (`watch_pull_request`).
 //!
 //! No tool grants the agent more than its definition does: what reaches
 //! beyond the session is served only to a definition that gives Claude the
@@ -34,8 +33,10 @@
 //! Each call draws the card a Rho session draws for its call of the same
 //! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
 //! session's A2UI surfaces are the served tools': a client's action on
-//! one reaches the `ui` call waiting on it ([`ServedTools::surfaces`]), and
-//! one no call waits on is refused, since no turn would deliver it.
+//! one reaches the `ui` call waiting on it, and one no call waits on waits
+//! for a turn to deliver it, as the results of the work the tools start do
+//! (see `acp_background.rs`). The questions the session's subagents ask
+//! are the session's input requests (see `child_questions.rs`).
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
@@ -45,18 +46,23 @@ use rho_sdk::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::open::RunServices;
+use super::{
+    acp_background::{self, TurnDelivery, TurnMailbox},
+    open::RunServices,
+};
 use crate::{
     acp_runtime::agent_tools::AgentTools,
     added_dirs::AddedDirs,
     agent::{AgentCapabilities, ToolCapability},
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
+        background_delivery::HeldNotices,
         policy::AppPolicy,
         sdk_config::WorkspaceOptions,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::runtime_model,
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
+        subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
         workflow_cli::workflow_tool_service,
     },
@@ -69,7 +75,7 @@ use crate::{
     session_environment::SessionEnvironment,
     tools::{
         sdk_registry::{AppToolSet, DelegationConfig, ToolCaller, ToolSetOptions},
-        ui::{SurfaceHost, UnawaitedActions},
+        ui::SurfaceHost,
         workflow_tracker::WorkflowRunTracker,
     },
 };
@@ -77,7 +83,7 @@ use crate::{
 mod calls;
 mod cards;
 
-pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
+pub(super) use calls::{CallsInFlight, ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 
 /// The capabilities whose tools the agent is served, as far as the
@@ -232,15 +238,20 @@ impl ToolsSetup<'_> {
                 environment.clone(),
             ));
         let set = AppToolSet::new(&config, diagnostics, options);
-        if let Some(surfaces) = set.surfaces() {
-            // No turn delivers an action no `ui` call waits on: the agent's
-            // runtime takes no message between its turns yet.
-            surfaces.set_unawaited_actions(UnawaitedActions::Refused);
-        }
         set.bind_session_search(id.as_str());
         if let Some(manager) = set.subagents() {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
         }
+        // The session asks a person its subagents' questions, as a Rho
+        // session does, when its clients show questions.
+        let child_questions = match (questions, set.subagents()) {
+            (QuestionSupport::Available, Some(manager)) => {
+                let (sender, receiver) = SubagentHostInputBridge::queue();
+                manager.bind_host_input_to(sender);
+                Some(receiver)
+            }
+            (QuestionSupport::Unavailable, _) | (QuestionSupport::Available, None) => None,
+        };
         set.workflow_tracker().bind_parent_session(id.to_string());
         let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
@@ -280,6 +291,9 @@ impl ToolsSetup<'_> {
             environment,
             hooks,
             wired: None,
+            held: None,
+            calls: CallsInFlight::default(),
+            child_questions,
         })
     }
 }
@@ -322,6 +336,15 @@ pub(super) struct ServedTools {
     /// The approvals and grants of the mode the calls last ran in; none
     /// before the first turn.
     wired: Option<Wired>,
+    /// The children's notices the last turn left undelivered, for the next
+    /// (see `acp_background`).
+    held: Option<HeldNotices>,
+    /// The calls running, whatever turn made them, which hold back the
+    /// background results a turn is sent.
+    calls: CallsInFlight,
+    /// The questions the session's subagents ask, until the session takes
+    /// them.
+    child_questions: Option<mpsc::Receiver<SubagentHostInputRequest>>,
 }
 
 /// The served tools' wiring for one mode.
@@ -359,12 +382,6 @@ impl ServedTools {
         ServedToolGuide { tools, skills }
     }
 
-    /// The session's A2UI surfaces, when it serves `ui`: what its calls
-    /// showed, and where a client's action on one goes.
-    pub(super) fn surfaces(&self) -> Option<SurfaceHost> {
-        self.set.surfaces().cloned()
-    }
-
     /// The tools for one turn in `mode`, whose commands find executables on
     /// `search_path`.
     pub(super) async fn turn(
@@ -381,6 +398,7 @@ impl ServedTools {
             self.cwd.clone(),
             host,
             asks,
+            self.calls.clone(),
         );
         TurnTools {
             tools: self,
@@ -482,6 +500,33 @@ impl ServedTools {
             builder = builder.tool_shared(Arc::clone(tool));
         }
         builder.build().map_err(|error| error.to_string())
+    }
+
+    /// The tools, and what they started, whose background work
+    /// `acp_background` reads.
+    pub(super) fn set(&self) -> &AppToolSet {
+        &self.set
+    }
+
+    /// Starts delivering the tools' background results into a turn,
+    /// resuming the children's notices the last turn kept; give what the
+    /// turn left back with [`Self::keep_notices`].
+    pub(super) fn deliver_into_turn(&mut self) -> (TurnDelivery, TurnMailbox) {
+        let delivery = acp_background::bind(self.session.to_string(), &self.set, self.held.take());
+        TurnDelivery::start(delivery, self.calls.clone())
+    }
+
+    /// Keeps the children's notice binding a turn left, for the next.
+    pub(super) fn keep_notices(&mut self, held: Option<HeldNotices>) {
+        self.held = held;
+    }
+
+    /// The questions the session's subagents ask, for the session to take
+    /// once: `None` when its clients show no questions.
+    pub(super) fn take_child_questions(
+        &mut self,
+    ) -> Option<mpsc::Receiver<SubagentHostInputRequest>> {
+        self.child_questions.take()
     }
 
     /// Stops what the tools started (subagents, processes, browser tabs),

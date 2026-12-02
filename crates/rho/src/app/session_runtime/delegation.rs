@@ -41,31 +41,18 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::{
-        boundary_results::BoundaryResults,
-        boundary_sources::{any_arrived, BoundarySource, Reserved},
-        peer_sessions::PeerInbox,
-        pull_requests::PullRequestInbox,
-        subagent_manager::SubagentManager,
-        subagent_messaging::{NoticePermits, SubagentNotice},
+        background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
+        boundary_sources::BoundarySource,
     },
     display_transcript::DisplayTranscript,
     session::SessionPersistence,
-    tools::{
-        process::ProcessManager, sdk_registry::AppToolSet, ui::SurfaceHost,
-        workflow_tracker::WorkflowRunTracker,
-    },
 };
 
 pub(super) struct Delegation {
-    session_id: String,
     requests: mpsc::Receiver<BoundaryInputRequest>,
-    subagents: Option<SubagentDelivery>,
-    /// The session's work a boundary delivers, in the order the model reads
-    /// it: its subagents' results, its workflows', its processes', what the
-    /// user did on its A2UI surfaces that no `ui` call waited for, news of
-    /// its watched pull requests, and notices of turns it started in other
-    /// sessions.
-    sources: Vec<BoundarySource>,
+    /// The session's work a boundary delivers (see
+    /// [`crate::app::background_delivery`]).
+    delivery: BackgroundDelivery,
     /// Workflows and process tasks started from here on hold natural
     /// completion; older ones, and services, only deliver.
     prompt_started: Instant,
@@ -100,72 +87,6 @@ impl BackgroundWait {
     }
 }
 
-/// The parent's subagent notice binding for one prompt.
-struct SubagentDelivery {
-    manager: SubagentManager,
-    notices: mpsc::Receiver<SubagentNotice>,
-    permits: NoticePermits,
-    pending: Vec<SubagentNotice>,
-}
-
-/// A notice binding kept between prompts. The binding stays installed, so a
-/// child can still queue `message_parent` text or an action request while no
-/// prompt runs, and notices a cancelled prompt never delivered reach the next.
-pub(super) struct HeldNotices(SubagentDelivery);
-
-/// The background work a prompt delivers and waits for.
-pub(super) struct BackgroundSources<'a> {
-    pub(super) subagents: Option<&'a SubagentManager>,
-    pub(super) processes: Option<&'a ProcessManager>,
-    pub(super) workflows: &'a WorkflowRunTracker,
-    pub(super) surfaces: Option<&'a SurfaceHost>,
-    pub(super) pull_requests: Option<&'a PullRequestInbox>,
-    pub(super) peer_sessions: Option<&'a PeerInbox>,
-}
-
-impl<'a> BackgroundSources<'a> {
-    /// The work of the session's `tools`; a turn adds its host's notices of
-    /// the turns it started in other sessions.
-    pub(super) fn of(tools: &'a AppToolSet) -> Self {
-        Self {
-            subagents: tools.subagents(),
-            processes: tools.processes(),
-            workflows: tools.workflow_tracker(),
-            surfaces: tools.surfaces(),
-            pull_requests: tools.pull_requests(),
-            peer_sessions: None,
-        }
-    }
-
-    /// Whether work of session `session_id`'s still runs or holds a result
-    /// no prompt delivered, whichever prompt started it: a subagent, a
-    /// workflow run, a live background process, task or service, or a
-    /// finished task's result. A finished service's result does not count:
-    /// it waits only for a next prompt, so it must not keep an idle
-    /// session loaded or a daemon upgrade waiting. Neither does pull request
-    /// news: it is saved, so an unloaded session or a restarted daemon still
-    /// delivers it.
-    pub(super) fn has_work(&self, session_id: &str) -> bool {
-        self.subagents
-            .is_some_and(|manager| manager.has_active_or_pending_notification(session_id))
-            || self
-                .workflows
-                .has_active_or_pending_notification(session_id)
-            || self
-                .processes
-                .is_some_and(|processes| processes.has_live() || processes.has_task_result())
-            || self.surfaces.is_some_and(SurfaceHost::has_action)
-    }
-}
-
-impl HeldNotices {
-    /// Whether a child's notice waits for the next prompt.
-    pub(super) fn has_undelivered(&self) -> bool {
-        let Self(delivery) = self;
-        !delivery.pending.is_empty() || !delivery.notices.is_empty()
-    }
-}
-
 impl Delegation {
     /// Installs boundary delivery for one prompt on an idle session. A binding
     /// in `held` resumes the previous prompt's notices; without one the prompt
@@ -186,49 +107,12 @@ impl Delegation {
         let (source, requests) = rho_sdk::boundary_input_channel();
         session.set_boundary_inputs(Some(source))?;
         let session_id = session.id().to_string();
-        let mut held = held.take().map(|HeldNotices(delivery)| delivery);
-        let subagents = sources.subagents.map(|manager| {
+        if let Some(manager) = sources.subagents {
             manager.bind_parent_session(session_id.clone(), storage, persistence);
-            held.take().unwrap_or_else(|| {
-                let binding = manager.rebind_notices(None);
-                SubagentDelivery {
-                    manager: manager.clone(),
-                    notices: binding.receiver,
-                    permits: binding.permits,
-                    pending: binding.retained,
-                }
-            })
-        });
-        sources.workflows.bind_parent_session(session_id.clone());
-        let sources = [
-            // Results come from the manager the prompt's notices are bound
-            // to, even a binding held over from the last prompt.
-            subagents
-                .as_ref()
-                .map(|delivery| BoundarySource::Subagents {
-                    manager: Box::new(delivery.manager.clone()),
-                    session: session_id.clone(),
-                }),
-            Some(BoundarySource::Workflows {
-                tracker: sources.workflows.clone(),
-                session: session_id.clone(),
-            }),
-            sources.processes.cloned().map(BoundarySource::Processes),
-            sources.surfaces.cloned().map(BoundarySource::Surfaces),
-            sources
-                .pull_requests
-                .cloned()
-                .map(BoundarySource::PullRequests),
-            sources.peer_sessions.cloned().map(BoundarySource::Peers),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        }
         Ok(Self {
-            session_id,
             requests,
-            subagents,
-            sources,
+            delivery: BackgroundDelivery::bind(session_id, sources, held.take()),
             prompt_started: Instant::now(),
             background_wait: wait,
             displays: None,
@@ -260,8 +144,8 @@ impl Delegation {
 
     /// Ends this prompt but keeps its notice binding, with every notice not yet
     /// delivered, for the next [`Self::attach`].
-    pub(super) fn hold_notices(mut self) -> Option<HeldNotices> {
-        self.subagents.take().map(HeldNotices)
+    pub(super) fn hold_notices(self) -> Option<HeldNotices> {
+        self.delivery.hold()
     }
 
     async fn serve(&mut self) {
@@ -273,42 +157,29 @@ impl Delegation {
 
     async fn respond(&mut self, request: BoundaryInputRequest) {
         let boundary = request.boundary();
-        let mut notices_open = true;
-        let (receipt, mut reservation, notices_offered) = loop {
+        let (receipt, reservation, notices) = loop {
             // Subscribe before collecting so a finish between the snapshot
             // and the wait below still wakes it.
-            let arrived = any_arrived(self.sources.iter().filter_map(|source| match source {
-                // The prompt's notice binding waits on its subagents.
-                BoundarySource::Subagents { .. } => None,
-                BoundarySource::Workflows { .. }
-                | BoundarySource::Processes(_)
-                | BoundarySource::Surfaces(_)
-                | BoundarySource::PullRequests(_)
-                | BoundarySource::Peers(_) => Some(source.arrived()),
-            }));
+            let arrived = self.delivery.arrivals();
             {
-                let _delivery = crate::app::notification_delivery::lock();
-                let batch = self.collect();
-                let due = batch.iter().any(|reserved| !reserved.is_empty())
-                    || self.subagents.as_ref().is_some_and(|subagents| {
-                        subagents
-                            .pending
-                            .iter()
-                            .any(|notice| notice.delivery.requires_parent_action())
-                    })
+                let delivery = crate::app::notification_delivery::lock();
+                let batch = self.delivery.collect(&delivery);
+                let due = batch.has_results()
+                    || self.delivery.action_requested()
                     || boundary == InputBoundary::BeforeProvider;
                 if due || !self.has_outstanding_work() {
                     // With nothing due, the prompt is about to end. Where the
                     // host starts later turns, notices wait for one of them.
-                    let notices_offered = due
-                        || match self.background_wait {
-                            BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => true,
-                            BackgroundWait::HostTurns => false,
-                        };
-                    let rendered = if notices_offered {
-                        self.render(&batch)
-                    } else {
-                        None
+                    let notices = match (due, self.background_wait) {
+                        (true, _)
+                        | (false, BackgroundWait::HoldPrompt | BackgroundWait::HostWakes) => {
+                            Notices::Offered
+                        }
+                        (false, BackgroundWait::HostTurns) => Notices::Kept,
+                    };
+                    let rendered = match notices {
+                        Notices::Offered => self.delivery.render(&batch),
+                        Notices::Kept => None,
                     };
                     let input = rendered.map(|(model, display)| {
                         let input = UserInput::text(model);
@@ -319,70 +190,14 @@ impl Delegation {
                         }
                         input
                     });
-                    break (request.respond(input), batch, notices_offered);
+                    break (request.respond(input), batch, notices);
                 }
             }
-            match &mut self.subagents {
-                Some(subagents) => tokio::select! {
-                    notice = subagents.notices.recv(), if notices_open => {
-                        if let Some(notice) = notice {
-                            subagents.pending.push(notice);
-                        } else {
-                            notices_open = false;
-                        }
-                    }
-                    () = subagents.manager.wait_for_notification(&self.session_id) => {}
-                    () = arrived => {}
-                },
-                None => arrived.await,
-            }
+            self.delivery.changed(arrived).await;
         };
         if receipt.await {
-            reservation.iter_mut().for_each(Reserved::commit);
-            if notices_offered {
-                if let Some(subagents) = &mut self.subagents {
-                    for notice in subagents.pending.drain(..) {
-                        notice.acknowledge();
-                        subagents.permits.release_notice(&notice);
-                    }
-                }
-            }
+            self.delivery.commit(reservation, notices);
         }
-    }
-
-    /// Drains the subagents' notices, then reserves finished work from every
-    /// source, in their order; dropping the reservation uncommitted puts it
-    /// back. Call under the delivery lock.
-    fn collect(&mut self) -> Vec<Reserved> {
-        if let Some(subagents) = &mut self.subagents {
-            while let Ok(notice) = subagents.notices.try_recv() {
-                subagents.pending.push(notice);
-            }
-            let permits = &subagents.permits;
-            subagents.pending.retain(|notice| {
-                if notice.is_acknowledged() {
-                    permits.release_notice(notice);
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-        self.sources.iter().map(BoundarySource::reserve).collect()
-    }
-
-    /// Model input and display rows for a batch, rendered as the TUI renders them.
-    fn render(&self, batch: &[Reserved]) -> Option<(String, DisplayTranscript)> {
-        BoundaryResults {
-            notices: self
-                .subagents
-                .as_ref()
-                .map(|subagents| subagents.pending.as_slice())
-                .unwrap_or_default(),
-            reserved: batch,
-        }
-        .render(self.subagents.as_ref().map(|subagents| &subagents.manager))
-        .finish()
     }
 
     /// Work whose result could still arrive and should hold natural
@@ -396,7 +211,7 @@ impl Delegation {
             BackgroundWait::HostWakes | BackgroundWait::HostTurns => false,
         };
         let started = self.prompt_started;
-        self.sources.iter().any(|source| match source {
+        self.delivery.sources().iter().any(|source| match source {
             BoundarySource::Subagents { manager, session } => match self.background_wait {
                 BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => {
                     manager.has_active_or_pending_notification(session)
@@ -436,24 +251,6 @@ impl OfferedDisplays {
             }
         }
         None
-    }
-}
-
-impl Drop for Delegation {
-    fn drop(&mut self) {
-        let Some(subagents) = &mut self.subagents else {
-            return;
-        };
-        let _delivery = crate::app::notification_delivery::lock();
-        subagents.manager.unbind_notices();
-        // Cancellation can leave queued notices behind. A host that drops the
-        // binding instead of holding it retires their receipts with it.
-        while let Ok(notice) = subagents.notices.try_recv() {
-            subagents.pending.push(notice);
-        }
-        for notice in subagents.pending.drain(..) {
-            subagents.permits.release_notice(&notice);
-        }
     }
 }
 

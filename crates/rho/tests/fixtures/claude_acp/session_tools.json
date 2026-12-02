@@ -72,7 +72,7 @@
             "name": "process",
             "arguments": {
               "action": "start",
-              "command": "touch served-go"
+              "command": "cat gate > served-go"
             },
             "_meta": {
               "io.modelcontextprotocol/protocolVersion": "2026-07-28"

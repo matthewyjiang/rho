@@ -31,6 +31,12 @@ pub(crate) struct CliSessionOverrides {
     /// run's prompt, which Rho records and shows nothing of: instructions
     /// Rho gives the agent, not what the person said.
     pub(crate) preamble: Option<String>,
+    /// Background results the run's first prompt carries, as a content
+    /// block of their own ahead of the preamble and the prompt, which the
+    /// run shows, and tells their host it delivered, once that prompt is
+    /// sent: a daemon session's agent gets what its work left since its
+    /// last turn this way. Taken by an ACP run only.
+    pub(crate) prompt_results: Option<super::parent_messages::ParentMessage>,
     /// Rho's tools the run serves its ACP agent, when its host offers
     /// them ([`crate::acp_runtime::agent_tools`]).
     pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,

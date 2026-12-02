@@ -32,6 +32,8 @@ use {
     },
 };
 
+use super::sdk_registry::{ToolCaller, EXTERNAL_RESULT_DELIVERY};
+
 use super::agent_output::{
     format_background_start, format_list_entry, format_snapshot, AgentRunView, SnapshotFormat,
     StartedWorktree,
@@ -61,6 +63,8 @@ pub struct AgentTool {
     /// told; later corrections are appended to the conversation instead.
     advertised: AdvertisedAgents,
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
+    /// Whose loop calls it, which decides how it says results arrive.
+    caller: ToolCaller,
 }
 
 impl AgentTool {
@@ -83,11 +87,18 @@ impl AgentTool {
             advertised: AdvertisedAgents::from_catalog(&catalog),
             mutation_observer: Arc::new(()),
             max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
+            caller: ToolCaller::RhoLoop,
         }
     }
 
     fn with_max_output_bytes(mut self, max_output_bytes: usize) -> Self {
         self.max_output_bytes = max_output_bytes;
+        self
+    }
+
+    /// Described for `caller`'s loop.
+    fn with_caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
         self
     }
 
@@ -213,10 +224,15 @@ enum WorktreeArgument {
 
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        let background_guidance = " Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish. Nobody is asked to approve a run's tool calls: one that needs approval is denied, unless in Auto the classifier allows it. Runs are hidden from the session list, deleted with this session, and cannot start agents.";
+        // How the runs behave holds for every caller: the backend is rho's.
+        let runs = " Nobody is asked to approve a run's tool calls: one that needs approval is denied, unless in Auto the classifier allows it. Runs are hidden from the session list, deleted with this session, and cannot start agents.";
+        let background_guidance = match self.caller {
+            ToolCaller::RhoLoop => format!(" Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish.{runs}"),
+            ToolCaller::ExternalAgent => format!(" Every call starts a background run and returns its id immediately. {EXTERNAL_RESULT_DELIVERY} Continue independent work so a required result can land during this turn, or check on the run with `agents`. Never sleep, and do not declare the task complete before required agents finish.{runs}"),
+        };
         agent_spec(
             &self.advertised,
-            background_guidance,
+            &background_guidance,
             WorktreeArgument::Offered,
         )
     }
@@ -255,6 +271,8 @@ impl Tool for AgentTool {
 pub struct AgentsTool {
     manager: SubagentManager,
     max_output_bytes: usize,
+    /// Whose loop calls it, which decides how it says results arrive.
+    caller: ToolCaller,
 }
 
 impl AgentsTool {
@@ -262,11 +280,18 @@ impl AgentsTool {
         Self {
             manager,
             max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
+            caller: ToolCaller::RhoLoop,
         }
     }
 
     pub(super) fn with_max_output_bytes(mut self, max_output_bytes: usize) -> Self {
         self.max_output_bytes = max_output_bytes;
+        self
+    }
+
+    /// Described for `caller`'s loop.
+    fn with_caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
         self
     }
 
@@ -386,9 +411,13 @@ struct AgentsArgs {
 
 impl Tool for AgentsTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
+        let delivery = match self.caller {
+            ToolCaller::RhoLoop => "Completions and child notices are delivered automatically at safe provider boundaries during work and before final completion. Completions and requests for parent action can wake an idle parent; informational child notices cannot. Waiting for a result means ending your turn, not polling status.".to_owned(),
+            ToolCaller::ExternalAgent => format!("Completions and requests for parent action are delivered as results. {EXTERNAL_RESULT_DELIVERY} Informational child notices wait for one of those, or for your next turn."),
+        };
         rho_sdk::model::ToolSpec {
             name: AGENTS_TOOL.into(),
-            description: "Check on, stop, or message a delegated background run. Completions and child notices are delivered automatically at safe provider boundaries during work and before final completion. Completions and requests for parent action can wake an idle parent; informational child notices cannot. Waiting for a result means ending your turn, not polling status. While a run is in progress, status reports progress only and never partial output - do not act on a run's result before it finishes. Once a run has finished, status or stop returns its final result with pending notices as earlier context and counts as delivery, so it will not be redelivered automatically. Use action=message to steer a running child with plain text: Rho-runtime children apply it at the next provider turn; claude-cli and antigravity children receive it as their next queued user turn. Once a Rho-runtime child has finished and you have its result, action=message follows it up instead: the child continues its own session, with everything it learned, taking the message as its next turn, and its new result is delivered like the first. Prefer this to starting a new agent when the work builds on what the child already did.".into(),
+            description: format!("Check on, stop, or message a delegated background run. {delivery} While a run is in progress, status reports progress only and never partial output - do not act on a run's result before it finishes. Once a run has finished, status or stop returns its final result with pending notices as earlier context and counts as delivery, so it will not be redelivered automatically. Use action=message to steer a running child with plain text: Rho-runtime children apply it at the next provider turn; claude-cli and antigravity children receive it as their next queued user turn. Once a Rho-runtime child has finished and you have its result, action=message follows it up instead: the child continues its own session, with everything it learned, taking the message as its next turn, and its new result is delivered like the first. Prefer this to starting a new agent when the work builds on what the child already did."),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -592,6 +621,9 @@ pub(super) struct DelegationBundleOptions {
     pub environment: crate::session_environment::SessionEnvironment,
     /// Where the agents take capacity, and who else hears of them.
     pub pool: crate::app::subagent_pool::SubagentPool,
+    /// Whose loop calls the tools, which decides how they say results
+    /// arrive.
+    pub caller: ToolCaller,
 }
 
 pub(super) struct SdkDelegationBundle {
@@ -643,13 +675,16 @@ pub(super) fn sdk_bundle(
             options.environment.project_trust(),
         )
         .with_max_output_bytes(config.max_output_bytes)
-        .with_mutation_observer(mutation_observer);
+        .with_mutation_observer(mutation_observer)
+        .with_caller(options.caller);
         advertised = Some(tool.advertised.clone());
         tools.push(Arc::new(tool));
     }
     if options.tools.manages() {
         tools.push(Arc::new(
-            AgentsTool::new(manager.clone()).with_max_output_bytes(config.max_output_bytes),
+            AgentsTool::new(manager.clone())
+                .with_max_output_bytes(config.max_output_bytes)
+                .with_caller(options.caller),
         ));
     }
     SdkDelegationBundle {

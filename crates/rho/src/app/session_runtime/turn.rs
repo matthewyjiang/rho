@@ -14,13 +14,14 @@ use rho_sdk::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::{
-    delegation::{BackgroundSources, Delegation, OfferedDisplays},
+    delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
     pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
     PromptScope, SessionRuntime,
 };
+use crate::app::background_delivery::BackgroundSources;
 use crate::config::Config;
 use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
 

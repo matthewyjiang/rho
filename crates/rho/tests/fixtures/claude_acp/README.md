@@ -34,14 +34,15 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   does, and discovers and lists rho's server while it sets the session up.
   Its one turn calls the served `questionnaire`
   (one `color` choice, tool call `toolu_rho_ask`) and then the served
-  `process` to start `touch served-go` (tool call `toolu_rho_run`), and
-  replies `rho-claude-tools-done`.
+  `process` to start `cat gate > served-go` (tool call `toolu_rho_run`,
+  which blocks on a FIFO the test writes once the turn ended), and replies
+  `rho-claude-tools-done`.
 - `session_tools_plan.json`: `session_tools.json`'s setup, for a session a
   person opened in Plan. Its one turn asks to leave plan mode (tool call
   `toolu_plan`, kind `switch_mode`, plan `Run the command`, with
   `allow_once` and `reject_once` options), then calls the served `process`
-  to start `touch served-planned` (tool call `toolu_rho_run`), and replies
-  `rho-claude-planned-done`.
+  to start `cat gate > served-planned` (tool call `toolu_rho_run`, gated as
+  in `session_tools.json`), and replies `rho-claude-planned-done`.
 - `session_tools_ui.json`: `session_tools.json`'s setup. Its one turn
   announces a call of the served `ui` (tool call `toolu_rho_ui`, titled
   `mcp__rho__ui`, kind `other`, named in `_meta.claudeCode.toolName` as
@@ -52,3 +53,17 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `mcp__rho__rho`), a call that returns at once, and ends its own card of it
   `completed`, with the text `the agent's own result`, as the next message
   after the call's reply. It replies `rho-claude-ui-done`.
+- `session_tools_background.json`: `session_tools.json`'s setup, advertising
+  steering and `sessionCapabilities.resume`. Its first process's turn says
+  `starting the work`, calls the served `process` to start `true` (tool call
+  `toolu_rho_quick`) and then `cat gate` (tool call `toolu_rho_gated`, which
+  blocks on a FIFO the test writes once the turn ended), waits for a
+  `_session/steering` request (the quick task's exit), and replies
+  `rho-claude-background-steered`. Each process that resumes the session
+  replies `rho-claude-background-resumed`, asking nothing.
+- `session_tools_follow_up.json`: `session_tools.json`'s setup, advertising
+  steering but declining every steer with `promptRequired`. Its first turn
+  calls the served `process` to start `true` (tool call `toolu_rho_quick`),
+  says `rho-claude-follow-up-first`, waits for a `_session/steering` request
+  (the task's exit, which it declines), and ends; the run then sends the
+  exit as a follow-up turn, which replies `rho-claude-follow-up-heard`.

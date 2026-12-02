@@ -93,9 +93,17 @@ pub(crate) enum ToolCaller {
     RhoLoop,
     /// An agent on another runtime that rho serves the tools to over MCP:
     /// it orchestrates and compacts on its own, and only a turn the daemon
-    /// starts could deliver a watch's news, so it gets none of them.
+    /// starts could deliver a watch's news, so it gets none of them. The
+    /// results of the background work its tools start reach it as
+    /// [`EXTERNAL_RESULT_DELIVERY`] says.
     ExternalAgent,
 }
+
+/// How the results of the background work a tool starts reach
+/// [`ToolCaller::ExternalAgent`] (see the daemon's `acp_background`): the
+/// clause each description and instruction that tells it carries, so they
+/// all say it alike.
+pub(crate) const EXTERNAL_RESULT_DELIVERY: &str = "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.";
 
 #[derive(Clone)]
 pub struct ToolSetOptions {
@@ -380,6 +388,7 @@ impl AppToolSet {
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
+                caller,
             );
             tool_set.processes = Some(bundle.manager_handle());
             tool_set.add_bundle(bundle);
@@ -468,6 +477,7 @@ impl AppToolSet {
             tool_set.add_bundle(super::workflow::sdk_bundle(
                 service,
                 config.max_output_bytes,
+                caller,
             ));
         }
         #[cfg(debug_assertions)]
@@ -497,6 +507,7 @@ impl AppToolSet {
                     catalog: delegation.catalog,
                     environment: environment.clone(),
                     pool: delegation.pool,
+                    caller,
                 },
                 tool_set.checkpoint_tracker.clone(),
             );
