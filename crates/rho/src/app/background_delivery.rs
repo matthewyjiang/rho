@@ -79,12 +79,12 @@ impl<'a> BackgroundSources<'a> {
     /// finished task's, child's or workflow run's, nor a surface action.
     ///
     /// For a host with no waker of its idle sessions, as for a daemon
-    /// session an agent of another runtime runs: a result there waits for
-    /// a turn nothing will start, so counting it would keep the session
-    /// loaded, and a daemon upgrade waiting, forever. Such a host loses a
-    /// result an unload drops, which [`Self::has_work`] keeps. Once the
-    /// daemon wakes those sessions on a result, they take [`Self::has_work`]
-    /// instead.
+    /// session an agent of another runtime runs whose client takes no turns
+    /// the daemon starts: a result there waits for a turn nothing will
+    /// start, so counting it would keep the session loaded, and a daemon
+    /// upgrade waiting, forever. Such a host loses a result an unload
+    /// drops, which [`Self::has_work`] keeps. A session the daemon wakes
+    /// takes [`Self::has_work`] instead.
     pub(crate) fn has_live_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_running(session_id))
@@ -93,13 +93,35 @@ impl<'a> BackgroundSources<'a> {
     }
 }
 
-/// Whether work of session `session_id`, from the sources `tools` hold,
-/// still runs or holds a result no prompt delivered
-/// ([`BackgroundSources::has_work`]), or a child's notice `held` waits for
-/// the next prompt: what a teardown would stop or drop.
-pub(crate) fn has_work(session_id: &str, tools: &AppToolSet, held: Option<&HeldNotices>) -> bool {
-    BackgroundSources::of(tools).has_work(session_id)
-        || held.is_some_and(HeldNotices::has_undelivered)
+/// What of a session's background work keeps it loaded and a daemon
+/// upgrade waiting, as its host says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CountedWork {
+    /// What still runs, or holds a result or a child's notice no prompt
+    /// took: something may still deliver that result, so a teardown would
+    /// drop it.
+    Results,
+    /// Only what still runs ([`BackgroundSources::has_live_work`]): nothing
+    /// will deliver a result, as for a session no waker wakes, or one whose
+    /// waker gave up on the result it holds.
+    Live,
+}
+
+/// Whether work of session `session_id` from `sources`, or a child's
+/// notice `held` keeps for the next prompt, is work a teardown would stop
+/// or drop, counted as `counted` says.
+pub(crate) fn has_work(
+    session_id: &str,
+    sources: &BackgroundSources<'_>,
+    held: Option<&HeldNotices>,
+    counted: CountedWork,
+) -> bool {
+    match counted {
+        CountedWork::Results => {
+            sources.has_work(session_id) || held.is_some_and(HeldNotices::has_undelivered)
+        }
+        CountedWork::Live => sources.has_live_work(session_id),
+    }
 }
 
 /// The session's subagent notice binding: what its children told it before

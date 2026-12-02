@@ -37,7 +37,7 @@ use super::{
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
-    app::daemon_host::jobs::SessionJob,
+    app::{background_delivery::CountedWork, daemon_host::jobs::SessionJob},
     session::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
@@ -345,9 +345,10 @@ impl Sessions {
             return Err(stopping());
         };
         // Unloading tears the runtime down, which ends its work and drops
-        // its results with it.
+        // its results with it, for good: a result counts whether or not a
+        // wake gave up on it.
         let refused = match params.work {
-            wire::DeleteWork::Refuse => runtime.has_background_work(),
+            wire::DeleteWork::Refuse => runtime.has_background_work(CountedWork::Results),
             wire::DeleteWork::Stop => false,
         };
         if refused {

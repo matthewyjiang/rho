@@ -16,8 +16,11 @@
 //!   sends it as the agent's next turn once the turn ends (see
 //!   `acp_runtime::driver`). A child's informational notice alone waits for
 //!   a result, a request for the parent to act, or the next turn's prompt.
-//! - Nothing wakes an idle session: what arrives between turns waits for
-//!   the next one. No prompt waits for running work either.
+//! - Between turns, what arrives wakes the session where its client takes
+//!   the turns the daemon starts (`idle_wake: turn`, see `idle_wake`), as a
+//!   Rho session's does: the daemon starts a turn of its own whose prompt
+//!   carries it (see `acp_turns/daemon_turn.rs`). Elsewhere it waits for
+//!   the next prompt. No prompt waits for running work either way.
 //!
 //! A delivery is committed only once the run delivered it: its prompt sent,
 //! its steer injected, or its follow-up turn sent. One the run never
@@ -30,18 +33,31 @@
 //! ([`CallsInFlight`]): `process` `poll` or `agents` `status` may hand the
 //! agent the result itself, which a delivery would then send again.
 //!
-//! The session settles as its turn ends, whatever runs, since nothing will
-//! start a turn for it (its `SessionBackground` waits as
-//! [`BackgroundWait::HoldPrompt`], which no daemon waker wakes). Its live
-//! work keeps it loaded, but no result does (see
-//! [`BackgroundSources::has_live_work`]).
+//! How the session waits follows from whether the daemon wakes it
+//! ([`IdleDelivery`], decided as it opens; see [`idle_delivery`]):
+//!
+//! - Woken ([`IdleDelivery::WakeTurn`]), its `SessionBackground` waits as a
+//!   Rho session whose client takes the daemon's turns does
+//!   ([`BackgroundWait::HostTurns`]): the work it waits on keeps it active
+//!   (see `settle`), its finished results keep it loaded and a daemon
+//!   upgrade waiting, as a wake will deliver them
+//!   ([`CountedWork::Results`]) until the wake gives up on them (then only
+//!   [`CountedWork::Live`], see `unload`), and it takes the news of the pull
+//!   requests it watches and the notices of the turns it started in other
+//!   sessions too.
+//! - Otherwise it waits as [`BackgroundWait::HoldPrompt`], which no daemon
+//!   waker wakes: it settles as its turn ends, whatever runs, and its live
+//!   work keeps it loaded, but no result does ([`CountedWork::Live`]).
 
 use std::future::Future;
 
 use crate::{
     app::{
-        background_delivery::{BackgroundDelivery, BackgroundSources, Batch, HeldNotices, Notices},
+        background_delivery::{
+            self, BackgroundDelivery, BackgroundSources, Batch, CountedWork, HeldNotices, Notices,
+        },
         notification_delivery,
+        peer_sessions::PeerInbox,
         session_runtime::BackgroundWait,
     },
     cli_runtime::parent_messages::{
@@ -49,45 +65,94 @@ use crate::{
     },
     display_transcript::{DisplayRow, DisplayTranscript},
     run_artifacts::AttachmentEvent,
-    tools::{sdk_registry::AppToolSet, workflow_tracker::WorkflowRunTracker},
+    tools::{
+        sdk_registry::{AppToolSet, IdleDelivery},
+        workflow_tracker::WorkflowRunTracker,
+    },
 };
 
 use super::{
-    acp_tools::CallsInFlight,
+    acp_tools::{CallsInFlight, ServedTools},
     background::{SessionBackground, Sources},
 };
 
-/// How the session's background work waits: for its next turn. No daemon
-/// waker wakes a session that waits so (see `awaited`), and its turns hold
-/// no prompt open, since Rho's boundaries never run them.
-const WAIT: BackgroundWait = BackgroundWait::HoldPrompt;
-
-/// The work the session delivers, from the tools of `set` it is served.
-/// Not the news of its pull requests: it needs a waker, which the session
-/// has none of yet, and `watch_pull_request` is not served. Nor notices of
-/// turns it starts in other sessions, which the tools set never holds.
-fn sources(set: &AppToolSet) -> BackgroundSources<'_> {
-    BackgroundSources {
-        pull_requests: None,
-        ..BackgroundSources::of(set)
+/// Whether the daemon wakes the idle session a client opens so that a Rho
+/// session opened alike would wait as `rho_wait` ([`BackgroundWait::of`]),
+/// for its results: only where the daemon starts a Rho session's turns for
+/// them. A host that runs a session's children as its own threads wakes a
+/// Rho session through itself (`t3_wake`), which no session an agent of
+/// another runtime runs has.
+pub(super) fn idle_delivery(rho_wait: BackgroundWait) -> IdleDelivery {
+    match rho_wait {
+        BackgroundWait::HostTurns => IdleDelivery::WakeTurn,
+        // T3 Code's own wake is no daemon wake.
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => IdleDelivery::NextPrompt,
     }
 }
 
-/// The background work of session `session_id`, from the tools of `set` it
-/// is served: none without them.
-pub(super) fn background(session_id: String, set: Option<&AppToolSet>) -> SessionBackground {
-    let Some(set) = set else {
-        return SessionBackground::of_sources(
+/// How the background work of a session woken as `idle` says waits: for a
+/// turn the daemon starts (see `awaited`), or for the next prompt, which no
+/// daemon waker wakes. Rho's boundaries never run the session's turns, so
+/// neither holds a prompt open. Not the Rho session's wait it came from: a
+/// T3 Code client's `HostWakes` names a waker no such session has.
+fn wait(idle: IdleDelivery) -> BackgroundWait {
+    match idle {
+        IdleDelivery::WakeTurn => BackgroundWait::HostTurns,
+        IdleDelivery::NextPrompt => BackgroundWait::HoldPrompt,
+    }
+}
+
+/// The work the session delivers, from the tools it is `served`.
+fn sources(served: &ServedTools) -> BackgroundSources<'_> {
+    sources_of(served.set(), served.idle(), served.peers())
+}
+
+/// The work a session woken as `idle` says delivers, from its tools `set`
+/// and the inbox of the turns it starts in other sessions, `peers`. Pull
+/// request news and those notices only where the daemon wakes it: only a
+/// wake could deliver them, and only then is `watch_pull_request` served.
+pub(super) fn sources_of<'a>(
+    set: &'a AppToolSet,
+    idle: IdleDelivery,
+    peers: Option<&'a PeerInbox>,
+) -> BackgroundSources<'a> {
+    let of = BackgroundSources::of(set);
+    match idle {
+        IdleDelivery::WakeTurn => BackgroundSources {
+            peer_sessions: peers,
+            ..of
+        },
+        IdleDelivery::NextPrompt => BackgroundSources {
+            pull_requests: None,
+            ..of
+        },
+    }
+}
+
+/// The background work of session `session_id`, from the tools it is
+/// `served`: none without them.
+pub(super) fn background(session_id: String, served: Option<&ServedTools>) -> SessionBackground {
+    match served {
+        Some(served) => of_sources(session_id, served.idle(), sources(served)),
+        None => SessionBackground::of_sources(
             session_id,
-            WAIT,
+            wait(IdleDelivery::NextPrompt),
             Sources::default(),
             WorkflowRunTracker::new(),
-        );
-    };
-    let sources = sources(set);
+        ),
+    }
+}
+
+/// The background work of session `session_id`, woken as `idle` says, from
+/// `sources`.
+fn of_sources(
+    session_id: String,
+    idle: IdleDelivery,
+    sources: BackgroundSources<'_>,
+) -> SessionBackground {
     SessionBackground::of_sources(
         session_id,
-        WAIT,
+        wait(idle),
         Sources {
             processes: sources.processes.cloned(),
             subagents: sources.subagents.cloned(),
@@ -99,23 +164,29 @@ pub(super) fn background(session_id: String, set: Option<&AppToolSet>) -> Sessio
     )
 }
 
-/// Whether work of `set`'s for session `session_id` still runs, which a
-/// teardown would stop. A result no turn took does not count: nothing
-/// would deliver it, so it must not keep the session loaded or a daemon
-/// upgrade waiting (see [`BackgroundSources::has_live_work`]).
-pub(super) fn has_live_work(session_id: &str, set: &AppToolSet) -> bool {
-    sources(set).has_live_work(session_id)
+/// Whether work of the tools session `session_id` is `served`, counted as
+/// the session's host says (`counted`), keeps it loaded and a daemon
+/// upgrade waiting: what a teardown would stop or drop. Where the daemon
+/// wakes the session, as for a Rho session, a result counts as the host
+/// says, since a wake will deliver it. Otherwise only what still runs: a
+/// result there waits for a turn nothing starts, so counting it would keep
+/// the session loaded, and a daemon upgrade waiting, for good.
+pub(super) fn has_work(session_id: &str, served: &ServedTools, counted: CountedWork) -> bool {
+    let counted = match served.idle() {
+        IdleDelivery::WakeTurn => counted,
+        IdleDelivery::NextPrompt => CountedWork::Live,
+    };
+    background_delivery::has_work(session_id, &sources(served), served.held_notices(), counted)
 }
 
-/// Binds the delivery of session `session_id`'s work, from the tools of
-/// `set` it is served, resuming the children's notices `held` the last turn
-/// kept.
+/// Binds the delivery of session `session_id`'s work, from the tools it is
+/// `served`, resuming the children's notices `held` the last turn kept.
 pub(super) fn bind(
     session_id: String,
-    set: &AppToolSet,
+    served: &ServedTools,
     held: Option<HeldNotices>,
 ) -> BackgroundDelivery {
-    BackgroundDelivery::bind(session_id, sources(set), held)
+    BackgroundDelivery::bind(session_id, sources(served), held)
 }
 
 /// When a delivery is due.
@@ -137,6 +208,11 @@ pub(super) struct TurnMailbox {
 }
 
 impl TurnMailbox {
+    /// The results that wait, which the turn's prompt carries, if any.
+    pub(super) fn prompt_results(&self) -> Option<&ParentMessage> {
+        self.prompt_results.as_ref()
+    }
+
     /// Gives `launch` the inbox, and its prompt the results that wait.
     pub(super) fn install(self, launch: &mut crate::app::agent_binding::ExternalLaunch) {
         let Self {

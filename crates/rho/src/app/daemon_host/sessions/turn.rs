@@ -168,7 +168,9 @@ pub(super) struct DaemonTurn {
 
 impl DaemonTurn {
     /// No prompt: the turn's first boundary delivers the background results
-    /// that wait (see [`super::idle_wake`]), which clients see as cards.
+    /// that wait (see [`super::idle_wake`]), which clients see as cards. A
+    /// session an agent of another runtime runs sends them as its run's
+    /// prompt instead (see `acp_turns/daemon_turn.rs`).
     pub(super) fn delivery() -> Self {
         Self {
             start: TurnStart::Continue,
@@ -249,34 +251,39 @@ impl TurnTask {
                     else {
                         return Ok(Ran::Cancelled);
                     };
-                    match input {
-                        TurnInput::Prompt {
-                            input,
-                            author: wire::PromptAuthor::Person,
-                            ..
-                        } => {
-                            let environment = session.environment.current();
-                            let run = turns.run_turn(&mut view, input, environment, &cancel);
-                            tokio::pin!(run);
-                            // No runtime of Rho's hears the daemon's stop
-                            // (`handle.close()`), so the turn cancels its
-                            // agent's run itself, and ends interrupted.
-                            tokio::select! {
-                                biased;
-                                ended = &mut run => ended,
-                                () = stopping.cancelled() => {
-                                    session.cancel_turn();
-                                    run.await
-                                }
+                    let environment = session.environment.current();
+                    let run = async {
+                        match input {
+                            TurnInput::Prompt {
+                                input,
+                                author: wire::PromptAuthor::Person,
+                                ..
+                            } => turns.run_turn(&mut view, input, environment, &cancel).await,
+                            TurnInput::Prompt { .. } => Err(wire::TurnError {
+                                kind: wire::TurnErrorKind::Other,
+                                message: client_rejected().0,
+                            }),
+                            // A wake's delivery, or the turn that continues
+                            // one a restart interrupted, where the session's
+                            // client takes the daemon's turns.
+                            TurnInput::Daemon(turn) => {
+                                turns
+                                    .run_daemon_turn(&mut view, turn, environment, &cancel)
+                                    .await
                             }
                         }
-                        TurnInput::Prompt { .. } => Err(wire::TurnError {
-                            kind: wire::TurnErrorKind::Other,
-                            message: client_rejected().0,
-                        }),
-                        // The daemon starts none: nothing of an agent's
-                        // session runs between its turns to wake it.
-                        TurnInput::Daemon(_) => Ok(Ran::Cancelled),
+                    };
+                    tokio::pin!(run);
+                    // No runtime of Rho's hears the daemon's stop
+                    // (`handle.close()`), so the turn cancels its agent's
+                    // run itself, and ends interrupted.
+                    tokio::select! {
+                        biased;
+                        ended = &mut run => ended,
+                        () = stopping.cancelled() => {
+                            session.cancel_turn();
+                            run.await
+                        }
                     }
                 };
                 within_limit(&session, limit, &cancel, turn).await

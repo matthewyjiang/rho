@@ -16,7 +16,9 @@ use rho_sdk::SessionId;
 use super::{acp_turns::AcpTurns, capabilities};
 use crate::app::daemon_host::jobs::JobAgent;
 use crate::{
-    agent::AgentRuntime, app::session_runtime::SessionRuntime, session::SessionPersistence,
+    agent::AgentRuntime,
+    app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
+    session::SessionPersistence,
 };
 
 pub(super) enum Engine {
@@ -57,15 +59,16 @@ impl Engine {
     }
 
     /// Whether work the session's turns started runs on, or holds a result
-    /// or a child's notice no turn took, which a teardown would stop or
-    /// drop. An agent's own process ends with its turn, but what the tools
-    /// rho serves it started runs on; only that counts, not a result, which
-    /// no turn will come for (see `acp_background::has_live_work`).
-    pub(super) fn has_background_work(&self) -> bool {
+    /// or a child's notice no turn took, as `counted` says, which a teardown
+    /// would stop or drop. An agent's own process ends with its turn, but
+    /// what the tools rho serves it started runs on; a result counts only
+    /// where the daemon wakes the session to deliver it (see
+    /// `acp_background::has_work`).
+    pub(super) fn has_background_work(&self, counted: CountedWork) -> bool {
         match self {
-            Self::Rho(runtime) => runtime.has_background_work(),
+            Self::Rho(runtime) => runtime.has_background_work(counted),
             Self::Acp(turns) => turns.served().is_some_and(|served| {
-                super::acp_background::has_live_work(turns.session_id().as_str(), served.set())
+                super::acp_background::has_work(turns.session_id().as_str(), served, counted)
             }),
         }
     }

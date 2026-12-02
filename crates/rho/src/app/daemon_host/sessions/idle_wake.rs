@@ -1,7 +1,11 @@
 //! Wakes an idle session whose client asked for it (`idle_wake: turn`, as
 //! the TUI does) when its background work finishes: the daemon starts a
 //! turn of its own, with no prompt, whose first boundary gives the model
-//! the result.
+//! the result. A session an agent of another runtime runs is woken alike
+//! for the work of the tools it is served; its delivery turn sends the
+//! result as its run's prompt (see `acp_turns/daemon_turn.rs`). The watch
+//! reads only how the session's background work waits
+//! ([`IdleWatch::for_wait`]), whatever runs its turns.
 //!
 //! Such a session's prompts do not wait for the subagents, workflows and
 //! background tasks they start (`BackgroundWait::HostTurns`), so a turn
@@ -51,7 +55,14 @@ impl IdleWatch {
     /// The wake state of the session `runtime` runs, when the daemon wakes
     /// it.
     pub(super) fn of(runtime: &SessionRuntime) -> Option<Self> {
-        match runtime.background_wait() {
+        Self::for_wait(runtime.background_wait())
+    }
+
+    /// The wake state of a session whose background work waits as `wait`,
+    /// whatever runs its turns: only one whose client takes the turns the
+    /// daemon starts is woken.
+    pub(super) fn for_wait(wait: BackgroundWait) -> Option<Self> {
+        match wait {
             BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => None,
             BackgroundWait::HostTurns => Some(Self {
                 turns_ended: watch::Sender::new(0),

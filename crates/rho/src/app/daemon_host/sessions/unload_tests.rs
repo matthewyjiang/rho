@@ -3,16 +3,20 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRecord, JobRegistry, JobStore},
-        sessions::{
-            pull_request_wake::watch_for_tests,
-            test_sessions::{load, Load},
-            LoadedSession, Sessions,
+use crate::{
+    app::{
+        daemon_host::{
+            jobs::{JobRecord, JobRegistry, JobStore},
+            sessions::{
+                engine::Engine,
+                pull_request_wake::watch_for_tests,
+                test_sessions::{load, Load},
+                LoadedSession, Sessions,
+            },
         },
+        pull_requests::ScriptedForge,
     },
-    pull_requests::ScriptedForge,
+    tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
 
 const GRACE: Duration = Duration::from_secs(60);
@@ -122,4 +126,58 @@ async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() 
     }
 
     assert_eq!(unloaded, cases.map(|(_, _, kept)| (true, kept)).to_vec());
+}
+
+// Covers: a finished result no turn took keeps a session the daemon wakes
+// loaded and a daemon upgrade waiting, since a wake will deliver it, until
+// the wake gave up on it (a delivery turn ended without taking it, nothing
+// left running): then only live work counts, so the session may unload and
+// an upgrade go ahead; a turn's start re-arms the wake, and the result
+// counts again. Kills: the unload and upgrade checks ignoring the give-up
+// (the session stays loaded, and every upgrade waits, for good), and a
+// give-up that outlives the next turn's start.
+// Owner: daemon idle session unload and upgrade hold.
+#[tokio::test]
+async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Waking).await;
+    {
+        let engine = session.engine.lock().await;
+        let Some(Engine::Rho(runtime)) = engine.as_ref() else {
+            panic!("the fixture session runs on Rho's loop");
+        };
+        let workflows = runtime.tools().workflow_tracker();
+        let owner = Some(session.id.to_string());
+        assert!(workflows.register_start("wf-1", "fixture", "digest", owner));
+        workflows.mark_finished(
+            "wf-1",
+            WorkflowFinishedSnapshot {
+                lifecycle: "completed".into(),
+                outcome: Some("success".into()),
+                nodes: Vec::new(),
+                error: None,
+                outputs: Vec::new(),
+            },
+        );
+    }
+    // (keeps it loaded, keeps an upgrade waiting)
+    let holds = |session: &LoadedSession| {
+        (
+            session.runtime_keeps_loaded(),
+            session.keeps_upgrade_waiting(),
+        )
+    };
+
+    let waiting = holds(&session);
+    session.give_up_waking();
+    let given_up = holds(&session);
+    session.rearm_wake();
+    let rearmed = holds(&session);
+
+    assert_eq!(
+        (waiting, given_up, rearmed),
+        ((true, true), (false, false), (true, true))
+    );
 }

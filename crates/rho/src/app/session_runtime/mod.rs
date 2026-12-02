@@ -440,15 +440,20 @@ impl SessionRuntime {
         self.build.host.peer_sessions.as_ref()
     }
 
-    /// Whether background work the session's prompts started still runs or
-    /// holds a result for the next prompt, which [`Self::shutdown`] would
-    /// stop or drop (#1661). A finished service's result is not counted;
-    /// see [`crate::app::background_delivery::BackgroundSources::has_work`].
-    pub(crate) fn has_background_work(&self) -> bool {
+    /// Whether background work the session's prompts started still runs or,
+    /// as `counted` says, holds a result for the next prompt, which
+    /// [`Self::shutdown`] would stop or drop (#1661). A finished service's
+    /// result is not counted; see
+    /// [`crate::app::background_delivery::BackgroundSources::has_work`].
+    pub(crate) fn has_background_work(
+        &self,
+        counted: crate::app::background_delivery::CountedWork,
+    ) -> bool {
         crate::app::background_delivery::has_work(
             &self.built.session.id().to_string(),
-            &self.built.tools,
+            &crate::app::background_delivery::BackgroundSources::of(&self.built.tools),
             self.held_notices.as_ref(),
+            counted,
         )
     }
 

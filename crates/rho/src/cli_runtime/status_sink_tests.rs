@@ -209,7 +209,7 @@ async fn an_observer_hears_each_end_then_the_reply() {
             told: std::sync::Arc::default(),
             status: rx.clone(),
         };
-        sink.observed_by(Box::new(observer.clone()), "prompt");
+        sink.observed_by(Box::new(observer.clone()));
         match end {
             0 => sink.succeed(&said("done")).await,
             1 => sink.stop("stopped", &said("")).await,

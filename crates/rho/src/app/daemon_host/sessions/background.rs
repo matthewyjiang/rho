@@ -137,6 +137,12 @@ impl SessionBackground {
         self.replaced.send_modify(|count| *count += 1);
     }
 
+    /// How the session waits for its work, which decides what of it wakes
+    /// the idle session.
+    pub(super) fn wait(&self) -> BackgroundWait {
+        self.wait
+    }
+
     /// Follows replacements of the sources, as after a configure: one
     /// that follows this call marks the receiver changed.
     pub(super) fn replacements(&self) -> watch::Receiver<u64> {

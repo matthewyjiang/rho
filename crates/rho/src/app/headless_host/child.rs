@@ -180,7 +180,9 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     let sink = crate::run_artifacts::RunArtifactSink::continue_from(
         output_file,
         started_status,
-        &prompt,
+        Some(crate::run_artifacts::AttachmentEvent::Prompt(
+            prompt.clone(),
+        )),
         Some(status_tx),
         Some(live_title),
         session.journal(),

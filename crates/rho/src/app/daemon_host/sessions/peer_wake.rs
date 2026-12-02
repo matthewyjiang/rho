@@ -49,18 +49,15 @@ pub(super) struct PeerWake {
 
 impl PeerWake {
     pub(super) fn of(runtime: &SessionRuntime) -> Self {
-        Self {
-            inbox: runtime.peer_sessions().cloned(),
-            owed: Mutex::new(None),
-        }
+        Self::new(runtime.peer_sessions().cloned())
     }
 
-    /// For a session that hears of no turns it starts, as one an agent of
-    /// another runtime runs, which starts none through Rho; its turns still
-    /// tell the session that started them.
-    pub(super) fn without_inbox() -> Self {
+    /// For a session that hears of the turns it starts in `inbox`, when the
+    /// daemon wakes it for them; its turns tell the session that started
+    /// them either way.
+    pub(super) fn new(inbox: Option<PeerInbox>) -> Self {
         Self {
-            inbox: None,
+            inbox,
             owed: Mutex::new(None),
         }
     }

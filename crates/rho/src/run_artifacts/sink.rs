@@ -154,37 +154,40 @@ impl RunArtifactSink {
     ) -> anyhow::Result<Self> {
         let status = identity.starting_status();
         subagent::initialize_status(&path, &status)?;
-        Self::from_started(path, status, prompt, status_tx, None, JournalStart::New)
+        let opening = Some(AttachmentEvent::Prompt(prompt.to_string()));
+        Self::from_started(path, status, opening, status_tx, None, JournalStart::New)
     }
 
     /// Continue after the launcher already wrote the Starting boundary.
     ///
     /// Used when the executor stamps `result.json` before the task runs so the
     /// handle and external attach see identity immediately. Skips a second
-    /// force-replace; still opens the journal where `journal` says and
+    /// force-replace; still opens the journal where `journal` says, records
+    /// `opening` for the run's prompt (see [`super::PromptRecord`]), and
     /// starts the background writer.
     pub(crate) fn continue_from(
         path: PathBuf,
         status: RunStatus,
-        prompt: &str,
+        opening: Option<AttachmentEvent>,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
         journal: JournalStart,
     ) -> anyhow::Result<Self> {
-        Self::from_started(path, status, prompt, status_tx, live_title, journal)
+        Self::from_started(path, status, opening, status_tx, live_title, journal)
     }
 
     fn from_started(
         path: PathBuf,
         mut status: RunStatus,
-        prompt: &str,
+        opening: Option<AttachmentEvent>,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
         journal: JournalStart,
     ) -> anyhow::Result<Self> {
         let (attachment, attachment_error) = match AttachmentWriter::open(&path, journal) {
             Ok(mut writer) => {
-                match writer.write_event(&AttachmentEvent::Prompt(prompt.to_string())) {
+                let written = opening.map_or(Ok(()), |event| writer.write_event(&event));
+                match written {
                     Ok(()) => (Some(writer), None),
                     Err(error) => (
                         None,

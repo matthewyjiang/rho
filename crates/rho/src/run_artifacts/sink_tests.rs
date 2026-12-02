@@ -244,7 +244,7 @@ fn continue_from_keeps_a_title_written_during_construction() {
     let mut sink = RunArtifactSink::continue_from(
         path,
         started,
-        "prompt",
+        Some(super::AttachmentEvent::Prompt("prompt".into())),
         Some(tx),
         Some(Arc::clone(&live_title)),
         super::JournalStart::New,

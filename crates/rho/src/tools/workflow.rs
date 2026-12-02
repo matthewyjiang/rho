@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::workflow::{ArtifactKind, ArtifactRef, NodeState, PlanId, RunId, RunLifecycle};
 
 use super::{
-    sdk_registry::{StaticToolBundle, ToolCaller, EXTERNAL_RESULT_DELIVERY},
+    sdk_registry::{StaticToolBundle, ToolCaller},
     workflow_output::bounded_result,
 };
 
@@ -204,7 +204,7 @@ impl Tool for WorkflowTool {
             name: NAME.into(),
             description: format!("Validate, freeze, run, inspect, cancel, or resume a Rho workflow. Start plans a file and runs it in one call. Run, start, and resume run in the background and return immediately with a run id. {} Use status for a live check or after delivery, and cancel to stop. Results are bounded summaries; read artifacts separately.", match self.caller {
                 ToolCaller::RhoLoop => "Completions arrive automatically at the next turn boundary (batched); do not poll in a loop.".to_owned(),
-                ToolCaller::ExternalAgent => format!("Completions are delivered as results (batched). {EXTERNAL_RESULT_DELIVERY} Do not poll in a loop."),
+                ToolCaller::ExternalAgent(idle) => format!("Completions are delivered as results (batched). {} Do not poll in a loop.", idle.clause()),
             }),
             input_schema: workflow_schema(),
         }

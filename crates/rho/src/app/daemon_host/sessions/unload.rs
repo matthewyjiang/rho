@@ -31,7 +31,9 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{engine::Engine, worktree::Prune, LoadedSession, Sessions};
-use crate::app::{daemon_host::jobs::SessionJob, peer_sessions::PeerInbox};
+use crate::app::{
+    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
+};
 
 /// How long a session sits idle before the daemon unloads or discards it,
 /// unless `rho daemon run --unload-idle-after` says otherwise.
@@ -241,8 +243,7 @@ impl LoadedSession {
         }
         match self.engine.try_lock() {
             Ok(runtime) => runtime.as_ref().is_some_and(|runtime| {
-                (!self.wake_held() && runtime.has_background_work())
-                    || (!runtime.is_saved() && self.feed.followed())
+                self.background_keeps(runtime) || (!runtime.is_saved() && self.feed.followed())
             }),
             // A turn that just ended, or a change, still holds it.
             Err(_) => true,
@@ -251,16 +252,30 @@ impl LoadedSession {
 
     /// Whether the session's runtime keeps it loaded: background work its
     /// prompts started runs on or holds a result, which a teardown would
-    /// stop or drop, unless a client held those results, as one that
-    /// stopped the session's work does. So does a runtime a turn that just
-    /// ended still holds.
+    /// stop or drop (see [`Self::background_keeps`]). So does a runtime a
+    /// turn that just ended still holds.
     fn runtime_keeps_loaded(&self) -> bool {
         match self.engine.try_lock() {
             Ok(runtime) => runtime
                 .as_ref()
-                .is_some_and(|runtime| !self.wake_held() && runtime.has_background_work()),
+                .is_some_and(|runtime| self.background_keeps(runtime)),
             Err(_) => true,
         }
+    }
+
+    /// Whether background work of the session's, which `runtime` runs,
+    /// keeps it loaded and a daemon upgrade waiting: none once a client
+    /// held its results, as one that stopped the session's work does; only
+    /// what still runs once the daemon gave up waking it for the result it
+    /// holds (see `idle_wake`), since nothing will deliver that result
+    /// before a later turn, and counting it would keep the session, and
+    /// every upgrade, waiting for good.
+    fn background_keeps(&self, runtime: &Engine) -> bool {
+        let counted = match self.wake_given_up() {
+            true => CountedWork::Live,
+            false => CountedWork::Results,
+        };
+        !self.wake_held() && runtime.has_background_work(counted)
     }
 }
 

@@ -18,8 +18,13 @@
 //! `fetch_content` and `get_search_content`, and `ui` where the session's
 //! clients draw A2UI surfaces, as a Rho session gets it. It keeps its own
 //! files, shell, web search and plan. What needs rho's own loop (`codemode`,
-//! `tool_search`, plan exit, MCP reloads) stays out, as does what needs the
-//! daemon to wake the idle session (`watch_pull_request`).
+//! `tool_search`, plan exit, MCP reloads) stays out. What needs the daemon
+//! to wake the idle session (`watch_pull_request`) is served only where its
+//! client takes the turns the daemon starts (`idle_wake: turn`), as for a
+//! Rho session: there the session also hears of the turns its `sessions`
+//! calls start in other sessions (see `peer_wake`), and every description
+//! that tells how results reach the agent promises the wake
+//! ([`IdleDelivery`]).
 //!
 //! No tool grants the agent more than its definition does: what reaches
 //! beyond the session is served only to a definition that gives Claude the
@@ -57,6 +62,7 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
+        peer_sessions::PeerInbox,
         policy::AppPolicy,
         sdk_config::WorkspaceOptions,
         session_assembly::{ApprovalInputs, SessionApproval},
@@ -74,7 +80,7 @@ use crate::{
     session::{Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
-        sdk_registry::{AppToolSet, DelegationConfig, ToolCaller, ToolSetOptions},
+        sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
         ui::SurfaceHost,
         workflow_tracker::WorkflowRunTracker,
     },
@@ -164,6 +170,9 @@ pub(super) struct ToolsSetup<'a> {
     pub(super) questions: QuestionSupport,
     /// The session's A2UI surfaces, when its clients draw them.
     pub(super) surfaces: Option<SurfaceHost>,
+    /// Whether the daemon wakes the idle session for its results (see
+    /// `acp_background::idle_delivery`).
+    pub(super) idle: IdleDelivery,
 }
 
 impl ToolsSetup<'_> {
@@ -195,6 +204,7 @@ impl ToolsSetup<'_> {
             available,
             questions,
             surfaces,
+            idle,
         } = self;
         let cwd = file.cwd().to_path_buf();
         let surface_support = match surfaces {
@@ -218,7 +228,7 @@ impl ToolsSetup<'_> {
         }
         let tracker = WorkflowRunTracker::new();
         let options = ToolSetOptions::new(capabilities)
-            .caller(ToolCaller::ExternalAgent)
+            .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
@@ -239,6 +249,15 @@ impl ToolsSetup<'_> {
             ));
         let set = AppToolSet::new(&config, diagnostics, options);
         set.bind_session_search(id.as_str());
+        // Only a session the daemon wakes hears of the turns it starts in
+        // other sessions, as a Rho session (see `peer_wake`).
+        let peers = match idle {
+            IdleDelivery::WakeTurn => Some(PeerInbox::default()),
+            IdleDelivery::NextPrompt => None,
+        };
+        if let Some(inbox) = &peers {
+            set.bind_peer_sessions(inbox.clone());
+        }
         if let Some(manager) = set.subagents() {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
         }
@@ -294,6 +313,8 @@ impl ToolsSetup<'_> {
             held: None,
             calls: CallsInFlight::default(),
             child_questions,
+            idle,
+            peers,
         })
     }
 }
@@ -316,6 +337,11 @@ fn listed(tool: &Arc<dyn Tool>) -> rmcp::model::Tool {
     };
     rmcp::model::Tool::new(spec.name, spec.description, schema)
 }
+
+/// What a turn's run takes of the served tools' background work (see
+/// [`ServedTools::deliver_into_turn`]): the turn's side of its delivery,
+/// and the run's.
+pub(super) type TurnBackground = (TurnDelivery, TurnMailbox);
 
 /// The tools a session serves its agent, for as long as it is loaded.
 pub(super) struct ServedTools {
@@ -345,6 +371,11 @@ pub(super) struct ServedTools {
     /// The questions the session's subagents ask, until the session takes
     /// them.
     child_questions: Option<mpsc::Receiver<SubagentHostInputRequest>>,
+    /// Whether the daemon wakes the idle session for the tools' results.
+    idle: IdleDelivery,
+    /// Notices of the turns the session's `sessions` calls start in other
+    /// sessions, where the daemon wakes it for them.
+    peers: Option<PeerInbox>,
 }
 
 /// The served tools' wiring for one mode.
@@ -367,6 +398,7 @@ impl ServedTools {
             return ServedToolGuide {
                 tools,
                 skills: Vec::new(),
+                idle: self.idle,
             };
         }
         let cwd = self.cwd.clone();
@@ -379,7 +411,11 @@ impl ServedTools {
             tracing::warn!(%error, "could not find the session's skills");
             Vec::new()
         });
-        ServedToolGuide { tools, skills }
+        ServedToolGuide {
+            tools,
+            skills,
+            idle: self.idle,
+        }
     }
 
     /// The tools for one turn in `mode`, whose commands find executables on
@@ -508,17 +544,44 @@ impl ServedTools {
         &self.set
     }
 
+    /// Whether the daemon wakes the idle session for the tools' results.
+    pub(super) fn idle(&self) -> IdleDelivery {
+        self.idle
+    }
+
+    /// Where the session hears of the turns its `sessions` calls start in
+    /// other sessions, if the daemon wakes it for them.
+    pub(super) fn peers(&self) -> Option<&PeerInbox> {
+        self.peers.as_ref()
+    }
+
+    /// The children's notices the last turn left undelivered, held for the
+    /// next.
+    pub(super) fn held_notices(&self) -> Option<&HeldNotices> {
+        self.held.as_ref()
+    }
+
     /// Starts delivering the tools' background results into a turn,
     /// resuming the children's notices the last turn kept; give what the
-    /// turn left back with [`Self::keep_notices`].
-    pub(super) fn deliver_into_turn(&mut self) -> (TurnDelivery, TurnMailbox) {
-        let delivery = acp_background::bind(self.session.to_string(), &self.set, self.held.take());
+    /// turn's run left back with [`Self::keep_notices`], or the whole of it
+    /// with [`Self::put_back`] when the turn never ran.
+    pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
+        let held = self.held.take();
+        let delivery = acp_background::bind(self.session.to_string(), self, held);
         TurnDelivery::start(delivery, self.calls.clone())
     }
 
     /// Keeps the children's notice binding a turn left, for the next.
     pub(super) fn keep_notices(&mut self, held: Option<HeldNotices>) {
         self.held = held;
+    }
+
+    /// Puts back the results `background` reserved for a turn that never
+    /// ran, keeping the children's notice binding for the next.
+    pub(super) fn put_back(&mut self, (delivery, mailbox): TurnBackground) {
+        // The run never took its inbox or prompt: nothing was delivered.
+        drop(mailbox);
+        self.keep_notices(delivery.finish());
     }
 
     /// The questions the session's subagents ask, for the session to take
