@@ -10,9 +10,13 @@ on:
 permissions:
   contents: read
 
+# A new push cancels a pull request's running CI. On main, the running CI
+# finishes and only the newest pending one waits behind it. Cancelling there
+# cancelled 41 of the 51 main runs that ended on Dec 2 before 19:55Z, and
+# none went green after 15:34Z.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI never attaches a debugger, and a failing test still prints its panic
 # location without debuginfo. The checked-in profiles keep `debug = 1` for
