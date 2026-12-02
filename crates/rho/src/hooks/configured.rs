@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use rho_protocol::{HookStatus, HooksFile, HooksFileScope, HooksFileStatus};
+use rho_protocol::{HookStatus, HooksFile, HooksFileScope, HooksFileStatus, HooksProjectTrust};
 
 use super::{
     catalog::{spawn_contract, HooksFileOutcome, HooksFileRead},
@@ -21,8 +21,8 @@ use super::{
 use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
 
 /// The user's hooks file under `rho_home`, then, given `project_root`, the
-/// project's, loaded only under `trust` as a session loads it. Each is
-/// listed whether or not it exists, by the path people write: a project
+/// project's, loaded only under `trust` as a session loads it, which it is
+/// listed with. Each is listed whether or not it exists, by the path people write: a project
 /// root comes from a canonical workspace, so verbatim (`\\?\C:\…`) on
 /// Windows.
 pub(crate) fn configured_files(
@@ -33,6 +33,10 @@ pub(crate) fn configured_files(
     let user = rho_home.map(|home| (HooksFileScope::User, HooksFileRead::user(home)));
     let project =
         project_root.map(|root| (HooksFileScope::Project, HooksFileRead::project(root, trust)));
+    let trust = match trust {
+        ProjectTrust::Trusted => HooksProjectTrust::Trusted,
+        ProjectTrust::Untrusted => HooksProjectTrust::Untrusted,
+    };
     let files = user
         .into_iter()
         .chain(project)
@@ -48,7 +52,14 @@ pub(crate) fn configured_files(
         .map(|(_, file)| file.path.clone());
     files
         .into_iter()
-        .map(|(scope, file)| listed(scope, file, invalid.as_deref()))
+        .map(|(scope, file)| {
+            let listed = listed(scope, file, invalid.as_deref());
+            match scope {
+                HooksFileScope::Project => listed.with_trust(trust),
+                // The user's file always loads; this daemon lists no other.
+                _ => listed,
+            }
+        })
         .collect()
 }
 

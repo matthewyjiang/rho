@@ -271,7 +271,8 @@ pub use methods::{
     HOOKS_CONFIG_SET,
 };
 pub use methods::{
-    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse, HOOKS_LIST,
+    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse,
+    HooksProjectTrust, HOOKS_LIST,
 };
 pub use methods::{
     HooksFileGetParams, HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse,

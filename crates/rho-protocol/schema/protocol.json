@@ -4556,6 +4556,17 @@
         },
         "status": {
           "$ref": "#/$defs/HooksFileStatus"
+        },
+        "trust": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HooksProjectTrust"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project's file only: whether the asking client trusts the\nproject, so a session it opens loads the file. Given whether or not\nthe file exists, so a client can say whether a first project hook\nwill run. Absent for the user's file, which always loads, and from a\ndaemon before rho 3.10.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): require `trust` on a project's file and drop `HooksFileStatus::Untrusted`, so `status` says only what the file holds and `trust` whether it loads.\n\nA minor can only add an optional field, and clients already read\n`untrusted` from `status`, so both say it until then."
         }
       },
       "required": [
@@ -4777,6 +4788,26 @@
         "files"
       ],
       "type": "object"
+    },
+    "HooksProjectTrust": {
+      "anyOf": [
+        {
+          "const": "trusted",
+          "description": "A session loads the file and runs its hooks.",
+          "type": "string"
+        },
+        {
+          "const": "untrusted",
+          "description": "A session skips the file; its hooks are listed `untrusted`.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether the asking client trusts a project, so a session it opens loads\nthe project's hooks file: its environment sets\n`RHO_TRUST_PROJECT_HOOKS=1`, as [`HooksListParams::environment`] says."
     },
     "HooksReloadOutcome": {
       "anyOf": [

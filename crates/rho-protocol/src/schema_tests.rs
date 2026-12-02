@@ -38,8 +38,8 @@ use crate::methods::{
     SessionMcpReloadOutcome, SessionReportData, SummaryRequestPath, ToolSchemaOrigin,
 };
 use crate::methods::{
-    HooksFileScope, HooksFileStatus, McpProbeOutcome, McpSeenOutcome, McpServerSource,
-    McpTransport, PluginScope, PluginSource, PluginStatus, PluginUpdateOutcome,
+    HooksFileScope, HooksFileStatus, HooksProjectTrust, McpProbeOutcome, McpSeenOutcome,
+    McpServerSource, McpTransport, PluginScope, PluginSource, PluginStatus, PluginUpdateOutcome,
 };
 use crate::methods::{
     RewindAction, RewindConversation, RewoundConversation, RewoundFileResult, TreeRowContent,
@@ -83,7 +83,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen = || json!("from_a_newer_daemon");
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
-    let cases: [(&str, bool); 138] = [
+    let cases: [(&str, bool); 139] = [
         ("ContextBasis", reads_as(unseen(), ContextBasis::Unknown)),
         (
             "PromptSourceKind",
@@ -395,6 +395,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "HooksFileStatus",
             reads_as(unseen_tag(), HooksFileStatus::Unknown),
+        ),
+        (
+            "HooksProjectTrust",
+            reads_as(unseen(), HooksProjectTrust::Unknown),
         ),
         ("ConfigTable", reads_as(unseen(), ConfigTable::Unknown)),
         ("PluginScope", reads_as(unseen(), PluginScope::Unknown)),

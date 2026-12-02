@@ -70,6 +70,20 @@ pub struct HooksFile {
     /// `loaded`, `untrusted` when `untrusted`, `disabled` when `disabled`.
     /// Empty when it is absent or could not be read or parsed.
     pub hooks: Vec<HookContract>,
+    /// The project's file only: whether the asking client trusts the
+    /// project, so a session it opens loads the file. Given whether or not
+    /// the file exists, so a client can say whether a first project hook
+    /// will run. Absent for the user's file, which always loads, and from a
+    /// daemon before rho 3.10.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): require `trust` on a project's file and drop `HooksFileStatus::Untrusted`, so `status` says only what the file holds and `trust` whether it loads.
+    ///
+    /// A minor can only add an optional field, and clients already read
+    /// `untrusted` from `status`, so both say it until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<HooksProjectTrust>,
 }
 
 impl HooksFile {
@@ -85,8 +99,35 @@ impl HooksFile {
             scope,
             status,
             hooks,
+            trust: None,
         }
     }
+
+    /// This file, a project's, loaded under `trust`.
+    pub fn with_trust(self, trust: HooksProjectTrust) -> Self {
+        Self {
+            trust: Some(trust),
+            ..self
+        }
+    }
+}
+
+/// Whether the asking client trusts a project, so a session it opens loads
+/// the project's hooks file: its environment sets
+/// `RHO_TRUST_PROJECT_HOOKS=1`, as [`HooksListParams::environment`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HooksProjectTrust {
+    /// A session loads the file and runs its hooks.
+    Trusted,
+    /// A session skips the file; its hooks are listed `untrusted`.
+    Untrusted,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Whose hooks file it is.

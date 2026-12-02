@@ -229,7 +229,8 @@ pub use hooks_file::{
     HOOKS_FILE_GET, HOOKS_FILE_SET,
 };
 pub use hooks_list::{
-    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse, HOOKS_LIST,
+    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse,
+    HooksProjectTrust, HOOKS_LIST,
 };
 pub use input::{
     ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer, InputAsker,
