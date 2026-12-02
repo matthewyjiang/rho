@@ -5,10 +5,11 @@ use rho_providers::credentials::{CredentialStore, MemoryCredentialStore};
 
 use super::*;
 
-// Covers: testing a server never changes the daemon's store: a draft's
-// OAuth login cleared or replaced through the probe, as a token issued by
-// another authorization server is, leaves the saved tokens in place, while
-// the probe itself reads what it wrote; and a draft's secret values win over
+// Covers: testing a server never changes or leaks the daemon's store: a
+// draft that logs in elsewhere sees no saved OAuth tokens, and clearing or
+// replacing them through the probe, as a token issued by another
+// authorization server does, leaves the saved ones in place, while the probe
+// itself reads what it wrote; and a draft's secret values win over
 // stored ones without being stored, each kept for redaction, which replaces
 // a value holding another one whole.
 // Owner: MCP probe credential stores.
@@ -25,7 +26,8 @@ fn a_probe_reads_through_its_stores_and_leaves_the_daemons_unchanged() {
         .set_secret(&account_name("linear", "OTHER"), "stored-other")
         .unwrap();
 
-    let scratch = ScratchWrites::new(daemon.clone());
+    let scratch = ScratchTokens::new(daemon.clone());
+    let before = scratch.get_secret("mcp-oauth:linear").unwrap();
     let deleted = scratch.delete_secret("mcp-oauth:linear").unwrap();
     let after_delete = scratch.get_secret("mcp-oauth:linear").unwrap();
     scratch
@@ -59,7 +61,7 @@ fn a_probe_reads_through_its_stores_and_leaves_the_daemons_unchanged() {
 
     assert_eq!(
         (
-            (deleted, after_delete, after_write),
+            (before, deleted, after_delete, after_write),
             read,
             refused,
             served.redact("got other and stored-other"),
@@ -69,7 +71,7 @@ fn a_probe_reads_through_its_stores_and_leaves_the_daemons_unchanged() {
             ],
         ),
         (
-            (true, None, Some("draft-tokens".to_owned())),
+            (None, false, None, Some("draft-tokens".to_owned())),
             [Some("other".to_owned()), Some("stored-other".to_owned())],
             [true, true],
             "got [redacted] and [redacted]".to_owned(),
@@ -79,4 +81,34 @@ fn a_probe_reads_through_its_stores_and_leaves_the_daemons_unchanged() {
             ],
         )
     );
+}
+
+// Covers: the end of a server's standard error never shows any part of a
+// secret value: a whole value is redacted, and when the tail was cut inside
+// one, with no line break to start at, the part the cut left is dropped,
+// while a tail that was not cut, or was cut elsewhere, keeps its start.
+// Owner: MCP probe credential stores.
+#[test]
+fn a_stderr_tail_shows_no_part_of_a_secret() {
+    let served = Served::default();
+    served.extend(["sk-0123456789".to_owned()]);
+    let cases = [
+        (
+            "whole value",
+            "auth sk-0123456789 refused\n",
+            false,
+            Some("auth [redacted] refused"),
+        ),
+        ("cut inside it", "6789 refused", true, Some("refused")),
+        ("cut elsewhere", "refused 6789", true, Some("refused 6789")),
+        ("not cut", "6789 refused", false, Some("6789 refused")),
+        ("only the part", "56789\n", true, None),
+    ];
+    for (name, tail, cut, expected) in cases {
+        assert_eq!(
+            served.tail_text(tail.as_bytes(), cut).as_deref(),
+            expected,
+            "{name}"
+        );
+    }
 }

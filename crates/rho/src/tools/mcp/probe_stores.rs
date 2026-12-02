@@ -1,7 +1,7 @@
 //! The credential stores a probe reads a server's secrets and OAuth tokens
 //! through, so testing a server never changes what a session would find:
 //! [`UnsavedFirst`] for `env_from_secret` and `headers_from_secret` values,
-//! [`ScratchWrites`] for a draft's OAuth tokens.
+//! [`ScratchTokens`] for the OAuth tokens of a draft that logs in elsewhere.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -32,6 +32,36 @@ impl Served {
         if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
             self.lock().push(value.clone());
         }
+    }
+
+    /// Records `values` the probe started a server with some other way.
+    pub(super) fn extend(&self, values: impl IntoIterator<Item = String>) {
+        self.lock()
+            .extend(values.into_iter().filter(|value| !value.is_empty()));
+    }
+
+    /// `tail`, the end of a server's standard error, as text a person may
+    /// see. When it was `cut` from a longer output, a start that is the end
+    /// of a value handed out, whose beginning the cut dropped, is dropped
+    /// too, so no part of a value is left for [`Self::redact`] to miss.
+    pub(super) fn tail_text(&self, tail: &[u8], cut: bool) -> Option<String> {
+        let skip = if cut {
+            self.lock()
+                .iter()
+                .flat_map(|value| {
+                    let value = value.as_bytes();
+                    (1..value.len())
+                        .filter(move |&start| tail.starts_with(&value[start..]))
+                        .map(move |start| value.len() - start)
+                })
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let text = String::from_utf8_lossy(&tail[skip..]);
+        let text = self.redact(text.trim());
+        (!text.is_empty()).then_some(text)
     }
 
     /// `text` with each value handed out replaced by `[redacted]`, longest
@@ -114,17 +144,16 @@ fn refused() -> CredentialError {
     CredentialError::StoreUnavailable("an MCP probe changes no stored secret".to_owned())
 }
 
-/// `store` with every write kept apart and thrown away with it: a read sees
-/// what was written through it, else what `store` holds. A draft's OAuth
-/// tokens go through one, so testing a server at another address cannot
-/// clear or replace the tokens its saved entry logs in with.
-pub(super) struct ScratchWrites {
+/// An empty token store whose writes last only as long as it does: a
+/// draft that logs in somewhere its saved entry does not starts without the
+/// saved tokens, so they are neither sent to its address nor cleared or
+/// replaced by its start. `store` answers only for environment variables.
+pub(super) struct ScratchTokens {
     store: Arc<dyn CredentialStore>,
-    /// Written values by account; `None` for a deleted one.
-    written: Mutex<HashMap<String, Option<String>>>,
+    written: Mutex<HashMap<String, String>>,
 }
 
-impl ScratchWrites {
+impl ScratchTokens {
     pub(super) fn new(store: Arc<dyn CredentialStore>) -> Self {
         Self {
             store,
@@ -132,24 +161,18 @@ impl ScratchWrites {
         }
     }
 
-    fn written(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+    fn written(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
         self.written.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl CredentialStore for ScratchWrites {
+impl CredentialStore for ScratchTokens {
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
-        match self.written().get(account) {
-            Some(written) => Ok(written.clone()),
-            None => self.store.get_secret(account),
-        }
+        Ok(self.written().get(account).cloned())
     }
 
     fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
-        match self.written().get(account) {
-            Some(written) => Ok(written.clone()),
-            None => self.store.get_secret_fresh(account),
-        }
+        self.get_secret(account)
     }
 
     fn environment_variable(&self, name: &str) -> Option<String> {
@@ -157,15 +180,12 @@ impl CredentialStore for ScratchWrites {
     }
 
     fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
-        self.written()
-            .insert(account.to_owned(), Some(secret.to_owned()));
+        self.written().insert(account.to_owned(), secret.to_owned());
         Ok(())
     }
 
     fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
-        let existed = self.get_secret(account)?.is_some();
-        self.written().insert(account.to_owned(), None);
-        Ok(existed)
+        Ok(self.written().remove(account).is_some())
     }
 }
 

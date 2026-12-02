@@ -5,10 +5,12 @@
 //! wrote to its standard error.
 //!
 //! A probe changes no stored secret: its secrets are read through a store
-//! that refuses writes, and a draft's OAuth tokens through one that keeps
-//! its writes apart ([`super::probe_stores`]). A saved server's OAuth
-//! refresh is saved, as a session's is: a rotated refresh token thrown away
-//! would end its login.
+//! that refuses writes, and a draft that logs in elsewhere than its saved
+//! entry starts with an empty token store of its own
+//! ([`super::probe_stores`]). A saved server's OAuth refresh is saved, as a
+//! session's is: a rotated refresh token thrown away would end its login.
+//! Every secret value a server starts with is kept out of what the probe
+//! returns.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -19,9 +21,9 @@ use rmcp::service::ClientInitializeError;
 use super::{
     config::McpServerConfig,
     oauth::McpLoginRequired,
-    probe_stores::{ScratchWrites, Served, UnsavedFirst},
+    probe_stores::{ScratchTokens, Served, UnsavedFirst},
     session::{self, ConnectResult, McpStdioStartFailed, MCP_SERVER_STARTUP_BUDGET},
-    stdio_watch::{McpStdio, McpStdioWatch},
+    stdio_watch::{McpStdio, McpStdioReport, McpStdioWatch},
     McpSessionOptions,
 };
 use crate::credential_store::UntrackedCredentialStore;
@@ -33,6 +35,9 @@ pub(crate) struct McpProbeSecrets {
     pub(crate) unsaved: BTreeMap<String, String>,
     pub(crate) stored: McpProbeStoredSecrets,
     pub(crate) tokens: McpProbeTokens,
+    /// Values the server's config holds that the probe must not return,
+    /// such as the saved `headers` and `env` values a draft keeps.
+    pub(crate) kept: Vec<String>,
 }
 
 /// Whether a probe reads the server's stored secrets.
@@ -48,9 +53,9 @@ pub(crate) enum McpProbeTokens {
     /// The daemon's own, as a session's start uses them: the saved server
     /// probed as saved.
     Saved,
-    /// Read from the daemon's store, written apart and thrown away: a draft
-    /// that may point at another authorization server, whose start would
-    /// otherwise clear or replace the saved server's login.
+    /// None to start with, and its writes thrown away: a draft that logs in
+    /// elsewhere than its saved entry, which must neither send the saved
+    /// tokens to its address nor clear or replace them, or one not named.
     Scratch,
 }
 
@@ -65,6 +70,7 @@ pub(crate) async fn probe(
     secrets: McpProbeSecrets,
 ) -> McpProbeOutcome {
     let served = Served::default();
+    served.extend(secrets.kept);
     let saved = match secrets.stored {
         McpProbeStoredSecrets::Read => {
             let store: Arc<dyn CredentialStore> = Arc::new(UntrackedCredentialStore);
@@ -81,7 +87,7 @@ pub(crate) async fn probe(
     let options = match secrets.tokens {
         McpProbeTokens::Saved => options,
         McpProbeTokens::Scratch => {
-            let tokens = Arc::new(ScratchWrites::new(options.oauth_tokens()));
+            let tokens = Arc::new(ScratchTokens::new(options.oauth_tokens()));
             options.with_oauth_token_store(tokens)
         }
     };
@@ -95,7 +101,7 @@ pub(crate) async fn probe(
     )
     .await;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let outcome = match result {
+    match result {
         ConnectResult::Ready(connected) => {
             let (server_name, server_version) = connected
                 .session
@@ -121,11 +127,10 @@ pub(crate) async fn probe(
         ConnectResult::NeedsSecrets { missing } => McpProbeOutcome::NeedsSecret { missing },
         ConnectResult::TimedOut => McpProbeOutcome::TimedOut {
             limit_secs: MCP_SERVER_STARTUP_BUDGET.as_secs(),
-            stderr_tail: watch.finish().await.stderr_tail,
+            stderr_tail: stderr_tail(&watch.finish().await, &served),
         },
-        ConnectResult::Failed { error } => failed(&error, &watch).await,
-    };
-    redacted(outcome, &served)
+        ConnectResult::Failed { error } => failed(&error, &watch, &served).await,
+    }
 }
 
 /// What a start that failed with `error` tells a person. The error decides
@@ -135,17 +140,21 @@ pub(crate) async fn probe(
 /// else, which keeps the error. Rho closes a server's input when a start
 /// fails later, and a server exits cleanly then, so an exit says nothing on
 /// its own.
-async fn failed(error: &anyhow::Error, watch: &McpStdioWatch) -> McpProbeOutcome {
+async fn failed(error: &anyhow::Error, watch: &McpStdioWatch, served: &Served) -> McpProbeOutcome {
+    // Redacted before it is put on one line, which could change a value's
+    // spacing so it no longer matches.
+    let text = |text: String| one_line(&served.redact(&text));
     if let Some(start) = error.downcast_ref::<McpStdioStartFailed>() {
         return McpProbeOutcome::SpawnFailed {
-            error: one_line(&start.detail()),
+            error: text(start.detail()),
         };
     }
-    let error_text = one_line(&format!("{error:#}"));
+    let error_text = text(format!("{error:#}"));
     if error.downcast_ref::<McpLoginRequired>().is_some() {
         return McpProbeOutcome::NeedsLogin { error: error_text };
     }
     let process = watch.finish().await;
+    let stderr_tail = stderr_tail(&process, served);
     let ended_first = matches!(
         error.downcast_ref::<ClientInitializeError>(),
         Some(
@@ -156,46 +165,18 @@ async fn failed(error: &anyhow::Error, watch: &McpStdioWatch) -> McpProbeOutcome
     match process.exit {
         Some(status) if ended_first => McpProbeOutcome::Exited {
             exit_code: status.code(),
-            stderr_tail: process.stderr_tail,
+            stderr_tail,
         },
         Some(_) | None => McpProbeOutcome::Failed {
             error: error_text,
-            stderr_tail: process.stderr_tail,
+            stderr_tail,
         },
     }
 }
 
-/// `outcome` with every secret value the probe read replaced, since a
-/// server may write one to its standard error or an error may quote it.
-fn redacted(outcome: McpProbeOutcome, served: &Served) -> McpProbeOutcome {
-    let text = |text: String| served.redact(&text);
-    let tail = |tail: Option<String>| tail.map(text);
-    match outcome {
-        McpProbeOutcome::NeedsLogin { error } => McpProbeOutcome::NeedsLogin { error: text(error) },
-        McpProbeOutcome::SpawnFailed { error } => {
-            McpProbeOutcome::SpawnFailed { error: text(error) }
-        }
-        McpProbeOutcome::Exited {
-            exit_code,
-            stderr_tail,
-        } => McpProbeOutcome::Exited {
-            exit_code,
-            stderr_tail: tail(stderr_tail),
-        },
-        McpProbeOutcome::Failed { error, stderr_tail } => McpProbeOutcome::Failed {
-            error: text(error),
-            stderr_tail: tail(stderr_tail),
-        },
-        McpProbeOutcome::TimedOut {
-            limit_secs,
-            stderr_tail,
-        } => McpProbeOutcome::TimedOut {
-            limit_secs,
-            stderr_tail: tail(stderr_tail),
-        },
-        // Connected and NeedsSecret quote nothing a server wrote.
-        outcome => outcome,
-    }
+/// What `process` wrote to its standard error, as the probe returns it.
+fn stderr_tail(process: &McpStdioReport, served: &Served) -> Option<String> {
+    served.tail_text(&process.stderr, process.stderr_cut)
 }
 
 /// `text` on one line, as every MCP report shows an error.

@@ -68,6 +68,13 @@ pub struct McpProbeDraft {
     /// names, typed into the form and not stored yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<McpProbeSecret>,
+    /// The `headers` and `env` entries of the saved server `identity` names
+    /// that the draft keeps, as a [`super::McpServerChange::Put`] keeps them
+    /// with [`super::SecretSource::Keep`]: [`super::MCP_CONFIG_GET`] names
+    /// them without their values, so the form cannot send them. The probe
+    /// starts the server with them and never returns them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<McpSecretSlot>,
 }
 
 impl McpProbeDraft {
@@ -77,6 +84,7 @@ impl McpProbeDraft {
             identity: None,
             value,
             secrets: Vec::new(),
+            keep: Vec::new(),
         }
     }
 
@@ -91,6 +99,12 @@ impl McpProbeDraft {
     /// This draft, with `secrets` filling the secrets they name.
     pub fn with_secrets(self, secrets: Vec<McpProbeSecret>) -> Self {
         Self { secrets, ..self }
+    }
+
+    /// This draft, keeping the saved server's `headers` and `env` entries
+    /// `keep` names.
+    pub fn with_keep(self, keep: Vec<McpSecretSlot>) -> Self {
+        Self { keep, ..self }
     }
 }
 

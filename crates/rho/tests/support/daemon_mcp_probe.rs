@@ -71,6 +71,7 @@ fn path(path: &Path) -> String {
 
 // Covers: a client tests a saved server and drafts before saving them: a
 // draft starts with the secret values the form holds, without storing them,
+// and with the saved inline values it keeps,
 // a draft missing one names it, a program that exits early reports its exit
 // code and the end of its standard error with the secret values it read
 // redacted, a server that fails after its handshake reports the failure, not
@@ -98,7 +99,9 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
     sandbox.set_config(
         "bypass",
         &format!(
-            "[mcp.servers.saved]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv_from_secret = [\"TOKEN\"]\n",
+            "[mcp.servers.saved]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv_from_secret = [\"TOKEN\"]\n\n[mcp.servers.inline]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv = {{ TOKEN = \"inline-token\" }}\n",
+            path(&server),
+            path(&log),
             path(&server),
             path(&log),
         ),
@@ -119,6 +122,13 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
             identity: "saved".to_owned(),
         },
         McpProbeServer::Draft(McpProbeDraft::new(stdio(locked))),
+        // `config/get` names the saved `env` entry without its value, so
+        // the draft keeps it as a put would.
+        McpProbeServer::Draft(
+            McpProbeDraft::new(stdio(json!({})))
+                .with_identity("inline")
+                .with_keep(vec![McpSecretSlot::new(McpSecretKind::Env, "TOKEN")]),
+        ),
         McpProbeServer::Draft(
             McpProbeDraft::new(json!({
                 "transport": "stdio",
@@ -166,9 +176,10 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
         (
             vec![
                 connected.clone(),
-                connected,
+                connected.clone(),
                 needs_token.clone(),
                 needs_token,
+                connected,
                 McpProbeOutcome::Exited {
                     exit_code: Some(3),
                     stderr_tail: Some("boom: bad token [redacted]".to_owned()),
@@ -181,7 +192,7 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
                     error: "<error>".to_owned(),
                 },
             ],
-            "unset\ntyped-token\nunset\n".to_owned(),
+            "unset\ntyped-token\ninline-token\nunset\n".to_owned(),
             true,
         ),
         "log:\n{}",

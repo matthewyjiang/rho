@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 
 use rho_protocol::{
-    ErrorCode, McpProbeDraft, McpProbeParams, McpProbeResponse, McpProbeServer, RpcError,
+    ErrorCode, McpProbeDraft, McpProbeParams, McpProbeResponse, McpProbeServer, McpSecretKind,
+    McpSecretSlot, RpcError,
 };
 
 use super::{sessions::session_environment, settings::ConfigStore};
@@ -42,6 +43,7 @@ pub(super) async fn probe(
                 unsaved: BTreeMap::new(),
                 stored: McpProbeStoredSecrets::Read,
                 tokens: McpProbeTokens::Saved,
+                kept: Vec::new(),
             };
             (identity, server, secrets)
         }
@@ -75,13 +77,14 @@ fn saved(config: &McpConfig, identity: &str) -> Result<McpServerConfig, RpcError
 
 /// The server `draft` describes, the name it starts under, and where its
 /// secrets come from: the draft's values, then, for a named draft, the
-/// daemon's store. Its OAuth tokens are the saved server's own only when it
-/// logs in where that server does; otherwise its writes are thrown away.
+/// daemon's store, and the saved entry's `headers` and `env` values it
+/// keeps. Its OAuth tokens are the saved server's own only when it logs in
+/// where that server does; otherwise it starts without any.
 fn draft_server(
     draft: McpProbeDraft,
     config: &McpConfig,
 ) -> Result<(String, McpServerConfig, McpProbeSecrets), RpcError> {
-    let server = crate::config::mcp_server_from_json(&draft.value)
+    let mut server = crate::config::mcp_server_from_json(&draft.value)
         .map_err(|error| invalid_params(format!("the draft server is invalid: {error}")))?;
     let names = server.transport.secret_names();
     let mut unsaved = BTreeMap::new();
@@ -110,15 +113,24 @@ fn draft_server(
         }
     }
     let Some(identity) = draft.identity else {
+        if let Some(slot) = draft.keep.first() {
+            return Err(invalid_params(format!(
+                "the draft keeps `{}`, but names no saved server to keep it from",
+                slot.name
+            )));
+        }
         let secrets = McpProbeSecrets {
             unsaved,
             stored: McpProbeStoredSecrets::Skip,
             tokens: McpProbeTokens::Scratch,
+            kept: Vec::new(),
         };
         return Ok((UNNAMED.to_owned(), server, secrets));
     };
     validate_identity(&identity).map_err(|error| invalid_params(format!("{error:#}")))?;
-    let tokens = match config.servers.get(&identity) {
+    let saved = config.servers.get(&identity);
+    let kept = keep(&mut server.transport, saved, &draft.keep)?;
+    let tokens = match saved {
         Some(saved) if same_login(&saved.transport, &server.transport) => McpProbeTokens::Saved,
         Some(_) | None => McpProbeTokens::Scratch,
     };
@@ -126,8 +138,66 @@ fn draft_server(
         unsaved,
         stored: McpProbeStoredSecrets::Read,
         tokens,
+        kept,
     };
     Ok((identity, server, secrets))
+}
+
+/// Copies into `draft` each `headers` or `env` entry of `saved` that `slots`
+/// names, as a `rho/mcp/config/set` put keeps it, and returns the copied
+/// values.
+fn keep(
+    draft: &mut McpTransport,
+    saved: Option<&McpServerConfig>,
+    slots: &[McpSecretSlot],
+) -> Result<Vec<String>, RpcError> {
+    let mut kept = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let saved = saved.and_then(|saved| secret_map(&saved.transport, slot.kind));
+        let value = saved
+            .and_then(|map| map.get(&slot.name))
+            .ok_or_else(|| {
+                invalid_params(format!(
+                    "the draft keeps `{}`, which the saved server does not hold",
+                    slot.name
+                ))
+            })?
+            .clone();
+        let target = secret_map_mut(draft, slot.kind).ok_or_else(|| {
+            invalid_params(format!(
+                "the draft keeps `{}`, which its transport has no map for",
+                slot.name
+            ))
+        })?;
+        if target.insert(slot.name.clone(), value.clone()).is_some() {
+            return Err(invalid_params(format!(
+                "the draft sets `{}` and keeps it too",
+                slot.name
+            )));
+        }
+        kept.push(value);
+    }
+    Ok(kept)
+}
+
+/// The `headers` or `env` map of `transport` that holds secrets of `kind`.
+fn secret_map(transport: &McpTransport, kind: McpSecretKind) -> Option<&BTreeMap<String, String>> {
+    match (transport, kind) {
+        (McpTransport::Stdio { env, .. }, McpSecretKind::Env) => Some(env),
+        (McpTransport::StreamableHttp { headers, .. }, McpSecretKind::Header) => Some(headers),
+        (McpTransport::Stdio { .. } | McpTransport::StreamableHttp { .. }, _) => None,
+    }
+}
+
+fn secret_map_mut(
+    transport: &mut McpTransport,
+    kind: McpSecretKind,
+) -> Option<&mut BTreeMap<String, String>> {
+    match (transport, kind) {
+        (McpTransport::Stdio { env, .. }, McpSecretKind::Env) => Some(env),
+        (McpTransport::StreamableHttp { headers, .. }, McpSecretKind::Header) => Some(headers),
+        (McpTransport::Stdio { .. } | McpTransport::StreamableHttp { .. }, _) => None,
+    }
 }
 
 /// Whether servers `saved` and `draft` log in to the same place with the

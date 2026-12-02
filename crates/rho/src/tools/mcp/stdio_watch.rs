@@ -47,7 +47,7 @@ pub(crate) struct McpStdioWatch {
 /// Spawned with `kill_on_drop`, so dropping it stops it.
 struct WatchedProcess {
     child: Child,
-    stderr: Arc<Mutex<VecDeque<u8>>>,
+    stderr: Arc<Mutex<Tail>>,
     /// Ends once its standard error closes.
     stderr_closed: JoinHandle<()>,
 }
@@ -57,15 +57,24 @@ struct WatchedProcess {
 pub(crate) struct McpStdioReport {
     /// Its exit status, when it exited on its own.
     pub(crate) exit: Option<ExitStatus>,
-    /// The end of its standard error, when it wrote any.
-    pub(crate) stderr_tail: Option<String>,
+    /// The end of its standard error, empty when it wrote none.
+    pub(crate) stderr: Vec<u8>,
+    /// Whether `stderr` was cut from a longer output.
+    pub(crate) stderr_cut: bool,
+}
+
+/// The end of a process's standard error.
+#[derive(Default)]
+struct Tail {
+    bytes: VecDeque<u8>,
+    cut: bool,
 }
 
 impl McpStdioWatch {
     /// Watches `child`, whose standard error is `stderr`, keeping the end of
     /// what it writes there.
     pub(crate) fn attach(&self, child: Child, stderr: ChildStderr) {
-        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_BYTES)));
+        let tail = Arc::new(Mutex::new(Tail::default()));
         let stderr_closed = tokio::spawn(keep_tail(stderr, Arc::clone(&tail)));
         *self.lock() = Some(WatchedProcess {
             child,
@@ -96,17 +105,11 @@ impl McpStdioWatch {
         {
             stderr_closed.abort();
         }
-        let bytes: Vec<u8> = stderr
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .copied()
-            .collect();
-        let text = String::from_utf8_lossy(&bytes);
-        let text = text.trim();
+        let tail = std::mem::take(&mut *stderr.lock().unwrap_or_else(PoisonError::into_inner));
         McpStdioReport {
             exit,
-            stderr_tail: (!text.is_empty()).then(|| text.to_owned()),
+            stderr: tail.bytes.into(),
+            stderr_cut: tail.cut,
         }
     }
 
@@ -115,27 +118,20 @@ impl McpStdioWatch {
     }
 }
 
-/// Reads `stderr` until it closes, keeping at most its last
-/// [`STDERR_TAIL_BYTES`] in `tail`, from the start of a line once it cut
-/// any, so a chatty server never blocks on a full pipe.
-async fn keep_tail(mut stderr: ChildStderr, tail: Arc<Mutex<VecDeque<u8>>>) {
+/// Reads `stderr` until it closes, keeping its last [`STDERR_TAIL_BYTES`]
+/// in `tail`, so a chatty server never blocks on a full pipe.
+async fn keep_tail(mut stderr: ChildStderr, tail: Arc<Mutex<Tail>>) {
     let mut buffer = [0u8; 4096];
     while let Ok(read) = stderr.read(&mut buffer).await {
         if read == 0 {
             break;
         }
         let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
-        tail.extend(&buffer[..read]);
-        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+        tail.bytes.extend(&buffer[..read]);
+        let excess = tail.bytes.len().saturating_sub(STDERR_TAIL_BYTES);
         if excess > 0 {
-            // Start at a line, so no secret the cut splits is left as a
-            // part `[redacted]` no longer matches.
-            let line = tail
-                .iter()
-                .skip(excess)
-                .position(|&byte| byte == b'\n')
-                .map_or(excess, |newline| excess + newline + 1);
-            tail.drain(..line);
+            tail.bytes.drain(..excess);
+            tail.cut = true;
         }
     }
 }

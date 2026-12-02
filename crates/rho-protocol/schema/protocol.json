@@ -5651,6 +5651,13 @@
             "null"
           ]
         },
+        "keep": {
+          "description": "The `headers` and `env` entries of the saved server `identity` names\nthat the draft keeps, as a [`super::McpServerChange::Put`] keeps them\nwith [`super::SecretSource::Keep`]: [`super::MCP_CONFIG_GET`] names\nthem without their values, so the form cannot send them. The probe\nstarts the server with them and never returns them.",
+          "items": {
+            "$ref": "#/$defs/McpSecretSlot"
+          },
+          "type": "array"
+        },
         "secrets": {
           "description": "Values for secrets its `env_from_secret` or `headers_from_secret`\nnames, typed into the form and not stored yet.",
           "items": {
