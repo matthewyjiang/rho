@@ -92,12 +92,9 @@ fn a_probe_reads_through_its_stores_and_leaves_the_daemons_unchanged() {
 #[test]
 fn a_stderr_tail_shows_no_part_of_a_secret() {
     let served = Served::default();
-    served.extend([
-        "sk-0123456789".to_owned(),
-        "foobar".to_owned(),
-        "barBAZ".to_owned(),
-        "line\n".to_owned(),
-    ]);
+    for secret in ["sk-0123456789", "foobar", "barBAZ", "line\n"] {
+        served.keep(&Some(secret.to_owned()));
+    }
     let cases = [
         (
             "whole value",
@@ -138,5 +135,51 @@ fn a_stderr_tail_shows_no_part_of_a_secret() {
             expected,
             "{name}"
         );
+    }
+}
+
+// Covers: a value the server's config gives it, literal or read from an
+// environment variable, is hidden like a secret, and a header's token is
+// hidden on its own too; a short one, such as a flag, only where it stands
+// alone, so the same digits inside a version or a longer word stay.
+// Owner: MCP probe credential stores.
+#[test]
+fn config_values_are_hidden_and_short_ones_only_alone() {
+    let served = Served::default();
+    served.config([
+        "literal-value-123".to_owned(),
+        "Bearer tok_0123456789".to_owned(),
+        "1".to_owned(),
+        "on".to_owned(),
+    ]);
+    let cases = [
+        (
+            "a long value",
+            "key literal-value-123 refused",
+            "key [redacted] refused",
+        ),
+        (
+            "a header whole",
+            "sent Bearer tok_0123456789",
+            "sent [redacted]",
+        ),
+        (
+            "a header's token alone",
+            "token tok_0123456789 expired",
+            "token [redacted] expired",
+        ),
+        (
+            "a short value alone",
+            "DEBUG=1 mode=on",
+            "DEBUG=[redacted] mode=[redacted]",
+        ),
+        (
+            "a short value inside others",
+            "v1.10 port 8181 online",
+            "v1.10 port 8181 online",
+        ),
+    ];
+    for (name, text, expected) in cases {
+        assert_eq!(served.redact(text), expected, "{name}");
     }
 }

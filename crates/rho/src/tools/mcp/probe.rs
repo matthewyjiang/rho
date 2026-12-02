@@ -9,8 +9,9 @@
 //! entry starts with an empty token store of its own
 //! ([`super::probe_stores`]). A saved server's OAuth refresh is saved, as a
 //! session's is: a rotated refresh token thrown away would end its login.
-//! Every secret value a server starts with is kept out of what the probe
-//! returns.
+//! Every value a server starts with is kept out of what the probe returns:
+//! its stored or typed-in secrets, the `env` or `headers` its config
+//! holds, and those its `env_from_env` or `headers_from_env` read.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -19,14 +20,14 @@ use rho_providers::credentials::CredentialStore;
 use rmcp::service::ClientInitializeError;
 
 use super::{
-    config::McpServerConfig,
+    config::{McpServerConfig, McpTransport},
     oauth::McpLoginRequired,
     probe_stores::{ScratchTokens, Served, UnsavedFirst},
     session::{self, ConnectResult, McpStdioStartFailed, MCP_SERVER_STARTUP_BUDGET},
     stdio_watch::{McpStdio, McpStdioReport, McpStdioWatch},
     McpSessionOptions,
 };
-use crate::credential_store::UntrackedCredentialStore;
+use crate::{credential_store::UntrackedCredentialStore, session_environment::Ambient};
 
 /// Where a probe reads a server's secrets and OAuth tokens from.
 pub(crate) struct McpProbeSecrets {
@@ -35,9 +36,6 @@ pub(crate) struct McpProbeSecrets {
     pub(crate) unsaved: BTreeMap<String, String>,
     pub(crate) stored: McpProbeStoredSecrets,
     pub(crate) tokens: McpProbeTokens,
-    /// Values the server's config holds that the probe must not return,
-    /// such as the saved `headers` and `env` values a draft keeps.
-    pub(crate) kept: Vec<String>,
 }
 
 /// Whether a probe reads the server's stored secrets.
@@ -70,7 +68,7 @@ pub(crate) async fn probe(
     secrets: McpProbeSecrets,
 ) -> McpProbeOutcome {
     let served = Served::default();
-    served.extend(secrets.kept);
+    served.config(given_values(server, &options.environment.current()));
     let saved = match secrets.stored {
         McpProbeStoredSecrets::Read => {
             let store: Arc<dyn CredentialStore> = Arc::new(UntrackedCredentialStore);
@@ -184,6 +182,31 @@ async fn failed(error: &anyhow::Error, watch: &McpStdioWatch, served: &Served) -
 /// What `process` wrote to its standard error, as the probe returns it.
 fn stderr_tail(process: &McpStdioReport, served: &Served) -> Option<String> {
     served.tail_text(&process.stderr, process.stderr_cut)
+}
+
+/// The values `server`'s config gives it, besides its stored secrets: its
+/// `env` or `headers`, the saved values a draft keeps among them, and those
+/// its `env_from_env` or `headers_from_env` read from `environment`.
+fn given_values(server: &McpServerConfig, environment: &Ambient) -> Vec<String> {
+    let (literal, from_env) = match &server.transport {
+        McpTransport::Stdio {
+            env, env_from_env, ..
+        } => (env, env_from_env),
+        McpTransport::StreamableHttp {
+            headers,
+            headers_from_env,
+            ..
+        } => (headers, headers_from_env),
+    };
+    literal
+        .values()
+        .cloned()
+        .chain(
+            from_env
+                .values()
+                .filter_map(|variable| environment.read(variable)),
+        )
+        .collect()
 }
 
 /// `text` on one line, as every MCP report shows an error.

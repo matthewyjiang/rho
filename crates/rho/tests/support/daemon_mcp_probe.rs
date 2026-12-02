@@ -6,8 +6,8 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::McpProbe, McpProbeDraft, McpProbeOutcome, McpProbeParams, McpProbeSecret,
-    McpProbeServer, McpSecretKind, McpSecretSlot,
+    methods::McpProbe, ClientEnvironment, McpProbeDraft, McpProbeOutcome, McpProbeParams,
+    McpProbeSecret, McpProbeServer, McpSecretKind, McpSecretSlot,
 };
 use serde_json::{json, Value};
 
@@ -74,8 +74,9 @@ fn path(path: &Path) -> String {
 // draft starts with the secret values the form holds, without storing them,
 // and with the saved inline values it keeps,
 // a draft missing one names it, a program that exits early reports its exit
-// code and the end of its standard error with the secret values it read
-// redacted, a server that fails after its handshake reports the failure, not
+// code and the end of its standard error with every value it was given
+// redacted, secrets and its config's own `env` and `env_from_env` values
+// alike, a server that fails after its handshake reports the failure, not
 // the clean exit rho's closing its input causes, and one that cannot start
 // says so; none of it changes `config.toml`.
 // Owner: daemon MCP probe.
@@ -85,6 +86,13 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
     let root = sandbox.workspace.parent().unwrap();
     let (server, log) = (root.join("server.py"), root.join("mcp.txt"));
     std::fs::write(&server, SERVER).unwrap();
+    // Writes the values its config gives it to its standard error and exits.
+    let echo = root.join("echo.py");
+    std::fs::write(
+        &echo,
+        "import os, sys\nsys.stderr.write('echo: ' + os.environ['LITERAL'] + ' ' + os.environ['FROM_ENV'] + ' flag=' + os.environ['FLAG'] + ' v1.10\\n')\nsys.exit(4)\n",
+    )
+    .unwrap();
     let stdio = |extra: Value| {
         let mut value = json!({
             "transport": "stdio",
@@ -100,11 +108,12 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
     sandbox.set_config(
         "bypass",
         &format!(
-            "[mcp.servers.saved]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv_from_secret = [\"TOKEN\"]\n\n[mcp.servers.inline]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv = {{ TOKEN = \"inline-token\" }}\n",
+            "[mcp.servers.saved]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv_from_secret = [\"TOKEN\"]\n\n[mcp.servers.inline]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}, {:?}]\nenv = {{ TOKEN = \"inline-token\" }}\n\n[mcp.servers.echo]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{:?}]\nenv = {{ LITERAL = \"literal-value-123\", FLAG = \"1\" }}\nenv_from_env = {{ FROM_ENV = \"PROBE_FROM_ENV\" }}\n",
             path(&server),
             path(&log),
             path(&server),
             path(&log),
+            path(&echo),
         ),
     );
     let config = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
@@ -139,6 +148,12 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
             }))
             .with_secrets(vec![McpProbeSecret::new("TOKEN", "typed-token")]),
         ),
+        // Values its config holds and reads from the client's environment
+        // are redacted as secrets are; a short flag only where it stands
+        // alone.
+        McpProbeServer::Saved {
+            identity: "echo".to_owned(),
+        },
         McpProbeServer::Draft(McpProbeDraft::new(json!({
             "transport": "stdio",
             "command": "python3",
@@ -150,10 +165,15 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
         }))),
     ];
 
+    let environment: ClientEnvironment = sandbox
+        .client_environment()
+        .into_iter()
+        .chain([("PROBE_FROM_ENV".to_owned(), "env-value-456".to_owned())])
+        .collect();
     let mut outcomes = Vec::new();
     for server in cases {
         let answer = client
-            .request::<McpProbe>(&McpProbeParams::new(server, sandbox.client_environment()))
+            .request::<McpProbe>(&McpProbeParams::new(server, environment.clone()))
             .await
             .unwrap();
         outcomes.push(steady(answer.outcome));
@@ -186,6 +206,12 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
                 McpProbeOutcome::Exited {
                     exit_code: Some(3),
                     stderr_tail: Some("boom: bad token [redacted]".to_owned()),
+                },
+                McpProbeOutcome::Exited {
+                    exit_code: Some(4),
+                    stderr_tail: Some(
+                        "echo: [redacted] [redacted] flag=[redacted] v1.10".to_owned()
+                    ),
                 },
                 McpProbeOutcome::Failed {
                     error: "<error>".to_owned(),
