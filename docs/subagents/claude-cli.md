@@ -61,7 +61,7 @@ flowchart TD
    /login claude-code
    ```
 
-   Or open bare `/login`, pick **Anthropic**, then **Claude Code (delegation only)**. Rho asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai` and never sees or stores the token. Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in).
+   Or open bare `/login`, pick **Anthropic**, then **Claude Code (agent runtime)**. Rho asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai` and never sees or stores the token. Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in).
 
 3. **Write a delegated agent definition** (the built-in `claude-cli` agent runs daemon sessions only). Run `/agents create` or `/create-agent` for a guided questionnaire, or write a file such as `~/.rho/agents/claude-planner.md`:
 

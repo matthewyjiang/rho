@@ -6,10 +6,11 @@ use crate::agent::AgentRuntime;
 
 use super::claude_login::CLAUDE_CODE_TARGET;
 
-/// Delegated runtime sign-ins, which are not Rho provider credentials.
+/// Agent runtime sign-ins, which are not Rho provider credentials: each
+/// runtime runs its own agent, for subagents and for daemon sessions.
 ///
 /// Each one nests under its vendor's login group rather than standing as a
-/// top-level provider, since none of them can serve a Rho conversation.
+/// top-level provider, since neither is a model provider for Rho's own agent loop.
 pub(super) fn external_login_methods() -> [ExternalLoginMethod; 2] {
     [
         ExternalLoginMethod {
@@ -29,21 +30,21 @@ agy manages credentials, not Rho.",
     ]
 }
 
-/// One login method backed by a delegated runtime rather than a Rho credential.
+/// One login method backed by an agent runtime rather than a Rho credential.
 pub(super) struct ExternalLoginMethod {
     /// Login group this method is offered under.
     pub(super) group_id: &'static str,
     /// Picker value, which is also the `/login` argument.
     pub(super) value: &'static str,
-    /// Runtime name; the picker label adds the shared delegation marker.
+    /// Runtime name; the picker label adds the shared runtime marker.
     pub(super) name: &'static str,
     pub(super) detail: &'static str,
 }
 
 impl ExternalLoginMethod {
-    /// Picker label, marked the same way for every delegated runtime.
+    /// Picker label, marked the same way for every agent runtime.
     pub(super) fn label(&self) -> String {
-        format!("{} (delegation only)", self.name)
+        format!("{} (agent runtime)", self.name)
     }
 }
 

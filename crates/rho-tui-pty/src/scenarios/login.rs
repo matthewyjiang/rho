@@ -19,7 +19,7 @@ fn assert_claude_code_absent_from_login_groups(harness: &mut PtyHarness) -> Resu
     let lower = screen.to_ascii_lowercase();
     if lower.contains("claude code")
         || lower.contains("claude-code")
-        || lower.contains("delegation only")
+        || lower.contains("(agent runtime)")
     {
         anyhow::bail!(
             "claude code belongs under Anthropic methods, not top-level login groups:\n{screen}"
@@ -49,7 +49,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Anthropic"),
     Step::AssertText("Moonshot AI"),
     Step::Custom(assert_claude_code_absent_from_login_groups),
-    // Antigravity is a delegated runtime nested under Google, not a top-level
+    // Antigravity is an agent runtime nested under Google, not a top-level
     // row; searching for it still lands on the owning group.
     Step::TypeIntoField("antigravity"),
     Step::Key(Key::Enter),
@@ -57,7 +57,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         text: "Select Google login method",
         timeout: SETTLE,
     },
-    Step::AssertText("Antigravity (delegation only)"),
+    Step::AssertText("Antigravity (agent runtime)"),
     Step::Key(Key::Esc),
     Step::WaitText {
         text: "Select provider to login",
@@ -108,7 +108,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::AssertText("API Key"),
-    Step::AssertText("Claude Code (delegation only)"),
+    Step::AssertText("Claude Code (agent runtime)"),
     // Claude Code carries the detail pane; select it so ownership copy is visible.
     Step::Key(Key::Down),
     Step::WaitText {

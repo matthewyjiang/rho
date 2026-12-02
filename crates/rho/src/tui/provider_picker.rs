@@ -34,7 +34,7 @@ pub(super) fn login_group_picker() -> UiPicker {
 /// A catalog method contributes the distinctive words of its login label: the
 /// label minus its generic auth prompt, so "Gemini API key" under "API Key"
 /// yields `gemini`, and "OpenCode Zen API key" shown as "Zen pay-as-you-go"
-/// still yields `opencode zen`. A delegated runtime contributes its label,
+/// still yields `opencode zen`. An agent runtime contributes its label,
 /// value, and aliases. Auth ids stay out, since their `api-key` and `oauth`
 /// stems would match nearly every group.
 fn login_group_search_terms(group: &catalog::LoginGroup) -> Vec<String> {
@@ -53,7 +53,7 @@ fn login_group_search_terms(group: &catalog::LoginGroup) -> Vec<String> {
                 .filter(|word| !generic.contains(&word.as_str())),
         );
     }
-    for method in delegated_methods(&group.id) {
+    for method in runtime_methods(&group.id) {
         terms.push(method.label());
         terms.push(method.value.into());
     }
@@ -99,7 +99,7 @@ pub(super) fn login_method_picker(group: catalog::LoginGroup) -> UiPicker {
     )
 }
 
-/// Methods for one login group: catalog providers plus any delegated runtime
+/// Methods for one login group: catalog providers plus any agent runtime
 /// offered under the same group.
 fn login_method_items(group: catalog::LoginGroup) -> Vec<PickerItem> {
     let group_id = group.id.clone();
@@ -108,12 +108,12 @@ fn login_method_items(group: catalog::LoginGroup) -> Vec<PickerItem> {
         .into_iter()
         .map(|method| PickerItem::new(method.prompt, method.target.auth))
         .collect::<Vec<_>>();
-    items.extend(delegated_methods(&group_id).map(external_login_picker_item));
+    items.extend(runtime_methods(&group_id).map(external_login_picker_item));
     items
 }
 
-/// Delegated runtimes offered under one login group.
-fn delegated_methods(
+/// Agent runtimes offered under one login group.
+fn runtime_methods(
     group_id: &str,
 ) -> impl Iterator<Item = super::login_target::ExternalLoginMethod> + '_ {
     super::login_target::external_login_methods()
@@ -214,7 +214,7 @@ mod tests {
         pretty_assertions::assert_eq!(values, ["meta-api-key", "meta-muse"]);
     }
 
-    // Covers: typing a nested method's distinctive name or a delegated runtime
+    // Covers: typing a nested method's distinctive name or an agent runtime
     // at the top level finds the group that owns it, while generic auth words
     // and auth-id stems match no group
     // Owner: login group picker
@@ -243,7 +243,7 @@ mod tests {
             ("kimi", vec!["moonshot"]),
             ("muse", vec!["meta"]),
             ("zen", vec!["opencode"]),
-            ("delegation", vec!["anthropic", "google"]),
+            ("runtime", vec!["anthropic", "google"]),
             ("api", [custom_hosts.as_slice(), &["meta"]].concat()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),

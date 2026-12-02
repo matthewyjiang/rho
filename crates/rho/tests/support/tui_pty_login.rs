@@ -85,7 +85,7 @@ auth = "api-key"
         "store chooser must wait until a normal provider is selected:\n{screen}"
     );
     assert!(
-        !screen.contains("Claude Code (delegation only)"),
+        !screen.contains("Claude Code (agent runtime)"),
         "claude-code belongs under Anthropic methods, not the top-level group picker:\n{screen}"
     );
     assert!(
