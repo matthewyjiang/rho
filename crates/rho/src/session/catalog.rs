@@ -1,11 +1,12 @@
 //! The catalog of saved sessions a person can resume, paged newest first:
 //! the one query behind ACP's `session/list` and the daemon's
 //! `rho/session/list` (#1670, #1667). Callers list a page with [`list`] and
-//! map its summaries to their own wire.
+//! map its summaries to their own wire. [`owned`] pages the sessions one
+//! session owns, which those lists leave out, the same way.
 
 use std::{borrow::Cow, cmp::Ordering, num::NonZeroUsize, path::Path};
 
-use super::{session_root, Session, SessionListing, SessionSummary};
+use super::{index, session_root, Session, SessionListing, SessionSummary, SessionTarget};
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
 /// import walks every page, and each page reads the whole session index
@@ -55,6 +56,49 @@ pub(crate) fn list(
     list_in_root(&root, cwd, cursor, limit)
 }
 
+/// The page of at most `limit` of the sessions session `owner` owns after
+/// `cursor`, newest first: its subagents' and its forks', whose files
+/// deleting it deletes, but not theirs; `None` when nothing is saved as
+/// `owner`. Unlike [`list`], it keeps those whose workspace is gone and
+/// those with no message yet, which a delete of the owner still deletes.
+/// Blocking, as [`list`] is.
+pub(crate) fn owned(
+    owner: &str,
+    cursor: Option<&str>,
+    limit: NonZeroUsize,
+) -> Result<Option<CatalogPage>, CatalogError> {
+    let root = session_root().map_err(CatalogError::Store)?;
+    owned_in_root(&root, owner, cursor, limit)
+}
+
+fn owned_in_root(
+    root: &Path,
+    owner: &str,
+    cursor: Option<&str>,
+    limit: NonZeroUsize,
+) -> Result<Option<CatalogPage>, CatalogError> {
+    let after = parse_cursor(cursor)?;
+    let Some(cwd) =
+        super::persistence::SessionStore::workspace_of(root, owner).map_err(CatalogError::Store)?
+    else {
+        return Ok(None);
+    };
+    index::sync_workspace(root, &cwd).map_err(CatalogError::Store)?;
+    let children = index::child_summaries(root, &SessionTarget::new(owner, cwd))
+        .map_err(CatalogError::Store)?;
+    // Every child, an empty one too: deleting the owner deletes them all.
+    Ok(Some(page(children, |_| true, after.as_ref(), limit)))
+}
+
+/// The place `cursor`, a page's `next_cursor`, names.
+fn parse_cursor(cursor: Option<&str>) -> Result<Option<Cursor<'static>>, CatalogError> {
+    cursor
+        .map(|cursor| {
+            Cursor::parse(cursor).ok_or_else(|| CatalogError::UnknownCursor(cursor.into()))
+        })
+        .transpose()
+}
+
 fn list_in_root(
     root: &Path,
     cwd: Option<&Path>,
@@ -64,12 +108,13 @@ fn list_in_root(
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
-    let after = cursor
-        .map(|cursor| {
-            Cursor::parse(cursor).ok_or_else(|| CatalogError::UnknownCursor(cursor.into()))
-        })
-        .transpose()?;
-    Ok(page(saved_in_root(root, cwd)?, after.as_ref(), limit))
+    let after = parse_cursor(cursor)?;
+    Ok(page(
+        saved_in_root(root, cwd)?,
+        listable,
+        after.as_ref(),
+        limit,
+    ))
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
@@ -112,16 +157,16 @@ fn listable(summary: &SessionSummary) -> bool {
     summary.has_messages() && summary.cwd.is_dir()
 }
 
-/// The page of at most `limit` of the [`listable`] `summaries` after
+/// The page of at most `limit` of the `summaries` it should `keep`, after
 /// `after`, newest first.
 fn page(
     mut summaries: Vec<SessionSummary>,
+    keep: fn(&SessionSummary) -> bool,
     after: Option<&Cursor<'_>>,
     limit: NonZeroUsize,
 ) -> CatalogPage {
     let limit = limit.get();
-    summaries
-        .retain(|summary| listable(summary) && after.is_none_or(|after| after.precedes(summary)));
+    summaries.retain(|summary| keep(summary) && after.is_none_or(|after| after.precedes(summary)));
     summaries.sort_by(|left, right| Cursor::at(left).cmp_list_order(&Cursor::at(right)));
     let next_cursor = summaries
         .get(limit)

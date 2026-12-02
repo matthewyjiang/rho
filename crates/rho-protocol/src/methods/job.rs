@@ -44,6 +44,14 @@ impl fmt::Display for JobId {
 }
 
 /// What a job runs. Protocol minors may add kinds.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.
+///
+/// A subagent run became a session of its own in 3.10, but clients key off
+/// [`JobKind::Subagent`], so a minor keeps it. Read what a job is to its
+/// parent from [`JobSummary::child`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -159,7 +167,8 @@ pub struct JobSummary {
     pub session: Option<SessionId>,
     /// The id of the subagent run a [`JobKind::Subagent`] job follows. For
     /// a run a session started, it names the run's artifact directory
-    /// under the daemon's rho home.
+    /// under the daemon's rho home. Goes at the next major with
+    /// [`JobKind::Subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     /// The workflow run a [`JobKind::Workflow`] job drives.
@@ -205,6 +214,78 @@ pub struct JobSummary {
     /// removes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree_stale: bool,
+    /// What the job is to the job that started it ([`Self::parent`]):
+    /// absent for a job a client started, and for a workflow run's drive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<ChildInfo>,
+}
+
+/// What a job is to the job that started it, as [`JobSummary::child`]
+/// says: one description for every child, whatever its [`JobKind`], with
+/// what a row for it shows without opening it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ChildInfo {
+    pub role: ChildRole,
+    /// The agent the child runs as, by id, as
+    /// [`super::SessionNewParams::agent`] takes it: a subagent's as its run
+    /// started, a started session's as it last opened or an `/agent:`
+    /// rebind moved it. Absent when the daemon does not know it, as for a
+    /// job an earlier daemon recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the child's turns, known whenever [`Self::agent`] is: rho's
+    /// own loop, or an agent of another runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
+}
+
+impl ChildInfo {
+    /// A child of `role` whose agent is not known.
+    pub fn new(role: ChildRole) -> Self {
+        Self {
+            role,
+            agent: None,
+            engine: None,
+        }
+    }
+
+    /// The child, running as `agent` on `engine`: the two are known
+    /// together.
+    pub fn running_as(self, agent: impl Into<String>, engine: super::AgentRuntime) -> Self {
+        Self {
+            agent: Some(agent.into()),
+            engine: Some(engine),
+            ..self
+        }
+    }
+}
+
+/// How a child job came to be, which says how it lives. Protocol minors may
+/// add roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ChildRole {
+    /// A subagent the `agent` tool of its parent, a session or another
+    /// subagent, started: its result returns into the turn that started it,
+    /// nobody attends it, and its session is owned, deleted with the
+    /// parent's ([`super::SESSION_OWNED`] lists it).
+    Delegated,
+    /// A session its parent session started with session control, the
+    /// `sessions` tool: kept and listed on its own, it can be prompted
+    /// again, and its parent is told when a turn it started ends.
+    Started,
+    /// An agent node of the workflow run its parent drives. Its session
+    /// belongs to the workflow run, so no session owns it and
+    /// [`super::SESSION_OWNED`] never lists it.
+    WorkflowNode,
+    /// A role a newer daemon sends that this crate does not know. Reading
+    /// it leniently keeps the rest of the job list usable; daemons never
+    /// send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 impl JobSummary {

@@ -27,6 +27,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         live: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
     }
 }
 

@@ -42,13 +42,15 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
     // A drive marks its run finished before its job ends, so a job read
     // first that has ended is already in the tracker read second.
     let records = registry.list();
+    let parents = wire::ParentJob::of(&records);
     let undelivered = sessions.undelivered_workflow_runs();
     let in_use = sessions.worktrees_in_use(&records);
     let now = jobs::unix_now();
     JobListResponse {
         jobs: records
             .into_iter()
-            .map(|record| {
+            .zip(parents)
+            .map(|(record, parent)| {
                 let queue = sessions.subagents().queue_place(&record.id);
                 let live = match &record.subject {
                     JobSubject::Session { session } => sessions.session_live(session),
@@ -63,7 +65,7 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
                     JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
                 };
                 let worktree_stale = worktree_stale(&record, &in_use, now);
-                wire::job_summary(record, queue, &undelivered, live, worktree_stale)
+                wire::job_summary(record, parent, queue, &undelivered, live, worktree_stale)
             })
             .collect(),
     }

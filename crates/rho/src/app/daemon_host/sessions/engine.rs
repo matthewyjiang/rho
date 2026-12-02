@@ -14,6 +14,7 @@ use rho_protocol::{RpcError, SessionCapability};
 use rho_sdk::SessionId;
 
 use super::{acp_turns::AcpTurns, capabilities};
+use crate::app::daemon_host::jobs::JobAgent;
 use crate::{
     agent::AgentRuntime, app::session_runtime::SessionRuntime, session::SessionPersistence,
 };
@@ -61,6 +62,19 @@ impl Engine {
         match self {
             Self::Rho(runtime) => runtime.has_background_work(),
             Self::Acp(_) => false,
+        }
+    }
+
+    /// The agent the session runs as now, and what runs it, as its job
+    /// records them.
+    pub(super) fn job_agent(&self) -> JobAgent {
+        let id = match self {
+            Self::Rho(runtime) => runtime.agent_id().as_str().to_owned(),
+            Self::Acp(turns) => turns.agent_id().to_owned(),
+        };
+        JobAgent {
+            id,
+            engine: self.runtime().into(),
         }
     }
 

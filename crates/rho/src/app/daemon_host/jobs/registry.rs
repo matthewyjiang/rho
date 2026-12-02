@@ -12,8 +12,8 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
-    TurnEnd, TurnRecord,
+    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
+    Keeping, TurnEnd, TurnRecord,
 };
 use crate::{
     caller_context::{Access, CallerContext},
@@ -378,6 +378,20 @@ impl JobRegistry {
         let grant = record.held(grant);
         if record.grant != grant {
             record.grant = grant;
+            persist(&self.store, record);
+        }
+    }
+
+    /// Records that job `id` runs as `agent` now: the session it writes
+    /// opened, or an `/agent:` rebind moved it to another agent. Not a
+    /// transition: `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_agent(&self, id: &JobId, agent: JobAgent) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.agent.as_ref() != Some(&agent) {
+            record.agent = Some(agent);
             persist(&self.store, record);
         }
     }

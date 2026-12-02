@@ -1,7 +1,7 @@
 //! The host's types as `rho-protocol` sends them. The registry's types stay
 //! the host's own, so its record files and the wire can change apart.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rho_protocol as wire;
 
@@ -96,9 +96,11 @@ pub(super) fn state_event(moved: &Moved) -> wire::SessionEvent {
 /// capacity, if it does. `undelivered` names the workflow runs whose result
 /// a session has yet to be given, and `live` is what the daemon follows of
 /// the job, if it streams the job's session. `worktree_stale` is whether
-/// its worktree is stale (see `sessions::worktree_stale`).
+/// its worktree is stale (see `sessions::worktree_stale`). `parent_job` is
+/// what the job's parent is, as [`ParentJob::of`] says.
 pub(super) fn job_summary(
     record: JobRecord,
+    parent_job: ParentJob,
     queue: Option<QueuePlace>,
     undelivered: &HashSet<String>,
     live: Option<wire::JobLive>,
@@ -120,9 +122,17 @@ pub(super) fn job_summary(
         worktree,
         worktree_removed_at: _,
         resume_after_restart: _,
+        agent,
         keeping: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
+    let child = child_role(&subject, parent_job).map(|role| {
+        let child = wire::ChildInfo::new(role);
+        match agent {
+            Some(agent) => child.running_as(agent.id, agent.engine),
+            None => child,
+        }
+    });
     // A session job's worktree is the record's; a subagent run's, its
     // subject's.
     let (kind, run, workflow_run, worktree) = match subject {
@@ -160,6 +170,62 @@ pub(super) fn job_summary(
         live,
         worktree,
         worktree_stale,
+        child,
+    }
+}
+
+/// A job's parent, as far as what the job is to it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParentJob {
+    /// The job has none: a client started it.
+    Client,
+    /// The job names a parent the daemon no longer knows.
+    Forgotten,
+    /// The parent drives a workflow run.
+    Workflow,
+    /// The parent runs agent turns: a session's, or a subagent's.
+    Agent,
+}
+
+impl ParentJob {
+    /// The parent of each of `records`, in their order.
+    pub(super) fn of(records: &[JobRecord]) -> Vec<Self> {
+        let kinds: HashMap<&JobId, Self> = records
+            .iter()
+            .map(|record| {
+                let kind = match record.subject {
+                    JobSubject::Workflow { .. } => Self::Workflow,
+                    JobSubject::Session { .. } | JobSubject::Subagent { .. } => Self::Agent,
+                };
+                (&record.id, kind)
+            })
+            .collect();
+        records
+            .iter()
+            .map(|record| match &record.parent {
+                None => Self::Client,
+                Some(parent) => kinds.get(parent).copied().unwrap_or(Self::Forgotten),
+            })
+            .collect()
+    }
+}
+
+/// What a job running `subject` is to its parent: `None` for a job a client
+/// started, and for a workflow run's drive. A subagent whose parent the
+/// daemon forgot is taken for a delegated one: retention never forgets a
+/// job a kept job descends from (`jobs/retention.rs`), so a workflow node's
+/// drive outlives it.
+fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole> {
+    match (subject, parent) {
+        (_, ParentJob::Client) | (JobSubject::Workflow { .. }, _) => None,
+        (
+            JobSubject::Session { .. },
+            ParentJob::Forgotten | ParentJob::Workflow | ParentJob::Agent,
+        ) => Some(wire::ChildRole::Started),
+        (JobSubject::Subagent { .. }, ParentJob::Workflow) => Some(wire::ChildRole::WorkflowNode),
+        (JobSubject::Subagent { .. }, ParentJob::Forgotten | ParentJob::Agent) => {
+            Some(wire::ChildRole::Delegated)
+        }
     }
 }
 
@@ -190,3 +256,7 @@ impl From<QueuePlace> for wire::QueuePlace {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod tests;

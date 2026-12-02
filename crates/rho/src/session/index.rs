@@ -21,7 +21,7 @@ mod connection;
 pub(super) use connection::{open_index, sync_committed_writes};
 #[path = "index_list.rs"]
 mod list;
-pub(super) use list::{list_all_sessions, summaries_matching_id_prefix};
+pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
@@ -113,37 +113,6 @@ pub(super) fn matching_sessions_any_workspace(
         .filter(|(path, _)| path.exists())
         .collect();
     Ok(prefer_exact(matches, id_prefix, path_id))
-}
-
-/// The saved sessions, in any workspace, whose header names `parent` (id
-/// and workspace) as the session that started them, oldest first. Rows
-/// whose file is gone are skipped.
-pub(super) fn child_sessions(
-    session_root: &Path,
-    parent: &SessionTarget,
-) -> anyhow::Result<Vec<SessionTarget>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
-    let mut statement = connection.prepare(
-        "select cwd, id, path
-         from sessions
-         where parent_workspace_key = ?1 and parent_id = ?2
-         order by created_at asc, id asc",
-    )?;
-    let rows = statement.query_map(params![workspace_key(&parent.cwd), parent.id], |row| {
-        let cwd: String = row.get(0)?;
-        let id: String = row.get(1)?;
-        let path: String = row.get(2)?;
-        Ok((SessionTarget::new(id, cwd), PathBuf::from(path)))
-    })?;
-    Ok(rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|(_, path)| path.exists())
-        .map(|(target, _)| target)
-        .collect())
 }
 
 /// Runs a `select path` query and returns the paths whose files still exist.

@@ -93,6 +93,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
     }
 }
 

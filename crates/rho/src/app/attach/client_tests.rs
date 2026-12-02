@@ -25,6 +25,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>, session: Option<&str>) -> 
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
     }
 }
 

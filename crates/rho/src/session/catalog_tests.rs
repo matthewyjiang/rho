@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
-use super::{list_in_root, page, Cursor, DEFAULT_PAGE_SIZE};
-use crate::session::{layout::session_dir_in_root, Session as StoredSession, SessionSummary};
+use super::{list_in_root, listable, owned_in_root, page, Cursor, DEFAULT_PAGE_SIZE};
+use crate::session::{
+    layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
+    SessionSummary, SessionTarget,
+};
 
 fn summary(id: &str, cwd: &Path, updated_at: u64, message_count: u64) -> SessionSummary {
     SessionSummary {
@@ -69,7 +72,7 @@ fn following_cursors_lists_each_resumable_session_once() {
         let after = cursor
             .as_deref()
             .map(|cursor| Cursor::parse(cursor).unwrap());
-        let next = page(store.clone(), after.as_ref(), DEFAULT_PAGE_SIZE);
+        let next = page(store.clone(), listable, after.as_ref(), DEFAULT_PAGE_SIZE);
         pages += 1;
         listed.extend(
             next.sessions
@@ -169,5 +172,105 @@ fn a_workspace_lists_by_its_canonical_path() {
             session_dir_in_root(root.path(), &missing).exists()
         ),
         (vec![(saved_id, cwd)], Vec::new(), None, false)
+    );
+}
+
+/// A session saved as `id` in `cwd` under `root` with `provenance` and one
+/// user message, so it is listed when its listing shows it.
+fn saved(root: &Path, cwd: &Path, id: &str, provenance: SessionProvenance) {
+    let saved = StoredSession::create_with_id_in_root(root, cwd, id, None, provenance).unwrap();
+    saved
+        .append_message(&Message::user_text("list me"))
+        .unwrap();
+}
+
+// Covers: a session's owned sessions list as its subagents' and forks', in
+// any workspace, even one since removed, and one with no message yet, as
+// deleting the owner deletes them all; but not theirs, nor sessions it
+// started, which person lists show; an owner nothing is saved under is
+// none.
+// Owner: session catalog (owned listing)
+#[test]
+fn an_owner_lists_the_sessions_it_owns_and_no_others() {
+    let root = tempfile::tempdir().unwrap();
+    let (here, there, gone) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let here = crate::paths::canonicalize(here.path()).unwrap();
+    let there = crate::paths::canonicalize(there.path()).unwrap();
+    let gone_dir = crate::paths::canonicalize(gone.path()).unwrap();
+    let owner = SessionTarget::new("owner", &here);
+    let subagent = SessionTarget::new("subagent", &here);
+    let owned_by = |origin, parent: &SessionTarget| SessionProvenance {
+        origin,
+        parent: Some(parent.clone()),
+        started_by: None,
+    };
+    saved(root.path(), &here, "owner", SessionOrigin::Daemon.into());
+    saved(
+        root.path(),
+        &here,
+        "subagent",
+        owned_by(SessionOrigin::Subagent, &owner),
+    );
+    saved(
+        root.path(),
+        &there,
+        "fork",
+        owned_by(SessionOrigin::Fork, &owner),
+    );
+    saved(
+        root.path(),
+        &gone_dir,
+        "worktree",
+        owned_by(SessionOrigin::Subagent, &owner),
+    );
+    saved(
+        root.path(),
+        &here,
+        "nested",
+        owned_by(SessionOrigin::Subagent, &subagent),
+    );
+    let started = SessionProvenance {
+        origin: SessionOrigin::Daemon,
+        parent: None,
+        started_by: Some("owner".to_owned()),
+    };
+    saved(root.path(), &here, "started", started);
+    saved(root.path(), &here, "other", SessionOrigin::Daemon.into());
+    // A child saved before its first message.
+    StoredSession::create_with_id_in_root(
+        root.path(),
+        &here,
+        "empty",
+        None,
+        owned_by(SessionOrigin::Subagent, &owner),
+    )
+    .unwrap();
+    drop(gone);
+
+    let mut owned = owned_in_root(root.path(), "owner", None, DEFAULT_PAGE_SIZE)
+        .unwrap()
+        .expect("the owner is saved")
+        .sessions
+        .into_iter()
+        .map(|summary| (summary.id, summary.cwd))
+        .collect::<Vec<_>>();
+    owned.sort();
+    let unknown = owned_in_root(root.path(), "nobody", None, DEFAULT_PAGE_SIZE).unwrap();
+
+    assert_eq!(
+        (owned, unknown),
+        (
+            vec![
+                ("empty".to_owned(), here.clone()),
+                ("fork".to_owned(), there.clone()),
+                ("subagent".to_owned(), here.clone()),
+                ("worktree".to_owned(), gone_dir.clone()),
+            ],
+            None
+        )
     );
 }

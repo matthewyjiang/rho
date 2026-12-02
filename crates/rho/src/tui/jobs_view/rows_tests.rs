@@ -27,6 +27,7 @@ fn job(id: &str, kind: JobKind, state: JobState, workspace: &str) -> JobSummary 
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
     }
 }
 
@@ -217,6 +218,7 @@ fn a_worktree_session_lists_under_its_project_with_its_branch() {
                 ..worktree.clone()
             }),
             worktree_stale: true,
+            child: None,
             ..job(
                 "stale",
                 JobKind::Session,

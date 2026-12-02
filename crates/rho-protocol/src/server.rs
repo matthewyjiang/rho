@@ -39,11 +39,11 @@ use crate::{
         SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
         SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams,
         SessionMcpReloadResponse, SessionMcpResourceParams, SessionMcpResourceResponse,
-        SessionNewParams, SessionNewResponse, SessionObserveParams, SessionProcessesParams,
-        SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
-        SessionPromptSentParams, SessionPromptSentResponse, SessionPullRequestLinkParams,
-        SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
+        SessionNewParams, SessionNewResponse, SessionObserveParams, SessionOwnedParams,
+        SessionOwnedResponse, SessionProcessesParams, SessionProcessesResponse,
+        SessionPromptAnswer, SessionPromptParams, SessionPromptResponse, SessionPromptSentParams,
+        SessionPromptSentResponse, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
+        SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
         SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
         SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
         SessionReportParams, SessionReportResponse, SessionRewindParams,
@@ -58,7 +58,7 @@ use crate::{
         SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
         SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
         SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
+        SESSION_OBSERVE, SESSION_OWNED, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
         SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
         SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_REWIND,
         SESSION_REWIND_PREVIEW, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
@@ -655,6 +655,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionListDetailedResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_LIST_DETAILED)
+    }
+
+    /// Answers `rho/session/owned`: a page of the saved sessions one
+    /// session owns, which [`Self::list_sessions`] leaves out.
+    fn list_owned_sessions(
+        &self,
+        params: SessionOwnedParams,
+    ) -> impl Future<Output = Result<SessionOwnedResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_OWNED)
     }
 
     /// Answers `rho/session/search`: a page of the saved sessions

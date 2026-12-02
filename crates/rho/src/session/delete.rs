@@ -415,8 +415,9 @@ impl<'a> BatchDelete<'a> {
             index::sync_workspace(self.session_root, &resolved.cwd)?;
         }
         let parent = SessionTarget::new(resolved.id.clone(), resolved.cwd.clone());
-        Ok(index::child_sessions(self.session_root, &parent)?
+        Ok(index::child_summaries(self.session_root, &parent)?
             .into_iter()
+            .map(|child| SessionTarget::new(child.id, child.cwd))
             .filter(|child| {
                 let key = (workspace_key(&child.cwd), child.id.clone());
                 !self.deleting.contains(&key) && !self.removed.contains(&key)

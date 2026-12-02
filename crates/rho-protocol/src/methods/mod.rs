@@ -47,6 +47,7 @@
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
+//! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
@@ -182,11 +183,12 @@ pub use browser::{
     BROWSER_WATCH,
 };
 pub use catalog::{
-    DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,
-    SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse, SessionListParams,
-    SessionListResponse, SessionRenameParams, SessionRenameResponse, SessionSearchHit,
-    SessionSearchParams, SessionSearchResponse, SessionSummary, SESSION_DELETE, SESSION_LIST,
-    SESSION_LIST_DETAILED, SESSION_RENAME, SESSION_SEARCH,
+    DeleteWork, DetailedSessionSummary, ExcerptRole, OwnedAs, OwnedSession, SearchExcerpt,
+    SearchLocation, SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse,
+    SessionListParams, SessionListResponse, SessionOwnedParams, SessionOwnedResponse,
+    SessionRenameParams, SessionRenameResponse, SessionSearchHit, SessionSearchParams,
+    SessionSearchResponse, SessionSummary, SESSION_DELETE, SESSION_LIST, SESSION_LIST_DETAILED,
+    SESSION_OWNED, SESSION_RENAME, SESSION_SEARCH,
 };
 pub use config::{
     Applies, ClientName, ConfigCategory, ConfigChangedParams, ConfigError, ConfigGetParams,
@@ -244,8 +246,9 @@ pub use inspect::{
     SESSION_REPORT,
 };
 pub use job::{
-    Budget, FinishedJobs, JobChangedParams, JobId, JobKind, JobListParams, JobListQuery,
-    JobListResponse, JobLive, JobState, JobSummary, JobUsage, QueuePlace, JOB_CHANGED, JOB_LIST,
+    Budget, ChildInfo, ChildRole, FinishedJobs, JobChangedParams, JobId, JobKind, JobListParams,
+    JobListQuery, JobListResponse, JobLive, JobState, JobSummary, JobUsage, QueuePlace,
+    JOB_CHANGED, JOB_LIST,
 };
 pub use login::{
     AuthLoginCancelParams, AuthLoginCancelResponse, AuthLoginFinishedParams, AuthLoginParams,
@@ -614,6 +617,7 @@ protocol! {
         SessionHooksReload = SESSION_HOOKS_RELOAD: SessionHooksReloadParams => SessionHooksReloadResponse,
         SessionList = SESSION_LIST: SessionListParams => SessionListResponse,
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
+        SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,

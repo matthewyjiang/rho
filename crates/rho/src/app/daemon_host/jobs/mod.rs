@@ -215,10 +215,24 @@ pub(super) struct JobRecord {
     /// which takes it (see [`JobRegistry::take_restart_interrupted`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) resume_after_restart: bool,
+    /// The agent the job runs as now, and what runs it: a subagent run's as
+    /// it started, a session job's as its session last opened or an
+    /// `/agent:` rebind moved it. `None` for a workflow's drive, and in a
+    /// record an earlier daemon wrote until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) agent: Option<JobAgent>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
     pub(super) keeping: Keeping,
+}
+
+/// An agent a job runs as, by id, and what runs its turns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct JobAgent {
+    pub(super) id: String,
+    /// Read leniently: a runtime a later daemon recorded reads as unknown.
+    pub(super) engine: rho_protocol::AgentRuntime,
 }
 
 /// Where a job's record lives.
@@ -357,6 +371,7 @@ impl JobRecord {
             worktree: None,
             worktree_removed_at: None,
             resume_after_restart: false,
+            agent: None,
             keeping: Keeping::Stored,
         }
     }

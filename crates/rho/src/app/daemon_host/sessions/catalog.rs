@@ -1,8 +1,8 @@
 //! The session catalog over the socket (#1670, #1667): `rho/session/list`
-//! and `rho/session/list_detailed`, `rho/session/rename`, and
-//! `rho/session/delete`, over the session store's catalog, titles, and
-//! delete, which ACP's `session/list` and `session/delete` and `rho
-//! sessions` use too.
+//! and `rho/session/list_detailed`, `rho/session/owned`,
+//! `rho/session/rename`, and `rho/session/delete`, over the session
+//! store's catalog, titles, and delete, which ACP's `session/list` and
+//! `session/delete` and `rho sessions` use too.
 //!
 //! A rename tells a loaded session's attached clients the new title. A
 //! delete must unload a loaded session first, since its runtime holds the
@@ -20,8 +20,8 @@ use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 
 use rho_protocol::{
     self as wire, DetachReason, ErrorCode, RpcError, SessionDeleteParams, SessionDeleteResponse,
-    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionRenameParams,
-    SessionRenameResponse,
+    SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionOwnedParams,
+    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse,
 };
 use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
@@ -40,7 +40,7 @@ use crate::{
     app::daemon_host::jobs::SessionJob,
     session::{
         catalog::{self, CatalogError},
-        ExactDelete, NoSessionFound, Session as StoredSession, SessionSummary,
+        ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
     },
 };
 
@@ -82,16 +82,41 @@ impl Sessions {
             Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
         })
         .await?
-        .map_err(|error| match error {
-            CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => {
-                invalid(error.to_string())
-            }
-            CatalogError::Store(error) => store_failed("list the sessions", &error),
-        })?;
+        .map_err(catalog_failed("list the sessions"))?;
         Ok(SessionListDetailedResponse::new(
             page.sessions.into_iter().map(summary_to_wire).collect(),
             page.next_cursor,
         ))
+    }
+
+    /// One page of the saved sessions session `params.session` owns, newest
+    /// first: its subagents' and forks', which [`Self::list`] leaves out.
+    pub(in crate::app::daemon_host) async fn list_owned(
+        &self,
+        params: SessionOwnedParams,
+    ) -> Result<SessionOwnedResponse, RpcError> {
+        let owner = parse_session(&params.session)?;
+        let limit = page_size(params.limit)?;
+        let cursor = params.cursor;
+        let listed = {
+            let owner = owner.clone();
+            store_blocking("list the sessions a session owns", move || {
+                Ok(catalog::owned(owner.as_str(), cursor.as_deref(), limit))
+            })
+            .await?
+        };
+        let page = listed
+            .map_err(catalog_failed("list the sessions a session owns"))?
+            .ok_or_else(|| not_found(&owner))?;
+        let sessions = page
+            .sessions
+            .into_iter()
+            .map(|summary| {
+                let owned_as = owned_as(summary.origin);
+                wire::OwnedSession::new(summary_to_wire(summary), owned_as)
+            })
+            .collect();
+        Ok(SessionOwnedResponse::new(sessions, page.next_cursor))
     }
 
     /// Saves a session's title, then tells the clients attached to it, if
@@ -492,6 +517,31 @@ fn page_size(limit: Option<NonZeroU32>) -> Result<NonZeroUsize, RpcError> {
 
 /// `summary` as `rho/session/list_detailed` sends it; its `summary` is what
 /// `rho/session/list` sends.
+/// The error a listing that failed to `action` answers.
+fn catalog_failed(action: &'static str) -> impl Fn(CatalogError) -> RpcError {
+    move |error| match error {
+        CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => invalid(error.to_string()),
+        CatalogError::Store(error) => store_failed(action, &error),
+    }
+}
+
+/// What an owned session saved by a host of `origin` is to its owner.
+fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
+    match origin {
+        Some(SessionOrigin::Subagent) => wire::OwnedAs::Subagent,
+        Some(SessionOrigin::Fork) => wire::OwnedAs::Fork,
+        Some(
+            SessionOrigin::Interactive
+            | SessionOrigin::Acp
+            | SessionOrigin::Daemon
+            | SessionOrigin::Run
+            | SessionOrigin::WorkflowNode
+            | SessionOrigin::Unknown,
+        )
+        | None => wire::OwnedAs::Unknown,
+    }
+}
+
 pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionSummary {
     let SessionSummary {
         id,

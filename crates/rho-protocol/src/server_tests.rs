@@ -2025,6 +2025,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         live: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
     }
 }
 
