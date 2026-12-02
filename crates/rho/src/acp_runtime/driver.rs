@@ -23,9 +23,10 @@ use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
         CancelNotification, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
-        NewSessionRequest, NewSessionResponse, RequestPermissionOutcome, RequestPermissionRequest,
-        RequestPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
-        SessionNotification, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus,
+        Meta, NewSessionRequest, NewSessionResponse, RequestPermissionOutcome,
+        RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
+        ResumeSessionResponse, SessionNotification, SessionUpdate, ToolCallContent, ToolCallId,
+        ToolCallStatus,
     },
     v1::{ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
@@ -135,14 +136,17 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
     } = context;
     let attendance = Attendance::of(person);
-    // The guard ends the server's calls however the run ends.
-    let (served, _ends_calls) = tools.map(Served::new).unzip();
+    let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    // The guard ends the server's calls however the run ends. Its calls
+    // draw their cards through the run's events.
+    let (served, _ends_calls) = tools
+        .map(|tools| Served::new(tools, events_tx.clone()))
+        .unzip();
     let mcp = served.clone();
     // Reborrow so a post-connection cancel outcome can still render.
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let policy = Arc::new(Mutex::new(policy));
     let extension_policy = Arc::clone(&policy);
-    let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let extension_tx = events_tx.clone();
     let outcome = Client.v1()
         .name("rho")
@@ -393,6 +397,13 @@ async fn turns<P: AcpAgentPolicy>(
             },
             message = session.read_update() => match message? {
                 SessionMessage::Message(dispatch) => {
+                    // What a served call drew before the agent heard its
+                    // result goes first, so the agent's end of the call
+                    // finds the call's card drawn. A call draws before it
+                    // answers, and the agent ends the call only after the
+                    // answer, so its cards are queued by the time this
+                    // message is read.
+                    while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                     let asking = Asker { person, cancellation, cancelled_by_us };
                     asks.extend(dispatch_update(dispatch.into_raw(), Deciders { policy, served }, renderer, sink, &mut tracking, asking, events_tx).await?);
                     if tracking.turn_live && !cancelled_by_us {
@@ -528,10 +539,16 @@ struct Deciders<'p, P> {
 }
 
 impl<P: AcpAgentPolicy> Deciders<'_, P> {
-    fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
+    /// Whether the agent's tool call whose `_meta` is `meta` calls a tool
+    /// the run serves.
+    fn serves(&self, meta: Option<&Meta>) -> bool {
         // The tools are asked outside the policy's lock.
-        let named = self.policy.lock().expect("ACP policy").agent_tool(request);
-        if named.is_some_and(|name| self.served.is_some_and(|served| served.serves(name))) {
+        let named = self.policy.lock().expect("ACP policy").agent_tool(meta);
+        named.is_some_and(|name| self.served.is_some_and(|served| served.serves(name)))
+    }
+
+    fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
+        if self.serves(request.tool_call.meta.as_ref()) {
             return PermissionDecision::AllowOnce;
         }
         self.policy
@@ -578,7 +595,14 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
                     )]);
                 }
             }
-            render(renderer, sink, AgentEvent::from(update));
+            let event = match update {
+                // A served call draws its own card.
+                SessionUpdate::ToolCall(call) if deciders.serves(call.meta.as_ref()) => {
+                    AgentEvent::ServedToolCall(Box::new(call))
+                }
+                update => AgentEvent::from(update),
+            };
+            render(renderer, sink, event);
             Ok(())
         })
         .await

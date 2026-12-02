@@ -251,11 +251,8 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
     /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool:
     /// `mcp__<server>__<tool>`. `strictMcpConfig` keeps every server but
     /// the run's own out, so one named for Rho's server is Rho's.
-    fn agent_tool<'a>(&self, request: &'a RequestPermissionRequest) -> Option<&'a str> {
-        request
-            .tool_call
-            .meta
-            .as_ref()?
+    fn agent_tool<'a>(&self, meta: Option<&'a Meta>) -> Option<&'a str> {
+        meta?
             .get("claudeCode")?
             .get("toolName")?
             .as_str()?

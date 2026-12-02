@@ -250,6 +250,7 @@ impl AttachmentApp {
                 | AttachmentEvent::Usage(_)
                 | AttachmentEvent::ModelCallCompleted { .. }
                 | AttachmentEvent::StepStarted
+                | AttachmentEvent::ToolContent { .. }
         ) {
             self.invalidate_painted();
         }
@@ -296,6 +297,9 @@ impl AttachmentApp {
             AttachmentEvent::ToolFinished { key, presentation } => {
                 self.finish_pending_tool(key, presentation);
             }
+            // A surface or a tab is a daemon client's to draw; the attach
+            // view shows the call's card alone.
+            AttachmentEvent::ToolContent { .. } => {}
             AttachmentEvent::Notice(notice) => self.transcript.push(Entry::Notice(notice)),
             AttachmentEvent::Plan(entries) => {
                 let key = Some(EXTERNAL_PLAN_KEY.to_owned());

@@ -15,8 +15,9 @@
 //! The agent gets `questionnaire`, `process`, `agent` and `agents`,
 //! `sessions` without recall (it compacts its own context), `workflow`,
 //! `rho`, `skill`, the browser tools, the pull request links,
-//! `fetch_content` and `get_search_content`. It keeps its own files, shell,
-//! web search and plan. What needs rho's own loop (`codemode`,
+//! `fetch_content` and `get_search_content`, and `ui` where the session's
+//! clients draw A2UI surfaces, as a Rho session gets it. It keeps its own
+//! files, shell, web search and plan. What needs rho's own loop (`codemode`,
 //! `tool_search`, plan exit, MCP reloads) stays out, as does what needs the
 //! daemon to wake the session (`watch_pull_request`): nothing tells the
 //! agent of its children's completions, which it reads with `agents`.
@@ -29,8 +30,14 @@
 //! which reads what the web gave, needs `WebFetch`; `fetch_content`, which
 //! also reads GitHub signed in with the session's token and clones with
 //! `git`, needs both.
+//!
+//! Each call draws the card a Rho session draws for its call of the same
+//! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
+//! session's A2UI surfaces are the served tools': a client's action on
+//! one reaches the `ui` call waiting on it ([`ServedTools::surfaces`]), and
+//! one no call waits on is refused, since no turn would deliver it.
 
-use std::{collections::HashSet, ffi::OsString, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use rho_sdk::{
     tool::{Tool, ToolInvocationSource},
@@ -62,21 +69,24 @@ use crate::{
     session_environment::SessionEnvironment,
     tools::{
         sdk_registry::{AppToolSet, DelegationConfig, ToolCaller, ToolSetOptions},
+        ui::{SurfaceHost, UnawaitedActions},
         workflow_tracker::WorkflowRunTracker,
     },
 };
 
 mod calls;
+mod cards;
 
 pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
-use calls::{TurnCalls, TurnHost};
+use calls::{ToolsByName, TurnCalls, TurnHost};
 
 /// The capabilities whose tools the agent is served, as far as the
 /// session's config leaves them, each with the Claude tools a definition
 /// must list, bare, for its agent to get them: none for a tool that only
 /// reaches the person or reads rho's own state and the skills rho lists.
-const SERVED: [(ToolCapability, &[&str]); 12] = [
+const SERVED: [(ToolCapability, &[&str]); 13] = [
     (ToolCapability::Questionnaire, &[]),
+    (ToolCapability::Ui, &[]),
     (ToolCapability::Rho, &[]),
     (ToolCapability::Skill, &[]),
     (ToolCapability::PullRequests, &[]),
@@ -94,13 +104,22 @@ const SERVED: [(ToolCapability, &[&str]); 12] = [
     (ToolCapability::FetchContent, &["Bash", "WebFetch"]),
 ];
 
+/// Whether a session's clients draw A2UI surfaces, which `ui` shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceSupport {
+    Available,
+    Unavailable,
+}
+
 /// What the agent of a Claude definition with `claude_tools` is served of
-/// `available`, the host tools the session's config leaves it, on a client
-/// that shows `questions` or not: no wider grant than its definition's. A
-/// grant counts only bare: `Bash(git *)` runs some commands, not any.
+/// `available`, the host tools the session's config leaves it, on clients
+/// that show `questions` and draw `surfaces` or not: no wider grant than
+/// its definition's. A grant counts only bare: `Bash(git *)` runs some
+/// commands, not any.
 fn served_capabilities(
     available: &AgentCapabilities,
     questions: QuestionSupport,
+    surfaces: SurfaceSupport,
     claude_tools: &[String],
 ) -> AgentCapabilities {
     let granted = |grant: &str| claude_tools.iter().any(|tool| tool == grant);
@@ -115,6 +134,12 @@ fn served_capabilities(
                 // A client that shows no questions gets no tool that asks
                 // them.
                 QuestionSupport::Unavailable => *capability != ToolCapability::Questionnaire,
+            })
+            .filter(|capability| match surfaces {
+                SurfaceSupport::Available => true,
+                // Clients that draw no surfaces get no `ui`, as in a Rho
+                // session.
+                SurfaceSupport::Unavailable => *capability != ToolCapability::Ui,
             })
             .collect(),
     )
@@ -131,6 +156,8 @@ pub(super) struct ToolsSetup<'a> {
     /// The host tools the session's config leaves it.
     pub(super) available: AgentCapabilities,
     pub(super) questions: QuestionSupport,
+    /// The session's A2UI surfaces, when its clients draw them.
+    pub(super) surfaces: Option<SurfaceHost>,
 }
 
 impl ToolsSetup<'_> {
@@ -161,9 +188,15 @@ impl ToolsSetup<'_> {
             services,
             available,
             questions,
+            surfaces,
         } = self;
         let cwd = file.cwd().to_path_buf();
-        let capabilities = served_capabilities(&available, questions, claude_tools);
+        let surface_support = match surfaces {
+            Some(_) => SurfaceSupport::Available,
+            None => SurfaceSupport::Unavailable,
+        };
+        let capabilities =
+            served_capabilities(&available, questions, surface_support, claude_tools);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(
@@ -181,6 +214,7 @@ impl ToolsSetup<'_> {
         let options = ToolSetOptions::new(capabilities)
             .caller(ToolCaller::ExternalAgent)
             .environment(environment.clone())
+            .surfaces(surfaces)
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
@@ -198,6 +232,11 @@ impl ToolsSetup<'_> {
                 environment.clone(),
             ));
         let set = AppToolSet::new(&config, diagnostics, options);
+        if let Some(surfaces) = set.surfaces() {
+            // No turn delivers an action no `ui` call waits on: the agent's
+            // runtime takes no message between its turns yet.
+            surfaces.set_unawaited_actions(UnawaitedActions::Refused);
+        }
         set.bind_session_search(id.as_str());
         if let Some(manager) = set.subagents() {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
@@ -205,7 +244,27 @@ impl ToolsSetup<'_> {
         set.workflow_tracker().bind_parent_session(id.to_string());
         let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
-        let names = served.iter().map(|tool| tool.spec().name).collect();
+        // A description past what Claude keeps reaches the model cut; the
+        // `agent` tool's lists the user's agents, which can run past it.
+        for tool in listed.iter() {
+            let chars = tool
+                .description
+                .as_deref()
+                .map_or(0, |text| text.chars().count());
+            if chars > CLAUDE_MCP_DESCRIPTION_LIMIT {
+                tracing::warn!(
+                    session = %id,
+                    tool = %tool.name,
+                    chars,
+                    limit = CLAUDE_MCP_DESCRIPTION_LIMIT,
+                    "a served tool's description is longer than Claude Code keeps; the rest is cut"
+                );
+            }
+        }
+        let by_name: HashMap<String, Arc<dyn Tool>> = served
+            .iter()
+            .map(|tool| (tool.spec().name, Arc::clone(tool)))
+            .collect();
         let workspace = WorkspaceOptions { root: cwd.clone() }
             .build_workspace(&AddedDirs::default())
             .map_err(|error| format!("could not open the session's workspace: {error}"));
@@ -213,7 +272,7 @@ impl ToolsSetup<'_> {
             set,
             served,
             listed,
-            names: Arc::new(names),
+            by_name: Arc::new(by_name),
             session: id.clone(),
             workspace,
             cwd,
@@ -224,6 +283,15 @@ impl ToolsSetup<'_> {
         })
     }
 }
+
+/// The longest MCP tool description Claude Code keeps whole; it cuts the
+/// rest. Receipt: the Claude Agent SDK bundled with claude-agent-acp
+/// 0.114.0 (`@anthropic-ai/claude-agent-sdk-linux-x64/claude`) caps a
+/// description at `Q3r = 4096` characters by default, `Z3r = 16384` for a
+/// tool its tool search defers (`Jle(deferred)`), unless
+/// `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` says otherwise. Whether a tool
+/// is deferred is Claude's choice, so every served tool fits the default.
+pub(super) const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
 
 /// `tool` as an MCP server lists it.
 fn listed(tool: &Arc<dyn Tool>) -> rmcp::model::Tool {
@@ -241,7 +309,7 @@ pub(super) struct ServedTools {
     set: AppToolSet,
     served: Vec<Arc<dyn Tool>>,
     listed: Arc<[rmcp::model::Tool]>,
-    names: Arc<HashSet<String>>,
+    by_name: ToolsByName,
     session: SessionId,
     cwd: PathBuf,
     /// The workspace calls run in, or why the session has none.
@@ -291,6 +359,12 @@ impl ServedTools {
         ServedToolGuide { tools, skills }
     }
 
+    /// The session's A2UI surfaces, when it serves `ui`: what its calls
+    /// showed, and where a client's action on one goes.
+    pub(super) fn surfaces(&self) -> Option<SurfaceHost> {
+        self.set.surfaces().cloned()
+    }
+
     /// The tools for one turn in `mode`, whose commands find executables on
     /// `search_path`.
     pub(super) async fn turn(
@@ -303,7 +377,8 @@ impl ServedTools {
         let (asks, asked) = mpsc::unbounded_channel();
         let calls = TurnCalls::new(
             Arc::clone(&self.listed),
-            Arc::clone(&self.names),
+            Arc::clone(&self.by_name),
+            self.cwd.clone(),
             host,
             asks,
         );

@@ -65,11 +65,14 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
     /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
-    /// name the server lists, that `request` asks to run, read the way this
-    /// agent names MCP tools. The driver approves an ask for a tool the run
-    /// serves without [`Self::decide_permission`]: the tools' owner decides
-    /// each call as it runs. `None` leaves every ask to the policy.
-    fn agent_tool<'a>(&self, _request: &'a RequestPermissionRequest) -> Option<&'a str> {
+    /// name the server lists, that the agent's tool call whose `_meta` is
+    /// `meta` runs, on its permission ask or its `tool_call` update, read
+    /// the way this agent names MCP tools. The driver approves an ask for a
+    /// tool the run serves without [`Self::decide_permission`], since the
+    /// tools' owner decides each call as it runs, and holds back the
+    /// agent's card for its call, which the served call draws. `None`
+    /// leaves every ask to the policy and every card to the agent.
+    fn agent_tool<'a>(&self, _meta: Option<&'a Meta>) -> Option<&'a str> {
         None
     }
     /// The person approved the plan of a [`Asking::PlanExit`] ask into

@@ -3,7 +3,8 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, Cost, Plan, PlanEntryStatus, SessionUpdate, StopReason, ToolCallId, UsageUpdate,
+    ContentBlock, Cost, Plan, PlanEntryStatus, SessionUpdate, StopReason, ToolCall, ToolCallId,
+    ToolCallStatus, ToolCallUpdate, UsageUpdate,
 };
 use rho_protocol::{display::ToolCardStatus, PlanEntry, PlanStatus};
 use rho_sdk::model::ContextUsage;
@@ -19,14 +20,17 @@ use crate::{
 };
 
 use super::{
+    served::{ServedCalls, ServedState},
     tool_cards::{content_notice, finished_card, started_card, StartedTool},
-    AgentEvent,
+    AgentEvent, ServedCard,
 };
 
-/// Bound on tool calls retained while in flight. Carried over from the deleted
-/// Cursor `-p` mapper: its spike peaked at 33 sequential calls, and parallel
-/// fan-out inside one turn is the only way to exceed this. Overflow only loses
-/// update enrichment and is announced with a notice.
+/// Bound on tool calls retained while in flight, the calls of served tools
+/// the renderer tracks (`served.rs`) included. Carried over from the
+/// deleted Cursor `-p` mapper: its spike peaked at 33 sequential calls, and
+/// parallel fan-out inside one turn is the only way to exceed this. Overflow
+/// only loses update enrichment, or shows a served call's card as the
+/// agent's, and is announced with a notice.
 pub(crate) const MAX_ACTIVE_TOOLS: usize = 256;
 
 /// A reported session cost in US dollars, or why Rho cannot record it.
@@ -46,6 +50,9 @@ pub(crate) fn usd_cost(cost: &Cost) -> Result<f64, String> {
 #[derive(Debug)]
 pub(crate) struct EventRenderer {
     active_tools: HashMap<ToolCallId, StartedTool>,
+    /// The agent's calls of the tools the run serves it, which the served
+    /// calls draw instead.
+    served: ServedCalls,
     cwd: PathBuf,
     step_started: bool,
     result_text: String,
@@ -61,6 +68,7 @@ impl EventRenderer {
     pub(crate) fn new(cwd: PathBuf) -> Self {
         Self {
             active_tools: HashMap::new(),
+            served: ServedCalls::default(),
             cwd,
             step_started: false,
             result_text: String::new(),
@@ -81,10 +89,18 @@ impl EventRenderer {
         self.turns
     }
 
+    /// What the run's end shows: the calls of served tools still held,
+    /// as interrupted, since no served call will draw them now.
+    pub(crate) fn run_ended(&mut self) -> Vec<StreamEffect> {
+        self.release_held()
+    }
+
     pub(crate) fn render(&mut self, event: AgentEvent) -> Vec<StreamEffect> {
         match event {
             AgentEvent::Update(update) => self.render_update(*update),
             AgentEvent::TurnEnded(reason) => {
+                // The turn's held calls, which the agent never ran.
+                let mut effects = self.release_held();
                 self.turns += 1;
                 self.step_started = false;
                 self.result_segment_closed = true;
@@ -94,15 +110,139 @@ impl EventRenderer {
                     StopReason::MaxTurnRequests => "max_turn_requests",
                     StopReason::Refusal => "refusal",
                     StopReason::Cancelled => "cancelled",
-                    _ => return notice("acp: unhandled stop reason".into()),
+                    _ => {
+                        effects.extend(notice("acp: unhandled stop reason".into()));
+                        return effects;
+                    }
                 };
-                vec![StreamEffect::Status(StatusPatch {
+                effects.push(StreamEffect::Status(StatusPatch {
                     last_activity: Some(format!("turn ended: {label}")),
                     ..StatusPatch::default()
-                })]
+                }));
+                effects
             }
             AgentEvent::Notice(message) => notice(message),
+            AgentEvent::ServedToolCall(call) => self.render_served_call(*call),
+            AgentEvent::Served { call, card } => self.render_served(call, card),
         }
+    }
+
+    /// The agent announced `call` of a tool the run serves it: held, while
+    /// it runs, for the served call to draw. One the agent announces
+    /// already ended shows as the agent's, unless the served call drew it.
+    fn render_served_call(&mut self, call: ToolCall) -> Vec<StreamEffect> {
+        let id = call.tool_call_id.clone();
+        let drawn = matches!(self.served.state(&id), Some(ServedState::Drawn));
+        let (tool, notices) = started_card(&call, &self.cwd);
+        match tool.card.status {
+            ToolCardStatus::Running if drawn => {
+                self.result_segment_closed = true;
+                self.with_step_started(notices.into_iter().flat_map(notice).collect())
+            }
+            ToolCardStatus::Running => {
+                let held = matches!(self.served.state(&id), Some(ServedState::Held(_)));
+                if !held && !self.has_room() {
+                    // Past the budget: the agent's card shows, and says so,
+                    // until the served call draws its own.
+                    return self.render_update(SessionUpdate::ToolCall(call));
+                }
+                self.result_segment_closed = true;
+                self.served.set(id, ServedState::Held(tool));
+                // Its card waits; what it says of the protocol does not.
+                self.with_step_started(notices.into_iter().flat_map(notice).collect())
+            }
+            ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted if drawn => {
+                // The agent ended its card: the served call's stands.
+                self.result_segment_closed = true;
+                self.served.forget(&id);
+                self.with_step_started(notices.into_iter().flat_map(notice).collect())
+            }
+            ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted => {
+                let mut effects = Vec::new();
+                if self.has_tool_capacity(&mut effects) {
+                    self.served.set(id, ServedState::Released);
+                }
+                effects.extend(self.render_update(SessionUpdate::ToolCall(call)));
+                effects
+            }
+            // `Unknown`, which no ACP status maps to.
+            _ => self.render_update(SessionUpdate::ToolCall(call)),
+        }
+    }
+
+    /// Served call `call` drew `card`, on the agent's call's card: the
+    /// agent's card, if it showed as no served call's, is the served
+    /// call's from now on. One the agent ended before any served card is
+    /// dropped, so the card the agent closed stays closed.
+    fn render_served(&mut self, call: ToolCallId, card: ServedCard) -> Vec<StreamEffect> {
+        let mut effects = Vec::new();
+        match self.served.state(&call) {
+            Some(ServedState::Released) => {
+                if matches!(card, ServedCard::Finished { .. }) {
+                    // The served call's last card: nothing comes after it.
+                    self.served.forget(&call);
+                }
+                return Vec::new();
+            }
+            Some(ServedState::Held(_) | ServedState::Drawn) => {
+                self.served.set(call.clone(), ServedState::Drawn);
+            }
+            None => {
+                // Shown as the agent's past the budget: the slot it took
+                // is the served call's now.
+                let was_active = self.active_tools.remove(&call).is_some();
+                if was_active || self.has_tool_capacity(&mut effects) {
+                    self.served.set(call.clone(), ServedState::Drawn);
+                }
+            }
+        }
+        let key = call.to_string();
+        let (event, content) = match card {
+            ServedCard::Started(card) => {
+                self.result_segment_closed = true;
+                let event = AttachmentEvent::ToolStarted {
+                    key: Some(key.clone()),
+                    card,
+                };
+                (event, Vec::new())
+            }
+            ServedCard::Updated { card, content } => {
+                let event = AttachmentEvent::ToolUpdated {
+                    key: Some(key.clone()),
+                    card,
+                };
+                (event, content)
+            }
+            ServedCard::Finished {
+                presentation,
+                content,
+            } => {
+                let event = AttachmentEvent::ToolFinished {
+                    key: Some(key.clone()),
+                    presentation,
+                };
+                (event, content)
+            }
+        };
+        effects.push(StreamEffect::Attachment(event));
+        if !content.is_empty() {
+            effects.push(StreamEffect::Attachment(AttachmentEvent::ToolContent {
+                key,
+                content,
+            }));
+        }
+        self.with_step_started(effects)
+    }
+
+    /// Shows the calls of served tools still held as the agent's cards,
+    /// interrupted: no served call drew them, and none will now.
+    fn release_held(&mut self) -> Vec<StreamEffect> {
+        let mut effects = Vec::new();
+        for (id, mut tool) in self.served.release_held() {
+            tool.card.status = ToolCardStatus::Interrupted;
+            effects.extend(self.render_started(id, tool, Vec::new()));
+        }
+        effects
     }
 
     fn render_update(&mut self, update: SessionUpdate) -> Vec<StreamEffect> {
@@ -124,66 +264,10 @@ impl EventRenderer {
             },
             SessionUpdate::UserMessageChunk(_) => Vec::new(),
             SessionUpdate::ToolCall(call) => {
-                self.result_segment_closed = true;
-                let key = call.tool_call_id.clone();
                 let (tool, notices) = started_card(&call, &self.cwd);
-                let mut effects = notices.into_iter().flat_map(notice).collect::<Vec<_>>();
-                effects.push(StreamEffect::Attachment(AttachmentEvent::ToolStarted {
-                    key: Some(key.to_string()),
-                    card: tool.card.clone(),
-                }));
-                // Terminal initial snapshots still render as ToolStarted, but
-                // need no retained state unless an update follows.
-                match tool.card.status {
-                    ToolCardStatus::Running => {
-                        if self.active_tools.contains_key(&key)
-                            || self.has_tool_capacity(&mut effects)
-                        {
-                            self.active_tools.insert(key, tool);
-                        }
-                    }
-                    ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted => {
-                        self.active_tools.remove(&key);
-                    }
-                    // `Unknown`, which no ACP status maps to: never retained.
-                    _ => {
-                        self.active_tools.remove(&key);
-                    }
-                }
-                self.with_step_started(effects)
+                self.render_started(call.tool_call_id, tool, notices)
             }
-            SessionUpdate::ToolCallUpdate(update) => {
-                let key = update.tool_call_id.clone();
-                let known = self.active_tools.contains_key(&key);
-                let mut tool = self
-                    .active_tools
-                    .remove(&key)
-                    .unwrap_or_else(StartedTool::unknown);
-                let (card, notices) = finished_card(&mut tool, &update, &self.cwd);
-                let mut effects = notices.into_iter().flat_map(notice).collect::<Vec<_>>();
-                let finished = match card.status {
-                    ToolCardStatus::Ok | ToolCardStatus::Error => true,
-                    ToolCardStatus::Running | ToolCardStatus::Interrupted => false,
-                    // `Unknown`, which no ACP status maps to: never retained.
-                    _ => true,
-                };
-                let event = if finished {
-                    AttachmentEvent::ToolFinished {
-                        key: Some(key.to_string()),
-                        presentation: card.into(),
-                    }
-                } else {
-                    if known || self.has_tool_capacity(&mut effects) {
-                        self.active_tools.insert(key.clone(), tool);
-                    }
-                    AttachmentEvent::ToolUpdated {
-                        key: Some(key.to_string()),
-                        card,
-                    }
-                };
-                effects.push(StreamEffect::Attachment(event));
-                self.with_step_started(effects)
-            }
+            SessionUpdate::ToolCallUpdate(update) => self.render_tool_update(update),
             SessionUpdate::Plan(plan) => self.render_plan(plan),
             SessionUpdate::CurrentModeUpdate(mode) => vec![StreamEffect::Status(StatusPatch {
                 last_activity: Some(format!("mode: {}", mode.current_mode_id)),
@@ -195,6 +279,110 @@ impl EventRenderer {
             | SessionUpdate::SessionInfoUpdate(_) => Vec::new(),
             _ => notice("acp: unhandled session update".into()),
         }
+    }
+
+    /// Shows the agent's call `key` starting with card `tool`, after the
+    /// `notices` its snapshot raised.
+    fn render_started(
+        &mut self,
+        key: ToolCallId,
+        tool: StartedTool,
+        notices: Vec<String>,
+    ) -> Vec<StreamEffect> {
+        self.result_segment_closed = true;
+        let mut effects = notices.into_iter().flat_map(notice).collect::<Vec<_>>();
+        effects.push(StreamEffect::Attachment(AttachmentEvent::ToolStarted {
+            key: Some(key.to_string()),
+            card: tool.card.clone(),
+        }));
+        // Terminal initial snapshots still render as ToolStarted, but
+        // need no retained state unless an update follows.
+        match tool.card.status {
+            ToolCardStatus::Running => {
+                if self.active_tools.contains_key(&key) || self.has_tool_capacity(&mut effects) {
+                    self.active_tools.insert(key, tool);
+                }
+            }
+            ToolCardStatus::Ok | ToolCardStatus::Error | ToolCardStatus::Interrupted => {
+                self.active_tools.remove(&key);
+            }
+            // `Unknown`, which no ACP status maps to: never retained.
+            _ => {
+                self.active_tools.remove(&key);
+            }
+        }
+        self.with_step_started(effects)
+    }
+
+    /// Shows the agent's `update` of one of its calls. A served call's
+    /// card shows what the agent's would, and more: the agent's shows only
+    /// for a call it ends before a served call drew it.
+    fn render_tool_update(&mut self, update: ToolCallUpdate) -> Vec<StreamEffect> {
+        let key = update.tool_call_id.clone();
+        let ends = ends(&update);
+        match self.served.state(&key) {
+            Some(ServedState::Drawn) => {
+                if ends {
+                    self.served.forget(&key);
+                }
+                return Vec::new();
+            }
+            Some(ServedState::Held(_)) if !ends => {
+                let notices = self
+                    .served
+                    .held_mut(&key)
+                    .map(|tool| finished_card(tool, &update, &self.cwd).1)
+                    .unwrap_or_default();
+                // Its card waits; what it says of the protocol does not.
+                return self.with_step_started(notices.into_iter().flat_map(notice).collect());
+            }
+            Some(ServedState::Held(_)) => {
+                // Shown as the agent's after all, through the path any of
+                // its calls takes; a served card that comes later is
+                // dropped.
+                if let Some(tool) = self.served.release(&key) {
+                    let mut effects = self.render_started(key, tool, Vec::new());
+                    effects.extend(self.render_agent_update(update));
+                    return effects;
+                }
+            }
+            Some(ServedState::Released) | None => {}
+        }
+        self.render_agent_update(update)
+    }
+
+    /// Shows the agent's `update` of a call whose card is the agent's.
+    fn render_agent_update(&mut self, update: ToolCallUpdate) -> Vec<StreamEffect> {
+        let key = update.tool_call_id.clone();
+        let known = self.active_tools.contains_key(&key);
+        let mut tool = self
+            .active_tools
+            .remove(&key)
+            .unwrap_or_else(StartedTool::unknown);
+        let (card, notices) = finished_card(&mut tool, &update, &self.cwd);
+        let mut effects = notices.into_iter().flat_map(notice).collect::<Vec<_>>();
+        let finished = match card.status {
+            ToolCardStatus::Ok | ToolCardStatus::Error => true,
+            ToolCardStatus::Running | ToolCardStatus::Interrupted => false,
+            // `Unknown`, which no ACP status maps to: never retained.
+            _ => true,
+        };
+        let event = if finished {
+            AttachmentEvent::ToolFinished {
+                key: Some(key.to_string()),
+                presentation: card.into(),
+            }
+        } else {
+            if known || self.has_tool_capacity(&mut effects) {
+                self.active_tools.insert(key.clone(), tool);
+            }
+            AttachmentEvent::ToolUpdated {
+                key: Some(key.to_string()),
+                card,
+            }
+        };
+        effects.push(StreamEffect::Attachment(event));
+        self.with_step_started(effects)
     }
 
     /// Records the agent's whole plan as it stands, which replaces the one
@@ -261,16 +449,29 @@ impl EventRenderer {
     }
 
     /// Losing enrichment is fail-soft, but the budget must be visible.
-    fn has_tool_capacity(&self, effects: &mut Vec<StreamEffect>) -> bool {
-        let asked = self.active_tools.len() + 1;
-        if asked <= MAX_ACTIVE_TOOLS {
-            true
-        } else {
-            effects.extend(notice(format!(
-                "acp: active tool budget {MAX_ACTIVE_TOOLS}, requested {asked}; card renders without retained update state"
-            )));
-            false
+    fn has_tool_capacity(&mut self, effects: &mut Vec<StreamEffect>) -> bool {
+        if self.has_room() {
+            return true;
         }
+        let asked = self.in_flight() + 1;
+        effects.extend(notice(format!(
+            "acp: active tool budget {MAX_ACTIVE_TOOLS}, requested {asked}; card renders without retained update state"
+        )));
+        false
+    }
+
+    /// Whether one more call fits [`MAX_ACTIVE_TOOLS`], making room by
+    /// forgetting a released served call if need be. Say so when not
+    /// ([`Self::has_tool_capacity`]).
+    fn has_room(&mut self) -> bool {
+        self.in_flight() < MAX_ACTIVE_TOOLS
+            || (self.served.forget_a_released() && self.in_flight() < MAX_ACTIVE_TOOLS)
+    }
+
+    /// The calls retained in flight: the agent's, and the served calls
+    /// tracked.
+    fn in_flight(&self) -> usize {
+        self.active_tools.len() + self.served.len()
     }
 
     fn with_step_started(&mut self, mut effects: Vec<StreamEffect>) -> Vec<StreamEffect> {
@@ -279,6 +480,16 @@ impl EventRenderer {
             effects.insert(0, StreamEffect::Attachment(AttachmentEvent::StepStarted));
         }
         effects
+    }
+}
+
+/// Whether `update` ends the agent's call.
+fn ends(update: &ToolCallUpdate) -> bool {
+    match update.fields.status {
+        Some(ToolCallStatus::Completed | ToolCallStatus::Failed) => true,
+        Some(ToolCallStatus::Pending | ToolCallStatus::InProgress) | None => false,
+        // A status a newer protocol adds.
+        Some(_) => false,
     }
 }
 

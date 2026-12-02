@@ -90,14 +90,19 @@ impl SessionBackground {
         }
     }
 
-    /// The background work of session `session_id`, which has none: no
-    /// tool of Rho's runs work of its own there, as in a session an agent of
-    /// another runtime runs.
-    pub(super) fn none(session_id: &str) -> Self {
+    /// The background work of session `session_id`, which an agent of
+    /// another runtime runs: none, since nothing reports its tools' work
+    /// to it, and nothing wakes it. Only `surfaces`, those of the `ui`
+    /// tool it is served, if any, take what its clients do on them.
+    pub(super) fn external(session_id: &str, surfaces: Option<SurfaceHost>) -> Self {
         Self {
             session_id: session_id.to_owned(),
+            // Holds `surfaces` out of what wakes the session.
             wait: BackgroundWait::HoldPrompt,
-            sources: Mutex::new(Sources::default()),
+            sources: Mutex::new(Sources {
+                surfaces,
+                ..Sources::default()
+            }),
             workflows: WorkflowRunTracker::new(),
             replaced: watch::Sender::new(0),
             dropped: CancellationToken::new(),

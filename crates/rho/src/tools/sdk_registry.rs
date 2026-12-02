@@ -423,7 +423,7 @@ impl AppToolSet {
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
-            tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone()));
+            tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone(), caller));
             tool_set.surfaces = Some(surfaces);
         }
         if let (true, Some(inbox)) = (

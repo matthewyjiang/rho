@@ -3,7 +3,7 @@ use agent_client_protocol::v1::schema::{
     ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use pretty_assertions::assert_eq;
-use rho_protocol::display::{ToolBody, ToolCard, ToolFact, ToolFamily, ToolHeader};
+use rho_protocol::display::{Presentation, ToolBody, ToolCard, ToolFact, ToolFamily, ToolHeader};
 
 use super::*;
 
@@ -384,5 +384,167 @@ fn result_text_is_the_last_assistant_segment() {
             renderer.render(event);
         }
         assert_eq!(renderer.result_text(), expected, "{name}");
+    }
+}
+
+// Covers: a call of a served tool shows the served call's cards alone,
+// under the agent's tool call id, whichever of the agent's announcement and
+// the served call's first card renders first, with nothing of the agent's
+// card, which would show over it; and one the agent ends before a served
+// call drew it, as a call refused or cancelled before it ran, still shows,
+// closed, as a call of no served tool shows, and stays closed when the
+// served call draws after all, as it may when a cancel races the call; one
+// the agent never ended nor ran by the turn's end shows interrupted.
+// Owner: pure protocol-to-artifact translation (served calls).
+#[test]
+fn served_calls_show_their_own_cards_in_place_of_the_agents() {
+    const ID: &str = "toolu_ui";
+    let announced = || ToolCall::new(ID, "mcp__rho__ui");
+    let update = |status| {
+        AgentEvent::from(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ID,
+            ToolCallUpdateFields::new()
+                .status(status)
+                .content(vec!["the agent's result".into()]),
+        )))
+    };
+    let card = |status| {
+        ToolCard::new(
+            status,
+            ToolFamily::Form,
+            ToolHeader::call("UI", /*primary*/ None),
+        )
+    };
+    let surface = || rho_protocol::ToolContent::Surface {
+        surface: "merge".into(),
+        messages: Vec::new(),
+    };
+    let served = |card| AgentEvent::Served {
+        call: ToolCallId::new(ID),
+        card,
+    };
+    let started = || served(ServedCard::Started(card(ToolCardStatus::Running)));
+    let progressed = || {
+        served(ServedCard::Updated {
+            card: card(ToolCardStatus::Running),
+            content: vec![surface()],
+        })
+    };
+    let finished = || {
+        served(ServedCard::Finished {
+            presentation: Presentation::Card(card(ToolCardStatus::Ok)),
+            content: Vec::new(),
+        })
+    };
+    let drawn = || {
+        vec![
+            attachment(AttachmentEvent::StepStarted),
+            attachment(AttachmentEvent::ToolStarted {
+                key: Some(ID.into()),
+                card: card(ToolCardStatus::Running),
+            }),
+            attachment(AttachmentEvent::ToolUpdated {
+                key: Some(ID.into()),
+                card: card(ToolCardStatus::Running),
+            }),
+            attachment(AttachmentEvent::ToolContent {
+                key: ID.into(),
+                content: vec![surface()],
+            }),
+            attachment(AttachmentEvent::ToolFinished {
+                key: Some(ID.into()),
+                presentation: Presentation::Card(card(ToolCardStatus::Ok)),
+            }),
+        ]
+    };
+    // What the agent's card shows of a call of no served tool.
+    let unserved = |events: Vec<AgentEvent>| {
+        let mut renderer = EventRenderer::new("/workspace".into());
+        events
+            .into_iter()
+            .flat_map(|event| renderer.render(event))
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        (
+            "announced first",
+            vec![
+                AgentEvent::ServedToolCall(Box::new(announced())),
+                update(ToolCallStatus::InProgress),
+                started(),
+                progressed(),
+                finished(),
+                update(ToolCallStatus::Completed),
+            ],
+            drawn(),
+        ),
+        (
+            "drawn first",
+            vec![
+                started(),
+                AgentEvent::ServedToolCall(Box::new(announced())),
+                progressed(),
+                update(ToolCallStatus::InProgress),
+                finished(),
+                update(ToolCallStatus::Completed),
+            ],
+            drawn(),
+        ),
+        (
+            "ended before it ran",
+            vec![
+                AgentEvent::ServedToolCall(Box::new(announced())),
+                update(ToolCallStatus::Failed),
+            ],
+            unserved(vec![
+                AgentEvent::from(SessionUpdate::ToolCall(announced())),
+                update(ToolCallStatus::Failed),
+            ]),
+        ),
+        (
+            "ended before it ran, then drawn",
+            vec![
+                AgentEvent::ServedToolCall(Box::new(announced())),
+                update(ToolCallStatus::Failed),
+                started(),
+                progressed(),
+                finished(),
+            ],
+            unserved(vec![
+                AgentEvent::from(SessionUpdate::ToolCall(announced())),
+                update(ToolCallStatus::Failed),
+            ]),
+        ),
+        (
+            "never ran by the turn's end",
+            vec![
+                AgentEvent::ServedToolCall(Box::new(announced())),
+                AgentEvent::TurnEnded(StopReason::Cancelled),
+            ],
+            vec![
+                attachment(AttachmentEvent::StepStarted),
+                attachment(AttachmentEvent::ToolStarted {
+                    key: Some(ID.into()),
+                    card: ToolCard::new(
+                        ToolCardStatus::Interrupted,
+                        ToolFamily::Default,
+                        ToolHeader::call("mcp__rho__ui", /*primary*/ None),
+                    ),
+                }),
+                StreamEffect::Status(StatusPatch {
+                    last_activity: Some("turn ended: cancelled".into()),
+                    ..StatusPatch::default()
+                }),
+            ],
+        ),
+    ];
+    for (name, events, expected) in cases {
+        let mut renderer = EventRenderer::new("/workspace".into());
+        let effects = events
+            .into_iter()
+            .flat_map(|event| renderer.render(event))
+            .collect::<Vec<_>>();
+
+        assert_eq!(effects, expected, "{name}");
     }
 }

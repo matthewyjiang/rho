@@ -118,6 +118,14 @@ impl ExternalEvents {
                     ..status_update(id, status)
                 })]
             }
+            // Absent fields are unchanged: the call keeps its card and
+            // status, and shows `content` until a later update replaces it.
+            AttachmentEvent::ToolContent { key, content } => {
+                vec![WireEvent::tool_call(ToolCallUpdate {
+                    content: Some(content.clone()),
+                    ..status_update(ToolCallId::new(key), /*status*/ None)
+                })]
+            }
             AttachmentEvent::Notice(text) => vec![WireEvent::Notice { text: text.clone() }],
             // The session's plan, and the card that shows it among the
             // run's calls, as a Rho session's todo shows both.

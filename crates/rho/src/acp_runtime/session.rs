@@ -221,6 +221,14 @@ fn stopped() -> DriverOutcome {
     }
 }
 
+/// Records what the run's end shows of its calls, however it ended
+/// ([`EventRenderer::run_ended`]), before its end is settled.
+pub(super) fn run_ended(renderer: &mut EventRenderer, sink: &mut StatusSink) {
+    for effect in renderer.run_ended() {
+        sink.apply_effect(effect);
+    }
+}
+
 /// Every setup, transport, turn, or cancellation outcome reaches exactly one
 /// terminal sink method. No driver branch writes a terminal artifact itself.
 pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, String>) {
@@ -280,6 +288,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
         }
         Err(error) => Err(error),
     };
+    run_ended(&mut renderer, &mut sink);
     if let Some(inbox) = request.parent_messages.as_ref() {
         inbox.seal();
     }

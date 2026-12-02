@@ -42,3 +42,13 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `allow_once` and `reject_once` options), then calls the served `process`
   to start `touch served-planned` (tool call `toolu_rho_run`), and replies
   `rho-claude-planned-done`.
+- `session_tools_ui.json`: `session_tools.json`'s setup. Its one turn
+  announces a call of the served `ui` (tool call `toolu_rho_ui`, titled
+  `mcp__rho__ui`, kind `other`, named in `_meta.claudeCode.toolName` as
+  claude-agent-acp names an MCP tool), calls it to show a `Merge` button on
+  surface `merge` and wait for the person's action, ends its own card of
+  the call `completed` once the call returned, then announces and calls the
+  served `rho` (`action: info`, tool call `toolu_rho_rho`, titled and named
+  `mcp__rho__rho`), a call that returns at once, and ends its own card of it
+  `completed`, with the text `the agent's own result`, as the next message
+  after the call's reply. It replies `rho-claude-ui-done`.

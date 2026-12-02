@@ -16,9 +16,10 @@ use rho_sdk::{
 };
 
 use super::{
+    call_content::{finished_content, progress_content, progress_surface},
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
-    named_call, opened_call, output_content, plan_entries,
+    named_call, opened_call, plan_entries,
     replay::{saved_message_id, SavedTurn},
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
@@ -535,16 +536,14 @@ impl LiveEvents {
             RunEvent::ToolUpdated { call_id, progress } => {
                 self.present_proposal(call_id.as_str());
                 let card = self.presenter.updated(call_id, progress).card;
-                let surface = crate::tools::ui::shown_surface(progress.metadata());
+                let surface = progress_surface(progress);
                 if let Some(surface) = &surface {
                     self.surfaces
                         .insert(call_id.as_str().to_owned(), surface.clone());
                 }
                 let shown = CallUpdate {
                     status: ToolStatus::InProgress,
-                    content: std::iter::once(text_content(progress.message()))
-                        .chain(surface)
-                        .collect(),
+                    content: progress_content(progress, surface),
                     locations: None,
                     display: Presentation::Card(card),
                 };
@@ -555,18 +554,10 @@ impl LiveEvents {
             RunEvent::ToolFinished { call_id, result } => {
                 self.present_proposal(call_id.as_str());
                 let (_ok, shown) = self.presenter.finished(call_id, result);
-                let mut finished = finished_update(result, &self.workspace, shown.presentation);
                 let reported = self.surfaces.remove(call_id.as_str());
-                let surface = result
-                    .output()
-                    .and_then(|output| crate::tools::ui::shown_surface(output.presentation()))
-                    .or(reported);
-                finished.content.extend(surface);
-                let tab = result
-                    .output()
-                    .map(|output| crate::browser::view::shown_tab(output.presentation()))
-                    .unwrap_or_default();
-                finished.content.extend(tab);
+                let content = finished_content(result, &self.workspace, reported);
+                let mut finished =
+                    finished_update(result, &self.workspace, shown.presentation, content);
                 let text = result.output().map(|output| output.content());
                 let linked = self
                     .call_links
@@ -846,37 +837,28 @@ struct CallUpdate {
     display: Presentation,
 }
 
-/// A finished call's status and content, the files its output points at,
-/// and `display`, its final presentation.
-fn finished_update(result: &ToolCompletion, cwd: &Path, display: Presentation) -> CallUpdate {
-    let finished = |status, content| CallUpdate {
+/// A finished call's status, `content` ([`finished_content`]), the files
+/// its output points at, and `display`, its final presentation.
+fn finished_update(
+    result: &ToolCompletion,
+    cwd: &Path,
+    display: Presentation,
+    content: Vec<ToolContent>,
+) -> CallUpdate {
+    let status = match result {
+        ToolCompletion::Completed(output) if !output.is_failure() => ToolStatus::Completed,
+        // A failed output, a failure, a tool that does not exist, and a
+        // result a newer SDK adds (`ToolCompletion` is non_exhaustive),
+        // which cannot be shown as success.
+        _ => ToolStatus::Failed,
+    };
+    CallUpdate {
         status,
         content,
         locations: result
             .output()
             .and_then(|output| tools::finished_locations(output, cwd)),
         display,
-    };
-    match result {
-        ToolCompletion::Completed(output) => {
-            let status = if output.is_failure() {
-                ToolStatus::Failed
-            } else {
-                ToolStatus::Completed
-            };
-            finished(status, output_content(output, cwd))
-        }
-        ToolCompletion::Failure(failure) => {
-            finished(ToolStatus::Failed, vec![text_content(failure.message())])
-        }
-        // The model called a tool that does not exist; say so on the card.
-        ToolCompletion::Unavailable => finished(
-            ToolStatus::Failed,
-            vec![text_content("tool is unavailable")],
-        ),
-        // ToolCompletion is non_exhaustive; unknown results cannot be shown
-        // as success.
-        _ => finished(ToolStatus::Failed, Vec::new()),
     }
 }
 

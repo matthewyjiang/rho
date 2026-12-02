@@ -175,7 +175,10 @@ impl EngineParts {
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),
-            background: SessionBackground::none(turns.session_id().as_str()),
+            background: SessionBackground::external(
+                turns.session_id().as_str(),
+                turns.served_surfaces(),
+            ),
             feed: turns.opening_feed(job),
             keys: PromptKeys::loaded(job, /*saved*/ &[]),
             engine: Engine::Acp(turns),

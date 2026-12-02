@@ -1,17 +1,21 @@
 //! The tools of rho's a daemon session on Claude Code serves its agent over
 //! the ACP connection, whose calls run as the session's own: in its mode,
 //! and what they ask reaches the person as the session's input requests.
+//! Each call shows clients the card a Rho session's call of the tool shows.
 
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use rho_protocol::{
-    ApprovalSource, Ask, InputAnswer, JobState, Operation, PermissionMode, ToolCallId,
+    methods::{SessionNewQueried, SessionSurfaceAction},
+    AgentRuntime, ApprovalSource, Ask, Client, ClientEnvironment, InputAnswer, JobState, Operation,
+    PermissionMode, SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces,
+    ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
 };
 
 use super::{
     answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session, next_input,
-    prompt, settled_job, Follower, Part, Sandbox,
+    on_antigravity, prompt, settled_job, Follower, Part, Sandbox,
 };
 
 /// Tools the session serves Claude Code, and tools it must not: rho's own
@@ -217,6 +221,214 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
                 ),
             ),
             (false, JobState::Completed),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The setup of a client that draws A2UI surfaces.
+fn drawing() -> SessionSetup {
+    SessionSetup {
+        surfaces: Surfaces::Drawn,
+        ..SessionSetup::default()
+    }
+}
+
+/// A daemon session on Claude Code, opened by a person from `environment`
+/// on a client that draws surfaces.
+async fn new_drawn_claude_session(
+    sandbox: &Sandbox,
+    client: &Client,
+    environment: ClientEnvironment,
+) -> SessionId {
+    let mut opening = on_antigravity(sandbox, environment, /*parent*/ None);
+    opening.runtime = Some(AgentRuntime::ClaudeCli);
+    opening.params.setup = drawing();
+    client
+        .request::<SessionNewQueried>(&opening)
+        .await
+        .expect("the agent's session opens")
+        .session
+}
+
+/// The updates of call `id` among `events`.
+fn updates_of(id: &str, events: &[(rho_protocol::Seq, SessionEvent)]) -> Vec<ToolCallUpdate> {
+    let id = ToolCallId::new(id);
+    events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::ToolCall(update) if update.id == id => Some((**update).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The surface `update` shows, if any.
+fn surface_of(update: &ToolCallUpdate) -> Option<&ToolContent> {
+    update
+        .content
+        .iter()
+        .flatten()
+        .find(|content| matches!(content, ToolContent::Surface { .. }))
+}
+
+/// A2UI's `action` message for the button of the surface `shown`, whose id
+/// its `messages` give.
+fn pressed(shown: &ToolContent) -> Value {
+    let ToolContent::Surface { messages, .. } = shown else {
+        panic!("expected a surface, got {shown:?}");
+    };
+    let button = messages[0]["createSurface"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["component"] == "Button")
+        .unwrap()["id"]
+        .clone();
+    json!({
+        "version": messages[0]["version"],
+        "action": {
+            "name": "merge",
+            "surfaceId": "merge",
+            "sourceComponentId": button,
+            "timestamp": "2026-01-01T00:00:00Z",
+            "context": {"branch": "fix"},
+        },
+    })
+}
+
+// Covers: a served call shows clients the card a Rho session's call of the
+// tool shows, under the agent's tool call id, and never the agent's own
+// card for it, nor its title or result, even for a call that returns at
+// once and whose end the agent sends as its very next message: the run
+// draws what the call drew before it reads that message. The call's end
+// shows its result, as a Rho session's does. The session's journal keeps
+// those cards, which a reopen after a daemon restart replays as they went
+// out live. A served `ui` call that waits shows its surface to a client
+// that draws surfaces, and that client's action on it is what the agent
+// hears back.
+// Owner: daemon sessions on an external runtime (served calls' cards).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_tools_ui.json");
+    // `ui` asks no approval, even where each tool call asks one.
+    sandbox.set_permission_mode("supervised");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = new_drawn_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, drawing()).await;
+    let journal = fake_claude_journal(&sandbox);
+
+    prompt(&client, &session, "Ask me.", &environment).await;
+    live.read_until(|event| {
+        matches!(event, SessionEvent::ToolCall(update)
+            if update.id == ToolCallId::new("toolu_rho_ui") && surface_of(update).is_some())
+    })
+    .await;
+    let shown = updates_of("toolu_rho_ui", &live.events)
+        .iter()
+        .find_map(|update| surface_of(update).cloned())
+        .expect("the call showed its surface");
+    let action = pressed(&shown);
+    client
+        .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            session: session.clone(),
+            surface: "merge".to_owned(),
+            action: action.clone(),
+            data_model: None,
+        })
+        .await
+        .expect("the waiting call takes the action");
+    live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    // No call waits on the surface now, and nothing would deliver the
+    // action to the agent later.
+    let unawaited = client
+        .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            session: session.clone(),
+            surface: "merge".to_owned(),
+            action: action.clone(),
+            data_model: None,
+        })
+        .await;
+    let events = live.leave().await;
+    let shown_live = updates_of("toolu_rho_ui", &events);
+    let fast = updates_of("toolu_rho_rho", &events);
+    let texts = |updates: &[ToolCallUpdate]| -> Vec<String> {
+        updates
+            .iter()
+            .flat_map(|update| update.content.iter().flatten())
+            .filter_map(|content| match content {
+                ToolContent::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let fast_texts = texts(&fast);
+    // Killed, as a crash would: the next daemon reopens the session from
+    // its file and its journal.
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let _client = sandbox.start_daemon("tool-call").await;
+    let (mut reopened, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        reopened.read_until(|_| true).await;
+    }
+    let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
+    let replies = journaled(&journal, "mcp/message", Part::Reply);
+    let (heard, failed) = call_result(&replies[2]);
+
+    assert_eq!(
+        (
+            state,
+            (serde_json::from_str::<Value>(&heard).ok(), failed),
+            // The agent's card is titled with the agent's name for the call.
+            shown_live
+                .iter()
+                .any(|update| update.title.as_deref() == Some("mcp__rho__ui")),
+            // Opened by the served call's start, with its card.
+            shown_live
+                .first()
+                .map(|update| (update.status, update.display.is_some())),
+            shown_live
+                .iter()
+                .filter_map(|update| update.status)
+                .next_back(),
+            replayed,
+            // Refused, rather than queued for a turn that never takes it.
+            unawaited.is_err(),
+            (
+                fast.iter()
+                    .any(|update| update.title.as_deref() == Some("mcp__rho__rho")),
+                fast.first()
+                    .map(|update| (update.status, update.display.is_some())),
+                fast.iter().filter_map(|update| update.status).next_back(),
+                // rho's result shows; the agent's does not.
+                !fast_texts.is_empty(),
+                fast_texts
+                    .iter()
+                    .any(|text| text == "the agent's own result"),
+            ),
+        ),
+        (
+            JobState::Completed,
+            (Some(action["action"].clone()), false),
+            false,
+            Some((Some(ToolStatus::InProgress), true)),
+            Some(ToolStatus::Completed),
+            shown_live.clone(),
+            true,
+            (
+                false,
+                Some((Some(ToolStatus::InProgress), true)),
+                Some(ToolStatus::Completed),
+                true,
+                false,
+            ),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

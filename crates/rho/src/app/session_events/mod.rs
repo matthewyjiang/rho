@@ -44,6 +44,7 @@ use crate::{
 };
 use rho_protocol::display::NotificationTone;
 
+pub(crate) mod call_content;
 mod external;
 mod live;
 mod message_ids;

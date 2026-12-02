@@ -44,6 +44,15 @@ pub(crate) enum AttachmentEvent {
         #[serde(flatten)]
         presentation: rho_protocol::display::Presentation,
     },
+    /// What call `key` shows besides its card, such as the A2UI surface a
+    /// served `ui` call shows: replaces what the call showed so before, and
+    /// stays through the call's later cards. Recorded after the card event
+    /// it goes with. Absent from old journals; old readers render unknown
+    /// variants as a skipped-event notice.
+    ToolContent {
+        key: String,
+        content: Vec<rho_protocol::ToolContent>,
+    },
     Notice(String),
     /// The agent's plan, replacing any earlier one: an agent on another
     /// runtime reports its whole plan each time it changes. Journals
@@ -158,6 +167,7 @@ impl AttachmentWriter {
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
+            | AttachmentEvent::ToolContent { .. }
             | AttachmentEvent::Notice(_)
             | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)

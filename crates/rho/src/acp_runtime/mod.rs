@@ -31,6 +31,7 @@ pub(crate) async fn run_session<P: AcpAgentPolicy>(
     let mut renderer =
         crate::cli_runtime::agent_event::render::EventRenderer::new(request.cwd.clone());
     let outcome = session::run_child(&mut request, policy, &mut renderer, &mut sink).await;
+    session::run_ended(&mut renderer, &mut sink);
     if let Some(inbox) = request.parent_messages.as_ref() {
         inbox.seal();
     }
