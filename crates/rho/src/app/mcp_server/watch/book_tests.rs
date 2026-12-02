@@ -36,6 +36,7 @@ fn book(max_watches: u32, rows: Vec<WatchRecord>) -> (WatchBook, Vec<Start>) {
 /// Session `s1` at turn `t1` in `state`, `done` or not, with nothing open.
 fn now(state: JobState, done: bool) -> WaitResult {
     WaitResult {
+        queue: None,
         session: session("s1"),
         state,
         done,
@@ -49,6 +50,7 @@ fn now(state: JobState, done: bool) -> WaitResult {
 /// Session `s1` waiting at turn `t1` for request `id`.
 fn asking(id: u64) -> WaitResult {
     WaitResult {
+        queue: None,
         inputs: vec![InputRequest {
             id: InputRequestId(id),
             ask: Ask::Unknown,

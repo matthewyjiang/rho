@@ -551,7 +551,7 @@ impl Sessions {
     pub(super) fn new(jobs: Arc<JobRegistry>, rho_home: &Path, forge: Arc<dyn Forge>) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
-        crate::tools::share_agent_budget(subagents.concurrency());
+        crate::tools::queue_in_agent_budget();
         let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
         let browsers = crate::browser::Browsers::for_daemon(rho_home, {
             let settings = Arc::clone(&settings);

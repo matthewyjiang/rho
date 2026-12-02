@@ -31,6 +31,7 @@ impl RemoteWaits for Scripted {
 
 fn news(state: JobState, done: bool, cursor: &str) -> WaitResult {
     WaitResult {
+        queue: None,
         session: SessionId::new("s"),
         state,
         done,

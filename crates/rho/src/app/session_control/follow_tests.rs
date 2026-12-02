@@ -61,6 +61,7 @@ fn only_the_turn_that_ended_reports_an_outcome() {
         (watching.result(), ended.result()),
         (
             WaitResult {
+                queue: None,
                 session: SessionId::new("s"),
                 state: JobState::Running,
                 done: false,
@@ -70,6 +71,7 @@ fn only_the_turn_that_ended_reports_an_outcome() {
                 cursor: Some("stream:7".into()),
             },
             WaitResult {
+                queue: None,
                 session: SessionId::new("s"),
                 state: JobState::Completed,
                 done: true,
@@ -95,6 +97,7 @@ fn a_wait_boundary_does_not_skip_an_unreturned_outcome() {
         assert_eq!(
             watching.result(),
             WaitResult {
+                queue: None,
                 session: SessionId::new("s"),
                 state: JobState::Running,
                 done: false,

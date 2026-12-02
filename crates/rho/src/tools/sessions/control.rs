@@ -34,10 +34,10 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     app::{
-        agent_concurrency::AgentConcurrency,
         peer_sessions::PeerInbox,
         session_control::{
-            Action, Caller, ControlError, Limits, MaxSessions, Reach, SessionControl, Target,
+            Action, Caller, ControlError, Limits, Reach, SessionControl, Target,
+            DAEMON_MAX_SESSIONS,
         },
     },
     caller_context::{Access, CallerContext},
@@ -84,26 +84,22 @@ const CONTROL_OPERATION: &str = "session control";
 /// connection lives on.
 static CORE: OnceLock<SessionControl> = OnceLock::new();
 
-/// Makes the core cap each session's running sessions at the daemon's
-/// shared agent budget, which its settings resize as each config is
-/// published, so a change to `behavior.agent_concurrency` applies to the
-/// next `new` or `prompt`. The daemon calls it as it starts, before any
+/// Makes the core leave the turns of each session's sessions to queue in
+/// the daemon's shared agent budget, capping them only at the tripwire
+/// [`DAEMON_MAX_SESSIONS`]. The daemon calls it as it starts, before any
 /// session's tool can make the core.
-pub(crate) fn share_agent_budget(budget: AgentConcurrency) {
+pub(crate) fn queue_in_agent_budget() {
     // One daemon per process; a second one (in tests) finds the core made.
-    let _ = CORE.set(capped_at(MaxSessions::AgentConcurrency(budget)));
+    let _ = CORE.set(capped_at(DAEMON_MAX_SESSIONS));
 }
 
 /// The core, which a process other than the daemon makes on first use,
 /// capped at the calling session's `agent_concurrency`.
 fn core(agent_concurrency: usize) -> &'static SessionControl {
-    CORE.get_or_init(|| {
-        let limit = u32::try_from(agent_concurrency).unwrap_or(u32::MAX);
-        capped_at(MaxSessions::Fixed(limit))
-    })
+    CORE.get_or_init(|| capped_at(u32::try_from(agent_concurrency).unwrap_or(u32::MAX)))
 }
 
-fn capped_at(max_sessions: MaxSessions) -> SessionControl {
+fn capped_at(max_sessions: u32) -> SessionControl {
     let limits = Limits {
         max_sessions,
         ..Limits::default()

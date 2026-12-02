@@ -432,6 +432,8 @@ impl Watch {
             session: self.session.clone(),
             state: self.state,
             done,
+            // The job list knows it, not the session's events.
+            queue: None,
             outcome: end.filter(|_| turn_over).map(|end| end.outcome.clone()),
             turn: self.turn.clone(),
             // Whether or not it is done: a subagent's question is open while
