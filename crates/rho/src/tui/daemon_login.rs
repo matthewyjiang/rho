@@ -331,6 +331,14 @@ impl App {
         self.daemon_login.is_some()
     }
 
+    /// Whether the daemon has yet to end the login this TUI asked it to
+    /// cancel.
+    pub(super) fn daemon_login_cancelling(&self) -> bool {
+        self.daemon_login
+            .as_ref()
+            .is_some_and(|login| login.cancelling)
+    }
+
     /// Marks the session signed out when the logout of `target` left its
     /// auth without credentials, which the header hints, the statusline,
     /// and a prompt's detour to `/login` follow (`setup_state`). Reports

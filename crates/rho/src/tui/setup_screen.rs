@@ -171,7 +171,13 @@ impl App {
             Some(SetupStep::ChooseModel) => self.show_setup_model_picker(),
             None => {
                 self.input_ui.set_composer(ComposerMode::Input);
-                self.set_status("login cancelled");
+                // A daemon's login is cancelled once the daemon says so
+                // (see `daemon_login.rs`); a new one is refused until then.
+                self.set_status(if self.daemon_login_cancelling() {
+                    "cancelling login"
+                } else {
+                    "login cancelled"
+                });
             }
         }
     }
