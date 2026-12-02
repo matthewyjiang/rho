@@ -1968,8 +1968,8 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
 // Covers: a subagent's question names the subagent that asks, by the run
 // the session lists as background work and the subagent's own session, and
 // the `agent` call that started it names the same subagent in its content,
-// live and in a later client's replay, so a client can show both with the
-// subagent.
+// with the task it showed as, live and in a later client's replay, so a
+// client can show both with the subagent.
 // Owner: daemon subagent questions.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
@@ -2030,6 +2030,9 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
     }
 
     let child = listed(&parent.events);
+    // The call shows the run as it showed when the call ended: by its task,
+    // as the fixture titles no run.
+    let shown = child.clone().map(|child| child.titled(ask.to_string()));
     assert_eq!(
         (
             request.subagent,
@@ -2037,7 +2040,54 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
             delegated(&later.events),
             child.as_ref().map(|child| child.session.is_some()),
         ),
-        (child.clone(), child.clone(), child, Some(true)),
+        (child, shown.clone(), shown, Some(true)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an `agent` call's replay names the subagent it started, titled
+// as the call showed it live, after the daemon restarted, when no live
+// state knows the run any more and only the session file can say.
+// Owner: daemon session replay of saved calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_call_names_its_subagent_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": "Look around.\nThen report."},
+    });
+    sandbox.prompt_tool_call(&client, &session, &delegate).await;
+    while delegated(&live.events).is_none() {
+        live.read_until(|_| true).await;
+    }
+    settled_job(&sandbox, &client, &session).await;
+    let shown = delegated(&live.events);
+    drop(live);
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let _client = sandbox.start_daemon("tool-call").await;
+    let (mut replayed, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        replayed.read_until(|_| true).await;
+    }
+
+    assert_eq!(
+        (
+            shown.as_ref().and_then(|shown| shown.title.as_deref()),
+            delegated(&replayed.events),
+        ),
+        (Some("Look around."), shown.clone()),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

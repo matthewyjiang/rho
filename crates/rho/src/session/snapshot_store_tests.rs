@@ -7,8 +7,8 @@ use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::persistence::active_display_from_tree;
 use super::super::tree::{
-    DisplayKeys, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind, SessionTree,
-    SessionTreeItemContent, StoredStateTransition, TurnEnd,
+    DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
+    SessionTree, SessionTreeItemContent, StoredStateTransition, TurnEnd,
 };
 use super::super::Session;
 
@@ -217,7 +217,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     session.save_settled_turn(
         &compacted_snapshot(&session, 4, settled, compacted),
         &[reply("done")],
-        &[],
+        DisplayMarks::default(),
         TurnEnd::Completed,
     )?;
     let last = leaf()?;
@@ -226,7 +226,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     session.save_settled_turn(
         &snapshot(&session, 5, branched.to_vec()),
         &branched[1..],
-        &[],
+        DisplayMarks::default(),
         TurnEnd::Cancelled,
     )?;
     let branch = leaf()?;
@@ -368,9 +368,12 @@ fn keyed_display_rows_load_with_their_keys() {
         Message::user_text("prompt"),
         Message::assistant_text("reply"),
     ];
-    let keys = DisplayKeys::from([(1, MessageKey::new("turn-1"))]);
+    let marks = DisplayMarks {
+        keys: DisplayKeys::from([(1, MessageKey::new("turn-1"))]),
+        ..DisplayMarks::default()
+    };
     session
-        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, &keys)
+        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, marks)
         .unwrap();
 
     let loaded = active_display_from_tree(&SessionTree::load(session.path()).unwrap()).unwrap();
@@ -398,7 +401,7 @@ fn a_turns_final_save_records_how_it_ended() {
         .save_settled_turn(
             &snapshot(&session, 2, history.clone()),
             &reply,
-            &[],
+            DisplayMarks::default(),
             TurnEnd::Cancelled,
         )
         .unwrap();

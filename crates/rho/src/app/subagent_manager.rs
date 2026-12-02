@@ -23,7 +23,7 @@ use {
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
         subagent_pool::{child_events, task_label, ChildObserver, StartedSubagent, SubagentPool},
     },
-    crate::session::SessionPersistence,
+    crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
 };
 
@@ -69,6 +69,13 @@ pub(crate) struct SubagentTaskIdentity {
     pub session: Option<rho_sdk::SessionId>,
 }
 
+/// The tool call that started a run, and what the run showed as when the
+/// call finished.
+struct Starter {
+    call: String,
+    title: Option<String>,
+}
+
 struct AgentEntry {
     agent_id: String,
     task_fallback: Option<String>,
@@ -81,7 +88,7 @@ struct AgentEntry {
     observed: bool,
     explicitly_observed: bool,
     /// The tool call that started the run, when one did.
-    started_by: Option<String>,
+    started_by: Option<Starter>,
     /// What the run launched with, which a follow-up launches with again;
     /// `None` only for a run a test registers without launching it.
     launch: Option<RunLaunch>,
@@ -130,10 +137,16 @@ impl AgentEntry {
     /// The label shown for the run: its `title`, when it reported one,
     /// else the task it was given.
     fn display_title(&self, title: Option<String>) -> String {
+        self.shown_title(title)
+            .unwrap_or_else(|| "Delegated task".into())
+    }
+
+    /// The run's `title`, when it reported one that is not blank, else the
+    /// task it was given, if any.
+    fn shown_title(&self, title: Option<String>) -> Option<String> {
         title
             .filter(|title| !title.trim().is_empty())
             .or_else(|| self.task_fallback.clone())
-            .unwrap_or_else(|| "Delegated task".into())
     }
 
     fn snapshot(&self, id: &str) -> SubagentSnapshot {
@@ -563,7 +576,8 @@ impl SubagentManager {
         );
     }
 
-    /// Records that tool call `call` started run `id`, which
+    /// Records that tool call `call` started run `id`, as the call
+    /// finishes, with what the run shows as now, which
     /// [`Self::run_started_by`] answers.
     pub(crate) fn record_starter(&self, id: &str, call: &str) {
         if let Some(entry) = self
@@ -572,31 +586,41 @@ impl SubagentManager {
             .expect("delegated registry lock")
             .get_mut(id)
         {
-            entry.started_by = Some(call.to_owned());
+            entry.started_by = Some(Starter {
+                call: call.to_owned(),
+                title: entry.shown_title(entry.handle.status().title),
+            });
         }
     }
 
     /// The run tool call `call` of the bound parent session started,
-    /// running or not, with its own session when it has one.
-    /// `None` when more than one did: a provider may reuse a call id across
-    /// turns, and no run is better than another call's.
-    pub(crate) fn run_started_by(
-        &self,
-        call: &str,
-    ) -> Option<(String, Option<rho_sdk::SessionId>)> {
+    /// running or not, with its own session when it has one and what it
+    /// showed as when the call finished, which a later title does not
+    /// change. `None` when more than one did: a provider may reuse a call
+    /// id across turns, and no run is better than another call's.
+    pub(crate) fn run_started_by(&self, call: &str) -> Option<SubagentLink> {
         let parent = self.parent.lock().expect("delegated session lock").clone();
         let parent = parent.placement.parent_session_id()?;
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut started = entries
             .iter()
             .filter(|(_, entry)| {
-                entry.session_id == parent && entry.started_by.as_deref() == Some(call)
+                entry.session_id == parent
+                    && entry
+                        .started_by
+                        .as_ref()
+                        .is_some_and(|starter| starter.call == call)
             })
-            .map(|(id, entry)| {
-                (
-                    id.clone(),
-                    entry.handle.session().map(|session| session.id().clone()),
-                )
+            .map(|(id, entry)| SubagentLink {
+                run: id.clone(),
+                session: entry
+                    .handle
+                    .session()
+                    .map(|session| session.id().as_str().to_owned()),
+                title: entry
+                    .started_by
+                    .as_ref()
+                    .and_then(|starter| starter.title.clone()),
             });
         let run = started.next()?;
         started.next().is_none().then_some(run)

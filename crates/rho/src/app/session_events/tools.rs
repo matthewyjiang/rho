@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::{
     app::subagent_manager::SubagentManager,
+    session::tree::SubagentLink,
     tools::{
         agent::starts_subagent,
         plan_exit,
@@ -284,7 +285,8 @@ impl CallLinks {
                 terminal(Some(processes), &processes.process_started_by(id)?)
             }
             Link::Subagent if succeeded => {
-                subagent(self.subagents.as_ref(), id).map(ToolContent::Subagent)
+                let link = self.subagents.as_ref()?.run_started_by(id)?;
+                Some(ToolContent::Subagent(subagent_ref(&link)))
             }
             Link::Session(call) if succeeded => session_content(text?, call),
             Link::Subagent | Link::Session(_) => None,
@@ -305,14 +307,14 @@ pub(super) fn terminal(processes: Option<&ProcessManager>, process: &str) -> Opt
     })
 }
 
-/// The subagent `agent` call `call` started, as long as `subagents` knows
-/// the run.
-pub(super) fn subagent(subagents: Option<&SubagentManager>, call: &str) -> Option<SubagentRef> {
-    let (run, session) = subagents?.run_started_by(call)?;
-    Some(SubagentRef::new(
-        run,
-        session.map(|session| rho_protocol::SessionId::new(session.as_str())),
-    ))
+/// The subagent `link` names, as clients are sent it, live or replayed.
+pub(super) fn subagent_ref(link: &SubagentLink) -> SubagentRef {
+    let mut subagent = SubagentRef::new(
+        link.run.clone(),
+        link.session.as_deref().map(rho_protocol::SessionId::new),
+    );
+    subagent.title = link.title.clone();
+    subagent
 }
 
 #[cfg(test)]

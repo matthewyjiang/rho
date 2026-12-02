@@ -168,8 +168,9 @@ fn finished_edits_point_at_the_first_changed_line() {
 
 // Covers: a finished call links the work it started as a replay of it does:
 // a process start's terminal while the process runs, even when the call
-// itself failed after starting it, but a subagent only for an `agent` call
-// that succeeded, since a failed one started no run of its own.
+// itself failed after starting it, but a subagent, showing as it did when
+// the call finished, only for an `agent` call that succeeded, since a
+// failed one started no run of its own.
 // Owner: session event background-start links
 #[tokio::test]
 async fn a_finished_call_links_what_it_started() {
@@ -191,11 +192,19 @@ async fn a_finished_call_links_what_it_started() {
         /*storage*/ None,
         crate::session::SessionPersistence::Saved,
     );
-    subagents.insert_completed_for_test("run", "session", None);
+    subagents.insert_completed_status_for_test(
+        "run",
+        "session",
+        crate::subagent::RunStatus {
+            state: crate::subagent::RunState::Ok,
+            title: Some("Fix the parser".into()),
+            ..Default::default()
+        },
+    );
     let terminal = ToolContent::Terminal {
         process: process.clone(),
     };
-    let subagent = ToolContent::Subagent(SubagentRef::new("run", None));
+    let subagent = ToolContent::Subagent(SubagentRef::new("run", None).titled("Fix the parser"));
     let start = json!({"action": "start", "command": "sleep 30"});
     let cases = [
         (

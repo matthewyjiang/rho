@@ -19,7 +19,7 @@ use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
-use super::tree::{MessageKey, NodeId, ProjectedMessage, RestoredNode, SessionNode};
+use super::tree::{MessageKey, NodeId, ProjectedMessage, RestoredNode, SessionNode, SubagentLink};
 use super::{
     index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -244,6 +244,10 @@ pub(crate) struct StoredDisplayMessage {
     /// The key a live turn showed the row under (`SessionNode::display_keys`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) key: Option<MessageKey>,
+    /// The subagent the row's `agent` call started
+    /// (`SessionNode::display_subagents`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) subagent: Option<SubagentLink>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -571,6 +575,7 @@ pub(super) fn active_display_from_tree(
             saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
             message: row.message,
             key: row.key,
+            subagent: row.subagent,
         })
         .collect();
     normalize_loaded_history_by(
@@ -582,6 +587,7 @@ pub(super) fn active_display_from_tree(
             saved_at: None,
             key: None,
             turn_end: None,
+            subagent: None,
         },
     );
     Ok(messages)
@@ -721,6 +727,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 compaction_facts: None,
                 display_messages: (0..prompts.len()).map(StoredDisplayRow::Model).collect(),
                 display_keys: Default::default(),
+                display_subagents: Default::default(),
                 turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
@@ -803,6 +810,7 @@ pub(crate) fn insert_interrupted_display_placeholders(
             timestamp: source.timestamp.clone(),
             message: Message::ToolResult(result.into()),
             key: None,
+            subagent: None,
         },
     );
     messages

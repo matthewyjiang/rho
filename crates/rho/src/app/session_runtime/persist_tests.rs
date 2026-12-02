@@ -219,7 +219,7 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         history.extend(added);
         let pending = display.pending_rows(&history, scope);
         assert_eq!(
-            (pending.rows.clone(), pending.keys.clone()),
+            (pending.rows.clone(), pending.marks.keys.clone()),
             (rows, keys.into_iter().collect())
         );
         display.mark_written(pending);

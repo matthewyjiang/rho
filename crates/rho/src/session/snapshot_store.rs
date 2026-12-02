@@ -10,8 +10,8 @@ use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(test)]
 use super::tree::SessionTreeFacts;
 use super::tree::{
-    MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree, StoredCompactionFacts,
-    StoredStateTransition, TurnEnd,
+    DisplayMarks, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
+    StoredCompactionFacts, StoredStateTransition, TurnEnd,
 };
 use super::{index, Session};
 
@@ -41,24 +41,24 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<()> {
-        self.save_node(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            NodeMarks::default(),
-        )?;
+        self.save_node(snapshot, display_tail, NodeMarks::default())?;
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], with the [`MessageKey`] a live turn showed
-    /// some of `display_tail` under, by their place in it.
+    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
+    /// `display_tail`: the key a live turn showed a row under, and the run
+    /// an `agent` call result links.
     pub(crate) fn save_snapshot_keyed(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
     ) -> anyhow::Result<()> {
-        self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
+        let marks = NodeMarks {
+            display,
+            ..NodeMarks::default()
+        };
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
@@ -68,26 +68,35 @@ impl Session {
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
         turn_end: TurnEnd,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
+            display,
             turn_end: Some(turn_end),
             ..NodeMarks::default()
         };
-        self.save_node(snapshot, display_tail, keys, marks)?;
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
-    /// [`Self::save_snapshot_keyed`], returning the saved node, whose display
-    /// rows are `display_tail` in order.
+    /// [`Self::save_snapshot`], with the [`MessageKey`] a live turn showed
+    /// some of `display_tail` under, by their place in it, returning the
+    /// saved node, whose display rows are `display_tail` in order.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         keys: &[(usize, MessageKey)],
     ) -> anyhow::Result<NodeId> {
-        let (node, _) = self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
+        let marks = NodeMarks {
+            display: DisplayMarks {
+                keys: keys.to_vec(),
+                ..DisplayMarks::default()
+            },
+            ..NodeMarks::default()
+        };
+        let (node, _) = self.save_node(snapshot, display_tail, marks)?;
         Ok(node)
     }
 
@@ -107,7 +116,7 @@ impl Session {
             }),
             ..NodeMarks::default()
         };
-        self.save_node(snapshot, display_tail, /*keys*/ &[], marks)?;
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
@@ -118,7 +127,6 @@ impl Session {
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
         marks: NodeMarks,
     ) -> anyhow::Result<(NodeId, Option<super::SessionIndexRecord>)> {
         if snapshot.session_id().as_str() != self.id {
@@ -194,7 +202,8 @@ impl Session {
             compaction_facts,
             transition,
             display_messages,
-            display_keys: keys.to_vec(),
+            display_keys: marks.display.keys,
+            display_subagents: marks.display.subagents,
             turn_end: marks.turn_end,
         };
 
@@ -225,12 +234,7 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<super::SessionIndexRecord> {
-        let (_, record) = self.save_node(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            NodeMarks::default(),
-        )?;
+        let (_, record) = self.save_node(snapshot, display_tail, NodeMarks::default())?;
         record.ok_or_else(|| anyhow::anyhow!("save produced no mirrored index record"))
     }
 
@@ -552,4 +556,6 @@ struct NodeMarks {
     compaction: Option<StoredCompactionFacts>,
     /// How the turn ended, for the save that settles it.
     turn_end: Option<TurnEnd>,
+    /// What some of the save's display rows are marked with.
+    display: DisplayMarks,
 }

@@ -26,7 +26,7 @@ use super::{
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, TurnEnd},
+    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, SubagentLink, TurnEnd},
     tools::{
         agent::starts_subagent,
         mcp::exported_name::McpToolNames,
@@ -108,9 +108,6 @@ struct OpenedCall {
     /// still runs it, as each replay checks, the call shows its output in
     /// the process's terminal, as it does live.
     process: Option<String>,
-    /// The subagent an `agent` call started, as the session's subagents
-    /// knew it when the turn saved; none after a daemon restart.
-    subagent: Option<rho_protocol::SubagentRef>,
 }
 
 impl SavedTurn {
@@ -126,24 +123,18 @@ impl SavedTurn {
         let mcp_tools = tools.mcp_report().tool_names();
         let plan = plan_entries(&tools.todo_state());
         let mut showed: HashMap<&str, VecDeque<bool>> = HashMap::new();
-        let mut succeeded: HashMap<&str, Vec<bool>> = HashMap::new();
         for row in rows {
             if let Message::ToolResult(result) = &row.message {
                 showed
                     .entry(result.id.as_str())
                     .or_default()
                     .push_back(crate::tools::ui::showed(result));
-                succeeded
-                    .entry(result.id.as_str())
-                    .or_default()
-                    .push(!result.is_failure());
             }
         }
         let mut calls = Capture {
             tools,
             ids,
             showed,
-            succeeded,
             opened: Vec::new(),
         };
         // Rendering once, a row at a time, records the calls, finds the
@@ -321,9 +312,6 @@ struct Capture<'a> {
     /// surface, in the rows' order: the answer for the calls opened under
     /// the id, in theirs. A call the rows hold no result for showed none.
     showed: HashMap<&'a str, VecDeque<bool>>,
-    /// Whether each saved result under an id says its call succeeded, in
-    /// the rows' order.
-    succeeded: HashMap<&'a str, Vec<bool>>,
     opened: Vec<OpenedCall>,
 }
 
@@ -350,21 +338,11 @@ impl CallSource for Capture<'_> {
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
             .and_then(|_| self.tools.processes()?.process_started_by(saved));
-        // Only the one call under its id that succeeded started a run: a
-        // provider that reuses ids may have given another call this one's.
-        let started = self
-            .succeeded
-            .get(saved)
-            .is_some_and(|succeeded| succeeded.as_slice() == [true]);
-        let subagent = call
-            .filter(|call| started && starts_subagent(&call.name))
-            .and_then(|_| tools::subagent(self.tools.subagents(), saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
             start,
             surface,
             process,
-            subagent,
         };
         self.opened.push(opened.clone());
         opened
@@ -400,7 +378,6 @@ impl CallSource for Numbered {
             start: ToolMetadata::default(),
             surface: None,
             process: None,
-            subagent: None,
         }
     }
 }
@@ -474,6 +451,9 @@ struct Replay {
     saved_at: Option<u64>,
     /// How the turn whose final save holds the row being rendered ended.
     turn_end: Option<TurnEnd>,
+    /// The run the row being rendered, an `agent` call's result, links, as
+    /// saved with it.
+    subagent: Option<SubagentLink>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -498,7 +478,8 @@ struct ReplayedCall {
     /// The terminal its process shows output in, which its results show
     /// after their own content.
     terminal: Option<rho_protocol::ToolContent>,
-    /// The subagent it started, which its results show last.
+    /// The subagent it started, as saved with its result, which its
+    /// results show last. A call saved by a daemon before 3.10 has none.
     subagent: Option<rho_protocol::SubagentRef>,
 }
 
@@ -546,6 +527,7 @@ impl Replay {
             message_ids: MessageIds::default(),
             saved_at: None,
             turn_end: None,
+            subagent: None,
             shown: None,
             events: Vec::new(),
         }
@@ -557,6 +539,7 @@ impl Replay {
             .enter(row.origin.as_ref(), row.key.as_ref());
         self.saved_at = row.saved_at;
         self.turn_end = row.turn_end;
+        self.subagent = row.subagent.clone();
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -734,6 +717,13 @@ impl Replay {
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));
+            // Saved with the result, so a call under a reused id never
+            // shows another's.
+            if starts_subagent(&call.call.name) {
+                if let Some(link) = &self.subagent {
+                    call.subagent = Some(tools::subagent_ref(link));
+                }
+            }
             let shown = self.presenter.historical(&call.call, ok, &result.content);
             let update = WireEvent::tool_call(ToolCallUpdate {
                 content: Some(call.content()),
@@ -789,7 +779,7 @@ impl Replay {
             terminal: opened_as
                 .process
                 .and_then(|process| tools::terminal(self.processes.as_ref(), &process)),
-            subagent: opened_as.subagent,
+            subagent: None,
         };
         self.opened += 1;
         if let Some(superseded) = self.calls.insert(saved.to_owned(), call) {

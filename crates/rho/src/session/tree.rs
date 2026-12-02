@@ -56,6 +56,37 @@ impl MessageKey {
 /// tagged entry, whose map keys would stay strings.
 pub(crate) type DisplayKeys = Vec<(usize, MessageKey)>;
 
+/// The run an `agent` call started, as the session's subagents answer for
+/// the call (`SubagentManager::run_started_by`). A save writes it with the
+/// call's result, so a replay links the run after they forget it. Opaque
+/// to the store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SubagentLink {
+    pub(crate) run: String,
+    /// The run's own session, when it has one. Kept as text, so an id that
+    /// does not parse never fails a load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<String>,
+    /// What the run showed as when the call finished: its title, or until
+    /// it had one its task's first non-blank line; `None` for a blank task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+}
+
+/// The [`SubagentLink`] of each display row that is a result of an `agent`
+/// call, by the row's place among those a save adds, in row order.
+pub(crate) type DisplaySubagents = Vec<(usize, SubagentLink)>;
+
+/// What a save marks some of the display rows it adds with, by their place
+/// among them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DisplayMarks {
+    /// The key each row a live turn showed under one has.
+    pub(crate) keys: DisplayKeys,
+    /// The run each `agent` call result links.
+    pub(crate) subagents: DisplaySubagents,
+}
+
 /// A display message a load replays, with where and when it was saved;
 /// `None` for rows the load adds, such as placeholders for interrupted tool
 /// calls.
@@ -72,6 +103,10 @@ pub(crate) struct ProjectedMessage {
     /// How the turn whose final save holds the row ended; `None` for rows
     /// any other save holds, and for rows the load adds.
     pub(crate) turn_end: Option<TurnEnd>,
+    /// The subagent the `agent` call whose result this row is started, as
+    /// saved with the row; `None` for any other row, and for one saved
+    /// before subagents were.
+    pub(crate) subagent: Option<SubagentLink>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -202,6 +237,11 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// Read into [`StoredDisplayMessage::key`] when the node loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_keys: DisplayKeys,
+    /// The subagent each display row that is an `agent` call's result
+    /// links, by row. Rho before them ignores the field.
+    /// Read into [`StoredDisplayMessage::subagent`] when the node loads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) display_subagents: DisplaySubagents,
     /// How the turn ended when this node is its final save; `None` for
     /// every other save, and in files written before turn ends were
     /// recorded. Rho before them ignores the field.
@@ -231,6 +271,14 @@ impl SessionNode {
                 None => tracing::warn!(row, "display key names no saved row"),
             }
         }
+        for (row, subagent) in self.display_subagents {
+            match display_messages.get_mut(row) {
+                Some(message) => message.subagent = Some(subagent),
+                // Written by something other than a save; the row replays
+                // without it.
+                None => tracing::warn!(row, "display subagent names no saved row"),
+            }
+        }
         Ok(SessionNode {
             id: self.id,
             parent_id: self.parent_id,
@@ -240,6 +288,7 @@ impl SessionNode {
             transition: self.transition,
             display_messages,
             display_keys: DisplayKeys::new(),
+            display_subagents: DisplaySubagents::new(),
             turn_end: self.turn_end,
         })
     }
@@ -520,6 +569,7 @@ impl SessionTree {
                         timestamp: node.record.timestamp.clone(),
                         message: DisplayTranscript(vec![row]).display_message(),
                         key: None,
+                        subagent: None,
                     },
                 ));
             }

@@ -121,6 +121,7 @@ impl StoredDisplayRow {
                     timestamp,
                     message,
                     key: None,
+                    subagent: None,
                 }),
                 (
                     Self::Inline {
@@ -132,6 +133,7 @@ impl StoredDisplayRow {
                     timestamp: timestamp.to_owned(),
                     message,
                     key: None,
+                    subagent: None,
                 }),
                 (Self::Model(index), DisplayRowFormat::ModelRefs) => {
                     let message = model.get(index).ok_or_else(|| {
@@ -145,6 +147,7 @@ impl StoredDisplayRow {
                         timestamp: timestamp.to_owned(),
                         message: message.clone(),
                         key: None,
+                        subagent: None,
                     })
                 }
                 (
