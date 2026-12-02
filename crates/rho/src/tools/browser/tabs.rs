@@ -64,6 +64,9 @@ pub(super) struct Tabs {
     /// The tab list the model was last shown, so a call shows it again only
     /// when it changed.
     shown: Vec<TabLine>,
+    /// How many times a person had taken the browser over when the
+    /// session's last call held its tabs.
+    takeovers: u64,
 }
 
 pub(super) struct OpenTab {
@@ -110,6 +113,8 @@ pub(super) struct Held<'a> {
     /// Set when the browser closed since the session's last call, taking
     /// its tabs.
     pub(super) lost_tabs: bool,
+    /// Set when a person drove the browser since the session's last call.
+    pub(super) person_drove: bool,
     pub(super) browser: &'a SessionBrowser,
 }
 
@@ -173,13 +178,25 @@ impl SessionTabs {
         }
     }
 
-    /// The session's context and tabs, starting the browser if it is not
-    /// running.
+    /// The session's context and tabs for an agent's call, starting the
+    /// browser if it is not running, once no person drives it. A call that
+    /// holds them when a person takes over finishes first.
     pub(super) async fn hold(&self) -> Result<Held<'_>, ToolError> {
         // Locked first, so calls get their contexts in the order they hold
-        // the tabs, and an older context never replaces a newer one.
-        let mut tabs = self.tabs.lock().await;
+        // the tabs, and an older context never replaces a newer one. A
+        // person may take over while this call waits for the lock, so the
+        // agent's turn is checked again once it has it.
+        let (mut tabs, takeovers) = loop {
+            self.browser.agent_turn().await;
+            let tabs = self.tabs.lock().await;
+            if let Some(takeovers) = self.browser.agent_drives() {
+                break (tabs, takeovers);
+            }
+        };
         let context = self.browser.context().await.map_err(execution)?;
+        // Recorded only once the call can tell the model, so a call that
+        // could not start the browser leaves the notice to the next one.
+        let person_drove = std::mem::replace(&mut tabs.takeovers, takeovers) != takeovers;
         // A new context has none of the tabs the session had, which went
         // with the browser that closed, or with the context the session
         // released.
@@ -188,6 +205,7 @@ impl SessionTabs {
             context,
             tabs,
             lost_tabs,
+            person_drove,
             browser: &self.browser,
         })
     }
@@ -222,6 +240,7 @@ impl Tabs {
         let had_tabs = !self.open.is_empty();
         *self = Self {
             opened: self.opened,
+            takeovers: self.takeovers,
             ..Self::default()
         };
         had_tabs

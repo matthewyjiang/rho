@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use rho_protocol as wire;
 
 use super::LoadedSession;
-use crate::browser::view::{BrowserState, BrowserView};
+use crate::browser::view::{BrowserState, BrowserView, Driver};
 
 /// Starts reporting `session`'s browser, if the daemon has one. Call once,
 /// as the session is added.
@@ -24,9 +24,10 @@ async fn watch(session: Weak<LoadedSession>, mut view: tokio::sync::watch::Recei
     let mut told = false;
     loop {
         let shown = view.borrow_and_update().clone();
-        // A session whose browser tools never ran has nothing to show; one
-        // whose first start failed tells it never started after all.
-        if told || shown.state != BrowserState::NotStarted {
+        // A session whose browser tools never ran, and that nobody took
+        // over, has nothing to show; one whose first start failed tells it
+        // never started after all.
+        if told || shown != BrowserView::default() {
             let Some(session) = session.upgrade() else {
                 return;
             };
@@ -39,8 +40,7 @@ async fn watch(session: Weak<LoadedSession>, mut view: tokio::sync::watch::Recei
     }
 }
 
-/// `view` as the protocol carries it. The agent drives the browser: a
-/// person cannot take it over yet.
+/// `view` as the protocol carries it.
 fn wire_browser(view: BrowserView) -> wire::SessionBrowser {
     let state = match view.state {
         BrowserState::NotStarted => wire::BrowserState::NotStarted,
@@ -54,7 +54,11 @@ fn wire_browser(view: BrowserView) -> wire::SessionBrowser {
         .into_iter()
         .map(|tab| wire::BrowserTab::new(tab.id, tab.title, tab.url, tab.loading))
         .collect();
-    wire::SessionBrowser::new(state, tabs, view.current, wire::BrowserDriver::Agent)
+    let driver = match view.driver {
+        Driver::Agent => wire::BrowserDriver::Agent,
+        Driver::Person => wire::BrowserDriver::User,
+    };
+    wire::SessionBrowser::new(state, tabs, view.current, driver)
 }
 
 #[cfg(all(test, feature = "browser"))]

@@ -69,8 +69,10 @@ pub const BROWSER_NAVIGATE: &str = "rho/browser/navigate";
 pub const BROWSER_TAB: &str = "rho/browser/tab";
 
 /// Take the session's browser over from the agent, or hand it back. While
-/// a person drives it, the agent's browser tools wait. The change shows in
-/// the next [`super::SessionEvent::Browser`].
+/// a person drives it, the agent's browser tools wait; a call already
+/// running finishes first. The browser goes back to the agent when the
+/// connection that took it closes. The change shows in the next
+/// [`super::SessionEvent::Browser`].
 pub const BROWSER_CONTROL: &str = "rho/browser/control";
 
 /// Close the session's browser: its tabs and the browser context they live

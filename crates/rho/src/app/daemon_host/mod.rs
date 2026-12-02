@@ -379,6 +379,14 @@ impl Service for DaemonHost {
         self.clients.fetch_sub(1, Ordering::Relaxed);
     }
 
+    fn left_connection(&self, connection: rho_protocol::ConnectionId) {
+        self.left();
+        #[cfg(feature = "browser")]
+        self.sessions.browser_connection_left(connection);
+        #[cfg(not(feature = "browser"))]
+        let _ = connection;
+    }
+
     fn refused_newer(&self, client: ProtocolVersion) -> RestartCost {
         let cost = self.restart_cost();
         // That client stops this daemon when the restart is free, so the
@@ -835,5 +843,14 @@ impl Service for DaemonHost {
         params: rho_protocol::BrowserUnwatchParams,
     ) -> Result<rho_protocol::BrowserUnwatchResponse, RpcError> {
         Ok(self.sessions.unwatch_browser(params))
+    }
+
+    #[cfg(feature = "browser")]
+    async fn control_browser_from(
+        &self,
+        connection: rho_protocol::ConnectionId,
+        params: rho_protocol::BrowserControlParams,
+    ) -> Result<rho_protocol::BrowserControlResponse, RpcError> {
+        self.sessions.control_browser(connection, params).await
     }
 }
