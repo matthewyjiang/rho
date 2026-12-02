@@ -281,16 +281,7 @@ impl SubagentManager {
         self
     }
 
-    pub(crate) fn bind_host_input(&self) -> tokio::sync::mpsc::Receiver<SubagentHostInputRequest> {
-        self.executor.host_input().bind_parent()
-    }
-
-    pub(crate) fn unbind_host_input(&self) {
-        self.executor.host_input().unbind_parent();
-    }
-
-    /// Sends the questionnaires of this manager's children to `sender`,
-    /// for a host that takes them whether or not a turn runs.
+    /// Sends the questionnaires of this manager's children to `sender`.
     pub(crate) fn bind_host_input_to(
         &self,
         sender: tokio::sync::mpsc::Sender<SubagentHostInputRequest>,
