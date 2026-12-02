@@ -117,7 +117,7 @@ fn only_a_finished_answer_reads_as_success() {
         let name = format!("{event:?}");
         let notice = PeerNotice {
             session: "child".into(),
-            title: None,
+            name: None,
             event,
         };
         let row = notice.row();
@@ -160,7 +160,7 @@ enum Step {
 fn asking(session: &str, request: u64) -> PeerNotice {
     PeerNotice {
         session: session.into(),
-        title: None,
+        name: None,
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
             ask: "input".into(),
@@ -171,7 +171,7 @@ fn asking(session: &str, request: u64) -> PeerNotice {
 fn ended(session: &str) -> PeerNotice {
     PeerNotice {
         session: session.into(),
-        title: None,
+        name: None,
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
     }
 }

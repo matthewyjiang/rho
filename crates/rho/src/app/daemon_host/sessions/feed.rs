@@ -67,6 +67,7 @@ use crate::{
         pull_requests::unix_ms,
         session_events::{FeedEvent, SavedTranscript, SavedTurn},
     },
+    session::catalog,
     tools::ui::SurfaceViewer,
 };
 
@@ -124,6 +125,10 @@ struct FeedState {
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
+    /// The session's first message as a listing previews it, once the
+    /// feed has seen it: in the transcript the session saved, or in a turn.
+    /// Kept though the buffer evicts it.
+    first_message: Option<String>,
     /// The session's options, as the last options event sent them.
     options: wire::SessionOptions,
     /// The id of the agent the session runs as: the one it opened as,
@@ -277,6 +282,7 @@ impl Feed {
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
                 title,
+                first_message: None,
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
@@ -456,7 +462,7 @@ impl Feed {
     /// events.
     pub(super) fn end_turn(&self, saved: SavedTurn) {
         let mut state = self.state();
-        state.transcript.push(saved);
+        state.save(saved);
         state.turn_start = state.last;
         state.turn_start_evicted = false;
         state.saved_usage = state.usage;
@@ -473,8 +479,11 @@ impl Feed {
         let mut state = self.state();
         state.stream = StreamId::new(uuid::Uuid::new_v4().to_string());
         state.transcript = SavedTranscript::default();
+        // The moved conversation's, which a rewind of its first message
+        // may change.
+        state.first_message = None;
         if let Some(turn) = transcript {
-            state.transcript.push(turn);
+            state.save(turn);
         }
         state.buffer.clear();
         state.buffered_bytes = 0;
@@ -563,6 +572,13 @@ impl Feed {
         self.state().title.clone()
     }
 
+    /// What names the session: its title, else its first message as a
+    /// listing previews it; `None` before its first message.
+    pub(super) fn name(&self) -> Option<String> {
+        let state = self.state();
+        state.title.clone().or_else(|| state.first_message.clone())
+    }
+
     /// What `rho/job/list` reports of the session's job from its stream.
     pub(super) fn live(&self) -> wire::JobLive {
         let state = self.state();
@@ -604,7 +620,40 @@ impl Feed {
     }
 }
 
+/// The first message of `events`, a session's, as [`message_name`] names
+/// it.
+fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> {
+    events.find_map(|event| match &event.event {
+        wire::SessionEvent::UserMessage { content, .. } => message_name(content),
+        _ => None,
+    })
+}
+
+/// A user message of `content`, as a listing previews it
+/// ([`catalog::preview`]): its text, on one line and cut short; `None`
+/// when it has none, as an image alone.
+fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
+    let text = content
+        .iter()
+        .filter_map(|block| match block {
+            wire::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    catalog::preview(&text)
+}
+
 impl FeedState {
+    /// Adds `turn` to the transcript, and names the session by its first
+    /// message if no earlier turn could.
+    fn save(&mut self, turn: SavedTurn) {
+        self.transcript.push(turn);
+        if self.first_message.is_none() {
+            self.first_message = first_message(self.transcript.last_turn_events());
+        }
+    }
+
     /// Sends `event` to every attached client, timed now, and buffers it.
     fn push(&mut self, event: impl Into<FeedEvent>) {
         let mut pushed = event.into();
@@ -651,6 +700,9 @@ impl FeedState {
                 }
             }
             wire::SessionEvent::TitleChanged { title } => self.title = Some(title.clone()),
+            wire::SessionEvent::UserMessage { content, .. } if self.first_message.is_none() => {
+                self.first_message = message_name(content);
+            }
             wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),

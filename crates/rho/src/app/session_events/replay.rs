@@ -277,6 +277,14 @@ impl SavedTranscript {
         self.turns.push(Arc::new(turn));
     }
 
+    /// The events that replay the last turn pushed, as [`Self::events`]
+    /// does.
+    pub(crate) fn last_turn_events(
+        &self,
+    ) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
+        self.turns.last().cloned().into_iter().flat_map(turn_events)
+    }
+
     /// How many events [`Self::events`] yields.
     pub(crate) fn len(&self) -> usize {
         self.sent
@@ -287,11 +295,14 @@ impl SavedTranscript {
     /// They render a row at a time as the replay is taken, so a reset never
     /// holds a long session's events at once.
     pub(crate) fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.turns.clone().into_iter().flat_map(|turn| {
-            let sent = turn.sent;
-            JoinedEvents::new(TurnEvents::new(turn), sent)
-        })
+        self.turns.clone().into_iter().flat_map(turn_events)
     }
+}
+
+/// The events that replay saved `turn`, rendered as they are taken.
+fn turn_events(turn: Arc<SavedTurn>) -> JoinedEvents<TurnEvents> {
+    let sent = turn.sent;
+    JoinedEvents::new(TurnEvents::new(turn), sent)
 }
 
 /// Where replay gets the wire id and start metadata of each call it opens.

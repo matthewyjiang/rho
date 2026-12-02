@@ -756,3 +756,45 @@ fn replays_end_with_the_browser_then_the_activity() {
         )
     );
 }
+
+// Covers: an untitled session is named by its first message as a listing
+// previews it, on one line, saved or in the turn under way, an image alone
+// naming none, until a title replaces it: what names a started
+// session in its starter's notices, which named it by its id before.
+// Owner: daemon session feed.
+#[test]
+fn a_session_is_named_by_its_title_else_its_first_message() {
+    let user = |content: Vec<wire::ContentBlock>| wire::SessionEvent::UserMessage {
+        message: wire::MessageId::new("m"),
+        content,
+        steer: None,
+    };
+    let text = |text: &str| wire::ContentBlock::Text { text: text.into() };
+    let live = idle_feed();
+    let before = live.name();
+    live.publish([
+        user(vec![wire::ContentBlock::Image {
+            mime_type: "image/png".into(),
+            data: String::new(),
+        }]),
+        user(vec![text("\n  fix the\nlogin bug  ")]),
+        user(vec![text("then asked")]),
+    ]);
+    let in_turn = live.name();
+    live.publish([wire::SessionEvent::TitleChanged {
+        title: "Titled".into(),
+    }]);
+    let titled = live.name();
+    let reopened = idle_feed();
+    reopened.end_turn(saved(&["first saved", "second saved"]));
+
+    assert_eq!(
+        (before, in_turn, titled, reopened.name()),
+        (
+            None,
+            Some("fix the login bug".to_owned()),
+            Some("Titled".to_owned()),
+            Some("first saved".to_owned()),
+        )
+    );
+}

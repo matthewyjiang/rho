@@ -95,22 +95,21 @@ impl PeerWake {
 
     /// Tells the session that started the turn under way, if the turn owes
     /// it a notice, of the questions `asked`, each a request and what it
-    /// asks, with the title `title` gives.
+    /// asks, naming the session `name`.
     pub(super) fn tell_questions(
         &self,
-        title: impl FnOnce() -> Option<String>,
+        name: Option<String>,
         asked: Vec<(wire::InputRequestId, String)>,
     ) {
         if asked.is_empty() {
             return;
         }
-        let title = title();
         let owed = self.owed();
         let Some(owed) = owed.as_ref() else {
             return;
         };
         for (request, ask) in asked {
-            owed.tell_waiting(title.clone(), request, ask);
+            owed.tell_waiting(name.clone(), request, ask);
         }
     }
 }
