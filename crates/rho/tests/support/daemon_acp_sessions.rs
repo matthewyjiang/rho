@@ -62,7 +62,8 @@ async fn prompt(client: &Client, session: &SessionId, text: &str, environment: &
 
 /// The ACP methods the scripted agent heard, in order, with the session
 /// each `session/resume` named. A last line without its newline is one the
-/// agent is still writing, or was stopped while writing, and is left out.
+/// agent is still writing, and is left out: the agent appends each line in
+/// one write, so every line before it is whole.
 fn heard(journal: &Path) -> Vec<String> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
