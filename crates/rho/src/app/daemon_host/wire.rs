@@ -55,7 +55,7 @@ impl From<&JobState> for wire::JobState {
     fn from(state: &JobState) -> Self {
         match state {
             JobState::Idle => Self::Idle,
-            JobState::Queued => Self::Queued,
+            JobState::Queued | JobState::Requeued => Self::Queued,
             JobState::Running => Self::Running,
             JobState::WaitingForInput => Self::WaitingForInput,
             JobState::Ended(TurnEnd::Completed) => Self::Completed,
@@ -74,6 +74,7 @@ fn failure(state: &JobState) -> Option<String> {
         JobState::Idle
         | JobState::Queued
         | JobState::Running
+        | JobState::Requeued
         | JobState::WaitingForInput
         | JobState::Ended(
             TurnEnd::Completed

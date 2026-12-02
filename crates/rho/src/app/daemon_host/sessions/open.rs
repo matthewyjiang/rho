@@ -49,6 +49,7 @@ use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
     acp_tools,
     acp_turns::{self, Opener},
+    budget::ModelSlot,
     engine::Engine,
     pull_request_wake::PullRequestWake,
     setup::{Base, Setup},
@@ -186,6 +187,9 @@ pub(super) struct OpenedSession {
     /// The session's way to the daemon's browser, shared with its browser
     /// tools, when the daemon has a browser (see `browser.rs`).
     pub(super) browser: Option<SessionBrowser>,
+    /// The agent budget's say over the model requests of its turns, which
+    /// every runtime it builds waits on (see `budget.rs`).
+    pub(super) model_slot: Arc<ModelSlot>,
 }
 
 /// What a session is opened for.
@@ -525,6 +529,8 @@ async fn open_runtime(
                 owner: None,
                 held_context: PromptContext::default(),
                 browser: None,
+                // Its agent's own process calls the model.
+                model_slot: Arc::default(),
             });
         }
         Err(rho) => rho,
@@ -587,6 +593,7 @@ async fn open_runtime(
     // the browser needs nothing to wake it.
     let browser =
         crate::browser::Browsers::session(services.and_then(|services| services.browsers), &id);
+    let model_slot = Arc::new(ModelSlot::default());
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path,
@@ -619,6 +626,7 @@ async fn open_runtime(
                 ChildAgents::HostThreads => ToolSourceLoad::Inline,
             },
             cache_warming,
+            model_requests: Some(Arc::clone(&model_slot) as Arc<dyn rho_sdk::ModelRequestGate>),
         },
         run: RunShape {
             role: SessionRole::Daemon,
@@ -692,6 +700,7 @@ async fn open_runtime(
         owner,
         held_context: PromptContext::default(),
         browser,
+        model_slot,
     })
 }
 

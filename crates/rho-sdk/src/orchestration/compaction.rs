@@ -183,6 +183,16 @@ async fn run_compaction(
                 tool_specs.to_vec(),
                 core.prompt_cache_key(),
             );
+    // A compaction may call the model, so it waits on the gate as a
+    // request does, holding its permit until the compactor is done.
+    let _permit = match &scope.runtime.model_request_gate {
+        Some(gate) => tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(Error::Cancelled),
+            permit = gate.admit(scope.session_id) => permit,
+        },
+        None => crate::ModelRequestPermit::free(),
+    };
     let output = match compactor.cancellation_mode() {
         crate::CompactorCancellationMode::Cooperative => compactor.compact(request).await?,
         crate::CompactorCancellationMode::External => {

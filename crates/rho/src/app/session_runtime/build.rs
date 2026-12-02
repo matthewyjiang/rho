@@ -117,6 +117,10 @@ pub(crate) struct HostCapabilities {
     pub(crate) tool_sources: ToolSourceLoad,
     /// Whether the host keeps the provider prompt cache warm.
     pub(crate) cache_warming: CacheWarming,
+    /// What each of the session's model requests waits on before it is
+    /// sent; `None` sends them at once. Every runtime the session builds
+    /// keeps it.
+    pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
 }
 
 /// Whether a host runs a session or only reads what it saved.
@@ -155,6 +159,7 @@ impl HostCapabilities {
             session_use: SessionUse::Run(SignIn::Required),
             tool_sources: ToolSourceLoad::Inline,
             cache_warming: CacheWarming::None,
+            model_requests: None,
         }
     }
 }
@@ -439,6 +444,7 @@ pub(super) async fn build_session(
         environment: build.host.environment.clone(),
         subagent_pool: build.host.subagent_pool.clone(),
         process_keep_warm: build.host.cache_warming.offer(),
+        model_requests: build.host.model_requests.clone(),
         extend_tools: |mut tools: AppToolSet| {
             if let Some(inbox) = &build.host.peer_sessions {
                 tools.bind_peer_sessions(inbox.clone());

@@ -4,9 +4,9 @@ use crate::{
 };
 
 use super::{
-    accepting_commands, emit, provider_turn, stream_capture::StreamCapture, Rho, RunControl,
-    INVALID_RESPONSE_ATTEMPTS, MAX_HONORED_RETRY_AFTER, PROVIDER_TURN_ATTEMPTS,
-    RETRYABLE_REQUEST_BASE_DELAY,
+    accept_non_tool_command, accepting_commands, emit, forward_job_notice, provider_turn,
+    stream_capture::StreamCapture, Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
+    MAX_HONORED_RETRY_AFTER, PROVIDER_TURN_ATTEMPTS, RETRYABLE_REQUEST_BASE_DELAY,
 };
 
 /// How the wait before retrying a provider request ended.
@@ -49,6 +49,9 @@ pub(super) async fn request_valid_response(
     let mut failed_requests = 0;
     loop {
         provider_turn_attempts += 1;
+        // Held for the attempt, its stream drained, and given back before
+        // any wait to retry.
+        let permit = admit_request(scope.runtime, scope.session_id, control).await?;
         let result = provider_turn(
             scope.runtime,
             history,
@@ -59,6 +62,7 @@ pub(super) async fn request_valid_response(
             control,
         )
         .await;
+        drop(permit);
         let (response, capture) = match result {
             Ok((response, mut capture)) => {
                 next_attempt_index =
@@ -227,4 +231,53 @@ async fn record_request_usage(
             context, usage, outcome,
         ))
         .await;
+}
+
+/// Waits for the runtime's [`crate::ModelRequestGate`] to admit the next
+/// provider request of `session_id`, taking the run's commands and serving
+/// its background jobs meanwhile, as a request in flight does: a job may be
+/// what frees the capacity the gate waits for.
+async fn admit_request(
+    runtime: &Rho,
+    session_id: &crate::SessionId,
+    control: &mut RunControl<'_>,
+) -> Result<crate::ModelRequestPermit, Box<RequestFailure>> {
+    let Some(gate) = runtime.model_request_gate.as_ref() else {
+        return Ok(crate::ModelRequestPermit::free());
+    };
+    let admit = gate.admit(session_id);
+    tokio::pin!(admit);
+    let mut commands_open = true;
+    loop {
+        tokio::select! {
+            // A cancel wins over a permit ready in the same poll, so no
+            // request starts after it.
+            biased;
+            () = control.cancellation.cancelled() => {
+                return Err(RequestFailure::boxed(
+                    ProviderError::interrupted("provider request cancelled"),
+                    StreamCapture::default(),
+                ));
+            }
+            permit = &mut admit => return Ok(permit),
+            command = control.commands.recv(), if commands_open => match command {
+                Some(command) => accept_non_tool_command(command, control.steering),
+                None => commands_open = false,
+            },
+            notice = control.async_jobs.poll_event() => {
+                if let Err(error) = forward_job_notice(
+                    notice,
+                    control.pending_outputs,
+                    control.hooks,
+                    control.events,
+                    control.cancellation,
+                ).await {
+                    return Err(RequestFailure::boxed(
+                        ProviderError::interrupted(error.to_string()),
+                        StreamCapture::default(),
+                    ));
+                }
+            }
+        }
+    }
 }

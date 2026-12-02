@@ -6,11 +6,12 @@ fn failed() -> TurnEnd {
     TurnEnd::Failed("provider refused the request".into())
 }
 
-fn all_states() -> [JobState; 8] {
+fn all_states() -> [JobState; 9] {
     [
         JobState::Idle,
         JobState::Queued,
         JobState::Running,
+        JobState::Requeued,
         JobState::WaitingForInput,
         JobState::Ended(TurnEnd::Completed),
         JobState::Ended(TurnEnd::Cancelled),
@@ -19,10 +20,11 @@ fn all_states() -> [JobState; 8] {
     ]
 }
 
-fn all_events() -> [JobEvent; 9] {
+fn all_events() -> [JobEvent; 10] {
     [
         JobEvent::TurnStarted,
         JobEvent::Admitted,
+        JobEvent::SlotWanted,
         JobEvent::InputOpened,
         JobEvent::InputSettled,
         JobEvent::TurnEnded(TurnEnd::Completed),
@@ -36,7 +38,9 @@ fn all_events() -> [JobEvent; 9] {
 // Covers: every (state, event) pair: a prompt starts a turn from idle or
 // any ended state, and capacity starts a queued run's, which nothing else
 // takes, so a run admitted after its job ended cannot revive it; a running turn opens
-// and settles input, and ends, with how it ended, from either, as a queued
+// and settles input, and is requeued for a model request, which capacity
+// ends and which may open input too; it ends, with how it ended, from any of
+// them, as a queued
 // run ends when it is stopped before it starts; a conversation that moves
 // rests an idle or ended job idle; everything else is refused
 // with the pair named, including a second prompt on a running session, a
@@ -45,13 +49,16 @@ fn all_events() -> [JobEvent; 9] {
 #[test]
 fn events_move_a_job_through_exactly_the_turn_lifecycle() {
     use JobEvent::{
-        Admitted, ConversationMoved, InputOpened, InputSettled, TurnEnded, TurnStarted,
+        Admitted, ConversationMoved, InputOpened, InputSettled, SlotWanted, TurnEnded, TurnStarted,
     };
-    use JobState::{Ended, Idle, Queued, Running, WaitingForInput};
+    use JobState::{Ended, Idle, Queued, Requeued, Running, WaitingForInput};
     let mut allowed = vec![
         (Idle, TurnStarted, Running),
         (Queued, Admitted, Running),
+        (Running, SlotWanted, Requeued),
+        (Requeued, Admitted, Running),
         (Running, InputOpened, WaitingForInput),
+        (Requeued, InputOpened, WaitingForInput),
         (WaitingForInput, InputSettled, Running),
         (Idle, ConversationMoved, Idle),
     ];
@@ -65,6 +72,7 @@ fn events_move_a_job_through_exactly_the_turn_lifecycle() {
         allowed.push((Ended(end.clone()), ConversationMoved, Idle));
         allowed.push((Queued, TurnEnded(end.clone()), Ended(end.clone())));
         allowed.push((Running, TurnEnded(end.clone()), Ended(end.clone())));
+        allowed.push((Requeued, TurnEnded(end.clone()), Ended(end.clone())));
         allowed.push((WaitingForInput, TurnEnded(end.clone()), Ended(end)));
     }
     for from in all_states() {

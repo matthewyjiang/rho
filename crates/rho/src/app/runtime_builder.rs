@@ -36,6 +36,9 @@ pub(crate) struct RuntimeBuildOptions<'a, P> {
     pub(crate) diagnostics: RuntimeDiagnostics,
     /// From [`crate::tools::sdk_registry::AppToolSet::recall_store`]; `None` disables elision.
     pub(crate) recall: Option<RecallStore>,
+    /// What each model request waits on before it is sent; `None` sends
+    /// them at once.
+    pub(crate) model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
 }
 
 /// Builds a runtime with an optional per-run model-step override.
@@ -67,6 +70,7 @@ where
         hooks,
         diagnostics,
         recall,
+        model_requests,
     } = options;
     let (compactor, policy) = build_compaction(CompactionSetup {
         provider: Arc::clone(&provider),
@@ -95,6 +99,9 @@ where
         .compactor(compactor);
     if let Some(service_tier) = service_tier {
         builder = builder.service_tier(service_tier);
+    }
+    if let Some(gate) = model_requests {
+        builder = builder.model_request_gate_shared(gate);
     }
     if let Some(parent_session_id) = usage_parent_session_id {
         // A delegated run reports the same parentage to accounting and to hooks,

@@ -146,6 +146,7 @@ impl JobRecord {
             JobState::Idle => None,
             JobState::Queued
             | JobState::Running
+            | JobState::Requeued
             | JobState::WaitingForInput
             | JobState::Ended(_) => self.turn.as_ref().map(|turn| turn.id.clone()),
         };
@@ -566,6 +567,24 @@ impl JobRegistry {
         let was_in_progress = record.state.in_progress();
         self.transition(record, event)?;
         Ok(self.wrote(record, was_in_progress))
+    }
+
+    /// [`Self::record`], only while job `id` is `from`; `None`, and nothing
+    /// recorded, when it is in another state.
+    pub(in crate::app::daemon_host) fn record_from(
+        &self,
+        id: &JobId,
+        from: &JobState,
+        event: JobEvent,
+    ) -> Result<Option<Moved>, TransitionError> {
+        let mut jobs = self.lock();
+        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
+        if record.state != *from {
+            return Ok(None);
+        }
+        let was_in_progress = record.state.in_progress();
+        self.transition(record, event)?;
+        Ok(Some(self.wrote(record, was_in_progress)))
     }
 
     /// Writes `record`, just moved from a state that `was_in_progress` or

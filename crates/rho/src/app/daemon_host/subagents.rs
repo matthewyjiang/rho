@@ -111,15 +111,16 @@ impl Subagents {
     /// subagent runs (#1714). The job reports where it waits for as long as
     /// the turn's [`TurnBudget::listing`] lives.
     pub(super) fn queue_turn(&self, job: &JobId) -> TurnBudget {
-        let queued = self.concurrency.join(CapacityClass::Rho);
-        lock(&self.queues).insert(job.clone(), queued.watch());
+        let line = TurnLine {
+            job: job.clone(),
+            concurrency: self.concurrency.clone(),
+            queues: Arc::clone(&self.queues),
+        };
+        let (queued, listing) = line.join();
         TurnBudget {
             queued,
-            concurrency: self.concurrency.clone(),
-            listing: Listing {
-                job: job.clone(),
-                queues: Arc::clone(&self.queues),
-            },
+            line,
+            listing,
         }
     }
 
@@ -132,11 +133,34 @@ impl Subagents {
 /// A started session's turn in line for the daemon-wide budget.
 pub(super) struct TurnBudget {
     pub(super) queued: QueuedRun,
-    /// The budget, for taking a slot again after lending it (see
+    /// The line, for taking a slot again after lending it (see
     /// `sessions::budget`).
-    pub(super) concurrency: AgentConcurrency,
+    pub(super) line: TurnLine,
     /// Keeps the job's place in line listed until dropped.
     pub(super) listing: Listing,
+}
+
+/// Where the turns of session job `job` get in line for the daemon-wide
+/// budget.
+#[derive(Clone)]
+pub(super) struct TurnLine {
+    job: JobId,
+    concurrency: AgentConcurrency,
+    queues: Queues,
+}
+
+impl TurnLine {
+    /// A place in line, which the job reports for as long as the listing
+    /// lives.
+    pub(super) fn join(&self) -> (QueuedRun, Listing) {
+        let queued = self.concurrency.join(CapacityClass::Rho);
+        lock(&self.queues).insert(self.job.clone(), queued.watch());
+        let listing = Listing {
+            job: self.job.clone(),
+            queues: Arc::clone(&self.queues),
+        };
+        (queued, listing)
+    }
 }
 
 /// A job's place in line, listed for `rho/job/list` until dropped.
@@ -340,7 +364,11 @@ impl Followed {
                 self.show_rest(run);
                 self.stream.end(outcome(end, run), state);
             }
-            JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => {
+            JobState::Idle
+            | JobState::Queued
+            | JobState::Running
+            | JobState::Requeued
+            | JobState::WaitingForInput => {
                 self.stream.moved(state);
             }
         }

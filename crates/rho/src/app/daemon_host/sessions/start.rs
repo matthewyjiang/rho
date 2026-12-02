@@ -41,7 +41,8 @@ pub(super) struct StartedTurn {
     pub(super) runtime: Queued<Option<Engine>>,
     /// The turn's place in the daemon-wide budget's queue, for a session
     /// another job started (#1714); `None` runs once it has the runtime.
-    pub(super) budget: Option<TurnBudget>,
+    /// Boxed: it would make every [`Entered`] as large as a started one.
+    pub(super) budget: Option<Box<TurnBudget>>,
     /// Told how the turn began, once it has (see [`PromptStart`]).
     pub(super) start: watch::Sender<PromptStart>,
     /// The user message the turn inserts, once it has.
@@ -310,7 +311,7 @@ impl Sessions {
                 // a turn the restart interrupted (see `restart_resume`).
                 self.restart_resumes.take(&session.id);
                 let budget = (moved.state == JobState::Queued)
-                    .then(|| self.subagents.queue_turn(&session.job));
+                    .then(|| Box::new(self.subagents.queue_turn(&session.job)));
                 // A turn takes the session's results, so whatever gave up
                 // waking it for them looks again once this turn ends.
                 session.rearm_wake();

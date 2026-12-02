@@ -78,6 +78,9 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// Whether `process start` offers `keep_warm`: only under a host that
     /// runs a cache warmer.
     pub process_keep_warm: crate::tools::process::KeepWarmOffer,
+    /// What each model request waits on before it is sent; `None` sends
+    /// them at once.
+    pub model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
     /// Adds caller-owned tools after shared assembly.
     pub extend_tools: ExtendTools,
     /// Host instructions retained across model-specific behavioral replacement.
@@ -242,6 +245,7 @@ where
         environment,
         subagent_pool,
         process_keep_warm,
+        model_requests,
         extend_tools,
         system_prompt_suffix,
         host_prompt,
@@ -409,6 +413,7 @@ where
                 hooks: hooks.as_ref(),
                 diagnostics: diagnostics.clone(),
                 recall: tool_set.recall_store(),
+                model_requests,
             },
             max_steps,
         )?;

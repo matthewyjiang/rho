@@ -167,6 +167,7 @@ async fn opened(
             owner: None,
             held_context: Default::default(),
             browser: None,
+            model_slot: Arc::default(),
         },
         /*auths*/ &[],
         &sessions.wakes,

@@ -21,7 +21,7 @@ use rho_protocol::{JobListResponse, JobWatch};
 use tokio::sync::watch;
 
 use super::{
-    jobs::{self, JobRegistry, JobSubject},
+    jobs::{self, JobRegistry, JobState, JobSubject},
     sessions::{worktree_stale, Sessions},
     wire,
 };
@@ -51,7 +51,17 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
             .into_iter()
             .zip(parents)
             .map(|(record, parent)| {
-                let queue = sessions.subagents().queue_place(&record.id);
+                // Only a job clients see queued is in line: a requeued
+                // turn whose background tool asked shows waiting for input.
+                let queue = match record.state {
+                    JobState::Queued | JobState::Requeued => {
+                        sessions.subagents().queue_place(&record.id)
+                    }
+                    JobState::Idle
+                    | JobState::Running
+                    | JobState::WaitingForInput
+                    | JobState::Ended(_) => None,
+                };
                 let live = match &record.subject {
                     JobSubject::Session { session } => sessions.session_live(session),
                     // Only the run under way: an ended run of the same
