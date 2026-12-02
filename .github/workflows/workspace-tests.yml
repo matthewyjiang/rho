@@ -87,6 +87,19 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: nextest-archive-${{ inputs.os }}
+      - name: Warm up Windows PowerShell
+        # Windows tests spawn powershell.exe (the process and shell tools). On
+        # a fresh runner the first concurrent launches wait 2.5-4.7 s for
+        # one-time setup (probe run 46967495691); under the shard's test load
+        # that wait stretched to 15-22 s and tripped a 15 s hang guard (job
+        # 143745426741). Paying it here keeps it out of the tests. The script
+        # is the probe's, so the first cmdlet load is warm too.
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: bash
+        run: >-
+          powershell.exe -NoProfile -NonInteractive -Command
+          "Start-Sleep -Milliseconds 0; [Console]::Out.Write('warm')"
       - name: Run workspace tests
         # Includes the native PTY suite (tui_pty_native): startup, multiline
         # Unicode paste, navigation and clean exit, through portable-pty's
