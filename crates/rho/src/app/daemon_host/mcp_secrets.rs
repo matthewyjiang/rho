@@ -5,7 +5,8 @@
 //! Each write goes to the store the daemon's config selects when the request
 //! runs, never one a client's environment names, since the servers that read
 //! it run on this machine. A session's servers read a value when they next
-//! connect. Nothing here logs a value.
+//! connect, so a write forgets how their last start ended
+//! ([`McpSightings`]). Nothing here logs a value.
 
 use rho_protocol::{
     ErrorCode, McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams,
@@ -18,7 +19,7 @@ use super::auth::{off_workers, repository};
 use crate::{
     app::credential_writes,
     credential_store::UntrackedCredentialStore,
-    tools::mcp::{secrets, validate_identity, validate_secret_name},
+    tools::mcp::{secrets, validate_identity, validate_secret_name, McpSightings},
 };
 
 pub(super) async fn set(params: McpSecretSetParams) -> Result<McpSecretSetResponse, RpcError> {
@@ -45,6 +46,7 @@ pub(super) async fn store(server: String, name: String, value: String) -> Result
     off_workers(move || {
         open_store()?;
         secrets::store(&UntrackedCredentialStore, &server, &name, &value).map_err(store_error)?;
+        McpSightings::process().forget(&server);
         tracing::info!(server = %server, secret = %name, "stored an MCP secret");
         Ok(())
     })
@@ -60,6 +62,7 @@ pub(super) async fn delete(
         open_store()?;
         let deleted =
             secrets::delete(&UntrackedCredentialStore, &server, &name).map_err(store_error)?;
+        McpSightings::process().forget(&server);
         Ok(McpSecretDeleteResponse::new(deleted))
     })
     .await?

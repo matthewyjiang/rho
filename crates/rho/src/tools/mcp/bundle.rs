@@ -273,7 +273,8 @@ async fn start(
             let result =
                 session::connect_server_bounded(&identity, &server, options, &McpStdio::Unwatched)
                     .await;
-            (identity, server, transport, result)
+            let ended = std::time::SystemTime::now();
+            (identity, server, transport, result, ended)
         }
     });
     // BTreeMap iteration order is preserved by join_all input order.
@@ -285,7 +286,9 @@ async fn start(
         catalog,
         kept,
     );
-    for (identity, server, transport, result) in connect_results {
+    let mut started = Vec::with_capacity(connect_results.len());
+    for (identity, server, transport, result, ended) in connect_results {
+        started.push((identity.clone(), server.clone(), ended));
         let connected = match result {
             ConnectResult::Ready(connected) => connected,
             ConnectResult::Failed { error } => {
@@ -323,6 +326,15 @@ async fn start(
 
     servers.extend(bundle.servers.values().map(|server| server.report.clone()));
     servers.sort_by(|left, right| left.identity.cmp(&right.identity));
+    for (identity, server, ended) in started {
+        let outcome = servers
+            .iter()
+            .find(|report| report.identity == identity)
+            .and_then(McpServerReport::seen_outcome);
+        if let Some(outcome) = outcome {
+            options.sightings.record(&identity, &server, outcome, ended);
+        }
+    }
     let catalog = bundle.catalog.clone();
     McpConnectOutcome {
         report: McpSessionReport {

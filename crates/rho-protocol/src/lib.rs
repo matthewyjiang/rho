@@ -254,7 +254,8 @@ pub use methods::{
     CONFIG_TABLE_SET, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
 };
 pub use methods::{
-    ConfiguredMcpServer, McpListParams, McpListResponse, McpServerSource, McpTransport, MCP_LIST,
+    ConfiguredMcpServer, McpListParams, McpListResponse, McpSeenOutcome, McpServerSeen,
+    McpServerSource, McpTransport, MCP_LIST,
 };
 pub use methods::{
     DeleteWork, DetailedSessionSummary, ExcerptRole, OwnedAs, OwnedSession, SearchExcerpt,

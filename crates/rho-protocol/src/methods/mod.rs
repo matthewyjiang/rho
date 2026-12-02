@@ -273,7 +273,8 @@ pub use mcp_config::{
     MCP_CONFIG_SET,
 };
 pub use mcp_list::{
-    ConfiguredMcpServer, McpListParams, McpListResponse, McpServerSource, McpTransport, MCP_LIST,
+    ConfiguredMcpServer, McpListParams, McpListResponse, McpSeenOutcome, McpServerSeen,
+    McpServerSource, McpTransport, MCP_LIST,
 };
 pub use mcp_probe::{
     McpProbeDraft, McpProbeOutcome, McpProbeParams, McpProbeResponse, McpProbeSecret,

@@ -34,6 +34,7 @@ pub(crate) mod roots;
 pub(crate) mod secret_tool;
 pub(crate) mod secrets;
 pub(crate) mod session;
+mod sightings;
 mod stdio_watch;
 mod tool;
 pub(crate) mod validate;
@@ -59,6 +60,7 @@ pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
 pub(crate) use probe::{probe, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens};
 pub(crate) use reload_tool::McpReloadBundle;
 pub(crate) use secret_tool::McpSecretBundle;
+pub(crate) use sightings::McpSightings;
 
 /// Whether a session's host shows a person a masked prompt for an MCP
 /// server's secret and stores what they type in its own credential store,
@@ -105,6 +107,9 @@ pub(crate) struct McpSessionOptions {
     /// Where servers' OAuth tokens are read and saved: the session
     /// environment's store, unless a probe of a draft keeps its writes apart.
     oauth_tokens: Option<Arc<dyn rho_providers::credentials::CredentialStore>>,
+    /// Where each server's start is recorded for `rho/mcp/list`: this
+    /// process's book.
+    sightings: McpSightings,
 }
 
 impl std::fmt::Debug for McpSessionOptions {
@@ -139,6 +144,7 @@ impl McpSessionOptions {
             environment,
             secrets: Arc::new(crate::credential_store::UntrackedCredentialStore),
             oauth_tokens: None,
+            sightings: McpSightings::process(),
         }
     }
 
