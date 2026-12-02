@@ -58,6 +58,7 @@ mod prompt_templates;
 pub mod pty;
 mod questionnaire;
 mod run_artifacts;
+mod secrets;
 mod session;
 mod session_environment;
 mod session_temp_dir;

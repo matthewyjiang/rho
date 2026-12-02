@@ -97,12 +97,13 @@ impl AcpAgentPolicy for TestPolicy {
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
     }
-    /// The fake names the tool a call is of in its `_meta.tool`.
-    fn agent_tool<'a>(
-        &self,
-        meta: Option<&'a agent_client_protocol::v1::schema::Meta>,
-    ) -> Option<&'a str> {
-        meta?.get("tool")?.as_str()
+    /// The fake names the tool a call is of in its `_meta.tool`, or, as
+    /// agy does, in its name (`mcp_rho_<tool>`).
+    fn agent_tool<'a>(&self, call: super::AgentToolCallRef<'a>) -> Option<&'a str> {
+        match call.meta.and_then(|meta| meta.get("tool")) {
+            Some(tool) => tool.as_str(),
+            None => crate::antigravity_runtime::policy::MCP_TOOL_NAMING.tool_of(call.name?),
+        }
     }
     fn leave_plan(&mut self, _to: crate::permission::PermissionMode) -> bool {
         match self.plan_exit_to.take() {

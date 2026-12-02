@@ -45,6 +45,14 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if workflow_cli::planner_worker_requested(&cli) {
         return workflow_cli::run_planner_worker().await;
     }
+    // Before config or anything else: the agent that started it speaks MCP
+    // on its stdio, and the relay only passes that on.
+    if let Some(Command::SessionTools(args)) = &cli.command {
+        use crate::acp_runtime::agent_tools::bridge::{relay, TOKEN_ENV};
+        let token =
+            std::env::var(TOKEN_ENV).map_err(|_| anyhow::anyhow!("{TOKEN_ENV} is not set"))?;
+        return relay(&args.endpoint, &token).await;
+    }
     let run_output = match &cli.command {
         Some(Command::Run { output, .. }) => Some(*output),
         _ => None,

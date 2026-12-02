@@ -20,8 +20,9 @@ use rho_protocol::{
 };
 
 use super::{
-    answer, conversation, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
-    next_input, on_antigravity, prompt, settled_job, Follower, Part, Sandbox,
+    answer, conversation, fake_antigravity_journal, fake_antigravity_playing, fake_claude_journal,
+    fake_claude_playing, journaled, new_claude_session, next_input, on_antigravity, prompt,
+    settled_job, Follower, Part, Sandbox,
 };
 
 /// Tools the session serves Claude Code, and tools it must not: rho's own
@@ -169,6 +170,88 @@ async fn a_claude_session_serves_rhos_tools_as_its_own_calls() {
             // Discovery, the listing and the questionnaire's answer.
             (false, 3),
             (false, JobState::Completed),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an Antigravity session a person opened serves agy rho's tools
+// over the stdio bridge: agy's MCP client, the stdio server the session
+// declared (rho relaying to the turn's endpoint with the turn's token),
+// discovers rho's server in the revision agy speaks and lists them; a
+// served `questionnaire` call reaches the person as the session's question,
+// named by agy's announced tool call though agy's MCP call names none, and
+// their answer goes back as the call's result. Kills: agy served none (no
+// stdio server declared, so no replies), the relay or its token broken (the
+// listing closed), discovery not offering agy's revision, the question
+// named by no tool call or another, the answer lost.
+// Owner: daemon sessions on an external runtime (served tools over stdio).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_tools.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = client
+        .request::<SessionNewQueried>(&on_antigravity(
+            &sandbox,
+            environment.clone(),
+            /*parent*/ None,
+        ))
+        .await
+        .expect("the agent's session opens")
+        .session;
+    let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let journal = fake_antigravity_journal(&sandbox);
+
+    prompt(&client, &session, "Go.", &environment).await;
+    let question = next_input(&mut follower).await;
+    let picked = [("color".to_owned(), vec!["Blue".to_owned()])].into();
+    answer(
+        &client,
+        &session,
+        &question,
+        InputAnswer::Answers { answers: picked },
+    )
+    .await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let replies = journaled(&journal, "stdio/mcp", Part::Reply);
+    // Discovery, the listing and the questionnaire's answer.
+    assert_eq!(
+        replies.len(),
+        3,
+        "{replies:#?}\nlog:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+    let offers_agys_revision = replies[0]["result"]["supportedVersions"]
+        .as_array()
+        .is_some_and(|versions| versions.contains(&json!("2026-07-28")));
+    let listed: Vec<String> = replies[1]["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect();
+    let (answered, failed) = call_result(&replies[2]);
+    let answered: Value = serde_json::from_str(&answered).unwrap_or_default();
+
+    assert_eq!(
+        (
+            offers_agys_revision,
+            listed.iter().any(|listed| listed == "questionnaire"),
+            WITHHELD.map(|name| listed.iter().any(|listed| listed == name)),
+            question.tool_call,
+            (answered["answers"].clone(), failed),
+            state,
+        ),
+        (
+            true,
+            true,
+            [false; 7],
+            Some(ToolCallId::new("call_rho_ask")),
+            (json!([{"id": "color", "answer": "Blue"}]), false),
+            JobState::Completed,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

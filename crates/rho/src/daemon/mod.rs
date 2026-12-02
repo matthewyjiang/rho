@@ -41,7 +41,7 @@ pub(crate) use client::{
     connect, connect_raw, connect_restarting, ConnectAs, ConnectError, Connection,
     DAEMON_RESTART_TIMEOUT,
 };
-pub(crate) use executable::{probe_version, Executable, ProbeError};
+pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
 pub(crate) use lock::{
     acquire as acquire_lock, holder as lock_holder, terminate_recorded_daemon, wait_until_released,
     DaemonLock, LockHolder,
@@ -53,9 +53,9 @@ pub(crate) use platform::Stream as RawStream;
 #[cfg(all(test, unix))]
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
-    account_lock_path, create_private_dir, create_private_file, lock_account_file,
+    account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
     prepare_private_dir, release_freed_memory, stderr_is_journal_stream, sync_dir, FileIdentity,
-    StopRequests, REPLACEABLE_WHILE_RUNNING,
+    LocalConnected, LocalListener, StopRequests, REPLACEABLE_WHILE_RUNNING,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

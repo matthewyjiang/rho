@@ -32,6 +32,12 @@ use std::{
 };
 use tokio::sync::{mpsc, Notify};
 
+mod stdio_mcp;
+use stdio_mcp::SharedStdio;
+#[cfg(test)]
+pub(crate) use stdio_mcp::StdioMcp;
+pub(crate) use stdio_mcp::StdioMcpScript;
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Script {
     #[serde(default)]
@@ -90,6 +96,11 @@ pub(crate) struct Script {
     /// later processes resume as usual.
     #[serde(default)]
     pub(crate) refuse_resume_once: Option<String>,
+    /// Start the stdio MCP server `session/new` or `session/resume`
+    /// declared, and speak MCP to it over its stdio, as agy does with rho's
+    /// stdio bridge.
+    #[serde(default)]
+    pub(crate) stdio_mcp: Option<StdioMcpScript>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -113,6 +124,11 @@ pub(crate) enum Step {
     /// setup declared and `"$session"` for the session's id.
     Mcp {
         envelope: Value,
+    },
+    /// A JSON-RPC message to the stdio MCP server the session started
+    /// ([`Script::stdio_mcp`]); a request's reply is recorded.
+    StdioMcp {
+        message: Value,
     },
     Stop {
         reason: StopReason,
@@ -296,6 +312,12 @@ impl ScriptedAgent {
         let steer_record = Arc::clone(&record);
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
+        let new_stdio_script = script.stdio_mcp;
+        let resume_stdio_script = new_stdio_script.clone();
+        let stdio: SharedStdio = Arc::default();
+        let new_stdio = Arc::clone(&stdio);
+        let resume_stdio = Arc::clone(&stdio);
+        let prompt_stdio = Arc::clone(&stdio);
         let steer_reply = match script.steer_error {
             Some(message) => Err(message),
             None => Ok(script
@@ -361,8 +383,13 @@ impl ScriptedAgent {
                     // Off the dispatch loop, which must stay free to take
                     // Rho's answers.
                     let (record, setup_mcp) = (Arc::clone(&new_record), setup_mcp.clone());
+                    let (stdio, stdio_script) = (Arc::clone(&new_stdio), new_stdio_script.clone());
+                    let servers = request.mcp_servers.clone();
                     let connection = cx.clone();
                     cx.spawn(async move {
+                        if let Some(script) = stdio_script {
+                            stdio_mcp::start(&stdio, &record, &servers, script).await?;
+                        }
                         send_mcp(&connection, &record, setup_mcp, "scripted-session").await?;
                         responder.respond(response)
                     })
@@ -386,20 +413,29 @@ impl ScriptedAgent {
                     }
                     *resume_turns.lock().expect("script turns") =
                         VecDeque::from(resumed_turns.clone());
-                    responder.respond(
-                        ResumeSessionResponse::new()
-                            .modes(SessionModeState::new(
-                                "agent",
-                                resume_modes
-                                    .iter()
-                                    .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
-                                    .collect(),
-                            ))
-                            .config_options(
-                                (!resume_config_options.is_empty())
-                                    .then(|| resume_config_options.clone()),
-                            ),
-                    )
+                    let response = ResumeSessionResponse::new()
+                        .modes(SessionModeState::new(
+                            "agent",
+                            resume_modes
+                                .iter()
+                                .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
+                                .collect(),
+                        ))
+                        .config_options(
+                            (!resume_config_options.is_empty())
+                                .then(|| resume_config_options.clone()),
+                        );
+                    let Some(script) = resume_stdio_script.clone() else {
+                        return responder.respond(response);
+                    };
+                    // As agy starts a resumed session's stdio server too,
+                    // off the dispatch loop.
+                    let (stdio, record) = (Arc::clone(&resume_stdio), Arc::clone(&resume_record));
+                    let servers = request.mcp_servers.clone();
+                    cx.spawn(async move {
+                        stdio_mcp::start(&stdio, &record, &servers, script).await?;
+                        responder.respond(response)
+                    })
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -436,6 +472,7 @@ impl ScriptedAgent {
                     let steered = Arc::clone(&prompt_steered);
                     let turn_live = Arc::clone(&prompt_turn_live);
                     let declined = Arc::clone(&prompt_declined);
+                    let stdio = Arc::clone(&prompt_stdio);
                     cx.clone().spawn(async move {
                         play_turn(
                             cx,
@@ -450,6 +487,7 @@ impl ScriptedAgent {
                                 steered,
                                 turn_live,
                                 declined,
+                                stdio,
                             },
                         )
                         .await
@@ -576,6 +614,7 @@ struct TurnControls {
     steered: Arc<Notify>,
     turn_live: Arc<AtomicBool>,
     declined: Arc<Notify>,
+    stdio: SharedStdio,
 }
 
 async fn play_turn(
@@ -593,6 +632,7 @@ async fn play_turn(
         steered,
         turn_live,
         declined,
+        stdio,
     } = controls;
     for step in steps {
         match step {
@@ -631,6 +671,7 @@ async fn play_turn(
                 let session = request.session_id.to_string();
                 send_mcp(&cx, &record, vec![envelope], &session).await?;
             }
+            Step::StdioMcp { message } => stdio_mcp::send(&stdio, &record, vec![message]).await,
             Step::Stop { reason } => {
                 turn_live.store(false, Ordering::SeqCst);
                 return responder.respond(PromptResponse::new(reason));

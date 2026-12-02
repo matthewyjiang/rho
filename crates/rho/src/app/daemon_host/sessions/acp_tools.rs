@@ -1,5 +1,6 @@
 //! The tools of rho's that a daemon session serves the agent that runs it
-//! on another runtime, over the ACP connection
+//! on another runtime, over the ACP connection or, for agy, which takes no
+//! MCP server there, a stdio bridge
 //! ([`crate::acp_runtime::agent_tools`]). Each call runs in the session as
 //! the session's own tool call would: under its permission mode and its
 //! hooks, with what needs approval and what a tool asks put to the person
@@ -27,13 +28,14 @@
 //! ([`IdleDelivery`]).
 //!
 //! No tool grants the agent more than its definition does: what reaches
-//! beyond the session is served only to a definition that gives Claude the
-//! same reach, its tools listed bare (`SERVED`). What runs any command or
-//! starts agents or sessions that do (`process`, `agent`, `agents`,
-//! `sessions`, `workflow`, the browser) needs `Bash`; `get_search_content`,
-//! which reads what the web gave, needs `WebFetch`; `fetch_content`, which
-//! also reads GitHub signed in with the session's token and clones with
-//! `git`, needs both.
+//! beyond the session is served only to a definition that gives the agent
+//! the same reach ([`Reach`], `SERVED`). What runs any command or starts
+//! agents or sessions that do (`process`, `agent`, `agents`, `sessions`,
+//! `workflow`, the browser) needs commands: Claude's `Bash`, listed bare,
+//! or agy's `run_command`; `get_search_content`, which reads what the web
+//! gave, needs web reads: Claude's `WebFetch` or agy's `search_web`;
+//! `fetch_content`, which also reads GitHub signed in with the session's
+//! token and clones with `git`, needs both.
 //!
 //! Each call draws the card a Rho session draws for its call of the same
 //! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
@@ -56,9 +58,9 @@ use super::{
     open::RunServices,
 };
 use crate::{
-    acp_runtime::agent_tools::AgentTools,
+    acp_runtime::agent_tools::{AgentTools, McpToolNaming},
     added_dirs::AddedDirs,
-    agent::{AgentCapabilities, ToolCapability},
+    agent::{AgentCapabilities, AntigravityTool, ToolCapability},
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
@@ -92,29 +94,65 @@ mod cards;
 pub(super) use calls::{CallsInFlight, ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 
+/// What a definition's own tools let its agent reach beyond the session,
+/// which bounds what rho serves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// Any command: Claude's bare `Bash`, agy's `run_command`.
+    Commands,
+    /// What the web gives: Claude's bare `WebFetch`, agy's `search_web`.
+    WebReads,
+}
+
 /// The capabilities whose tools the agent is served, as far as the
-/// session's config leaves them, each with the Claude tools a definition
-/// must list, bare, for its agent to get them: none for a tool that only
-/// reaches the person or reads rho's own state and the skills rho lists.
-const SERVED: [(ToolCapability, &[&str]); 13] = [
+/// session's config leaves them, each with the reach a definition must
+/// grant for its agent to get them: none for a tool that only reaches the
+/// person or reads rho's own state and the skills rho lists.
+const SERVED: [(ToolCapability, &[Reach]); 13] = [
     (ToolCapability::Questionnaire, &[]),
     (ToolCapability::Ui, &[]),
     (ToolCapability::Rho, &[]),
     (ToolCapability::Skill, &[]),
     (ToolCapability::PullRequests, &[]),
     // They run any command, or start agents or sessions that do.
-    (ToolCapability::Process, &["Bash"]),
-    (ToolCapability::Agent, &["Bash"]),
-    (ToolCapability::Agents, &["Bash"]),
-    (ToolCapability::Sessions, &["Bash"]),
-    (ToolCapability::Workflow, &["Bash"]),
-    (ToolCapability::Browser, &["Bash"]),
+    (ToolCapability::Process, &[Reach::Commands]),
+    (ToolCapability::Agent, &[Reach::Commands]),
+    (ToolCapability::Agents, &[Reach::Commands]),
+    (ToolCapability::Sessions, &[Reach::Commands]),
+    (ToolCapability::Workflow, &[Reach::Commands]),
+    (ToolCapability::Browser, &[Reach::Commands]),
     // It reads what the web gave.
-    (ToolCapability::GetSearchContent, &["WebFetch"]),
+    (ToolCapability::GetSearchContent, &[Reach::WebReads]),
     // It reads the web, and GitHub signed in with the session's token,
-    // cloning with `git`: what `gh` and `git` do through `Bash`.
-    (ToolCapability::FetchContent, &["Bash", "WebFetch"]),
+    // cloning with `git`: what `gh` and `git` do through a shell.
+    (
+        ToolCapability::FetchContent,
+        &[Reach::Commands, Reach::WebReads],
+    ),
 ];
+
+/// The reach of a Claude definition with `tools`. A grant counts only
+/// bare: `Bash(git *)` runs some commands, not any.
+fn claude_reach(tools: &[String]) -> Vec<Reach> {
+    let granted = |grant: &str| tools.iter().any(|tool| tool == grant);
+    [("Bash", Reach::Commands), ("WebFetch", Reach::WebReads)]
+        .into_iter()
+        .filter(|(grant, _)| granted(grant))
+        .map(|(_, reach)| reach)
+        .collect()
+}
+
+/// The reach of an Antigravity definition with `tools`.
+fn antigravity_reach(tools: &[AntigravityTool]) -> Vec<Reach> {
+    [
+        (AntigravityTool::RunCommand, Reach::Commands),
+        (AntigravityTool::SearchWeb, Reach::WebReads),
+    ]
+    .into_iter()
+    .filter(|(tool, _)| tools.contains(tool))
+    .map(|(_, reach)| reach)
+    .collect()
+}
 
 /// Whether a session's clients draw A2UI surfaces, which `ui` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,22 +161,20 @@ enum SurfaceSupport {
     Unavailable,
 }
 
-/// What the agent of a Claude definition with `claude_tools` is served of
+/// What the agent of a definition that grants `reach` is served of
 /// `available`, the host tools the session's config leaves it, on clients
 /// that show `questions` and draw `surfaces` or not: no wider grant than
-/// its definition's. A grant counts only bare: `Bash(git *)` runs some
-/// commands, not any.
+/// its definition's.
 fn served_capabilities(
     available: &AgentCapabilities,
     questions: QuestionSupport,
     surfaces: SurfaceSupport,
-    claude_tools: &[String],
+    reach: &[Reach],
 ) -> AgentCapabilities {
-    let granted = |grant: &str| claude_tools.iter().any(|tool| tool == grant);
     AgentCapabilities::new(
         SERVED
             .into_iter()
-            .filter(|(_, grants)| grants.iter().all(|grant| granted(grant)))
+            .filter(|(_, needs)| needs.iter().all(|need| reach.contains(need)))
             .map(|(capability, _)| capability)
             .filter(|capability| available.contains(capability))
             .filter(|capability| match questions {
@@ -176,21 +212,20 @@ pub(super) struct ToolsSetup<'a> {
 }
 
 impl ToolsSetup<'_> {
-    /// The tools session `id`, saved as `file`, serves `agent`: none for an
-    /// agent whose runtime is not known to take MCP servers over its
-    /// connection.
+    /// The tools session `id`, saved as `file`, serves `agent`.
     pub(super) fn serve(
         self,
         id: &SessionId,
         file: &StoredSession,
         agent: &ExternalAgent,
     ) -> Option<ServedTools> {
-        let claude_tools = match agent.agent().runtime() {
-            BoundRuntime::ClaudeCli { tools, .. } => tools.as_slice(),
-            // agy is not known to advertise `mcpCapabilities.acp`, and its
-            // fixtures do not: serving it would only tell each turn that
-            // the agent got none of the tools.
-            BoundRuntime::Antigravity { .. } => return None,
+        let (reach, client) = match agent.agent().runtime() {
+            BoundRuntime::ClaudeCli { tools, .. } => (claude_reach(tools), McpClient::ClaudeCode),
+            // Over the stdio bridge: agy takes no MCP server over its
+            // connection.
+            BoundRuntime::Antigravity { tools, .. } => {
+                (antigravity_reach(tools), McpClient::Antigravity)
+            }
             // Rho's loop serves its own tools.
             BoundRuntime::Rho { .. } => return None,
         };
@@ -211,8 +246,7 @@ impl ToolsSetup<'_> {
             Some(_) => SurfaceSupport::Available,
             None => SurfaceSupport::Unavailable,
         };
-        let capabilities =
-            served_capabilities(&available, questions, surface_support, claude_tools);
+        let capabilities = served_capabilities(&available, questions, surface_support, &reach);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(
@@ -274,20 +308,21 @@ impl ToolsSetup<'_> {
         set.workflow_tracker().bind_parent_session(id.to_string());
         let served: Vec<Arc<dyn Tool>> = set.tools().to_vec();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
-        // A description past what Claude keeps reaches the model cut; the
-        // `agent` tool's lists the user's agents, which can run past it.
+        // A description past what the agent keeps reaches the model cut;
+        // the `agent` tool's lists the user's agents, which can run past it.
+        let limit = client.description_limit();
         for tool in listed.iter() {
             let chars = tool
                 .description
                 .as_deref()
                 .map_or(0, |text| text.chars().count());
-            if chars > CLAUDE_MCP_DESCRIPTION_LIMIT {
+            if chars > limit {
                 tracing::warn!(
                     session = %id,
                     tool = %tool.name,
                     chars,
-                    limit = CLAUDE_MCP_DESCRIPTION_LIMIT,
-                    "a served tool's description is longer than Claude Code keeps; the rest is cut"
+                    limit,
+                    "a served tool's description is longer than the agent is known to keep; the rest may be cut"
                 );
             }
         }
@@ -315,6 +350,7 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            client,
         })
     }
 }
@@ -327,6 +363,39 @@ impl ToolsSetup<'_> {
 /// `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` says otherwise. Whether a tool
 /// is deferred is Claude's choice, so every served tool fits the default.
 pub(super) const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
+
+/// The longest MCP tool description agy is known to keep whole: no cap,
+/// as far as measured. Receipt: agy 1.5.21 (ACP server 1.5.21) handed its
+/// model a stdio server's 20,000-character description whole, the model
+/// quoting the code at its end. A tripwire for a description past what was
+/// seen, not a cut agy makes.
+const ANTIGRAVITY_MCP_DESCRIPTION_KEPT: usize = 20_000;
+
+/// The MCP client of the agent's runtime, which names the served tools
+/// and keeps as much of their descriptions as it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum McpClient {
+    ClaudeCode,
+    Antigravity,
+}
+
+impl McpClient {
+    /// How the agent names the served tools.
+    fn naming(self) -> McpToolNaming {
+        match self {
+            Self::ClaudeCode => crate::claude_runtime::MCP_TOOL_NAMING,
+            Self::Antigravity => crate::antigravity_runtime::policy::MCP_TOOL_NAMING,
+        }
+    }
+
+    /// The longest description the agent is known to keep whole.
+    fn description_limit(self) -> usize {
+        match self {
+            Self::ClaudeCode => CLAUDE_MCP_DESCRIPTION_LIMIT,
+            Self::Antigravity => ANTIGRAVITY_MCP_DESCRIPTION_KEPT,
+        }
+    }
+}
 
 /// `tool` as an MCP server lists it.
 fn listed(tool: &Arc<dyn Tool>) -> rmcp::model::Tool {
@@ -376,6 +445,8 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// The agent's MCP client.
+    client: McpClient,
 }
 
 /// The served tools' wiring for one mode.
@@ -399,6 +470,7 @@ impl ServedTools {
                 tools,
                 skills: Vec::new(),
                 idle: self.idle,
+                naming: self.client.naming(),
             };
         }
         let cwd = self.cwd.clone();
@@ -415,6 +487,7 @@ impl ServedTools {
             tools,
             skills,
             idle: self.idle,
+            naming: self.client.naming(),
         }
     }
 

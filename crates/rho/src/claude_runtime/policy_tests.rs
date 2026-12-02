@@ -180,9 +180,9 @@ fn model_pin_outranks_claude_settings() {
 }
 
 // Covers: an agent's tool call, on its permission ask or its update, names
-// the Rho tool it is for only when Claude names a tool of Rho's own server;
-// a built-in tool, another server's tool and a call with no tool name name
-// none.
+// the Rho tool it is for from `_meta.claudeCode.toolName`; a built-in tool
+// and a call with no tool name name none. Which names Claude's naming reads
+// back as Rho's is `each_naming_reads_back_only_rhos_tools`'.
 // Owner: Claude ACP policy (served tools).
 #[test]
 fn asks_name_only_rho_served_tools() {
@@ -197,9 +197,15 @@ fn asks_name_only_rho_served_tools() {
     let named = [
         json!({"claudeCode": {"toolName": "mcp__rho__questionnaire"}}),
         json!({"claudeCode": {"toolName": "Bash"}}),
-        json!({"claudeCode": {"toolName": "mcp__rhoish__x"}}),
         json!({}),
     ]
-    .map(|meta| policy.agent_tool(meta.as_object()).map(str::to_owned));
-    assert_eq!(named, [Some("questionnaire".to_owned()), None, None, None]);
+    .map(|meta| {
+        let call = AgentToolCallRef {
+            meta: meta.as_object(),
+            name: None,
+            kind: None,
+        };
+        policy.agent_tool(call).map(str::to_owned)
+    });
+    assert_eq!(named, [Some("questionnaire".to_owned()), None, None]);
 }

@@ -548,3 +548,267 @@ fn served_calls_show_their_own_cards_in_place_of_the_agents() {
         assert_eq!(effects, expected, "{name}");
     }
 }
+
+// Covers: the agent's call of a served tool that shows on another call's
+// card (an `await` of the stdio bridge) draws nothing, whichever of its
+// announcement and the hiding renders first, and whatever the agent ends
+// it with; one the agent ended before the hiding keeps the closed card it
+// showed, and one already shown as the agent's keeps its card to its end;
+// past the budget of calls in flight, the hiding says so and the agent's
+// card shows. Kills: the held arm left as it was (the agent's end releases
+// the await's card), the arm for a call not yet announced tracking nothing
+// (its announcement is held, then released by its end), that arm's check
+// for the agent's card shown already dropped (the card shown never
+// closes), the budget check dropped (a call tracked past
+// `MAX_ACTIVE_TOOLS`, silently).
+// Owner: pure protocol-to-artifact translation (served calls).
+#[test]
+fn a_hidden_served_call_draws_nothing_of_its_own() {
+    const ID: &str = "agy-await";
+    let announced = || ToolCall::new(ID, "mcp_rho_await").status(ToolCallStatus::InProgress);
+    let announce = || AgentEvent::ServedToolCall(Box::new(announced()));
+    let hidden = || AgentEvent::ServedHidden(ToolCallId::new(ID));
+    let ended = |status| {
+        AgentEvent::from(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ID,
+            ToolCallUpdateFields::new().status(status),
+        )))
+    };
+    let turn_ended = || {
+        StreamEffect::Status(StatusPatch {
+            last_activity: Some("turn ended: end_turn".into()),
+            ..StatusPatch::default()
+        })
+    };
+    let budget = || {
+        attachment(AttachmentEvent::Notice(format!(
+            "acp: active tool budget {MAX_ACTIVE_TOOLS}, requested {}; card renders without retained update state",
+            MAX_ACTIVE_TOOLS + 1
+        )))
+    };
+    // What the agent's card shows of a call of no served tool it ends with
+    // `status`.
+    let shown_by_agent = |status| {
+        let mut unserved = EventRenderer::new("/workspace".into());
+        [
+            AgentEvent::from(SessionUpdate::ToolCall(announced())),
+            ended(status),
+        ]
+        .into_iter()
+        .flat_map(|event| unserved.render(event))
+        .collect::<Vec<_>>()
+    };
+    let cases = [
+        (
+            "hidden before it is announced",
+            /*busy*/ 0,
+            vec![hidden(), announce(), ended(ToolCallStatus::Completed)],
+            vec![turn_ended()],
+        ),
+        (
+            "announced, then hidden",
+            0,
+            vec![announce(), hidden(), ended(ToolCallStatus::Completed)],
+            vec![turn_ended()],
+        ),
+        (
+            "hidden again once drawn",
+            0,
+            vec![
+                hidden(),
+                announce(),
+                hidden(),
+                ended(ToolCallStatus::Completed),
+            ],
+            vec![turn_ended()],
+        ),
+        (
+            "ended by the agent before it is hidden",
+            0,
+            vec![announce(), ended(ToolCallStatus::Failed), hidden()],
+            [shown_by_agent(ToolCallStatus::Failed), vec![turn_ended()]].concat(),
+        ),
+        (
+            "shown as the agent's before it is hidden",
+            0,
+            vec![
+                AgentEvent::from(SessionUpdate::ToolCall(announced())),
+                hidden(),
+                ended(ToolCallStatus::Completed),
+            ],
+            [
+                shown_by_agent(ToolCallStatus::Completed),
+                vec![turn_ended()],
+            ]
+            .concat(),
+        ),
+        (
+            "hidden past the budget",
+            MAX_ACTIVE_TOOLS,
+            vec![hidden(), announce()],
+            vec![
+                budget(),
+                attachment(AttachmentEvent::ToolStarted {
+                    key: Some(ID.into()),
+                    card: ToolCard::new(
+                        ToolCardStatus::Running,
+                        ToolFamily::Default,
+                        ToolHeader::call("mcp_rho_await", /*primary*/ None),
+                    ),
+                }),
+                budget(),
+                turn_ended(),
+            ],
+        ),
+    ];
+    for (name, busy, events, expected) in cases {
+        let mut renderer = EventRenderer::new("/workspace".into());
+        // Other calls in flight, rendered before the case's own.
+        for other in 0..busy {
+            let call = ToolCall::new(format!("busy-{other}"), "Busy");
+            renderer.render(AgentEvent::from(SessionUpdate::ToolCall(call)));
+        }
+        let effects = events
+            .into_iter()
+            .chain([AgentEvent::TurnEnded(StopReason::EndTurn)])
+            .flat_map(|event| renderer.render(event))
+            .collect::<Vec<_>>();
+
+        assert_eq!(effects, expected, "{name}");
+    }
+}
+
+// Covers: a served call's card that outlives the agent's end of its call,
+// as a call the stdio bridge parked, stays the served call's: its later
+// cards update and end it, and its end frees the call's slot of the budget
+// of calls in flight; one still open as the run ends ends interrupted, as
+// it last showed, since the run's end stops the call and its own end comes
+// after the run stopped rendering; a card the call ended before stays as
+// it ended. Kills: the agent's end forgetting a call whose served card is
+// still open (`agent_ended` always forgetting: the served end re-tracks it
+// and its slot leaks, `in_flight` 1), the served end of such a call not
+// forgetting it (the same leak), the agent's end keeping a call whose card
+// already ended (`agent_ended` never forgetting), the run's end leaving
+// served cards open (the journal's end closes them as completed), a
+// finished card not forgotten (closed a second time, as interrupted).
+// Owner: pure protocol-to-artifact translation (served calls).
+#[test]
+fn a_parked_served_card_ends_by_its_own_end_or_the_runs() {
+    const ID: &str = "agy-slow";
+    let card = |status, primary: Option<&str>| {
+        ToolCard::new(
+            status,
+            ToolFamily::Default,
+            ToolHeader::call("Slow", primary.map(str::to_owned)),
+        )
+    };
+    let served = |card| AgentEvent::Served {
+        call: ToolCallId::new(ID),
+        card,
+    };
+    let started = || served(ServedCard::Started(card(ToolCardStatus::Running, None)));
+    let updated = || {
+        served(ServedCard::Updated {
+            card: card(ToolCardStatus::Running, Some("halfway")),
+            content: Vec::new(),
+        })
+    };
+    let finished = || {
+        served(ServedCard::Finished {
+            presentation: Presentation::Card(card(ToolCardStatus::Ok, None)),
+            content: Vec::new(),
+        })
+    };
+    let announce = || {
+        AgentEvent::ServedToolCall(Box::new(
+            ToolCall::new(ID, "mcp_rho_slow").status(ToolCallStatus::InProgress),
+        ))
+    };
+    // The agent ends its call once the bridge answered it, parked or done.
+    let agent_ended = || {
+        AgentEvent::from(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            ID,
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        )))
+    };
+    let drew_started = || {
+        vec![
+            attachment(AttachmentEvent::StepStarted),
+            attachment(AttachmentEvent::ToolStarted {
+                key: Some(ID.into()),
+                card: card(ToolCardStatus::Running, None),
+            }),
+        ]
+    };
+    let drew_updated = || {
+        attachment(AttachmentEvent::ToolUpdated {
+            key: Some(ID.into()),
+            card: card(ToolCardStatus::Running, Some("halfway")),
+        })
+    };
+    let drew_finished = || {
+        attachment(AttachmentEvent::ToolFinished {
+            key: Some(ID.into()),
+            presentation: Presentation::Card(card(ToolCardStatus::Ok, None)),
+        })
+    };
+    let interrupted = |primary| {
+        vec![attachment(AttachmentEvent::ToolFinished {
+            key: Some(ID.into()),
+            presentation: Presentation::Card(card(ToolCardStatus::Interrupted, primary)),
+        })]
+    };
+    // Its name, the events, then what they drew, the calls left in flight,
+    // and what the run's end draws.
+    let cases = [
+        (
+            "parked as the run ends",
+            vec![announce(), started(), agent_ended()],
+            drew_started(),
+            1,
+            interrupted(None),
+        ),
+        (
+            "ended before the run",
+            vec![announce(), started(), finished(), agent_ended()],
+            [drew_started(), vec![drew_finished()]].concat(),
+            0,
+            Vec::new(),
+        ),
+        (
+            "parked, then finished",
+            vec![announce(), started(), agent_ended(), finished()],
+            [drew_started(), vec![drew_finished()]].concat(),
+            0,
+            Vec::new(),
+        ),
+        (
+            "parked, then updated",
+            vec![announce(), started(), agent_ended(), updated()],
+            [drew_started(), vec![drew_updated()]].concat(),
+            1,
+            interrupted(Some("halfway")),
+        ),
+        (
+            "parked, updated, then finished",
+            vec![announce(), started(), agent_ended(), updated(), finished()],
+            [drew_started(), vec![drew_updated(), drew_finished()]].concat(),
+            0,
+            Vec::new(),
+        ),
+    ];
+    for (name, events, drew, in_flight, run_end) in cases {
+        let mut renderer = EventRenderer::new("/workspace".into());
+        let effects: Vec<_> = events
+            .into_iter()
+            .flat_map(|event| renderer.render(event))
+            .collect();
+        let left = renderer.in_flight();
+
+        assert_eq!(
+            (effects, left, renderer.run_ended()),
+            (drew, in_flight, run_end),
+            "{name}"
+        );
+    }
+}

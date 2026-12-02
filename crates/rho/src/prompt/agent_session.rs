@@ -15,6 +15,7 @@ use super::{
     push_delegation_guidance, read_existing_files, skill_listing, RENDERING_GUIDANCE,
 };
 use crate::{
+    acp_runtime::agent_tools::McpToolNaming,
     skills::{Skill, SkillSource},
     tools::sdk_registry::IdleDelivery,
 };
@@ -34,10 +35,8 @@ pub(crate) enum ProjectInstructionFiles {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SkillFiles {
     /// It reads the `.agents/skills` folders of the user's home and the
-    /// project (agy): rho lists only its built-in skills and its plugins'.
-    /// It lists none until rho serves agy its tools, `skill` among them,
-    /// which waits on the agy stdio bridge (PR C): agy takes no MCP servers
-    /// over its connection.
+    /// project (agy): rho lists only its built-in skills and its plugins',
+    /// which its served `skill` tool loads.
     LooseReadByAgent,
     /// It reads none of rho's (Claude Code): rho lists every skill it
     /// finds.
@@ -56,6 +55,8 @@ pub(crate) struct ServedToolGuide {
     /// How the results of the work they start reach the agent once its turn
     /// ended: whether the daemon wakes the session for them.
     pub(crate) idle: IdleDelivery,
+    /// How the agent names them.
+    pub(crate) naming: McpToolNaming,
 }
 
 impl ServedToolGuide {
@@ -64,15 +65,21 @@ impl ServedToolGuide {
     }
 }
 
-/// How the agent reaches rho's tools and how their calls run; the
-/// instructions follow it with how the results of the background work they
-/// start reach it ([`IdleDelivery::clause`]).
-const SERVED_TOOLS: &str = "
+/// How the agent reaches rho's tools, named as `naming` says, and how
+/// their calls run; the instructions follow it with how the results of the
+/// background work they start reach it ([`IdleDelivery::clause`]).
+fn served_tools(naming: McpToolNaming) -> String {
+    format!(
+        "
 # rho's tools
 
-rho serves you tools of its own through the MCP server `rho`, which lists them as `mcp__rho__<name>`, such as `mcp__rho__questionnaire`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
+rho serves you tools of its own through the MCP server `rho`, which lists them as `{}`, such as `{}`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
 
-Work you start with them in the background, such as a `process` task, an `agent` run or a `workflow` run, outlives your turn, and its result comes as a message saying it is rho's background results. ";
+Work you start with them in the background, such as a `process` task, an `agent` run or a `workflow` run, outlives your turn, and its result comes as a message saying it is rho's background results. ",
+        naming.name_of("<name>"),
+        naming.name_of("questionnaire"),
+    )
+}
 
 /// What `ui` does for an agent that runs a daemon session on another
 /// runtime: a Rho session's guidance (`tool_sources_context`), without
@@ -82,15 +89,20 @@ Work you start with them in the background, such as a `process` task, an `agent`
 /// ([`crate::tools::ui::express_notation`]): the tool's own description
 /// leaves it out, since Claude Code cuts an MCP tool's description past
 /// 4,096 characters, and nothing else would load it when the agent needs it.
-const UI_TOOL: &str = "
+fn ui_tool(naming: McpToolNaming) -> String {
+    format!(
+        "
 # User interface
 
-`mcp__rho__ui` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express:
+`{}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express:
 
-";
+",
+        naming.name_of("ui"),
+    )
+}
 
 /// How a child's result reaches an agent that runs a daemon session on
-/// another runtime: as a background result, as [`SERVED_TOOLS`] says.
+/// another runtime: as a background result, as [`served_tools`] says.
 const SESSION_COMPLETIONS: &str = "A child's result comes as one of rho's background results. When you need a child's result before you answer, keep working on what does not depend on it, so the result can arrive during this turn, or check on it with `agents` (action `status`), which hands over the result once the run finished. Do not declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.";
 
 /// The instructions for an agent whose session `definition` text describes,
@@ -109,11 +121,11 @@ pub(crate) fn agent_session_instructions(
     text.push('\n');
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
-        text.push_str(SERVED_TOOLS);
+        text.push_str(&served_tools(served.naming));
         text.push_str(served.idle.clause());
         text.push('\n');
         if served.serves("ui") {
-            text.push_str(UI_TOOL);
+            text.push_str(&ui_tool(served.naming));
             text.push_str(crate::tools::ui::express_notation().trim_end());
             text.push('\n');
         }

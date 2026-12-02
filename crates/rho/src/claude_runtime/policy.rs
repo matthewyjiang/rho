@@ -16,8 +16,8 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     acp_runtime::{
-        agent_tools::SERVER_NAME, permission::PermissionDecision, person::Attendance,
-        AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer,
+        agent_tools::McpToolNaming, permission::PermissionDecision, person::Attendance,
+        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer,
     },
     agent::PromptPolicy,
     cli_runtime::{
@@ -34,6 +34,9 @@ use super::{
     rate_limit::ClaudeRateLimitRecorder,
     session::CLAUDE_LABEL,
 };
+
+/// How Claude Code names an MCP server's tools: `mcp__rho__<tool>`.
+pub(crate) const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("__");
 
 /// `usage_update._meta` key carrying the SDK's rate-limit event.
 const RATE_LIMIT_META: &str = "_claude/rateLimit";
@@ -248,17 +251,12 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
     }
 
     /// claude-agent-acp names the tool an ask is for in
-    /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool:
-    /// `mcp__<server>__<tool>`. `strictMcpConfig` keeps every server but
-    /// the run's own out, so one named for Rho's server is Rho's.
-    fn agent_tool<'a>(&self, meta: Option<&'a Meta>) -> Option<&'a str> {
-        meta?
-            .get("claudeCode")?
-            .get("toolName")?
-            .as_str()?
-            .strip_prefix("mcp__")?
-            .strip_prefix(SERVER_NAME)?
-            .strip_prefix("__")
+    /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool
+    /// ([`MCP_TOOL_NAMING`]). `strictMcpConfig` keeps every server but the
+    /// run's own out, so one named for Rho's server is Rho's.
+    fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
+        let name = call.meta?.get("claudeCode")?.get("toolName")?.as_str()?;
+        MCP_TOOL_NAMING.tool_of(name)
     }
 
     fn leave_plan(&mut self, to: PermissionMode) -> bool {

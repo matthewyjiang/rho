@@ -12,13 +12,43 @@ use crate::{
 };
 use agent_client_protocol::v1::schema::{
     AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigId, SessionConfigOption,
-    SessionConfigValueId, SessionModeId, SessionUpdate,
+    SessionConfigValueId, SessionModeId, SessionUpdate, ToolCall, ToolCallUpdate, ToolKind,
 };
 use serde_json::Value;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
+
+/// What [`AcpAgentPolicy::agent_tool`] reads one of the agent's tool calls
+/// by: the parts of its `tool_call`, or of an update or permission ask
+/// for it, that can name the tool it runs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AgentToolCallRef<'a> {
+    pub(crate) meta: Option<&'a Meta>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) kind: Option<ToolKind>,
+}
+
+impl<'a> From<&'a ToolCall> for AgentToolCallRef<'a> {
+    fn from(call: &'a ToolCall) -> Self {
+        Self {
+            meta: call.meta.as_ref(),
+            name: call.name.as_deref(),
+            kind: Some(call.kind),
+        }
+    }
+}
+
+impl<'a> From<&'a ToolCallUpdate> for AgentToolCallRef<'a> {
+    fn from(update: &'a ToolCallUpdate) -> Self {
+        Self {
+            meta: update.meta.as_ref(),
+            name: update.fields.name.as_deref(),
+            kind: update.fields.kind,
+        }
+    }
+}
 
 /// What one ACP agent needs from Rho, and how Rho answers agent requests.
 /// Implementors supply synchronous policy; only executable resolution and
@@ -65,14 +95,15 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
     /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
-    /// name the server lists, that the agent's tool call whose `_meta` is
-    /// `meta` runs, on its permission ask or its `tool_call` update, read
-    /// the way this agent names MCP tools. The driver approves an ask for a
-    /// tool the run serves without [`Self::decide_permission`], since the
-    /// tools' owner decides each call as it runs, and holds back the
-    /// agent's card for its call, which the served call draws. `None`
-    /// leaves every ask to the policy and every card to the agent.
-    fn agent_tool<'a>(&self, _meta: Option<&'a Meta>) -> Option<&'a str> {
+    /// name the server lists, that the agent's tool call `call` runs, on
+    /// its permission ask or its `tool_call` update, read the way this
+    /// agent names MCP tools: in `_meta` (Claude Code) or in its name and
+    /// kind (agy). The driver approves an ask for a tool the run serves
+    /// without [`Self::decide_permission`], since the tools' owner decides
+    /// each call as it runs, and holds back the agent's card for its call,
+    /// which the served call draws. `None` leaves every ask to the policy
+    /// and every card to the agent.
+    fn agent_tool<'a>(&self, _call: AgentToolCallRef<'a>) -> Option<&'a str> {
         None
     }
     /// The person approved the plan of a [`Asking::PlanExit`] ask into

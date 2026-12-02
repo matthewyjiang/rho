@@ -2,17 +2,17 @@
 //! connection: the agent discovers, lists and calls them with `mcp/message`,
 //! and the run refuses what is not its own server's or session's.
 
-use super::{AgentToolCall, AgentTools};
+use super::{AgentToolCall, AgentTools, McpToolNaming};
 use crate::acp_runtime::{
     permission::PermissionDecision,
-    scripted_agent::{Record, Script, ScriptedAgent, Step},
+    scripted_agent::{Record, Script, ScriptedAgent, StdioMcp, StdioMcpScript, Step},
     session::run_on_channel,
     test_support::*,
 };
 use agent_client_protocol::{
     v1::schema::{
-        ContentChunk, PermissionOption, PermissionOptionKind, SessionUpdate, StopReason,
-        ToolCallUpdate, ToolCallUpdateFields,
+        ContentChunk, PermissionOption, PermissionOptionKind, SessionUpdate, StopReason, ToolCall,
+        ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
     },
     Channel,
 };
@@ -105,8 +105,12 @@ async fn serve(script: Script, resume: Option<&str>) -> Record {
 }
 
 /// The `mcpServers` each session setup request declared, with a server id
-/// shaped as a run's own (`rho-` and a UUID) replaced by `"<server>"`.
+/// shaped as a run's own (`rho-` and a UUID) replaced by `"<server>"`, and
+/// for the stdio bridge's, this executable, by the path it was started
+/// from, by `"<rho>"`, its endpoint by `"<endpoint>"` and a 256-bit hex
+/// token by `"<token>"`.
 fn declared(record: &Record) -> Vec<(String, Value)> {
+    let rho = crate::daemon::started_path().unwrap();
     record
         .declared_servers()
         .into_iter()
@@ -118,6 +122,16 @@ fn declared(record: &Record) -> Vec<(String, Value)> {
                     .is_some_and(|uuid| uuid::Uuid::try_parse(uuid).is_ok());
                 if own {
                     server["serverId"] = json!("<server>");
+                }
+                if server["command"] == json!(rho) {
+                    server["command"] = json!("<rho>");
+                }
+                if server["args"][1].is_string() {
+                    server["args"][1] = json!("<endpoint>");
+                }
+                let token = server["env"][0]["value"].as_str().unwrap_or_default();
+                if token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    server["env"][0]["value"] = json!("<token>");
                 }
             }
             (method, Value::Array(servers))
@@ -307,8 +321,12 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
 
 // Covers: a later turn's process, resuming the agent's session, declares the
 // server again, since the agent process is new; an agent that takes no MCP
-// over ACP is declared none, and its run still completes.
-// Owner: ACP driver (MCP-over-ACP server).
+// over ACP is declared the stdio bridge instead, rho relaying to the run
+// with the run's token, on `session/new` and on `session/resume` alike, and
+// the resumed session's agent reaches the tools through it. Kills: the
+// resume declaring no server (a resumed agy session gets no tools), the
+// bridge not listening by the time `session/resume` goes out.
+// Owner: ACP driver (MCP server declaration).
 #[tokio::test]
 async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
     let resumed = serve(
@@ -339,7 +357,190 @@ async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
     .await;
     assert_eq!(
         declared(&record),
-        vec![("session/new".to_owned(), json!([]))]
+        vec![(
+            "session/new".to_owned(),
+            json!([{
+                "name": "rho",
+                "command": "<rho>",
+                "args": ["__session-tools", "<endpoint>"],
+                "env": [{"name": "RHO_SESSION_TOOLS_TOKEN", "value": "<token>"}],
+            }])
+        )]
+    );
+
+    let resumed = serve(
+        Script {
+            stdio_mcp: Some(StdioMcpScript {
+                how: StdioMcp::Connect,
+                setup: vec![stdio_request(1, "tools/list", json!({}))],
+            }),
+            turns: vec![],
+            resumed_turns: Some(vec![end()]),
+            ..Script::default()
+        },
+        Some("earlier-session"),
+    )
+    .await;
+    let listed: Vec<Value> = resumed
+        .replies
+        .iter()
+        .filter(|reply| reply["method"] == "stdio/mcp")
+        .map(|reply| reply["result"]["result"]["tools"][0]["name"].clone())
+        .collect();
+    assert_eq!(
+        (declared(&resumed), listed),
+        (
+            vec![(
+                "session/resume".to_owned(),
+                json!([{
+                    "name": "rho",
+                    "command": "<rho>",
+                    "args": ["__session-tools", "<endpoint>"],
+                    "env": [{"name": "RHO_SESSION_TOOLS_TOKEN", "value": "<token>"}],
+                }])
+            )],
+            vec![json!("echo")],
+        )
+    );
+}
+
+/// The `_meta` agy 1.5.21 sends with each MCP request over stdio, in the
+/// MCP revision without `initialize`.
+fn agy_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}},
+        "io.modelcontextprotocol/clientInfo": {"name": "antigravity-client", "version": "v1.0.0"},
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    })
+}
+
+/// An MCP request over stdio, `id`, as agy sends it.
+fn stdio_request(id: u64, method: &str, mut params: Value) -> Value {
+    params["_meta"] = agy_meta();
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+/// agy's announcement of its call `id` of MCP tool `name`, as `step`.
+fn agy_call(id: &str, name: &str) -> (Step, Step) {
+    let fields = ToolCallUpdateFields::new()
+        .name(name.to_owned())
+        .kind(ToolKind::Other)
+        .title(format!("Run {name}"));
+    let announced = Step::Update {
+        update: Box::new(SessionUpdate::ToolCall(
+            ToolCall::new(id.to_owned(), format!("Run {name}"))
+                .name(name.to_owned())
+                .kind(ToolKind::Other)
+                .status(ToolCallStatus::InProgress),
+        )),
+    };
+    let asked = Step::Permission {
+        call: Box::new(ToolCallUpdate::new(id.to_owned(), fields)),
+        options: vec![
+            PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("deny", "Deny", PermissionOptionKind::RejectOnce),
+        ],
+    };
+    (announced, asked)
+}
+
+// Covers: an agent that takes MCP servers only over stdio (agy) reaches the
+// run's tools through the bridge: its MCP client discovers rho's server in
+// the revision agy speaks and lists the run's tools and `await`; its
+// permission ask for a served tool, named only in the call's `name`, is
+// approved although the policy rejects every ask it decides; and its MCP
+// call, which names no tool call, runs keyed by the agent's announcement of
+// it (whose card the served card then replaces: the renderer's served-call
+// tests). Kills: the bridge not declared (no stdio replies), discovery not
+// offering agy's revision, `await` left unlisted, the ask left to the
+// policy (rejected), the call drawn under a key of its own (`toolCall` is a
+// `rho-call-` key).
+// Owner: ACP driver (stdio bridge).
+#[tokio::test]
+async fn a_run_serves_its_tools_over_the_stdio_bridge() {
+    let (announced, asked) = agy_call("call-1", "mcp_rho_echo");
+    let record = serve(
+        Script {
+            stdio_mcp: Some(StdioMcpScript {
+                how: StdioMcp::Connect,
+                setup: vec![
+                    stdio_request(1, "server/discover", json!({})),
+                    stdio_request(2, "tools/list", json!({})),
+                ],
+            }),
+            turns: vec![[
+                vec![
+                    announced,
+                    asked,
+                    Step::StdioMcp {
+                        message: stdio_request(
+                            3,
+                            "tools/call",
+                            json!({"name": "echo", "arguments": {"text": "hi"}}),
+                        ),
+                    },
+                ],
+                end(),
+            ]
+            .concat()],
+            ..Script::default()
+        },
+        None,
+    )
+    .await;
+
+    let replies: Vec<Value> = record
+        .replies
+        .iter()
+        .filter(|reply| reply["method"] == "stdio/mcp")
+        .map(|reply| reply["result"].clone())
+        .collect();
+    // Each MCP result in order, `null` past the last.
+    let result = |at: usize| {
+        replies
+            .get(at)
+            .map_or(Value::Null, |reply| reply["result"].clone())
+    };
+    let discovered = result(0);
+    let offers_agys_revision = discovered["supportedVersions"]
+        .as_array()
+        .is_some_and(|versions| versions.contains(&json!("2026-07-28")));
+    let listed: Vec<Value> = result(1)["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| tool["name"].clone())
+        .collect();
+    let permission = record
+        .replies
+        .iter()
+        .find(|reply| reply["method"] == "session/request_permission")
+        .map(|reply| reply["result"]["outcome"].clone());
+    assert_eq!(
+        (
+            replies.len(),
+            offers_agys_revision,
+            discovered["_meta"]["io.modelcontextprotocol/serverInfo"].clone(),
+            listed,
+            permission,
+            result(2)["content"].clone(),
+        ),
+        (
+            3,
+            true,
+            json!({"name": "rho", "version": env!("CARGO_PKG_VERSION")}),
+            vec![json!("echo"), json!("await")],
+            Some(json!({"outcome": "selected", "optionId": "allow"})),
+            json!([{
+                "type": "text",
+                "text": json!({
+                    "name": "echo",
+                    "arguments": {"text": "hi"},
+                    "toolCall": "call-1",
+                }).to_string(),
+            }]),
+        ),
+        "{replies:#?}"
     );
 }
 
@@ -414,4 +615,50 @@ async fn a_call_stops_when_its_run_ends() {
     })
     .await
     .expect("cancelled run stopped its call");
+}
+
+// Covers: each runtime's naming of rho's tools reads back the tool it
+// named, and names no tool for another server's name, one whose server
+// merely starts with rho's, the other runtime's separator, or a built-in
+// tool. Kills: a separator check dropped or a prefix loosened (another
+// server's tool read as rho's, so the agent's ask for it approved unasked).
+// Owner: MCP tool naming (Claude Code `__`, agy `_`).
+#[test]
+fn each_naming_reads_back_only_rhos_tools() {
+    let claude: McpToolNaming = crate::claude_runtime::MCP_TOOL_NAMING;
+    let agy: McpToolNaming = crate::antigravity_runtime::policy::MCP_TOOL_NAMING;
+    let foreign = [
+        "mcp__github__search",
+        "mcp_github_search",
+        "mcp__rhodes__search",
+        "mcp_rhodes_search",
+        "Bash",
+        "run_command",
+    ];
+    let mut read = Vec::new();
+    for (naming, other) in [(claude, agy), (agy, claude)] {
+        let name = naming.name_of("questionnaire");
+        let named = foreign
+            .iter()
+            .filter(|foreign| naming.tool_of(foreign).is_some())
+            .count()
+            + usize::from(naming.tool_of(&other.name_of("questionnaire")).is_some());
+        read.push((naming.tool_of(&name).map(str::to_owned), name, named));
+    }
+
+    assert_eq!(
+        read,
+        vec![
+            (
+                Some("questionnaire".to_owned()),
+                "mcp__rho__questionnaire".to_owned(),
+                0
+            ),
+            (
+                Some("questionnaire".to_owned()),
+                "mcp_rho_questionnaire".to_owned(),
+                0
+            ),
+        ]
+    );
 }

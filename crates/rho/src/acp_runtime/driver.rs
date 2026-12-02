@@ -7,7 +7,7 @@ use super::{
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
     permission::{choose_option, is_allowed, PermissionDecision},
     person::{Attendance, Person},
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, AgentToolCallRef},
     steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
@@ -22,10 +22,9 @@ use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
         CancelNotification, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
-        Meta, NewSessionRequest, NewSessionResponse, RequestPermissionOutcome,
-        RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
-        ResumeSessionResponse, SessionNotification, SessionUpdate, ToolCallContent, ToolCallId,
-        ToolCallStatus,
+        NewSessionRequest, NewSessionResponse, RequestPermissionOutcome, RequestPermissionRequest,
+        RequestPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
+        SessionNotification, SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus,
     },
     v1::{ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
@@ -120,7 +119,8 @@ pub(super) struct DriverContext<'a> {
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
-/// served to the agent over the connection ([`agent_tools`]).
+/// served to the agent over the connection or a stdio bridge
+/// ([`agent_tools`]).
 pub(super) async fn run<P: AcpAgentPolicy>(
     transport: impl ConnectTo<Client> + 'static,
     policy: P,
@@ -175,14 +175,18 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 result = handshake::initialize(&cx, &policy, attendance) => result?,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
-            // Declared only to an agent that can call it; one that cannot is
-            // told nothing of it, and the run says so.
+            // Declared over the connection to an agent that takes it there,
+            // else over a stdio bridge; one no bridge opens for is told
+            // nothing of it, and the run says so.
             let served = match (served.as_deref(), features.mcp_over_acp) {
                 (Some(served), true) => Some(served),
-                (Some(_), false) => {
-                    render(renderer, sink, AgentEvent::Notice("acp: the agent takes no MCP server over its connection (mcpCapabilities.acp), so it gets none of rho's tools".into()));
-                    None
-                }
+                (Some(served), false) => match served.open_bridge() {
+                    Ok(()) => Some(served),
+                    Err(why) => {
+                        render(renderer, sink, AgentEvent::Notice(format!("acp: the agent takes no MCP server over its connection (mcpCapabilities.acp), and rho could not serve it one over stdio, so it gets none of rho's tools: {why}")));
+                        None
+                    }
+                },
                 (None, _) => None,
             };
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
@@ -555,16 +559,29 @@ struct Deciders<'p, P> {
 }
 
 impl<P: AcpAgentPolicy> Deciders<'_, P> {
-    /// Whether the agent's tool call whose `_meta` is `meta` calls a tool
-    /// the run serves.
-    fn serves(&self, meta: Option<&Meta>) -> bool {
+    /// The tool the run serves that the agent's tool call `call` runs, if
+    /// it runs one.
+    fn served_tool<'c>(&self, call: AgentToolCallRef<'c>) -> Option<&'c str> {
         // The tools are asked outside the policy's lock.
-        let named = self.policy.lock().expect("ACP policy").agent_tool(meta);
-        named.is_some_and(|name| self.served.is_some_and(|served| served.serves(name)))
+        let named = self.policy.lock().expect("ACP policy").agent_tool(call);
+        named.filter(|name| self.served.is_some_and(|served| served.serves(name)))
+    }
+
+    /// Tells the run's server of `update` (see [`Served::heard`]), and
+    /// whether it announces a call of a tool the run serves.
+    fn hear(&self, update: &SessionUpdate) -> bool {
+        let tool = match update {
+            SessionUpdate::ToolCall(call) => self.served_tool(call.into()),
+            _ => None,
+        };
+        if let Some(served) = self.served {
+            served.heard(update, tool);
+        }
+        tool.is_some()
     }
 
     fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
-        if self.serves(request.tool_call.meta.as_ref()) {
+        if self.served_tool((&request.tool_call).into()).is_some() {
             return PermissionDecision::AllowOnce;
         }
         self.policy
@@ -611,9 +628,10 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
                     )]);
                 }
             }
+            let served = deciders.hear(&update);
             let event = match update {
                 // A served call draws its own card.
-                SessionUpdate::ToolCall(call) if deciders.serves(call.meta.as_ref()) => {
+                SessionUpdate::ToolCall(call) if served => {
                     AgentEvent::ServedToolCall(Box::new(call))
                 }
                 update => AgentEvent::from(update),

@@ -22,3 +22,10 @@ stdio.
 - `session_unresumable.json`: `session.json` without `resumed_turns`, so it
   advertises no `sessionCapabilities.resume` and a later turn cannot resume
   the session.
+- `session_tools.json`: a daemon session that serves agy rho's tools over the
+  stdio bridge. As agy 1.5.21 (ACP server 1.5.21) does, the agent starts the
+  stdio server `session/new` declares (`rho __session-tools`), discovers and
+  lists its tools in MCP 2026-07-28 before answering, then in its turn
+  announces a call of `mcp_rho_questionnaire` (kind `other`, with `name` and
+  no tool call id in the MCP call), asks permission for it, calls
+  `questionnaire` over stdio, and replies `rho-antigravity-tools-done`.

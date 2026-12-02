@@ -128,3 +128,48 @@ fn prepare_refuses_replacing_agys_system_prompt() {
     });
     assert_eq!(prepared, [true, false]);
 }
+
+// Covers: agy names a call of one of rho's served tools `mcp_rho_<tool>`,
+// kind `other`, and the policy reads the tool from that alone, so the
+// driver approves its ask and holds its card for the served call; a call
+// of another kind, or of none, names no tool. Kills: the kind check dropped
+// (a command the model named `mcp_rho_process` would skip the fence), the
+// name not read through agy's naming (`run_command` read as a tool). Which
+// names agy's naming reads back is `each_naming_reads_back_only_rhos_tools`'.
+// Owner: Antigravity policy (served tool names).
+#[test]
+fn reads_rhos_served_tools_from_agys_mcp_names() {
+    let policy = AntigravityAcpPolicy::new(
+        None,
+        vec![AntigravityTool::ReadFile],
+        PermissionMode::Bypass,
+        PathBuf::from("/work"),
+        PromptPolicy::Extend(String::new()),
+    );
+    let cases = [
+        (
+            "mcp_rho_questionnaire",
+            Some(ToolKind::Other),
+            Some("questionnaire"),
+        ),
+        (
+            "mcp_rho_list_session_pull_requests",
+            Some(ToolKind::Other),
+            Some("list_session_pull_requests"),
+        ),
+        ("mcp_rho_process", Some(ToolKind::Execute), None),
+        ("mcp_rho_process", None, None),
+        ("run_command", Some(ToolKind::Other), None),
+    ];
+    for (name, kind, expected) in cases {
+        assert_eq!(
+            policy.agent_tool(AgentToolCallRef {
+                meta: None,
+                name: Some(name),
+                kind,
+            }),
+            expected,
+            "{name} {kind:?}"
+        );
+    }
+}

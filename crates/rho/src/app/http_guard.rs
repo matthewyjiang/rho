@@ -240,10 +240,7 @@ pub(crate) fn validate_name(kind: &str, name: &str) -> anyhow::Result<()> {
 
 /// Generates a random 256-bit bearer secret prefixed with `prefix`.
 pub(crate) fn new_secret(prefix: &str) -> String {
-    use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
-    let mut bytes = [0_u8; SECRET_BYTES];
-    UnwrapErr(SysRng).fill_bytes(&mut bytes);
-    format!("{prefix}{}", hex::encode(bytes))
+    format!("{prefix}{}", crate::secrets::random_hex::<SECRET_BYTES>())
 }
 
 /// Lowercase hex SHA-256 of `secret`.
@@ -261,24 +258,12 @@ pub(crate) fn find_by_secret<'a, T>(
 ) -> Option<&'a T> {
     let presented = sha256_hex(presented);
     tokens.iter().fold(None, |found, token| {
-        if constant_time_eq(sha256(token).as_bytes(), presented.as_bytes()) {
+        if crate::secrets::constant_time_eq(sha256(token).as_bytes(), presented.as_bytes()) {
             Some(token)
         } else {
             found
         }
     })
-}
-
-/// Constant-time byte-slice equality for equal-length digests.
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len()
-        && left
-            .iter()
-            .zip(right)
-            .fold(0_u8, |difference, (left, right)| {
-                difference | (left ^ right)
-            })
-            == 0
 }
 
 #[cfg(test)]

@@ -121,7 +121,7 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
     }
     let bytes = read_frame_sync(io::stdin().lock(), PLANNER_REQUEST_FRAME_BYTES)?;
     let request: PlannerWorkerRequest = serde_json::from_slice(&bytes)?;
-    if !constant_time_eq(request.token.as_bytes(), expected_token.as_bytes()) {
+    if !crate::secrets::constant_time_eq(request.token.as_bytes(), expected_token.as_bytes()) {
         anyhow::bail!("planner worker channel authentication failed");
     }
     let limits = planning_limits()?;
@@ -161,26 +161,11 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
 }
 
 fn planner_token() -> String {
-    use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
-    let mut bytes = [0_u8; PLANNER_TOKEN_BYTES];
-    UnwrapErr(SysRng).fill_bytes(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
 }
 
 pub(super) fn valid_planner_token(token: &str) -> bool {
     token.len() == PLANNER_TOKEN_BYTES * 2 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0_u8, |difference, (left, right)| {
-            difference | (left ^ right)
-        })
-        == 0
 }
 
 fn check_frame_size(name: &'static str, limit: u64, actual: u64) -> WorkflowResult<()> {
