@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.6.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.5.0...rho-providers-v3.6.0) (2026-12-03)
+
+
+### Features
+
+* **agent:** follow up a finished subagent ([#2137](https://github.com/matthewyjiang/rho/issues/2137)) ([76042b7](https://github.com/matthewyjiang/rho/commit/76042b7730c01aafa2f7ff60cc08b345cfdad43a))
+* **agent:** run a subagent in its own worktree ([#2134](https://github.com/matthewyjiang/rho/issues/2134)) ([704f6cd](https://github.com/matthewyjiang/rho/commit/704f6cd826206e8ff2464ac94e0853691ae8debf))
+* **daemon:** list the providers a setup screen offers with rho/provider/list ([#2212](https://github.com/matthewyjiang/rho/issues/2212)) ([551ffb0](https://github.com/matthewyjiang/rho/commit/551ffb0b4be5532efd5a73c169ffa843b9aa5641))
+* **protocol:** add the wire shapes for setting up a machine with no conversation model ([#2210](https://github.com/matthewyjiang/rho/issues/2210)) ([647ebf9](https://github.com/matthewyjiang/rho/commit/647ebf934675fee02566dc6e7b52014a8ffcbc8f))
+* **protocol:** open daemon sessions by runtime and type what each engine can't do ([#2158](https://github.com/matthewyjiang/rho/issues/2158)) ([265a3ce](https://github.com/matthewyjiang/rho/commit/265a3ce67167985df091fccf7056199dfff706b0))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.3.0 to 6.4.0
+
 ## [3.5.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.4.0...rho-providers-v3.5.0) (2026-12-01)
 
 

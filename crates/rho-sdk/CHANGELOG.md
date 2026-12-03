@@ -1,5 +1,15 @@
 # Changelog
 
+## [6.4.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.3.0...rho-sdk-v6.4.0) (2026-12-03)
+
+
+### Features
+
+* **daemon:** make a started session's turn take a slot before each model request ([#2181](https://github.com/matthewyjiang/rho/issues/2181)) ([c588fc9](https://github.com/matthewyjiang/rho/commit/c588fc96a2efbbe0790461241c3fcf0a85cbafbc))
+* **daemon:** serve rho's tools to Claude Code sessions as the session's own calls ([#2173](https://github.com/matthewyjiang/rho/issues/2173)) ([4889b2e](https://github.com/matthewyjiang/rho/commit/4889b2ebdf1c1cc418d6256aa39507955ae45cf8))
+* **mcp:** let MCP clients answer a session's questions ([#2120](https://github.com/matthewyjiang/rho/issues/2120)) ([36c7736](https://github.com/matthewyjiang/rho/commit/36c7736993b05aa10ad99a5550059c9991459523))
+* **tools:** add browser page actions ([#2152](https://github.com/matthewyjiang/rho/issues/2152)) ([f11ef0c](https://github.com/matthewyjiang/rho/commit/f11ef0c28f2e3c5e172c7a52de40a8371c693263))
+
 ## [6.3.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.2.0...rho-sdk-v6.3.0) (2026-11-29)
 
 
