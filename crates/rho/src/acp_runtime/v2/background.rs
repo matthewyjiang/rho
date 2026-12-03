@@ -11,7 +11,13 @@
 //!   (`running`, its reply, `idle`), also for an item that ended while a
 //!   turn ran. Its `running` came 0.49 to 0.75 s after the list emptied
 //!   (Haiku, Sonnet, Opus; n=4), with that turn's first output, so nothing
-//!   earlier announces it. A model that read the result itself starts none.
+//!   earlier announces it.
+//! - Claude Code hands what ended to the turn's next model step: an item
+//!   that ended before a tool result of the same turn was folded into it,
+//!   and no turn reports it (7 of 7 probed turns: a foreground command, or a
+//!   read of the output, after the item ended). One that ended during the
+//!   turn's last step, or after the turn, is reported by a turn of its own
+//!   (6 of 6).
 //!
 //! So the run waits while work is listed, up to [`BACKGROUND_BUDGET`], and
 //! once an item ended, [`FOLLOW_UP_WAIT`] for the turn that reports it. A
@@ -42,9 +48,12 @@ pub(super) struct Background {
     listed: Vec<Item>,
     /// The session's latest state is foreground work.
     running: bool,
-    /// An item ended since the last turn started: the agent may start a
-    /// turn to report it.
+    /// An item ended since the last turn started, or the last tool result
+    /// of a turn: the agent may start a turn to report it.
     owed: bool,
+    /// Every item listed so far: a call that ends with one is its work
+    /// ending, not a step of the agent's.
+    seen: Vec<Item>,
     budget: Option<Instant>,
     follow_up: Option<Instant>,
 }
@@ -93,7 +102,25 @@ impl Background {
         if self.listed.iter().any(|item| !listed.contains(item)) {
             self.owed = true;
         }
+        for item in &listed {
+            if !self.seen.contains(item) {
+                self.seen.push(item.clone());
+            }
+        }
         self.listed = listed;
+    }
+
+    /// A tool call of the root session ended (`completed` or `failed`): if
+    /// a turn runs and it is not listed work, the turn takes another step,
+    /// which takes in what ended before it.
+    pub(super) fn tool_ended(&mut self, call: &str) {
+        let work = self
+            .seen
+            .iter()
+            .any(|item| matches!(item, Item::Command(id) | Item::ToolCall(id) if id == call));
+        if self.running && !work {
+            self.owed = false;
+        }
     }
 
     /// The session is idle with no prompt of the run's outstanding: until

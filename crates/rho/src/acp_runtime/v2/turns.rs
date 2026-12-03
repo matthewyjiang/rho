@@ -279,8 +279,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 }
                 // What a served call drew goes first, as on v1.
                 while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
-                if let v2::SessionUpdate::StateUpdate(state) = &notification.update {
-                    background.observe(state);
+                match &notification.update {
+                    v2::SessionUpdate::StateUpdate(state) => background.observe(state),
+                    v2::SessionUpdate::ToolCallUpdate(call)
+                        if matches!(call.status.value(), Some(v2::ToolCallStatus::Completed | v2::ToolCallStatus::Failed)) =>
+                    {
+                        background.tool_ended(&call.tool_call_id.to_string());
+                    }
+                    _ => {}
                 }
                 let idle = match notification.update {
                     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(_) | v2::StateUpdate::RequiresAction(_)) => {

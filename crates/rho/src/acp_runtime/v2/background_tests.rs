@@ -13,54 +13,82 @@ fn state(running: bool, listed: &[&str]) -> v2::StateUpdate {
     }
 }
 
+/// What the run hears of the root session.
+enum Heard {
+    State(v2::StateUpdate),
+    /// A tool call ended.
+    ToolEnded(&'static str),
+}
+
 // Covers: after the prompted turn, the run keeps the agent while work is
 // listed, up to the budget from the turn's end; once an item ended, it waits
-// for the turn that reports it, which settles it; and a run with no
-// background work ends at its idle. Sequences as claude-agent-acp 0.114.0
-// sent them.
+// for the turn that reports it, which settles it, unless a tool result of
+// the same turn after the end took it in (a listed call's own end is not
+// one); and a run with no background work ends at its idle. Sequences as
+// claude-agent-acp 0.114.0 sent them.
 // Owner: v2 background-work keeping (pure).
 #[test]
 fn the_run_keeps_the_agent_while_background_work_may_report() {
     let start = Instant::now();
     let budget = start + BACKGROUND_BUDGET;
     let follow_up = start + FOLLOW_UP_WAIT;
-    // (case, states before the idle the run decides at, its decision)
+    let s = |running, listed| Heard::State(state(running, listed));
+    // (case, what the run heard before the idle it decides at, its decision)
     let cases = [
-        ("no background work", vec![state(true, &[])], None),
+        ("no background work", vec![s(true, &[])], None),
         (
             "a command still runs",
-            vec![state(true, &["toolu_1"]), state(false, &["toolu_1"])],
+            vec![s(true, &["toolu_1"]), s(false, &["toolu_1"])],
             Some(budget),
         ),
         (
             "the command ended: its report is owed",
-            vec![state(true, &["toolu_1"]), state(false, &[])],
+            vec![s(true, &["toolu_1"]), s(false, &[])],
             Some(follow_up),
         ),
         (
-            "an item ended mid-turn: its report is owed too",
+            "an item ended in the turn's last step: its report is owed too",
+            vec![s(true, &["toolu_1"]), s(true, &[]), s(false, &[])],
+            Some(follow_up),
+        ),
+        (
+            "a tool result after it ended took it in",
             vec![
-                state(true, &["toolu_1"]),
-                state(true, &[]),
-                state(false, &[]),
+                s(true, &["toolu_1"]),
+                s(true, &[]),
+                Heard::ToolEnded("toolu_2"),
+                s(false, &[]),
+            ],
+            None,
+        ),
+        (
+            "a listed call's own end is no step of the turn",
+            vec![
+                s(true, &["toolu_1"]),
+                s(true, &[]),
+                Heard::ToolEnded("toolu_1"),
+                s(false, &[]),
             ],
             Some(follow_up),
         ),
         (
             "the turn that reports it settled it",
             vec![
-                state(true, &["toolu_1"]),
-                state(false, &[]),
-                state(true, &[]),
-                state(false, &[]),
+                s(true, &["toolu_1"]),
+                s(false, &[]),
+                s(true, &[]),
+                s(false, &[]),
             ],
             None,
         ),
     ];
-    for (case, states, expected) in cases {
+    for (case, heard, expected) in cases {
         let mut background = Background::default();
-        for state in &states {
-            background.observe(state);
+        for heard in &heard {
+            match heard {
+                Heard::State(state) => background.observe(state),
+                Heard::ToolEnded(call) => background.tool_ended(call),
+            }
         }
         assert_eq!(background.idle(start), expected, "{case}");
     }
