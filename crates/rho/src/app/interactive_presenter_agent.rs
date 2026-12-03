@@ -121,12 +121,21 @@ fn agent_card(
     identity: impl Into<String>,
     detail: impl Into<String>,
 ) -> ToolCard {
+    child_card(status, identity, detail, string_value(arguments, "prompt"))
+}
+
+/// The card of a call that starts a child, a subagent or a session: the
+/// agent it runs as, what it is doing, and the prompt it was given.
+pub(super) fn child_card(
+    status: ToolCardStatus,
+    identity: impl Into<String>,
+    detail: impl Into<String>,
+    prompt: Option<&str>,
+) -> ToolCard {
     let mut card = bare_agent_card(status, identity, detail);
     // Keep the prompt intact; the shared renderer limits wrapped rows and lets
     // users expand the card during streaming and after launch.
-    if let Some(prompt) =
-        string_value(arguments, "prompt").filter(|prompt| !prompt.trim().is_empty())
-    {
+    if let Some(prompt) = prompt.filter(|prompt| !prompt.trim().is_empty()) {
         card.body = ToolBody::Lines(prompt.lines().map(str::to_string).collect());
     }
     card

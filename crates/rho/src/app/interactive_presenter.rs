@@ -29,6 +29,7 @@ mod todo_format;
 mod tool_search_format;
 use format::*;
 pub(crate) use format::{call_header, hosted_activity_card};
+pub(crate) use sessions_format::title_target as sessions_title_target;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToolPresentation {

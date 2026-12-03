@@ -10,13 +10,27 @@
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
 use serde_json::Value;
 
-use super::format::{push_error_output, split_body_lines, string_arg, truncate};
+use super::{
+    agent_format::child_card,
+    format::{push_error_output, split_body_lines, string_arg, truncate},
+};
 use crate::tools::sessions::{result, Route};
 
 #[path = "interactive_presenter_sessions/control.rs"]
 mod control;
 #[path = "interactive_presenter_sessions/history.rs"]
 mod history;
+
+/// What a sessions call's title names after its action, where its card's
+/// header detail does not say it (see [`control::title_target`]). A title
+/// is set once, so it names the action rather than the header's verb, whose
+/// tense would outlive the call.
+pub(crate) fn title_target(arguments: &Value) -> Option<String> {
+    match Route::of(arguments)? {
+        Route::Control(action) => control::title_target(action, arguments),
+        Route::History(_) => None,
+    }
+}
 
 /// A header verb in both tenses.
 #[derive(Clone, Copy)]
@@ -30,30 +44,34 @@ impl Verb {
         Self { running, done }
     }
 
-    /// The header naming `target`, in the tense of a card with `status`: an
-    /// interrupted call never ended, so it keeps the running verb.
+    /// The header naming `target`, in the tense of a card with `status`.
     fn header(self, status: ToolCardStatus, target: impl Into<String>) -> ToolHeader {
-        let verb = match status {
+        ToolHeader::status_first(self.tense(status), target)
+    }
+
+    /// The verb in the tense of a card with `status`: an interrupted call
+    /// never ended, so it keeps the running verb.
+    fn tense(self, status: ToolCardStatus) -> &'static str {
+        match status {
             ToolCardStatus::Ok | ToolCardStatus::Error => self.done,
             ToolCardStatus::Running | ToolCardStatus::Interrupted | ToolCardStatus::Unknown => {
                 self.running
             }
             // A status a newer protocol adds.
             _ => self.running,
-        };
-        ToolHeader::status_first(verb, target)
+        }
     }
 }
 
 /// The card of a call with `arguments` before it finished, from its
 /// arguments alone.
 pub(super) fn preview_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
-    let header = match Route::of(arguments) {
-        Some(Route::History(action)) => history::preview_header(action, arguments, status),
-        Some(Route::Control(action)) => control::preview_header(action, arguments, status),
-        None => ToolHeader::call(crate::session::search::TOOL_NAME, None),
-    };
-    ToolCard::new(status, ToolFamily::Default, header)
+    let card = |header| ToolCard::new(status, ToolFamily::Default, header);
+    match Route::of(arguments) {
+        Some(Route::History(action)) => card(history::preview_header(action, arguments, status)),
+        Some(Route::Control(action)) => control::preview_card(action, arguments, status),
+        None => card(ToolHeader::call(crate::session::search::TOOL_NAME, None)),
+    }
 }
 
 /// The card of a finished call. A failure shows its error; a result the
