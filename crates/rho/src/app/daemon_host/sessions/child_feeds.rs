@@ -18,9 +18,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::{
-    self as wire, Cursor, DetachReason, SessionAttachAnswer, Subscription, TurnOutcome,
-};
+use rho_protocol::{self as wire, DetachReason, SessionAttachAnswer, Subscription, TurnOutcome};
 use rho_sdk::SessionId;
 use tokio::sync::watch;
 
@@ -69,20 +67,23 @@ impl ChildFeeds {
     }
 
     /// Subscribes a client to the stream of the run writing `session`,
-    /// resuming after its cursor when the stream still can. `None` when no
-    /// run under way writes `session`, or the run has not opened it yet: an
-    /// observe never waits on a run, which may be queued for long.
+    /// resuming after its seq cursor when the stream still can, its events
+    /// leaving the tool output it asks out: a run's stream has no saved
+    /// entries or window to resume by. `None` when no run under way writes
+    /// `session`, or the run has not opened it yet: an observe never waits
+    /// on a run, which may be queued for long.
     pub(super) fn attach(
         &self,
         session: &SessionId,
-        after: Option<&Cursor>,
+        from: super::ResumeFrom<'_>,
     ) -> Option<(SessionAttachAnswer, Subscription)> {
         let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
-        Some(attach_response(
-            &listed.workspace,
-            feed.attach(super::ResumeFrom::cursor(after)),
-        ))
+        let from = super::ResumeFrom {
+            deferral: from.deferral,
+            ..super::ResumeFrom::cursor(from.after)
+        };
+        Some(attach_response(&listed.workspace, feed.attach(from)))
     }
 
     /// What `rho/job/list` reports of the run writing `session` from its
@@ -92,6 +93,13 @@ impl ChildFeeds {
         let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
         Some(feed.live())
+    }
+
+    /// The stream of the run writing `session`, once it opened it.
+    pub(super) fn feed(&self, session: &SessionId) -> Option<Arc<Feed>> {
+        let listed = self.runs().get(session)?.clone();
+        let feed = listed.feed.borrow().clone();
+        feed
     }
 
     fn runs(&self) -> MutexGuard<'_, HashMap<SessionId, Listed>> {
@@ -114,19 +122,31 @@ pub(in crate::app::daemon_host) struct ChildStream {
 
 impl ChildStream {
     /// Opens the stream: the run opened its session, which runs with
-    /// `options` as agent `agent`.
-    pub(in crate::app::daemon_host) fn open(&self, options: wire::SessionOptions, agent: String) {
+    /// `options` as agent `agent`, on `runtime`.
+    pub(in crate::app::daemon_host) fn open(
+        &self,
+        options: wire::SessionOptions,
+        agent: String,
+        runtime: crate::agent::AgentRuntime,
+    ) {
         self.feed.send_if_modified(|feed| {
             if feed.is_some() {
                 return false;
             }
-            *feed = Some(Arc::new(Feed::new(
+            let opened = Feed::new(
                 self.state,
                 Some(self.turn.clone()),
                 /*title*/ None,
                 options,
                 agent,
-            )));
+            );
+            // A run on an agent runtime defers no tool output, and its
+            // replay says the runtime, as a loaded session of it does; a
+            // rho run's stream stays as a loaded rho session's.
+            if runtime != crate::agent::AgentRuntime::Rho {
+                opened.seed_engine(runtime);
+            }
+            *feed = Some(Arc::new(opened));
             true
         });
     }

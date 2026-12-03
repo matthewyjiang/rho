@@ -18,18 +18,16 @@ use super::{
 };
 use crate::app::session_events::{encoded_len, newest_fitting, Boundary, FeedEvent};
 
-/// What a page's answer leaves for what wraps its events: the JSON-RPC
-/// envelope and id, `earlier`, and the list's brackets, each under 200
-/// bytes, with an entry id under 100.
-const ANSWER_HEADROOM: usize = 4 * 1024;
-
 /// How many bytes a page's events may take in one message.
-const PAGE_LIMIT: usize = wire::MAX_LINE_BYTES - ANSWER_HEADROOM;
+const PAGE_LIMIT: usize = super::super::ANSWER_LIMIT;
 
 /// A page of the transcript, taken under the feed's lock, to render after:
 /// its events, the boundaries between them, and the newest entry before it.
 pub(in crate::app::daemon_host::sessions) struct HistoryPage {
     events: Box<dyn Iterator<Item = FeedEvent> + Send>,
+    /// The tool output the page leaves out, if the client asked and the
+    /// session defers any.
+    deferral: Option<wire::ToolOutputDeferral>,
     stamps: Vec<Boundary>,
     earlier: Option<EntryId>,
 }
@@ -37,14 +35,17 @@ pub(in crate::app::daemon_host::sessions) struct HistoryPage {
 impl Feed {
     /// The page of the saved transcript that ends with saved entry
     /// `through`'s events: the newest entries that fit in `max_bytes`, and
-    /// at most one message. `ConversationMoved` when the transcript no
-    /// longer holds `through`, as after a rewind.
+    /// at most one message, as sent with `deferral`'s tool output left out.
+    /// `ConversationMoved` when the transcript no longer holds `through`,
+    /// as after a rewind.
     pub(in crate::app::daemon_host::sessions) fn history(
         &self,
         through: &EntryId,
         max_bytes: u64,
+        deferral: Option<wire::ToolOutputDeferral>,
     ) -> Result<HistoryPage, RpcError> {
         let state = self.state();
+        let deferral = state.deferral(deferral);
         let transcript = &state.transcript;
         let end = transcript.start_of(through).ok_or_else(|| {
             RpcError::new(
@@ -55,11 +56,12 @@ impl Feed {
         // An event takes at least its counted bytes in the answer, so what
         // a message holds bounds what the page renders.
         let budget = max_bytes.min(PAGE_LIMIT as u64);
-        let (start, earlier) = transcript.fitting_start(end, budget);
+        let (start, earlier) = transcript.fitting_start(end, budget, deferral);
         // The boundary at `end` is on the event after the page.
         let stamps = shifted(transcript, start..end, 0);
         Ok(HistoryPage {
             events: Box::new(transcript.events_from(start).take(end - start)),
+            deferral,
             stamps,
             earlier,
         })
@@ -71,8 +73,10 @@ impl HistoryPage {
     /// stamps it, cut to one message.
     pub(in crate::app::daemon_host::sessions) fn render(self) -> SessionHistoryResponse {
         let cuts = self.stamps.clone();
+        let deferral = self.deferral;
         let page = Stamped::new(
-            self.events.map(|event| event.into_stream(Seq(0))),
+            self.events
+                .map(move |event| super::deferred(event.into_stream(Seq(0)), deferral)),
             self.stamps,
         )
         .map(|event| {

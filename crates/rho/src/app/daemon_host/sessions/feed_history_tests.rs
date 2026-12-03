@@ -46,7 +46,10 @@ fn history_pages_back_through_the_saved_entries() {
     feed.publish([notice("live")]);
     let (two, three) = {
         let state = feed.state();
-        (state.transcript.bytes(1, 2), state.transcript.bytes(2, 3))
+        (
+            state.transcript.bytes(1, 2, /*deferral*/ None),
+            state.transcript.bytes(2, 3, /*deferral*/ None),
+        )
     };
     for (name, through, max_bytes, expected) in [
         (
@@ -99,10 +102,13 @@ fn history_pages_back_through_the_saved_entries() {
             ),
         ),
     ] {
-        let response = feed.history(&id(through), max_bytes).unwrap().render();
+        let response = feed
+            .history(&id(through), max_bytes, /*deferral*/ None)
+            .unwrap()
+            .render();
         assert_eq!(page(response), expected, "{name}");
     }
-    let Err(moved) = feed.history(&id("gone/0"), u64::MAX) else {
+    let Err(moved) = feed.history(&id("gone/0"), u64::MAX, /*deferral*/ None) else {
         panic!("a page through an entry the conversation does not hold");
     };
     assert_eq!(moved.error_code(), Some(ErrorCode::ConversationMoved));

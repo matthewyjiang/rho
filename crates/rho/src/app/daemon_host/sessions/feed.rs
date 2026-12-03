@@ -58,13 +58,14 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamId, Subscription,
+    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamEvent, StreamId,
+    Subscription,
 };
 
 use crate::{
     app::{
         pull_requests::unix_ms,
-        session_events::{FeedEvent, SavedTranscript, SavedTurn},
+        session_events::{defer, Deferrables, FeedEvent, SavedTranscript, SavedTurn},
     },
     session::catalog,
     tools::ui::SurfaceViewer,
@@ -173,6 +174,9 @@ struct FeedState {
 /// One attached client.
 struct Subscriber {
     publisher: Publisher,
+    /// The tool output its events leave out, if it asked and the session
+    /// defers any.
+    deferral: Option<wire::ToolOutputDeferral>,
     /// Held while the client is attached, when it draws the session's
     /// surfaces: the session's `ui` tool waits for the user only while one
     /// such client follows it.
@@ -188,16 +192,21 @@ impl Subscriber {
 struct Buffered {
     event: rho_protocol::StreamEvent,
     bytes: usize,
+    /// What a deferral may leave out of it, with the refs a read finds the
+    /// items by.
+    deferrables: Deferrables,
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
-/// saved entry its stream sent, for when the cursor no longer resumes; and
-/// how much of the saved conversation it takes when it does not.
+/// saved entry its stream sent, for when the cursor no longer resumes; how
+/// much of the saved conversation it takes when it does not; and the tool
+/// output its events leave out.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ResumeFrom<'a> {
     pub(super) after: Option<&'a Cursor>,
     pub(super) entry: Option<&'a EntryId>,
     pub(super) window: Option<wire::ReplayWindow>,
+    pub(super) deferral: Option<wire::ToolOutputDeferral>,
 }
 
 impl<'a> ResumeFrom<'a> {
@@ -551,14 +560,19 @@ impl Feed {
         viewer: Option<SurfaceViewer>,
     ) -> Attached {
         let mut state = self.state();
+        let from = ResumeFrom {
+            deferral: state.deferral(from.deferral),
+            ..from
+        };
         let Replayed {
             from: replayed_from,
             events,
         } = state.replay_from(from);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
-        let (publisher, subscription) =
-            rho_protocol::subscription_of(SUBSCRIBER_BACKLOG, events.events);
+        let deferral = from.deferral;
+        let replay = events.events.map(move |event| deferred(event, deferral));
+        let (publisher, subscription) = rho_protocol::subscription_of(SUBSCRIBER_BACKLOG, replay);
         // Clients that left an idle session would otherwise stay until the
         // next event.
         state.subscribers.retain(|subscriber| !subscriber.is_gone());
@@ -566,6 +580,7 @@ impl Feed {
             Some(reason) => publisher.close(reason),
             None => state.subscribers.push(Subscriber {
                 publisher,
+                deferral,
                 _viewer: viewer,
             }),
         }
@@ -684,7 +699,32 @@ fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
     catalog::preview(&text)
 }
 
+/// `event` as a client gets it whose events leave `deferral`'s tool output
+/// out.
+fn deferred(mut event: StreamEvent, deferral: Option<wire::ToolOutputDeferral>) -> StreamEvent {
+    if let Some(thinned) = deferral.and_then(|deferral| defer(&event.event, deferral)) {
+        event.event = thinned;
+    }
+    event
+}
+
 impl FeedState {
+    /// Whether the session leaves out tool output a client asks it to: a
+    /// session an agent runtime runs defers none, as no read could find
+    /// its items once it unloads.
+    fn defers(&self) -> bool {
+        self.engine
+            .is_none_or(|engine| engine == crate::agent::AgentRuntime::Rho)
+    }
+
+    /// The tool output a client that asks `asked` gets left out.
+    fn deferral(
+        &self,
+        asked: Option<wire::ToolOutputDeferral>,
+    ) -> Option<wire::ToolOutputDeferral> {
+        asked.filter(|_| self.defers())
+    }
+
     /// Adds `turn` to the transcript, and names the session by its first
     /// message if no earlier turn could.
     fn save(&mut self, turn: SavedTurn) {
@@ -764,13 +804,39 @@ impl FeedState {
         let seq = Seq(self.last.0 + 1);
         self.last = seq;
         let event = pushed.into_stream(seq);
+        // Kept for reads by ref, so none is hashed under the lock again.
+        let deferrables = if self.defers() {
+            Deferrables::of(&event.event)
+        } else {
+            Deferrables::default()
+        };
+        // Thinned once for each deferral a client asked.
+        let mut thinned: Vec<(wire::ToolOutputDeferral, StreamEvent)> = Vec::new();
         self.subscribers.retain(|subscriber| {
-            match subscriber.publisher.try_publish_event(event.clone()) {
+            let sent = match subscriber.deferral {
+                Some(deferral) => match thinned.iter().find(|(asked, _)| *asked == deferral) {
+                    Some((_, sent)) => sent.clone(),
+                    None => {
+                        let mut sent = event.clone();
+                        if let Some(thin) = deferrables.thin(&event.event, deferral) {
+                            sent.event = thin;
+                        }
+                        thinned.push((deferral, sent.clone()));
+                        sent
+                    }
+                },
+                None => event.clone(),
+            };
+            match subscriber.publisher.try_publish_event(sent) {
                 Ok(()) => true,
                 Err(Published::Lagged | Published::Gone) => false,
             }
         });
-        self.buffer.push_back(Buffered { event, bytes });
+        self.buffer.push_back(Buffered {
+            event,
+            bytes,
+            deferrables,
+        });
         self.buffered_bytes += bytes;
         while self.buffered_bytes > REPLAY_BUFFER_BYTES {
             let Some(evicted) = self.buffer.pop_front() else {
@@ -818,6 +884,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_tool_output.rs"]
+mod tool_output;
 
 #[cfg(test)]
 #[path = "feed_tests.rs"]

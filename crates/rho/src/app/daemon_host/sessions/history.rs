@@ -22,7 +22,11 @@ impl Sessions {
         let page = loop {
             let loaded = self.loaded().get(&id).cloned();
             if let Some(session) = loaded {
-                break session.feed.history(&params.through, params.max_bytes)?;
+                break session.feed.history(
+                    &params.through,
+                    params.max_bytes,
+                    params.defer_tool_output,
+                )?;
             }
             // Held while reading, so no request loads the session meanwhile
             // and the read does not find its file held.
@@ -40,7 +44,9 @@ impl Sessions {
                         ),
                     ));
                 }
-                Unloaded::Saved { feed, .. } => feed.history(&params.through, params.max_bytes)?,
+                Unloaded::Saved { feed, .. } => {
+                    feed.history(&params.through, params.max_bytes, params.defer_tool_output)?
+                }
             };
         };
         tokio::task::spawn_blocking(move || page.render())

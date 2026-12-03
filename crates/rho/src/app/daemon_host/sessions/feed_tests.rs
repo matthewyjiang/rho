@@ -201,6 +201,7 @@ fn resumed(
         after: after.as_ref(),
         entry: entry.as_ref(),
         window: max_bytes.map(wire::ReplayWindow::new),
+        deferral: None,
     });
     let len = replayed.events.len;
     let events: Vec<_> = replayed
@@ -343,7 +344,10 @@ fn a_window_replays_the_newest_saved_entries_that_fit() {
     // Each entry's events: one shown message.
     let (two, three) = {
         let state = feed.state();
-        (state.transcript.bytes(1, 2), state.transcript.bytes(2, 3))
+        (
+            state.transcript.bytes(1, 2, /*deferral*/ None),
+            state.transcript.bytes(2, 3, /*deferral*/ None),
+        )
     };
     let stale = Some(Cursor {
         stream: rho_protocol::StreamId::new("an unloaded stream"),

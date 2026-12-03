@@ -301,6 +301,7 @@ async fn a_followed_run_lists_its_model_and_title() {
         .send(crate::app::subagent_pool::ChildEvent::Opened {
             options: Box::new(options),
             agent: "worker".into(),
+            runtime: crate::agent::AgentRuntime::Rho,
         })
         .unwrap();
     let early = listed(Some("Early title")).await;
