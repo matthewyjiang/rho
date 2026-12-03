@@ -11,8 +11,8 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::HOST_INFO, Caller, ClientEnvironment, ErrorCode, HostInfo, HostInfoParams, HostPath,
-    HostService, RpcError,
+    methods::HOST_INFO, Caller, ClientEnvironment, ErrorCode, FsService, HostInfo, HostInfoParams,
+    HostPath, HostService, RpcError,
 };
 use tokio::sync::OnceCell;
 
@@ -91,6 +91,13 @@ impl Machine {
         Self::with_login(rho_home, login)
     }
 
+    /// A machine with no login shell, whose calls run with the daemon's
+    /// own environment: for tests of calls that need no login.
+    #[cfg(test)]
+    pub(super) fn without_login(rho_home: &Path) -> Self {
+        Self::with_login(rho_home, None)
+    }
+
     fn with_login(rho_home: &Path, login: Option<Login>) -> Self {
         Self {
             rho_home: rho_home.to_path_buf(),
@@ -101,8 +108,9 @@ impl Machine {
 
     /// The environment a login shell starts with: what the user's login
     /// shell printed or, when it failed, what it would have started from.
-    /// With no login shell, the daemon's own.
-    async fn login_environment(&self) -> ClientEnvironment {
+    /// With no login shell, the daemon's own. The `rho/fs/*` calls run git
+    /// with it, so git is the one the user's shell would find.
+    pub(super) async fn login_environment(&self) -> ClientEnvironment {
         let Some(login) = &self.login else {
             return ClientEnvironment::of_this_process();
         };
@@ -138,7 +146,7 @@ impl Machine {
 
 impl HostService for Machine {
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
-        log_call(&caller, HOST_INFO);
+        log_call(&caller, HOST_INFO, []);
         let home = crate::paths::home_dir()
             .or_else(|| Some(self.login.as_ref()?.home.clone()))
             .ok_or_else(|| {
@@ -159,22 +167,73 @@ impl HostService for Machine {
         )
         .with_shell(shell))
     }
+
+    /// Answered in `machine_fs/`.
+    fn fs(&self) -> &impl FsService {
+        self
+    }
 }
 
-/// Logs a host call: which, and who made it. The client names itself, so
-/// its name and version are quoted.
-fn log_call(caller: &Caller, method: &str) {
+/// Logs a host call: which, who made it, and the `paths` it names, if
+/// any, never what a file holds. The client names itself, so its name and
+/// version are quoted.
+pub(super) fn log_call<'a>(
+    caller: &Caller,
+    method: &str,
+    paths: impl IntoIterator<Item = &'a HostPath>,
+) {
+    let paths: Vec<&str> = paths.into_iter().map(HostPath::as_str).collect();
+    // None records no field, so a call that names no path logs none.
+    let paths = (!paths.is_empty()).then(|| tracing::field::debug(paths));
     tracing::info!(
         connection = ?caller.connection,
         client = ?caller.client.name,
         client_version = ?caller.client.version,
         method,
+        paths,
         "host call"
     );
 }
 
+/// Logs a host call that names a list of `paths`, as [`log_call`] does,
+/// but with how many at info and which at debug, so a client asking about
+/// many files at once doesn't fill the log.
+pub(super) fn log_call_counted(caller: &Caller, method: &str, paths: &[HostPath]) {
+    tracing::info!(
+        connection = ?caller.connection,
+        client = ?caller.client.name,
+        client_version = ?caller.client.version,
+        method,
+        count = paths.len(),
+        "host call"
+    );
+    tracing::debug!(
+        connection = ?caller.connection,
+        method,
+        paths = ?paths.iter().map(HostPath::as_str).collect::<Vec<_>>(),
+        "host call paths"
+    );
+}
+
+/// Runs blocking file work off the runtime's threads.
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(work).await.map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("the work on the daemon's machine stopped: {error}"),
+        )
+    })
+}
+
+/// Work on the machine that failed, for the reason `message` gives people.
+pub(super) fn failed(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::HostCallFailed, message)
+}
+
 /// `path` as a host call spells it, if it is UTF-8.
-fn host_path(path: &Path) -> Result<HostPath, RpcError> {
+pub(super) fn host_path(path: &Path) -> Result<HostPath, RpcError> {
     path.to_str().map(HostPath::new).ok_or_else(|| {
         RpcError::new(
             ErrorCode::InternalError,

@@ -7,20 +7,13 @@
 use std::{
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    time::Duration,
 };
 
 use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
 use super::model::{BranchId, RepoId, GITHUB};
-
-/// How long one `git` command here may take. Each reads local files:
-/// `symbolic-ref` and `remote get-url origin` took 3 to 4 ms on 2026-11-23
-/// in rho's own worktree. A tripwire for a hung filesystem: past it the
-/// daemon logs a warning naming the command and this deadline, and the
-/// workspace reads as no repository, or as one with no origin.
-const GIT_DEADLINE: Duration = Duration::from_secs(5);
+use crate::git::GIT_DEADLINE;
 
 /// The most workspaces [`resolve_each`] asks `git` about at once.
 ///
@@ -104,7 +97,9 @@ pub(super) async fn origin(workspace: &Path) -> Option<RepoId> {
 }
 
 /// `git -C workspace args`, within [`GIT_DEADLINE`]; `None` when it could
-/// not start or did not finish in time.
+/// not start or did not finish in time. Past the deadline the daemon logs
+/// a warning naming the command and the deadline, and the workspace reads
+/// as no repository, or as one with no origin.
 async fn git(workspace: &Path, args: &[&str]) -> Option<Output> {
     let mut command = Command::new("git");
     for name in crate::git::LOCATION_ENV {
