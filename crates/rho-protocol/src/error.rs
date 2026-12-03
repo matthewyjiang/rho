@@ -144,6 +144,13 @@ error_codes! {
         /// daemon starts and restart the daemon. `data` is a
         /// [`crate::EnvironmentOverride`] naming the variable.
         EnvironmentOverride = -32013 => crate::EnvironmentOverride,
+        /// [`crate::methods::FORGE_FETCH`] will not fetch the URL, and
+        /// asking again will not change that: it is not `https`, its host
+        /// is not the forge's or its image hosts', it redirected more than
+        /// [`crate::methods::FORGE_FETCH_MAX_REDIRECTS`] times, or the
+        /// picture says it is longer than asked. `message` says which, for
+        /// people.
+        ForgeFetchRefused = -32043,
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.
         HandshakeRequired = -32000,

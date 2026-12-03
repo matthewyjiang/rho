@@ -3603,6 +3603,11 @@
           "type": "string"
         },
         {
+          "const": "host_forge",
+          "description": "It serves the `rho/forge/*` host calls, such as\n[`super::FORGE_STATUS`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4201,6 +4206,176 @@
         }
       ]
     },
+    "ForgeFetchParams": {
+      "description": "Params of [`FORGE_FETCH`].",
+      "properties": {
+        "gh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `gh` signed in to `host`, as [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
+        },
+        "host": {
+          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "The most bytes to fetch, up to [`FORGE_FETCH_MAX_BYTES`] whatever\nthis asks ([`Self::byte_limit`]).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "description": "An `https` URL whose host, with no user or port, is the forge\n`host`, one of its subdomains, one of `githubusercontent.com`'s, or\n`github-production-user-asset-6210df.s3.amazonaws.com`, where\nGitHub keeps attachments; anything else is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "host",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "ForgeFetchResponse": {
+      "description": "Result of [`FORGE_FETCH`]: the forge answered with the picture, after at\nmost [`FORGE_FETCH_MAX_REDIRECTS`] redirects, each checked as the URL is.\nA fetch that will not work on asking again, as from a host not allowed,\npast the redirects, or of a picture that says it is longer than the\nlimit, gets [`crate::ErrorCode::ForgeFetchRefused`]; one that failed this\ntime, as on a network error or a status other than success, gets\n[`crate::ErrorCode::HostCallFailed`]. Protocol minors may add fields,\nnone of which carries a stream a client did not ask for.",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/HostStreamId",
+          "description": "The picture's bytes. One longer than the limit that did not say so\nup front ends [`super::HostStreamEnd::Truncated`] there, which a\nclient takes as refused, as it would\n[`crate::ErrorCode::ForgeFetchRefused`]."
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "ForgePullRequestActParams": {
+      "description": "Params of [`FORGE_PULL_REQUEST_ACT`].",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ForgePullRequestAction"
+        },
+        "gh": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The program the daemon runs as `gh`, as [`FORGE_STATUS`] found it."
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, which `gh` reaches by its repository alone, in no\ncheckout."
+        }
+      },
+      "required": [
+        "gh",
+        "pull_request",
+        "action"
+      ],
+      "type": "object"
+    },
+    "ForgePullRequestActResponse": {
+      "description": "Result of [`FORGE_PULL_REQUEST_ACT`]: `gh` did it. When `gh` fails, the\ncall gets [`crate::ErrorCode::HostCallFailed`] with `gh`'s own words.",
+      "type": "object"
+    },
+    "ForgePullRequestAction": {
+      "anyOf": [
+        {
+          "description": "Comment `body` on it.",
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "comment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark it ready for review.",
+          "properties": {
+            "kind": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Turn it back into a draft.",
+          "properties": {
+            "kind": {
+              "const": "draft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].",
+          "properties": {
+            "head_oid": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merge",
+              "type": "string"
+            },
+            "method": {
+              "$ref": "#/$defs/PullRequestMergeMethod"
+            }
+          },
+          "required": [
+            "kind",
+            "method",
+            "head_oid"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What to do to a pull request. Protocol minors may add actions."
+    },
+    "ForgeStatusParams": {
+      "description": "Params of [`FORGE_STATUS`].",
+      "properties": {
+        "gh": {
+          "description": "The program a person set for `gh`, as they wrote it: an absolute\npath, one from the home (`~/…`), or a name to find on the `PATH`.\nAbsent: find `gh` on the `PATH`, then through the login shell, then\namong mise's shims. An empty one is as if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FsFilesParams": {
       "description": "Params of [`FS_FILES`].",
       "properties": {
@@ -4723,6 +4898,335 @@
         "name"
       ],
       "type": "object"
+    },
+    "GhAccount": {
+      "description": "One account `gh` is signed in to, as `gh auth status` lists it.",
+      "properties": {
+        "active": {
+          "description": "Whether it is the one `gh` uses for its host.",
+          "type": "boolean"
+        },
+        "auth": {
+          "$ref": "#/$defs/GhAuth"
+        },
+        "git_protocol": {
+          "description": "`https` or `ssh`, as `gh` clones.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "description": "The forge's host, such as `github.com`.",
+          "type": "string"
+        },
+        "login": {
+          "description": "The account's login; empty when the forge refused its token.",
+          "type": "string"
+        },
+        "scopes": {
+          "description": "The token's scopes, as `gh` lists them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GhTokenSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "login",
+        "active",
+        "auth"
+      ],
+      "type": "object"
+    },
+    "GhAuth": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "signed_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The forge refused the token; `why` says so, for people.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`gh` could not ask the forge: `why`, for people. Acting may still\nwork, and says if it does not.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether an account's token works. Protocol minors may add states."
+    },
+    "GhFoundBy": {
+      "anyOf": [
+        {
+          "enum": [
+            "path"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "setting",
+          "description": "As the person set it.",
+          "type": "string"
+        },
+        {
+          "const": "login_shell",
+          "description": "Through the login shell, as a terminal would.",
+          "type": "string"
+        },
+        {
+          "const": "mise",
+          "description": "Among mise's shims.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How [`GhStatus::Found`] found `gh`. Protocol minors may add ways."
+    },
+    "GhState": {
+      "anyOf": [
+        {
+          "description": "It does not run, or is too old to list its accounts: `why` says so,\nfor people.",
+          "properties": {
+            "kind": {
+              "const": "broken",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It runs.",
+          "properties": {
+            "accounts": {
+              "description": "The accounts it is signed in to, by host.",
+              "items": {
+                "$ref": "#/$defs/GhAccount"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "ready",
+              "type": "string"
+            },
+            "version": {
+              "description": "As `gh --version` gives it, such as `2.99.0`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "accounts"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a found `gh` runs. Protocol minors may add states."
+    },
+    "GhStatus": {
+      "anyOf": [
+        {
+          "description": "No `gh` was found; a program a person set is never missing.",
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A `gh`, which may or may not run.",
+          "properties": {
+            "found_by": {
+              "$ref": "#/$defs/GhFoundBy"
+            },
+            "kind": {
+              "const": "found",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/HostPath",
+              "description": "The program, which the other forge calls take as their `gh`."
+            },
+            "state": {
+              "$ref": "#/$defs/GhState"
+            }
+          },
+          "required": [
+            "kind",
+            "found_by",
+            "path",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FORGE_STATUS`]. Protocol minors may add outcomes."
+    },
+    "GhTokenSource": {
+      "anyOf": [
+        {
+          "description": "The system keyring.",
+          "properties": {
+            "kind": {
+              "const": "keyring",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An environment variable, by `name`, such as `GH_TOKEN`.",
+          "properties": {
+            "kind": {
+              "const": "variable",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file, such as `gh`'s own `hosts.yml`.",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/HostPath"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where `gh` keeps an account's token. Protocol minors may add sources."
     },
     "GitCloneParams": {
       "description": "Params of [`GIT_CLONE`].",
@@ -19572,6 +20076,9 @@
       },
       "name": "EnvironmentOverride"
     },
+    "-32043": {
+      "name": "ForgeFetchRefused"
+    },
     "-32000": {
       "name": "HandshakeRequired"
     },
@@ -19905,6 +20412,30 @@
       },
       "result": {
         "$ref": "#/$defs/DaemonUpdateResult"
+      }
+    },
+    "rho/forge/fetch": {
+      "params": {
+        "$ref": "#/$defs/ForgeFetchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeFetchResponse"
+      }
+    },
+    "rho/forge/pull_request/act": {
+      "params": {
+        "$ref": "#/$defs/ForgePullRequestActParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgePullRequestActResponse"
+      }
+    },
+    "rho/forge/status": {
+      "params": {
+        "$ref": "#/$defs/ForgeStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GhStatus"
       }
     },
     "rho/fs/files": {

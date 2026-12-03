@@ -140,6 +140,7 @@ mod daemon;
 mod daemon_update;
 mod entries;
 mod event;
+mod forge;
 mod fs;
 mod git;
 mod git_head;
@@ -190,6 +191,7 @@ pub use daemon::*;
 pub use daemon_update::*;
 pub use entries::*;
 pub use event::*;
+pub use forge::*;
 pub use fs::*;
 pub use git::*;
 pub use git_head::*;
@@ -621,6 +623,9 @@ protocol! {
         GitRepos = GIT_REPOS: GitReposParams => GitReposResponse,
         GitDiffMethod = GIT_DIFF: GitDiffParams => GitDiff,
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
+        ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
+        ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
+        ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.

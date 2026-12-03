@@ -580,6 +580,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
+                (FORGE_STATUS, None, CAPABILITY_REQUIRED),
             ],
         ),
         (

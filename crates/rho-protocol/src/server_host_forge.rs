@@ -1,0 +1,92 @@
+//! The `rho/forge/*` host calls ([`crate::methods::FORGE_STATUS`] and the
+//! rest): the [`ForgeService`] that answers them, and decoding and running
+//! them for [`crate::server_host::HostCall`], behind one of its variants.
+
+use std::future::Future;
+
+use serde_json::Value;
+
+use crate::methods::*;
+use crate::{
+    server_codec::{decode_params, unsupported},
+    server_host::Caller,
+    ErrorCode, RpcError,
+};
+
+/// The daemon's answers to `rho/forge/*`, which
+/// [`crate::HostService::forge`] hands out. Each method answers
+/// [`ErrorCode::MethodNotFound`] unless overridden. They are host calls:
+/// see [`crate::HostService`].
+pub trait ForgeService: Send + Sync {
+    /// Answers `rho/forge/status`.
+    fn status(
+        &self,
+        caller: Caller,
+        params: ForgeStatusParams,
+    ) -> impl Future<Output = Result<GhStatus, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_STATUS)
+    }
+
+    /// Answers `rho/forge/pull_request/act`.
+    fn act(
+        &self,
+        caller: Caller,
+        params: ForgePullRequestActParams,
+    ) -> impl Future<Output = Result<ForgePullRequestActResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_PULL_REQUEST_ACT)
+    }
+
+    /// Answers `rho/forge/fetch`.
+    fn fetch(
+        &self,
+        caller: Caller,
+        params: ForgeFetchParams,
+    ) -> impl Future<Output = Result<ForgeFetchResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_FETCH)
+    }
+}
+
+/// An `rho/forge/*` call whose params decoded.
+pub(crate) enum ForgeCall {
+    Status(ForgeStatusParams),
+    Act(ForgePullRequestActParams),
+    Fetch(ForgeFetchParams),
+}
+
+impl ForgeCall {
+    /// Every method named under it is a forge call.
+    pub(crate) const PREFIX: &str = "rho/forge/";
+
+    /// Decodes a request for a method named under [`Self::PREFIX`], or
+    /// refuses one this crate does not know.
+    pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
+        match method {
+            FORGE_STATUS => decode_params::<ForgeStatus>(params).map(Self::Status),
+            FORGE_PULL_REQUEST_ACT => decode_params::<ForgePullRequestAct>(params).map(Self::Act),
+            FORGE_FETCH => decode_params::<ForgeFetch>(params).map(Self::Fetch),
+            method => Err(RpcError::new(
+                ErrorCode::MethodNotFound,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    /// Runs the call, which `caller` made, returning its answer.
+    pub(crate) async fn run(
+        self,
+        forge: &impl ForgeService,
+        caller: Caller,
+    ) -> Result<Value, RpcError> {
+        let call = caller.clone();
+        match self {
+            Self::Status(params) => call.answer::<ForgeStatus>(forge.status(caller, params).await),
+            Self::Act(params) => {
+                call.answer::<ForgePullRequestAct>(forge.act(caller, params).await)
+            }
+            Self::Fetch(params) => call.answer::<ForgeFetch>(forge.fetch(caller, params).await),
+        }
+    }
+}
