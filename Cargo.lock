@@ -5217,6 +5217,7 @@ name = "rho-providers"
 version = "3.6.0"
 dependencies = [
  "anyhow",
+ "async-io",
  "async-trait",
  "base64 0.23.1",
  "flate2",
@@ -5233,6 +5234,7 @@ dependencies = [
  "rho-sdk",
  "rusqlite",
  "rustls",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -5246,6 +5248,7 @@ dependencies = [
  "url",
  "webbrowser",
  "windows-sys 0.61.2",
+ "zbus",
  "zstd",
 ]
 

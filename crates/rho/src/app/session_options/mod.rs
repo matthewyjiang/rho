@@ -116,23 +116,15 @@ fn build(
     }
 }
 
-/// The auths `credentials` can use, whose models a session may switch to,
-/// read off the async workers: a locked OS keyring blocks its reader, as
-/// `daemon_host/auth.rs` notes.
+/// The auths `credentials` can use, whose models a session may switch to.
 pub(crate) async fn available_auths(
     credentials: std::sync::Arc<dyn rho_providers::credentials::CredentialStore>,
 ) -> Vec<String> {
-    match tokio::task::spawn_blocking(move || {
+    crate::credential_store::read_off_workers(move || {
         rho_providers::credentials::available_auth_modes(credentials.as_ref())
     })
     .await
-    {
-        Ok(auths) => auths,
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        // Cancelled before it ran: the runtime is shutting down, and no
-        // client reads options again.
-        Err(_) => Vec::new(),
-    }
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

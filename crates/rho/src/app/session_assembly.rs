@@ -279,18 +279,22 @@ where
             // Scoped again for the build alone, which is synchronous: the
             // credential lookup resolves the provider by name, and a custom
             // one need not be in the process-wide set.
-            login_config
-                .providers
-                .thread_scope()
-                .map_err(|error| ModelError::InvalidResponse(error.to_string()))
-                .and_then(|_scope| match model_owner {
-                    ModelOwner::Host => {
-                        build_automation_provider(sdk_options.provider, &credentials)
-                    }
+            let providers = login_config.providers.clone();
+            let options = sdk_options.provider;
+            crate::credential_store::read_off_workers(move || {
+                let _scope = providers
+                    .thread_scope()
+                    .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+                match model_owner {
+                    ModelOwner::Host => build_automation_provider(options, &credentials),
                     ModelOwner::InternalAgent => {
-                        build_sdk_provider_with_source(sdk_options.provider, &credentials)
+                        build_sdk_provider_with_source(options, &credentials)
                     }
-                })
+                }
+            })
+            .await
+            .map_err(ModelError::from)
+            .flatten()
         }
     };
     let (provider, provider_credentials) = match (built, sign_in) {

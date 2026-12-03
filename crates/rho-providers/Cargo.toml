@@ -40,6 +40,10 @@ ssh-key = { version = "0.6", features = ["ed25519", "std", "alloc", "getrandom"]
 signature = "2"
 gethostname = "1"
 
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+async-io = "2"
+secret-service = { version = "5.1", features = ["rt-async-io-crypto-rust"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -49,6 +53,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_WindowsProgramming",
 ] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dev-dependencies]
+zbus = { version = "5.16", features = ["p2p"] }
 
 [dev-dependencies]
 # The `rho` binary enables this through starlark; test the same number shape.

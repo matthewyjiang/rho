@@ -54,7 +54,9 @@ impl CredentialFailure {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Missing(message) => message,
-            Self::Unreadable => "could not read the stored credentials; sign in again",
+            Self::Unreadable => {
+                "could not read the stored credentials; if the OS keyring is locked, unlock it or set `behavior.credential_store = \"file\"` in config.toml"
+            }
             // After SDK conversion a 401, a 403 (which can mean the account
             // lacks access), and a store failure look alike.
             Self::Refused => {
