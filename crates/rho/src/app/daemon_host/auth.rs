@@ -88,15 +88,16 @@ pub(super) fn kind(auth: &str) -> Option<AuthKind> {
 pub(super) async fn config_and_auths(
     credentials: Arc<dyn CredentialStore>,
 ) -> Result<(Config, Vec<String>), RpcError> {
-    let config = off_workers(|| credential_writes::load_config_and_store(&repository())).await??;
-    // Logins from other processes are new to the OS store's cache.
-    AppCredentialStore::reread_external_logins();
-    let auths = crate::credential_store::read_off_workers(move || {
-        available_auth_modes(credentials.as_ref())
+    off_workers(move || -> Result<_, CredentialWriteError> {
+        let config = credential_writes::load_config_and_store(&repository())?;
+        // The TUI and ACP still sign in in their own processes until they
+        // become daemon clients (#1667, #1670), so their logins are new to
+        // the OS store's cache.
+        AppCredentialStore::reread_external_logins();
+        Ok((config, available_auth_modes(credentials.as_ref())))
     })
-    .await
-    .map_err(|error| RpcError::new(ErrorCode::CredentialStoreUnavailable, error.to_string()))?;
-    Ok((config, auths))
+    .await?
+    .map_err(RpcError::from)
 }
 
 /// `target` as `rho/auth/list` reports it, given the auths `signed_in`;

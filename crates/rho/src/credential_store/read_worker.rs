@@ -1,27 +1,17 @@
-use std::time::{Duration, Instant};
-
 use rho_providers::credentials::{CredentialError, CredentialResult};
 
-const READ_BUDGET: Duration = Duration::from_secs(4);
-
-/// Bounds how long a request waits for a read-only credential operation.
-/// A started blocking task can't be cancelled; OS reads must also have their own deadline.
+/// Runs a credential read on tokio's blocking pool, so a slow store never
+/// stalls an async worker. The read is bounded by its backend, not here: the
+/// Secret Service reader never unlocks and has its own deadline, while a macOS
+/// keychain access prompt is for the user to answer, however long that takes.
 pub(crate) async fn read_off_workers<T: Send + 'static>(
     operation: impl FnOnce() -> T + Send + 'static,
 ) -> CredentialResult<T> {
-    let started = Instant::now();
-    let mut read = tokio::task::spawn_blocking(operation);
-    match tokio::time::timeout(READ_BUDGET, &mut read).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        Ok(Err(error)) => Err(CredentialError::StoreUnavailable(error.to_string())),
-        Err(_) => {
-            read.abort();
-            let elapsed = started.elapsed();
-            tracing::warn!(?elapsed, limit = ?READ_BUDGET, "credential read deadline exceeded");
-            Err(CredentialError::StoreUnavailable(format!(
-                "credential reads exceeded their {READ_BUDGET:?} deadline (elapsed: {elapsed:?}); unlock the OS keyring or set `behavior.credential_store = \"file\"` in config.toml"
-            )))
-        }
+    match tokio::task::spawn_blocking(operation).await {
+        Ok(value) => Ok(value),
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => Err(CredentialError::StoreUnavailable(format!(
+            "the runtime shut down before the credential read finished: {error}"
+        ))),
     }
 }

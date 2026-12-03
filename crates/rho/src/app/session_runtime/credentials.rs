@@ -34,8 +34,8 @@ pub(crate) enum CredentialFailure {
     /// message comes from the provider descriptor table, never from a
     /// credential, and names the provider and how to sign in.
     Missing(&'static str),
-    /// The credential store failed to read or refresh the saved credentials;
-    /// signing in again saves a fresh copy.
+    /// The credential store failed to read or refresh the saved credentials:
+    /// a locked OS keyring, or damaged data that signing in again replaces.
     Unreadable,
     /// The provider answered 401/403 or reported an authentication failure:
     /// an expired, revoked, or wrong token or key.
@@ -55,7 +55,7 @@ impl CredentialFailure {
         match self {
             Self::Missing(message) => message,
             Self::Unreadable => {
-                "could not read the stored credentials; if the OS keyring is locked, unlock it or set `behavior.credential_store = \"file\"` in config.toml"
+                "could not read the stored credentials; if the OS keyring is locked, unlock it, else sign in again"
             }
             // After SDK conversion a 401, a 403 (which can mean the account
             // lacks access), and a store failure look alike.

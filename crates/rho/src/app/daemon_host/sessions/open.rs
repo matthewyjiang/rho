@@ -562,16 +562,9 @@ async fn open_runtime(
     // `config.toml` choose one from outside the daemon, as the way out of
     // an OS store it cannot reach. A store that cannot be opened fails the
     // credential reads below with the same error.
-    let credential_config = Arc::clone(&global);
-    let credential_path = config_path.clone();
-    tokio::task::spawn_blocking(move || {
-        if let Err(error) =
-            crate::credential_store::activate_from_config(&credential_config, &credential_path)
-        {
-            tracing::warn!(error = %format!("{error:#}"), "could not open the credential store");
-        }
-    })
-    .await?;
+    if let Err(error) = crate::credential_store::activate_from_config(&global, &config_path) {
+        tracing::warn!(error = %format!("{error:#}"), "could not open the credential store");
+    }
     let mut config = (*global).clone();
     open_on_own_model(&opening, &mut config, &environment).await?;
     let available_tools = root_host_tools(
