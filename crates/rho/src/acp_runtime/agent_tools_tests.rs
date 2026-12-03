@@ -5,15 +5,20 @@
 use super::{AgentToolCall, AgentTools, McpToolNaming};
 use crate::acp_runtime::{
     permission::PermissionDecision,
-    scripted_agent::{Record, Script, ScriptedAgent, StdioMcp, StdioMcpScript, Step},
+    policy::AcpProtocol,
+    scripted_agent::{
+        Record, Script, ScriptedAgent, StdioMcp, StdioMcpScript, Step, V2Script, V2Step,
+    },
     session::run_on_channel,
     test_support::*,
 };
+use crate::run_artifacts::AttachmentEvent;
 use agent_client_protocol::{
     v1::schema::{
         ContentChunk, PermissionOption, PermissionOptionKind, SessionUpdate, StopReason, ToolCall,
         ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
     },
+    v2::schema as v2,
     Channel,
 };
 use futures_util::future::BoxFuture;
@@ -82,14 +87,18 @@ fn end() -> Vec<Step> {
 }
 
 /// Runs `script` with `Echo` served, under a policy that rejects every ask
-/// it decides; returns what the agent recorded.
-async fn serve(script: Script, resume: Option<&str>) -> Record {
+/// it decides and asks for the protocol the script's agent speaks; returns
+/// what the agent recorded.
+async fn serve(script: Script, resume: Option<&str>) -> (Record, Vec<AttachmentEvent>) {
     let dir = tempfile::tempdir().unwrap();
     let mut request = request(dir.path(), None);
     request.overrides.agent_tools = Some(Arc::new(Echo));
     request.overrides.resume = resume.map(str::to_owned);
     let mut policy = TestPolicy::new(dir.path());
     policy.decision = PermissionDecision::Reject;
+    if script.v2.is_some() {
+        policy.protocol = AcpProtocol::V2;
+    }
     let (client, agent) = Channel::duplex();
     let (fake, record, _signals) = ScriptedAgent::new(script);
     tokio::time::timeout(TEST_BUDGET, async {
@@ -101,7 +110,8 @@ async fn serve(script: Script, resume: Option<&str>) -> Record {
     .await
     .expect("ACP runtime/agent finished");
     let record = std::mem::take(&mut *record.lock().unwrap());
-    record
+    let (_, events) = read_artifacts(dir.path());
+    (record, events)
 }
 
 /// The `mcpServers` each session setup request declared, with a server id
@@ -158,7 +168,7 @@ fn mcp_replies(record: &Record) -> Vec<Value> {
 // Owner: ACP driver (MCP-over-ACP server).
 #[tokio::test]
 async fn a_run_serves_its_tools_over_the_connection() {
-    let record = serve(
+    let (record, _) = serve(
         Script {
             mcp_over_acp: true,
             setup_mcp: vec![
@@ -247,6 +257,111 @@ async fn a_run_serves_its_tools_over_the_connection() {
     );
 }
 
+// Covers: on ACP v2 too, the run approves the agent's permission ask for a
+// call of a tool it serves although the policy rejects every ask it
+// decides, while the policy's rejection answers any other ask; the call
+// reaches the tools under the agent's tool call, whose own card waits while
+// it runs.
+// Owner: ACP v2 client (MCP-over-ACP server).
+#[tokio::test]
+async fn a_v2_run_allows_and_serves_its_own_tools() {
+    // The fake names the tool a call is of in its `_meta.tool`.
+    let echo_call = || {
+        v2::ToolCallUpdate::new("call-1")
+            .title("echo".to_owned())
+            .status(v2::ToolCallStatus::Pending)
+            .meta(json!({"tool": "echo"}).as_object().cloned())
+    };
+    let (record, events) = serve(
+        Script {
+            v2: Some(V2Script {
+                mcp_over_acp: true,
+                turns: vec![vec![
+                    V2Step::Running,
+                    V2Step::Update {
+                        session: None,
+                        update: Box::new(v2::SessionUpdate::ToolCallUpdate(echo_call())),
+                    },
+                    V2Step::Permission {
+                        title: "echo".into(),
+                        call: Some(Box::new(echo_call())),
+                    },
+                    V2Step::Permission {
+                        title: "Edit a.txt".into(),
+                        call: Some(Box::new(
+                            v2::ToolCallUpdate::new("edit-1").name("Edit".to_owned()),
+                        )),
+                    },
+                    V2Step::Mcp {
+                        envelope: envelope(
+                            "tools/call",
+                            json!({"name": "echo", "arguments": {"text": "hi"}}),
+                            Some("$session"),
+                            Some("call-1"),
+                        ),
+                    },
+                    V2Step::Update {
+                        session: None,
+                        update: Box::new(v2::SessionUpdate::AgentMessageChunk(
+                            v2::ContentChunk::new("working".to_owned().into(), "message"),
+                        )),
+                    },
+                    V2Step::Update {
+                        session: None,
+                        update: Box::new(v2::SessionUpdate::ToolCallUpdate(
+                            v2::ToolCallUpdate::new("call-1").status(v2::ToolCallStatus::Completed),
+                        )),
+                    },
+                    V2Step::Idle { stop_reason: None },
+                ]],
+                ..V2Script::default()
+            }),
+            ..Script::default()
+        },
+        None,
+    )
+    .await;
+    let permissions: Vec<_> = record
+        .replies
+        .iter()
+        .filter(|reply| reply["method"] == "session/request_permission")
+        .map(|reply| reply["result"]["outcome"].clone())
+        .collect();
+    assert_eq!(
+        permissions,
+        vec![
+            json!({"outcome": "selected", "optionId": "allow"}),
+            json!({"outcome": "selected", "optionId": "reject"}),
+        ]
+    );
+    assert_eq!(
+        mcp_replies(&record),
+        vec![json!({"method": "mcp/message", "result": {"result": {
+            "resultType": "complete",
+            "content": [{
+                "type": "text",
+                "text": json!({
+                    "name": "echo",
+                    "arguments": {"text": "hi"},
+                    "toolCall": "call-1",
+                }).to_string(),
+            }],
+            "isError": false,
+        }}})]
+    );
+    // The agent's card for the served call is held while it runs, so the
+    // text the agent sent after the call started comes first.
+    let order: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AttachmentEvent::AssistantTextDelta(_) => Some("text"),
+            AttachmentEvent::ToolStarted { .. } => Some("call card"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, vec!["text", "call card"]);
+}
+
 // Covers: the run answers only its own server and session. A request for
 // another server is refused as unavailable (-33001); a call naming another
 // session, or none, is refused as invalid; inside the binding, another MCP
@@ -271,7 +386,7 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
         }),
     };
     let echo = json!({"name": "echo", "arguments": {}});
-    let record = serve(
+    let (record, _) = serve(
         Script {
             mcp_over_acp: true,
             turns: vec![[
@@ -329,7 +444,7 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
 // Owner: ACP driver (MCP server declaration).
 #[tokio::test]
 async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
-    let resumed = serve(
+    let (resumed, _) = serve(
         Script {
             mcp_over_acp: true,
             turns: vec![],
@@ -347,7 +462,7 @@ async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
         )]
     );
 
-    let record = serve(
+    let (record, _) = serve(
         Script {
             turns: vec![end()],
             ..Script::default()
@@ -368,7 +483,7 @@ async fn each_setup_declares_the_server_to_an_agent_that_takes_it() {
         )]
     );
 
-    let resumed = serve(
+    let (resumed, _) = serve(
         Script {
             stdio_mcp: Some(StdioMcpScript {
                 how: StdioMcp::Connect,
@@ -459,7 +574,7 @@ fn agy_call(id: &str, name: &str) -> (Step, Step) {
 #[tokio::test]
 async fn a_run_serves_its_tools_over_the_stdio_bridge() {
     let (announced, asked) = agy_call("call-1", "mcp_rho_echo");
-    let record = serve(
+    let (record, _) = serve(
         Script {
             stdio_mcp: Some(StdioMcpScript {
                 how: StdioMcp::Connect,

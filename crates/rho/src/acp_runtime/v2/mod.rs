@@ -8,16 +8,19 @@
 //! - `session/prompt` only acknowledges the prompt. The turn ends with the
 //!   session's `idle` state after the foreground work it started.
 //! - Updates and the agent's requests arrive through the connection's
-//!   handlers, not from the session handle.
+//!   handlers, not from the session handle; the turn takes them from there.
+//! - A parent message steers the running turn as another `session/prompt`
+//!   ([`turns`]).
 //!
-//! What the client renders is in [`updates`]. It answers no permission ask
-//! and no question on v2: an ask is declined, and it advertises no
-//! elicitation.
+//! What the client renders is in [`updates`] and [`tool_calls`]; what the
+//! agent asks is decided as on v1 ([`ask_bridge`]).
 //!
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
+mod ask_bridge;
 mod options;
 mod setup;
+mod tool_calls;
 mod turns;
 mod updates;
 
@@ -26,14 +29,15 @@ use super::{
     connection,
     driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
+    person::Attendance,
     policy::AcpAgentPolicy,
 };
-use crate::cli_runtime::agent_event::AgentEvent;
 use agent_client_protocol::{
     v1::schema as v1,
     v2::{schema as v2, ConnectionTo, SessionSetup},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
 };
+use ask_bridge::AgentAsk;
 use options::v1_options;
 use serde::{de::DeserializeOwned, Serialize};
 use setup::Initialized;
@@ -50,11 +54,22 @@ pub(super) enum Driven {
     AgentSpeaksV1,
 }
 
-/// The session updates the agent sent, in order, less those the session's
+/// What the agent sent a session, in the order it sent it: its updates, and
+/// its answers to the turns' prompts. One stream, so a turn reads an answer
+/// after the updates that came before it, such as the `idle` that ended a
+/// turn before the agent took a prompt steered into it.
+enum Inbound {
+    Update(Box<v2::UpdateSessionNotification>),
+    /// The answer to a `session/prompt`: that the agent took it, or why not.
+    Took(Result<v2::PromptResponse, Error>),
+}
+
+/// What the agent sent, in order ([`Inbound`]), less what the session's
 /// setup already read past.
 struct Updates {
-    rx: mpsc::UnboundedReceiver<v2::UpdateSessionNotification>,
-    queued: VecDeque<v2::UpdateSessionNotification>,
+    tx: mpsc::UnboundedSender<Inbound>,
+    rx: mpsc::UnboundedReceiver<Inbound>,
+    queued: VecDeque<Inbound>,
 }
 
 impl Updates {
@@ -63,12 +78,13 @@ impl Updates {
     /// and the latest list wins, so it is dropped; the rest waits for the
     /// turn.
     fn answered(&mut self) {
-        while let Ok(notification) = self.rx.try_recv() {
+        while let Ok(inbound) = self.rx.try_recv() {
             if !matches!(
-                notification.update,
-                v2::SessionUpdate::ConfigOptionUpdate(_)
+                &inbound,
+                Inbound::Update(notification)
+                    if matches!(notification.update, v2::SessionUpdate::ConfigOptionUpdate(_))
             ) {
-                self.queued.push_back(notification);
+                self.queued.push_back(inbound);
             }
         }
     }
@@ -77,17 +93,39 @@ impl Updates {
     /// so far is of work before that prompt, so it is dropped. A config
     /// update since the last setup answer is newer than it, and is kept.
     fn prompting(&mut self) {
-        while let Ok(notification) = self.rx.try_recv() {
-            self.queued.push_back(notification);
+        while let Ok(inbound) = self.rx.try_recv() {
+            self.queued.push_back(inbound);
         }
-        self.queued.retain(|notification| {
-            !matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
+        self.queued.retain(|inbound| {
+            !matches!(
+                inbound,
+                Inbound::Update(notification)
+                    if matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
+            )
         });
     }
 
-    async fn next(&mut self) -> Option<v2::UpdateSessionNotification> {
+    /// Sends `prompt` on `session`; its answer arrives in order, as
+    /// [`Inbound::Took`].
+    fn prompt(
+        &self,
+        session: &agent_client_protocol::v2::ActiveSession<Agent>,
+        prompt: Vec<v2::ContentBlock>,
+    ) -> Result<(), Error> {
+        let tx = self.tx.clone();
+        // Called as the dispatch loop reads the answer, before what follows it.
+        session
+            .send_prompt_blocks(prompt)
+            .on_receiving_result(async move |took| {
+                let _ = tx.send(Inbound::Took(took));
+                Ok(())
+            })
+    }
+
+    async fn next(&mut self) -> Option<Inbound> {
         match self.queued.pop_front() {
-            Some(notification) => Some(notification),
+            Some(inbound) => Some(inbound),
+            // Never `None`: `self` holds a sender.
             None => self.rx.recv().await,
         }
     }
@@ -121,12 +159,15 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         inbox,
         renderer,
         sink,
-        person: _,
+        person,
         prompt_results,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
+    let forms_tx = asks_tx.clone();
     let (updates_tx, updates_rx) = mpsc::unbounded_channel();
     let mut updates = Updates {
+        tx: updates_tx.clone(),
         rx: updates_rx,
         queued: VecDeque::new(),
     };
@@ -138,26 +179,29 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let extension_policy = Arc::clone(&policy);
     let extension_tx = events_tx.clone();
-    let declined_tx = events_tx.clone();
     let outcome = Client
         .v2()
         .name("rho")
         .on_receive_notification(
             async move |notification: v2::UpdateSessionNotification, _cx| {
-                let _ = updates_tx.send(notification);
+                let _ = updates_tx.send(Inbound::Update(Box::new(notification)));
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_request(
             async move |request: v2::RequestPermissionRequest, responder, _cx| {
-                let _ = declined_tx.send(AgentEvent::Notice(format!(
-                    "acp: declined the agent's permission ask `{}`: rho answers none on ACP v2",
-                    request.title
-                )));
-                responder.respond(v2::RequestPermissionResponse::new(
-                    v2::RequestPermissionOutcome::Cancelled(v2::CancelledPermissionOutcome::new()),
-                ))
+                // Asked during setup, it waits for the first turn; asked
+                // after the last, it is dropped and the request fails.
+                let _ = asks_tx.send(AgentAsk::Permission(request, responder));
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::CreateElicitationRequest, responder, _cx| {
+                let _ = forms_tx.send(AgentAsk::Form(request, responder));
+                Ok(())
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -177,7 +221,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let initialized = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                initialized = setup::initialize(&cx) => initialized?,
+                initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
             let (mcp_over_acp, image) = match initialized {
                 Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
@@ -243,8 +287,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results };
-            turns::run(&session, &policy, context, &mut updates, &mut events_rx)
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person };
+            let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
+            turns::run(&session, &policy, context, incoming)
                 .await
                 .map(Driven::Ran)
         })

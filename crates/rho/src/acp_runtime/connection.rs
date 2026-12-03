@@ -100,7 +100,7 @@ pub(super) fn v2_blocks(blocks: Vec<PromptBlock>) -> Vec<v2::ContentBlock> {
 /// conversation to resume.
 pub(super) fn prompt_sent(sink: &mut StatusSink, results: Option<ParentMessage>, session: &str) {
     if let Some(results) = results {
-        delivered(sink, results);
+        delivered(sink, results, Delivered::NextTurn);
     }
     sink.apply_effect(StreamEffect::Status(StatusPatch {
         runtime_session_id: Some(session.to_owned()),
@@ -108,9 +108,9 @@ pub(super) fn prompt_sent(sink: &mut StatusSink, results: Option<ParentMessage>,
     }));
 }
 
-/// A parent message went out as the agent's next turn.
-pub(super) fn delivered(sink: &mut StatusSink, message: ParentMessage) {
-    for event in message.settle(Delivered::NextTurn) {
+/// A parent message reached the agent, `how` says.
+pub(super) fn delivered(sink: &mut StatusSink, message: ParentMessage, how: Delivered) {
+    for event in message.settle(how) {
         sink.apply_effect(StreamEffect::Attachment(event));
     }
 }

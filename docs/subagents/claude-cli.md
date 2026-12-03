@@ -170,13 +170,13 @@ Rho also sets `MCP_TOOL_TIMEOUT` to the largest value Claude Code accepts, about
 
 Delegated runs are served no tools of Rho's. A [daemon session that runs on Claude Code](/daemon#external-agent-sessions) is: `questionnaire`, `skill` and others, plus `process`, `agent`, `sessions`, `workflow` and the browser tools when its definition's `tools:` include a bare `Bash`, `get_search_content` with a bare `WebFetch`, and `fetch_content` with both. It also gets `ui` when the client that opened it draws A2UI surfaces. Each call runs as the session's own tool call, in its permission mode and under your Rho hooks, its approvals and questions reaching you as the session's input requests (a served subagent's questions too, but not its approvals, which it settles unattended), and shows as the card a Rho session's call of the tool shows, in place of Claude's own card, kept in the session's journal for clients that attach later. A `ui` call shows its surface there, and with `wait` returns the action you take on it. The results of background work those tools start, an action on a surface no call waits on among them, reach Claude by themselves, framed as Rho's background results: steered into a running turn (or sent as a follow-up prompt as it ends), or ahead of your next prompt once the turn has ended. Results that land while the session is idle wake it with a turn Rho starts on its own when the client that opened it takes such turns (`idle_wake: turn`), and only then is it served `watch_pull_request`; otherwise they wait for your next prompt. That work keeps the session loaded while it runs, and so does a result waiting for a turn when Rho will wake the session for it. See [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions). Claude Code cuts an MCP tool's description past 4,096 characters (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), so every tool Rho serves keeps its description under that: `ui`'s leaves out the A2UI Express notation, which Rho's instructions for the session carry instead.
 
-The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the prompt's stop reason, not the exit code.
+Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answers v1. The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the stop reason that ends the turn (on v2, the session's `idle` state), not the exit code.
 
 Rho does not check sign-in before a run. A signed-out or expired login fails the run at the prompt with `Authentication required`; run `/login claude-code`.
 
 ### Parent messages
 
-Parents can message a running Claude-cli child with the `agents` action `message`. The adapter supports ACP `_session/steering`, so Rho steers each message into the running turn, and attach shows it as steered into the running turn. As when you type into Claude Code mid-turn, a steer interrupts the current response, and a running foreground tool such as Bash moves to the background. When no turn is running or the steer fails, the message is sent as the next turn instead. Claude children do not get `message_parent` or `request_parent_action`.
+Parents can message a running Claude-cli child with the `agents` action `message`. Rho steers each message into the running turn, and attach shows it as steered into the running turn: on ACP v2 as another `session/prompt`, which the adapter inserts into the turn it is busy with, and on v1 through `_session/steering`. As when you type into Claude Code mid-turn, a steer interrupts the current response, and a running foreground tool such as Bash moves to the background. When no turn is running or the adapter refuses the steer, the message is sent as the next turn instead. Claude children do not get `message_parent` or `request_parent_action`.
 
 ### Resources
 
@@ -211,6 +211,13 @@ Default concurrency is one global pool of 10 delegated runs (`behavior.agent_con
 Workflow plans freeze the resolved `claude-agent-acp` executable with no arguments. Plans made for the earlier `claude -p` runtime refuse to run; plan them again.
 
 ## Protocol facts
+
+Recorded 2026-12-03 against claude-agent-acp 0.114.0 on ACP v2 (Agent SDK 0.3.333, bundled Claude Code 2.1.334):
+
+- A new session starts in the mode your Claude settings name, which can be `bypassPermissions`. The mode is the `mode` config option, so Rho sets it with `session/set_config_option` and checks the agent reports it before the first prompt.
+- A permission ask carries its own `title` and asks about its tool call as its `subject`. A tool call names its tool in `name`, where v1 put it in `_meta.claudeCode.toolName`.
+- AskUserQuestion is offered only to a client that advertises form elicitation, which Rho does for a session a person attends.
+- A `session/prompt` sent while a turn runs is inserted into that turn and answered once inserted, and the turn's one `idle` ends both.
 
 Recorded 2026-11-04 against claude-agent-acp 0.100.0 (Agent SDK 0.3.316, bundled Claude Code 2.1.316):
 

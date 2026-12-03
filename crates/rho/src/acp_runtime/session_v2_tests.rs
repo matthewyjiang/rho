@@ -8,13 +8,18 @@ use super::{
     session::{run_on_channel, run_on_channels},
     test_support::*,
 };
-use crate::{run_artifacts::AttachmentEvent, subagent::RunState};
+use crate::{
+    cli_runtime::parent_messages::{frame_parent_message, message_channel},
+    run_artifacts::AttachmentEvent,
+    subagent::RunState,
+};
 use agent_client_protocol::{
     v1::schema::{ContentChunk, SessionUpdate, StopReason},
     v2::schema as v2,
     Channel,
 };
 use pretty_assertions::assert_eq;
+use rho_protocol::display::NotificationDelivery;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -334,8 +339,8 @@ async fn v2_resume_replays_nothing_and_its_idle_snapshot_ends_no_turn() {
 }
 
 // Covers: a cancel during a v2 turn sends `session/cancel` and the run
-// stops at the agent's `cancelled` idle; an ask for permission, which the
-// v2 client does not put to anyone, is declined rather than approved.
+// stops at the agent's `cancelled` idle; an ask about no tool call fails
+// closed rather than being approved.
 // Owner: ACP runtime turn boundary.
 #[tokio::test]
 async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
@@ -349,6 +354,7 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
             V2Step::Running,
             V2Step::Permission {
                 title: "Edit a.txt".into(),
+                call: None,
             },
             V2Step::Hang,
         ]],
@@ -453,6 +459,126 @@ async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
             ],
         ]
     );
+}
+
+/// Runs `script` with a parent message sent once the fake waits mid-turn.
+async fn steer_mid_turn(dir: &std::path::Path, script: Script) -> Arc<Mutex<Record>> {
+    let (handle, inbox) = message_channel();
+    let (client, agent) = Channel::duplex();
+    let (fake, record, mut signals) = ScriptedAgent::new(script);
+    tokio::time::timeout(TEST_BUDGET, async {
+        let send = async {
+            while let Some(signal) = signals.recv().await {
+                if signal == super::scripted_agent::Signal::Waiting {
+                    handle.send("course correction".into()).unwrap();
+                    break;
+                }
+            }
+        };
+        let (client, agent, ()) = tokio::join!(
+            run_on_channel(request(dir, Some(inbox)), policy(dir, None), client),
+            fake.run(agent),
+            send
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("run with a mid-turn parent message finished");
+    record
+}
+
+/// The parent-message cards the run drew.
+fn parent_cards(events: Vec<AttachmentEvent>) -> Vec<AttachmentEvent> {
+    events
+        .into_iter()
+        .filter(|event| matches!(event, AttachmentEvent::Message(_)))
+        .collect()
+}
+
+/// The card of the parent message `course correction`, delivered `how`.
+fn course_correction(how: NotificationDelivery, detail: &str) -> AttachmentEvent {
+    AttachmentEvent::Message(Box::new(crate::presentation::parent_message_card(
+        "course correction".into(),
+        how,
+        detail.into(),
+    )))
+}
+
+// Covers: on v2 a parent message that arrives while the turn works is
+// steered into it as another `session/prompt`, and the turn's one `idle`
+// ends both (as claude-agent-acp 0.114.0 does); a steer the agent refuses
+// goes as the next turn instead; and one the agent holds until the turn
+// ends, then starts a turn with (`running` before its answer, as the
+// adapter does while an input request is open), counts as the next turn.
+// None is lost.
+// Owner: ACP v2 turn scheduling. The fake signals readiness rather than sleeping.
+#[tokio::test]
+async fn v2_steers_a_mid_turn_message_by_prompt() {
+    let steered_turn = || {
+        vec![
+            V2Step::Running,
+            text("working"),
+            V2Step::AwaitSteer,
+            text(" steered"),
+            idle(),
+        ]
+    };
+    // How the agent treats a steer: (refuses it, holds it).
+    let cases = [
+        (
+            (false, false),
+            vec![steered_turn()],
+            (1, 2),
+            course_correction(
+                NotificationDelivery::Received,
+                "steered into the running turn",
+            ),
+        ),
+        (
+            (true, false),
+            vec![steered_turn(), vec![V2Step::Running, text(" next"), idle()]],
+            // The refused steer, then the same message as the next turn.
+            (2, 3),
+            course_correction(NotificationDelivery::Queued, "sent as the next agent turn"),
+        ),
+        (
+            (false, true),
+            // The fake reports the held prompt's `running` itself.
+            vec![steered_turn(), vec![text(" next"), idle()]],
+            (2, 2),
+            course_correction(NotificationDelivery::Queued, "sent as the next agent turn"),
+        ),
+    ];
+    for ((refuse_steers, hold_steers), turns, expected_turns, delivery) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut script = v2_script(vec![], turns);
+        let v2 = script.v2.as_mut().unwrap();
+        (v2.refuse_steers, v2.hold_steers) = (refuse_steers, hold_steers);
+        let record = steer_mid_turn(dir.path(), script).await;
+        let prompts: Vec<_> = record
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|request| request["method"] == "session/prompt")
+            .map(|request| request["params"]["prompt"][0]["text"].clone())
+            .collect();
+        let (status, events) = read_artifacts(dir.path());
+        assert_eq!(
+            (
+                status.state,
+                (status.turns, prompts.len()),
+                parent_cards(events)
+            ),
+            (RunState::Ok, expected_turns, vec![delivery]),
+            "refuse_steers: {refuse_steers}, hold_steers: {hold_steers}"
+        );
+        assert_eq!(
+            prompts.last(),
+            Some(&json!(frame_parent_message("course correction")))
+        );
+    }
 }
 
 // Covers: ACP v2 forwards image content blocks verbatim when the agent

@@ -948,7 +948,9 @@ async fn a_person_answers_what_an_agents_session_asks() {
                 serde_json::json!({"outcome": {"outcome": "selected", "optionId": "reject"}}),
             ],
             vec![serde_json::json!({"action": "accept", "content": {"question_0": "Blue"}})],
-            vec![serde_json::json!({"form": {}}); 3],
+            // Each turn asks for v2 first, which the v1 fake answers in a
+            // process of its own, so it initializes twice.
+            vec![serde_json::json!({"form": {}}); 6],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1061,7 +1063,9 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
         (
             [JobState::Completed; 2],
             "claude-next",
-            vec!["", "claude-next"]
+            // Each turn asks for v2 first, in a process of its own that the
+            // v1 fake answers with v1.
+            vec!["", "", "claude-next", "claude-next"]
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -4,7 +4,7 @@
 //! the updates it plays between the prompt's acknowledgement and an `idle`
 //! state.
 
-use super::{fake_error, record_request, Record, Signal};
+use super::{fake_error, record_request, send_mcp, Record, Signal};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v2::{schema as v2, ConnectionTo, Responder},
@@ -38,8 +38,29 @@ pub(crate) struct V2Script {
     /// Advertise `session.prompt.image`.
     #[serde(default)]
     pub(crate) image_prompts: bool,
-    /// Each prompt plays the next turn, after acknowledging the prompt.
+    /// Each prompt plays the next turn, after acknowledging the prompt. A
+    /// prompt while a turn plays steers it instead ([`V2Step::AwaitSteer`]).
     pub(crate) turns: Vec<Vec<V2Step>>,
+    /// Refuse a steering prompt, as an agent that takes none mid-turn.
+    #[serde(default)]
+    pub(crate) refuse_steers: bool,
+    /// Hold a steering prompt until the turn ends, then play it as the next
+    /// turn, as claude-agent-acp 0.114.0 does while an input request is
+    /// open: `running` goes out before the prompt's answer.
+    #[serde(default)]
+    pub(crate) hold_steers: bool,
+}
+
+/// A turn's steering: whether a turn plays, so a prompt steers it, and the
+/// steer a [`V2Step::AwaitSteer`] waits for.
+#[derive(Default)]
+struct Steering {
+    playing: std::sync::atomic::AtomicBool,
+    steered: tokio::sync::Notify,
+    refuse: bool,
+    hold: bool,
+    /// A held steering prompt, answered as its turn starts.
+    held: Mutex<Option<Responder<v2::PromptResponse>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -63,8 +84,21 @@ pub(crate) enum V2Step {
     /// `cancelled`.
     Hang,
     /// Ask permission, to allow or reject once, for what `title` names,
-    /// recording the answer.
-    Permission { title: String },
+    /// about the tool call `call` when set, recording the answer.
+    Permission {
+        title: String,
+        #[serde(default)]
+        call: Option<Box<v2::ToolCallUpdate>>,
+    },
+    /// Signal readiness, then await a steering prompt, taken or refused.
+    AwaitSteer,
+    /// Ask the form `request` (`elicitation/create`), recording the answer.
+    Form {
+        request: Box<v2::CreateElicitationRequest>,
+    },
+    /// Send `mcp/message` with `envelope`, its placeholders filled as the
+    /// v1 dialect's [`super::Step::Mcp`], recording the reply.
+    Mcp { envelope: serde_json::Value },
 }
 
 /// Parse an update the way the wire does, as the v1 dialect does: inside
@@ -90,6 +124,11 @@ pub(super) async fn run(
     let sticky = script.sticky_config;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
+    let steering = Arc::new(Steering {
+        refuse: script.refuse_steers,
+        hold: script.hold_steers,
+        ..Steering::default()
+    });
     let (initialize_record, new_record, resume_record, config_record, prompt_record) = (
         Arc::clone(&record),
         Arc::clone(&record),
@@ -165,16 +204,26 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::PromptRequest, responder, cx| {
                 record_request(&prompt_record, "session/prompt", &request);
+                if steering.playing.load(std::sync::atomic::Ordering::SeqCst) {
+                    // The turn plays on either way.
+                    steering.steered.notify_one();
+                    if steering.refuse {
+                        return responder.respond_with_error(fake_error("no steering here"));
+                    }
+                    if steering.hold {
+                        *steering.held.lock().expect("held steer") = Some(responder);
+                        return Ok(());
+                    }
+                    return responder.respond(v2::PromptResponse::new("steered-message"));
+                }
                 let _ = prompt_signals.send(Signal::Prompt);
-                let steps = turns
-                    .lock()
-                    .expect("script turns")
-                    .pop_front()
-                    .ok_or_else(|| fake_error("unexpected prompt"))?;
+                let steps = next_turn(&turns)?;
                 let controls = (
                     Arc::clone(&prompt_record),
                     prompt_signals.clone(),
                     prompt_cancelled.clone(),
+                    Arc::clone(&steering),
+                    Arc::clone(&turns),
                 );
                 cx.clone()
                     .spawn(async move { play_turn(cx, responder, steps, controls).await })
@@ -237,59 +286,113 @@ fn idle(stop_reason: Option<v2::StopReason>) -> v2::UpdateSessionNotification {
     )
 }
 
+type Turns = Arc<Mutex<VecDeque<Vec<V2Step>>>>;
+
+fn next_turn(turns: &Turns) -> Result<Vec<V2Step>, Error> {
+    turns
+        .lock()
+        .expect("script turns")
+        .pop_front()
+        .ok_or_else(|| fake_error("unexpected prompt"))
+}
+
+fn running() -> v2::UpdateSessionNotification {
+    update(
+        SESSION,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
+    )
+}
+
 async fn play_turn(
     cx: ConnectionTo<Client>,
     responder: Responder<v2::PromptResponse>,
     steps: Vec<V2Step>,
-    (record, signals, cancelled): (
+    (record, signals, cancelled, steering, turns): (
         Arc<Mutex<Record>>,
         mpsc::UnboundedSender<Signal>,
         RunCancellation,
+        Arc<Steering>,
+        Turns,
     ),
 ) -> Result<(), Error> {
     // The prompt is taken before its turn plays, as v2 acknowledges it.
     responder.respond(v2::PromptResponse::new("scripted-message"))?;
-    for step in steps {
+    steering
+        .playing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut steps = VecDeque::from(steps);
+    while let Some(step) = steps.pop_front() {
         match step {
             V2Step::Update {
                 session,
                 update: body,
             } => cx.send_notification(update(session.as_deref().unwrap_or(SESSION), *body))?,
-            V2Step::Running => cx.send_notification(update(
-                SESSION,
-                v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(
-                    v2::RunningStateUpdate::new(),
-                )),
-            ))?,
-            V2Step::Idle { stop_reason } => return cx.send_notification(idle(stop_reason)),
+            V2Step::Running => cx.send_notification(running())?,
+            V2Step::Idle { stop_reason } => {
+                steering
+                    .playing
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                cx.send_notification(idle(stop_reason))?;
+                let held = steering.held.lock().expect("held steer").take();
+                let Some(held) = held else {
+                    return Ok(());
+                };
+                cx.send_notification(running())?;
+                held.respond(v2::PromptResponse::new("held-message"))?;
+                steering
+                    .playing
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                steps = VecDeque::from(next_turn(&turns)?);
+            }
+            V2Step::AwaitSteer => {
+                let _ = signals.send(Signal::Waiting);
+                steering.steered.notified().await;
+            }
             V2Step::Hang => {
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
                 return cx.send_notification(idle(Some(v2::StopReason::Cancelled)));
             }
-            V2Step::Permission { title } => {
-                let answer = cx
-                    .send_request(v2::RequestPermissionRequest::new(
-                        SESSION.to_owned(),
-                        title,
-                        vec![
-                            v2::PermissionOption::new(
-                                "allow",
-                                "Allow",
-                                v2::PermissionOptionKind::AllowOnce,
-                            ),
-                            v2::PermissionOption::new(
-                                "reject",
-                                "Reject",
-                                v2::PermissionOptionKind::RejectOnce,
-                            ),
-                        ],
+            V2Step::Permission { title, call } => {
+                let subject = call.map(|call| {
+                    v2::RequestPermissionSubject::ToolCall(Box::new(
+                        v2::ToolCallPermissionSubject::new(*call),
                     ))
+                });
+                let answer = cx
+                    .send_request(
+                        v2::RequestPermissionRequest::new(
+                            SESSION.to_owned(),
+                            title,
+                            vec![
+                                v2::PermissionOption::new(
+                                    "allow",
+                                    "Allow",
+                                    v2::PermissionOptionKind::AllowOnce,
+                                ),
+                                v2::PermissionOption::new(
+                                    "reject",
+                                    "Reject",
+                                    v2::PermissionOptionKind::RejectOnce,
+                                ),
+                            ],
+                        )
+                        .subject(subject),
+                    )
                     .block_task()
                     .await?;
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
                 );
+            }
+            V2Step::Form { request } => {
+                let answer = cx.send_request(*request).block_task().await?;
+                record.lock().expect("script record").push_reply(
+                    serde_json::json!({"method": "elicitation/create", "result": answer}),
+                );
+            }
+            V2Step::Mcp { envelope } => {
+                send_mcp(&cx.clone().into_raw(), &record, vec![envelope], SESSION).await?;
             }
         }
     }

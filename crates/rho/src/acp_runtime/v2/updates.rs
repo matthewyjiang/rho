@@ -2,21 +2,38 @@
 //! rho's renderer takes, and how a v2 turn ends.
 //!
 //! The kinds whose wire shape v2 kept cross through [`bridge`]: the agent's
-//! message and thought chunks, and usage. The rest are not rendered on v2:
-//! the session's state ends turns ([`TurnEnd`]), and its config options are
-//! checked against the mode fence ([`super::setup::check_mode`]).
+//! message and thought chunks, and usage. Tool calls, which v2 reports as
+//! one kind of update, become v1's call and its updates ([`ToolCalls`]).
+//! A checklist plan (`plan_update` with items, as claude-agent-acp 0.114.0
+//! sends TodoWrite's) becomes v1's `plan`, and its removal an empty one; v1
+//! has no shape for a markdown plan. The rest are not rendered on v2: the session's state ends turns
+//! ([`TurnEnd`]), and its config options are checked against the mode fence
+//! ([`super::setup::check_mode`]).
 
-use super::bridge;
+use super::{bridge, tool_calls::ToolCalls};
 use crate::acp_runtime::turn::{classify_stop, TurnClassification};
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error};
 
-/// The v1 update rho renders for `update`; `None` for a kind the v2 client
-/// does not render.
-pub(super) fn rendered(update: &v2::SessionUpdate) -> Option<Result<v1::SessionUpdate, Error>> {
+/// The v1 update rho renders for `update`, given the session's tool calls
+/// so far; `None` for a kind the v2 client does not render.
+pub(super) fn rendered(
+    update: &v2::SessionUpdate,
+    tool_calls: &mut ToolCalls,
+) -> Option<Result<v1::SessionUpdate, Error>> {
     match update {
         v2::SessionUpdate::AgentMessageChunk(_)
         | v2::SessionUpdate::AgentThoughtChunk(_)
         | v2::SessionUpdate::UsageUpdate(_) => Some(bridge(update)),
+        v2::SessionUpdate::ToolCallUpdate(call) => Some(Ok(tool_calls.v1(call))),
+        v2::SessionUpdate::PlanUpdate(v2::PlanUpdate {
+            plan: v2::PlanUpdateContent::Items(items),
+            ..
+        }) => Some(
+            bridge(&items.entries).map(|entries| v1::SessionUpdate::Plan(v1::Plan::new(entries))),
+        ),
+        v2::SessionUpdate::PlanRemoved(_) => {
+            Some(Ok(v1::SessionUpdate::Plan(v1::Plan::new(Vec::new()))))
+        }
         _ => None,
     }
 }

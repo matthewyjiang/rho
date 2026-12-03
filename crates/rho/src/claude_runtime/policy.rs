@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use crate::{
     acp_runtime::{
         agent_tools::McpToolNaming, permission::PermissionDecision, person::Attendance,
-        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer,
+        AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer,
     },
     agent::PromptPolicy,
     cli_runtime::{
@@ -250,13 +250,22 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .map_or(PermissionDecision::Reject, |fence| fence.decide(request))
     }
 
-    /// claude-agent-acp names the tool an ask is for in
-    /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool
-    /// ([`MCP_TOOL_NAMING`]). `strictMcpConfig` keeps every server but the
-    /// run's own out, so one named for Rho's server is Rho's.
+    /// claude-agent-acp names the tool a call is of as Claude Code names an
+    /// MCP tool ([`MCP_TOOL_NAMING`]): on v1 in `_meta.claudeCode.toolName`,
+    /// on v2 in the call's `name`, which 0.114.0 moves it to.
+    /// `strictMcpConfig` keeps every server but the run's own out, so one
+    /// named for Rho's server is Rho's.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
-        let name = call.meta?.get("claudeCode")?.get("toolName")?.as_str()?;
-        MCP_TOOL_NAMING.tool_of(name)
+        let from_meta = call
+            .meta
+            .and_then(|meta| meta.get("claudeCode")?.get("toolName")?.as_str());
+        MCP_TOOL_NAMING.tool_of(from_meta.or(call.name)?)
+    }
+
+    /// claude-agent-acp 0.114.0 speaks v2, which reports Claude's own
+    /// subagents and background work; an older adapter answers v1.
+    fn protocol(&self) -> AcpProtocol {
+        AcpProtocol::V2
     }
 
     fn leave_plan(&mut self, to: PermissionMode) -> bool {
