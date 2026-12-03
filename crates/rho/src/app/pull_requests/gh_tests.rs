@@ -4,7 +4,10 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 #[cfg(unix)]
-use crate::app::pull_requests::model::{BranchId, Budget, RepoId};
+use crate::{
+    app::pull_requests::model::{BranchId, Budget, RepoId},
+    executable::write_program,
+};
 
 // Covers: why a read failed decides what the user is told to do: install
 // gh, sign in to the host, or nothing they can fix. gh's first line, without
@@ -133,24 +136,10 @@ fn mise_shims_are_where_mise_puts_them() {
     }
 }
 
-/// Writes `script` to `path` as a program. A child process writes it: a
-/// write fd held by this test binary can be inherited across a concurrent
-/// test's fork, and exec of the fresh script would then fail with ETXTBSY.
-#[cfg(unix)]
-fn write_program(path: &Path, script: &str) {
-    let written = std::process::Command::new("/bin/sh")
-        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
-        .arg(script)
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(written.success(), "writing {}", path.display());
-}
-
 // Covers: a daemon started with a bare PATH still finds gh through the
 // user's login shell, after whatever its login files print, else among
 // mise's shims, which come after the login shell; a file that can't run is
-// skipped.
+// skipped. Each says how it was found, which `rho/forge/status` answers.
 // Owner: OS or process
 #[cfg(unix)]
 #[tokio::test]
@@ -182,23 +171,23 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
     );
     let no_shell = dir.join("no-such-shell");
     let skipping = PathBuf::from(std::env::join_paths([&unrunnable, &bin]).unwrap());
-    let cases: [(&Vars<'_>, Option<&PathBuf>); 6] = [
+    let cases: [(&Vars<'_>, Option<(&PathBuf, GhFoundBy)>); 6] = [
         (
             &[
                 ("PATH", &bin),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&gh),
+            Some((&gh, GhFoundBy::Path)),
         ),
-        (&[("PATH", &skipping)], Some(&gh)),
+        (&[("PATH", &skipping)], Some((&gh, GhFoundBy::Path))),
         (
             &[
                 ("PATH", &empty),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&via_login),
+            Some((&via_login, GhFoundBy::LoginShell)),
         ),
         (
             &[
@@ -206,14 +195,16 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
                 ("SHELL", &no_shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&via_mise),
+            Some((&via_mise, GhFoundBy::Mise)),
         ),
         (&[("PATH", &empty), ("MISE_SHIMS_DIR", &unrunnable)], None),
         (&[("PATH", &empty), ("SHELL", &no_shell)], None),
     ];
     for (vars, expected) in cases {
         let cli = GhCli::new(env(vars));
-        assert_eq!(cli.find().await.as_ref(), expected, "{vars:?}");
+        let found = cli.find().await;
+        let found = found.as_ref().map(|(gh, how)| (gh, *how));
+        assert_eq!(found, expected, "{vars:?}");
     }
 }
 

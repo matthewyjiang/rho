@@ -21,13 +21,15 @@ use rho_protocol::{
         GitCloneParams, GitCloneResponse, GitDiff, GitDiffParams, GitFolder, GitHead, GitIcon,
         GitRepo, GitReposParams, GitReposResponse, HostPath, GIT_REPOS,
     },
-    Caller, ClientEnvironment, ErrorCode, GitService, RpcError,
+    Caller, ClientEnvironment, GitService, RpcError,
 };
 
 #[cfg(unix)]
 use super::machine::kill_group;
 use super::{
-    machine::{blocking, failed, host_path, log_call, log_call_counted, spawn_stream, Machine},
+    machine::{
+        absolute, blocking, failed, host_path, log_call, log_call_counted, spawn_stream, Machine,
+    },
     machine_fs::{canonical, check_name, make_root, modified_ns, project_root},
 };
 use crate::git::{host_command as git_command, output_within, NoOutput};
@@ -147,20 +149,6 @@ async fn toplevel(
     // Git for Windows prints `C:/x/y`: resolved, it is spelled as
     // `rho/fs/look` spells it.
     Ok(blocking(move || canonical(&top).ok()).await.ok().flatten())
-}
-
-/// `folder` as a path, refusing a relative one, which would name a folder
-/// in wherever the daemon happens to run.
-fn absolute(folder: &HostPath) -> Result<&Path, RpcError> {
-    let path = Path::new(folder.as_str());
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("{folder} isn't an absolute path"),
-        ))
-    }
 }
 
 /// Where a folder `repos` answers is, by its project.

@@ -24,6 +24,17 @@ pub(super) fn machine() -> Machine {
     Machine::without_login(Path::new("/nonexistent/.rho"))
 }
 
+/// A machine whose calls run with `variables` alone as the login's
+/// environment, not the test process's, so the programs they find on its
+/// `PATH` are the test's.
+pub(super) fn machine_in(variables: &[(&str, &str)]) -> Machine {
+    let environment = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    Machine::with_environment(Path::new("/nonexistent/.rho"), environment)
+}
+
 pub(super) fn host(path: &Path) -> HostPath {
     HostPath::new(path.to_str().unwrap())
 }
