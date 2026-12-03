@@ -43,15 +43,21 @@ impl App {
         self.select_pending_recall_target();
     }
 
+    /// Puts every pending prompt back in the composer, its text ahead of
+    /// what the composer holds and its attachments after the composer's.
     pub(super) fn restore_pending_work_to_input(&mut self) {
-        let mut messages = self
-            .pending
-            .drain_accepted_steering_prompts()
-            .collect::<Vec<_>>();
-        messages.extend(self.pending.drain_steering_prompt_texts());
-        messages.extend(self.pending.drain_queued_prompt_texts());
-        if messages.is_empty() {
+        let prompts = self.pending.drain_prompts();
+        if prompts.is_empty() {
             return;
+        }
+        let mut messages = Vec::with_capacity(prompts.len() + 1);
+        for prompt in prompts {
+            if !prompt.prompt.is_empty() {
+                messages.push(prompt.prompt);
+            }
+            for media in prompt.media {
+                self.input_ui.push_ready_attachment(media, None);
+            }
         }
         if !self.expanded_input().trim().is_empty() {
             messages.push(self.expanded_input());

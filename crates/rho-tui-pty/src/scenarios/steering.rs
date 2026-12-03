@@ -63,6 +63,15 @@ pub(super) const STEER_CARRIES_ATTACHMENTS_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup_steer_attachments);
 
+pub(super) const CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO: Scenario = Scenario::new(
+    "cancelled_steer_keeps_attachments",
+    "Esc puts a pending steer's image back in the composer",
+    DEFAULT_SIZE,
+    CANCELLED_STEER_KEEPS_ATTACHMENTS_STEPS,
+    false,
+)
+.with_setup(setup_steer_attachments);
+
 pub(super) const RETRACT_STEERING_DURING_TOOL_SCENARIO: Scenario = Scenario::new(
     "retract_steering_during_tool",
     "Inspect and retract steering while a tool is running",
@@ -157,6 +166,52 @@ const STEER_CARRIES_ATTACHMENTS_STEPS: &[Step] = &[
     Step::WaitText {
         text: "steer reached the model with 1 image(s) and 1 file(s)",
         timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+const CANCELLED_STEER_KEEPS_ATTACHMENTS_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("start_turn"),
+    Step::SubmitText("fixture steering"),
+    Step::WaitText {
+        text: "initial turn waiting for steering",
+        timeout: STREAM,
+    },
+    Step::Phase("steer"),
+    Step::Custom(|harness| paste_workspace_path(harness, STEER_IMAGE)),
+    Step::WaitText {
+        text: "[image 1: image/png 75 B]",
+        timeout: SETTLE,
+    },
+    Step::SubmitText("look at this"),
+    Step::WaitText {
+        text: "STEER",
+        timeout: STREAM,
+    },
+    Step::Phase("cancel"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "STEER",
+        timeout: STREAM,
+    },
+    // Back in the composer, with the steer's text.
+    Step::WaitText {
+        text: "[image 1: image/png 75 B]",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "look at this",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Ctrl('c')),
+    Step::WaitText {
+        text: "input cleared",
+        timeout: SETTLE,
     },
     Step::ExitCommand,
 ];

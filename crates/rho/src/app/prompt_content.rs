@@ -16,9 +16,10 @@ use rho_sdk::{
 };
 use rho_tools::MAX_IMAGE_FILE_BYTES;
 
-/// Why a prompt's content cannot start a turn. The client sent it, so
-/// callers answer it as invalid params. `index` is the block's position in
-/// the prompt, from 0.
+/// Why a prompt's content cannot start a turn, or a steer's attachments
+/// cannot join it. The client sent it, so callers answer it as invalid
+/// params. `index` is the block's position in the prompt, or in the steer's
+/// attachments, from 0.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum InvalidPrompt {
     #[error("a prompt needs at least one content block besides context")]

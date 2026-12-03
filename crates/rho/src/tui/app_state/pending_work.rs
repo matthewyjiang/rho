@@ -153,24 +153,15 @@ impl PendingWorkUi {
         self.input_action = None;
     }
 
-    pub(in crate::tui) fn drain_accepted_steering_prompts(
-        &mut self,
-    ) -> impl Iterator<Item = String> + '_ {
-        self.accepted_steering
-            .drain(..)
-            .map(|entry| entry.prompt.prompt)
-    }
-
-    pub(in crate::tui) fn drain_steering_prompt_texts(
-        &mut self,
-    ) -> impl Iterator<Item = String> + '_ {
-        self.steering_prompts.drain(..).map(|prompt| prompt.prompt)
-    }
-
-    pub(in crate::tui) fn drain_queued_prompt_texts(
-        &mut self,
-    ) -> impl Iterator<Item = String> + '_ {
+    /// Every prompt still pending, in the order it was entered: accepted
+    /// steers, steers not yet sent, then follow-ups. Drops a parked
+    /// compact-send.
+    pub(in crate::tui) fn drain_prompts(&mut self) -> Vec<QueuedPrompt> {
         self.compact_send = None;
-        self.queued_prompts.drain(..).map(|prompt| prompt.prompt)
+        let accepted = self.accepted_steering.drain(..).map(|entry| entry.prompt);
+        accepted
+            .chain(self.steering_prompts.drain(..))
+            .chain(self.queued_prompts.drain(..))
+            .collect()
     }
 }

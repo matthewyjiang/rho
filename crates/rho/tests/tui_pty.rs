@@ -492,6 +492,13 @@ fn steer_carries_attachments() {
     assert_pass("steer_carries_attachments");
 }
 
+// Covers: Esc must restore a pending steer's attachments to the composer with its text
+// Owner: interactive TUI
+#[test]
+fn cancelled_steer_keeps_attachments() {
+    assert_pass("cancelled_steer_keeps_attachments");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]

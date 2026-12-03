@@ -29,10 +29,10 @@ pub(super) fn steer_parts(text: String, media: &[ChatMedia]) -> (String, Vec<Con
     let mut texts = Vec::with_capacity(1 + media.len());
     texts.extend((!text.is_empty()).then_some(text));
     let mut attachments = Vec::new();
-    for block in media.iter().cloned().map(ChatMedia::wire_block) {
-        match block {
-            ContentBlock::Text { text } => texts.push(text),
-            block => attachments.push(block),
+    for media in media {
+        match media {
+            ChatMedia::TextDocument(document) => texts.push(document.clone().model_text()),
+            ChatMedia::Image(_) => attachments.push(media.clone().wire_block()),
         }
     }
     (texts.join("\n\n"), attachments)

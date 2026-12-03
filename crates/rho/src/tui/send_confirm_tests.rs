@@ -186,7 +186,7 @@ fn compact_send_consent_goes_with_the_parked_prompt_alone() {
     removed.remove_follow_up(0);
     removed.push_follow_up(prompt("later"));
     let mut cancelled = parked();
-    let _ = cancelled.drain_queued_prompt_texts().count();
+    let _ = cancelled.drain_prompts();
     cancelled.push_follow_up(prompt("parked"));
 
     assert_eq!(
