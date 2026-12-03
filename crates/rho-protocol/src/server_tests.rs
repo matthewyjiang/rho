@@ -487,6 +487,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
+                (GIT_DIFF, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -732,6 +733,11 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
         ),
         request_line(11, HOST_INFO),
         request_with_params(12, FS_IS_FILE, serde_json::json!({"paths": []})),
+        request_with_params(
+            13,
+            GIT_REPOS,
+            serde_json::json!({"folders": [], "icon_candidates": []}),
+        ),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -757,6 +763,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(10), not_supported),
             (id(11), not_supported),
             (id(12), not_supported),
+            (id(13), not_supported),
         ]
     );
 }

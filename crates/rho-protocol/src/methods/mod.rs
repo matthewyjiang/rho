@@ -138,6 +138,7 @@ mod daemon;
 mod entries;
 mod event;
 mod fs;
+mod git;
 mod git_head;
 mod grant;
 mod hooks_config;
@@ -186,6 +187,7 @@ pub use daemon::*;
 pub use entries::*;
 pub use event::*;
 pub use fs::*;
+pub use git::*;
 pub use git_head::*;
 pub use grant::*;
 pub use hooks_config::*;
@@ -610,6 +612,9 @@ protocol! {
         FsIsFile = FS_IS_FILE: FsIsFileParams => FsIsFileResponse,
         FsMakeFolder = FS_MAKE_FOLDER: FsMakeFolderParams => FsMakeFolderResponse,
         FsRemoveEmptyFolder = FS_REMOVE_EMPTY_FOLDER: FsRemoveEmptyFolderParams => FsRemoveEmptyFolderResponse,
+        GitRepos = GIT_REPOS: GitReposParams => GitReposResponse,
+        GitDiffMethod = GIT_DIFF: GitDiffParams => GitDiff,
+        GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.

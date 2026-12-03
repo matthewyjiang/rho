@@ -16,6 +16,7 @@ use crate::{
     host_streams::{HostStreamWriter, HostStreams},
     server_codec::{decode_params, encode_result, unsupported},
     server_host_fs::{FsCall, FsService},
+    server_host_git::{GitCall, GitService},
     ConnectionId, ErrorCode, RpcError,
 };
 
@@ -152,6 +153,12 @@ pub trait HostService: Send + Sync {
     fn fs(&self) -> &impl FsService {
         &NoHost
     }
+
+    /// What answers `rho/git/*`. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn git(&self) -> &impl GitService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -162,12 +169,15 @@ impl HostService for NoHost {}
 
 impl FsService for NoHost {}
 
+impl GitService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
     Fs(FsCall),
+    Git(GitCall),
 }
 
 impl HostCall {
@@ -178,7 +188,7 @@ impl HostCall {
     /// test both dispatch and the `answer` gate read, so no method named
     /// under an area's prefix can be served ungated.
     pub(crate) fn handles(method: &str) -> bool {
-        [Self::PREFIX, FsCall::PREFIX]
+        [Self::PREFIX, FsCall::PREFIX, GitCall::PREFIX]
             .iter()
             .any(|prefix| method.starts_with(prefix))
     }
@@ -191,6 +201,9 @@ impl HostCall {
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
+            }
+            method if method.starts_with(GitCall::PREFIX) => {
+                GitCall::decode(method, params).map(Self::Git)
             }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -211,6 +224,7 @@ impl HostCall {
                 call.answer::<HostInfoMethod>(host.host_info(caller, params).await)
             }
             Self::Fs(call) => call.run(host.fs(), caller).await,
+            Self::Git(call) => call.run(host.git(), caller).await,
             Self::Read(params) => {
                 encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
             }

@@ -3593,6 +3593,11 @@
           "type": "string"
         },
         {
+          "const": "host_git",
+          "description": "It serves the `rho/git/*` host calls, such as [`super::GIT_DIFF`]. A\ndaemon that does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4661,6 +4666,161 @@
       ],
       "type": "object"
     },
+    "GitCloneParams": {
+      "description": "Params of [`GIT_CLONE`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder to clone into, made with its parents if it is not there."
+        },
+        "name": {
+          "description": "The clone's folder name in `folder`: one path part, not `.` or `..`;\nanother gets [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "url": {
+          "description": "The repository to clone.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "folder",
+        "name"
+      ],
+      "type": "object"
+    },
+    "GitCloneResponse": {
+      "description": "Result of [`GIT_CLONE`]: where the clone is, known before git starts.\nProtocol minors may add fields, none of which carries a stream a client\ndid not ask for, since one that does not know it could not close it.",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "`name` in `folder`, `folder`'s symlinks resolved."
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostStreamId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present while git clones: what git says as it goes, ending\n[`super::HostStreamEnd::Done`] once the clone is whole, or\n[`super::HostStreamEnd::Failed`] with git's words. Closing it stops\nthe clone. A clone that stops or fails leaves nothing at `path`,\nwhich the daemon made for it, so asking again starts over. Absent\nwhen `path` already held a clone of `url` with a\ncommit, which the client takes as it is."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "GitDiff": {
+      "anyOf": [
+        {
+          "description": "The folder is in no repository, is gone, or git is missing.",
+          "properties": {
+            "kind": {
+              "const": "not_repo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The patch streams: the changes to tracked files, staged or not,\nagainst `HEAD` (every file before the first commit), then each\nuntracked file git does not ignore as a new one. Paths are relative\nto `top`; the bytes are git's, untouched.",
+          "properties": {
+            "kind": {
+              "const": "patch",
+              "type": "string"
+            },
+            "stream": {
+              "$ref": "#/$defs/HostStreamId"
+            },
+            "top": {
+              "$ref": "#/$defs/HostPath",
+              "description": "The top of the work tree."
+            }
+          },
+          "required": [
+            "kind",
+            "top",
+            "stream"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`GIT_DIFF`]. Protocol minors may add outcomes, none of which\ncarries a stream a client did not ask for: one that reads it as\n`Unknown` could not close it."
+    },
+    "GitDiffParams": {
+      "description": "Params of [`GIT_DIFF`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "A folder in the repository."
+        },
+        "limit": {
+          "description": "The most bytes of patch to stream, at most [`GIT_DIFF_MAX_BYTES`]:\npast it, the stream holds the leading whole files' patches that fit\nand ends [`super::HostStreamEnd::Truncated`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "folder",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "GitFolder": {
+      "description": "What one folder is.",
+      "properties": {
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitIcon"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first of the icon candidates that is a file in `project`."
+        },
+        "project": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The project it belongs to: the main checkout of its repository, a\nlinked worktree's included, or the worktree itself for a bare\nrepository's; outside a repository the folder with its symlinks\nresolved, as [`super::FS_LOOK`] resolves it, or as asked when it\ncannot be."
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitRepo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "GitHead": {
       "anyOf": [
         {
@@ -4712,6 +4872,99 @@
         }
       ],
       "description": "What a git checkout's `HEAD` names. Protocol minors may add kinds.\n\nWhole names, unlike [`super::BranchLookup::Detached`]'s short commit or\n[`super::BranchPullRequest::branch`]'s short branch name."
+    },
+    "GitIcon": {
+      "description": "A project's icon file, which a client reads with [`super::FS_READ`].",
+      "properties": {
+        "file": {
+          "description": "Which candidate, as asked.",
+          "type": "string"
+        },
+        "modified_ns": {
+          "description": "When it last changed, in nanoseconds since the Unix epoch, where\nthe machine says. With `size`, the same stamp [`super::FS_READ`]\nanswers, so a client skips reading an icon it holds again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Its size, through any symlink.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "size"
+      ],
+      "type": "object"
+    },
+    "GitRepo": {
+      "description": "The repository a folder is in.",
+      "properties": {
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitHead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `HEAD` names; absent when git can read none."
+        },
+        "origin_url": {
+          "description": "The `origin` remote's URL as configured, without `insteadOf`\nrewrites.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GitReposParams": {
+      "description": "Params of [`GIT_REPOS`].",
+      "properties": {
+        "folders": {
+          "description": "The folders to look at.",
+          "items": {
+            "$ref": "#/$defs/HostPath"
+          },
+          "type": "array"
+        },
+        "icon_candidates": {
+          "description": "Files that may be a project's icon, relative to its project folder\nand joined by `/`, in the order to look for them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders",
+        "icon_candidates"
+      ],
+      "type": "object"
+    },
+    "GitReposResponse": {
+      "description": "Result of [`GIT_REPOS`]. Protocol minors may add fields.",
+      "properties": {
+        "folders": {
+          "description": "One for each folder asked, in the same order.",
+          "items": {
+            "$ref": "#/$defs/GitFolder"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders"
+      ],
+      "type": "object"
     },
     "GrantAccess": {
       "description": "What a grant lets its holder do to sessions. Both sides read it, and it\nis closed: an access a daemon does not know must fail, never widen.",
@@ -19401,6 +19654,30 @@
       },
       "result": {
         "$ref": "#/$defs/FsRemoveEmptyFolderResponse"
+      }
+    },
+    "rho/git/clone": {
+      "params": {
+        "$ref": "#/$defs/GitCloneParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GitCloneResponse"
+      }
+    },
+    "rho/git/diff": {
+      "params": {
+        "$ref": "#/$defs/GitDiffParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GitDiff"
+      }
+    },
+    "rho/git/repos": {
+      "params": {
+        "$ref": "#/$defs/GitReposParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GitReposResponse"
       }
     },
     "rho/hello": {
