@@ -19,7 +19,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, SessionAttachResponse, Subscription, TurnOutcome,
+    self as wire, Cursor, DetachReason, SessionAttachAnswer, Subscription, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::sync::watch;
@@ -76,10 +76,13 @@ impl ChildFeeds {
         &self,
         session: &SessionId,
         after: Option<&Cursor>,
-    ) -> Option<(SessionAttachResponse, Subscription)> {
+    ) -> Option<(SessionAttachAnswer, Subscription)> {
         let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
-        Some(attach_response(&listed.workspace, feed.attach(after)))
+        Some(attach_response(
+            &listed.workspace,
+            feed.attach(super::ResumeFrom::cursor(after)),
+        ))
     }
 
     /// What `rho/job/list` reports of the run writing `session` from its

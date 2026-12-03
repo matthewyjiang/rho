@@ -21,7 +21,7 @@ fn a_replayed_run_ends_as_its_job_or_status_did() {
             ..RunStatus::default()
         };
         replay(&status, &[], wire::PermissionMode::Bypass, job)
-            .attach(/*after*/ None)
+            .attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default())
             .job
     };
     let shown = |end: TurnEnd| wire::JobState::from(&JobState::Ended(end));

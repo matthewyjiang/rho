@@ -13,7 +13,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{SavedTranscript, SavedTurn, TurnEvents};
+use super::{Boundary, SavedTranscript, SavedTurn, TurnEvents};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
@@ -179,6 +179,81 @@ fn a_saved_conversation_replays_messages_calls_and_cards() {
                 display: None,
             },
             saved_agent(saved_id(4, 0), "Found a.rs."),
+        ]
+    );
+}
+
+// Covers: a transcript's boundaries fall after each saved row, but not a
+// row whose call open waits for its result row, which goes out later, and
+// the turn's last row's falls at the turn's end; a resume starts at its
+// entry's boundary, and a row with none resumes nothing. A boundary placed
+// before a row's events all went out would make a resumed client skip them.
+// Owner: session event replay
+#[test]
+fn a_transcript_marks_where_its_replay_passes_each_saved_row() {
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    for _ in 0..2 {
+        transcript.push(SavedTurn::capture(
+            &saved_rows(&saved_conversation()),
+            Path::new("/work"),
+            SessionTools::of_tool_set_for_tests(&tool_set),
+            &mut CallIds::default(),
+        ));
+    }
+    let boundary = |index, row: usize| Boundary {
+        index,
+        entry: rho_protocol::EntryId::new(format!("node/{row}")),
+    };
+
+    // Each turn sends the user message, the agent's text, the call once
+    // its result came, the card, and the agent's answer. Both turns save
+    // the same rows, so the same entries; only their boundaries move.
+    let turn = [
+        boundary(1, 0),
+        boundary(3, 2),
+        boundary(4, 3),
+        boundary(5, 4),
+    ];
+    let expected: Vec<_> = turn
+        .iter()
+        .cloned()
+        .chain(turn.iter().map(|b| Boundary {
+            index: b.index + 5,
+            entry: b.entry.clone(),
+        }))
+        .collect();
+    assert_eq!(transcript.boundaries(), expected);
+    assert_eq!(transcript.final_entry(), Some(expected[7].entry.clone()));
+    let all: Vec<_> = transcript.events().map(|event| event.event).collect();
+    let from_second_turn_card: Vec<_> =
+        transcript.events_from(8).map(|event| event.event).collect();
+    assert_eq!(from_second_turn_card, all[8..]);
+    assert_eq!(
+        transcript.start_of(&boundary(0, 1).entry),
+        None,
+        "the row whose call waited"
+    );
+
+    // A load that finds no result for the call adds an interrupted one,
+    // which no row saved: the call's row ends where that settles it.
+    let mut rows = saved_rows(&saved_conversation());
+    rows[2].origin = None;
+    rows[2].message = Message::ToolResult(ToolResult::interrupted("call-1").into());
+    let mut reloaded = SavedTranscript::default();
+    reloaded.push(SavedTurn::capture(
+        &rows,
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    assert_eq!(
+        reloaded.boundaries(),
+        [
+            boundary(1, 0),
+            boundary(3, 1),
+            boundary(4, 3),
+            boundary(5, 4)
         ]
     );
 }

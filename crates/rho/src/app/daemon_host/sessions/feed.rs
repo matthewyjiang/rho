@@ -58,8 +58,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, Published, Publisher, Replay, Seq, StreamEvent, StreamId,
-    Subscription,
+    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamId, Subscription,
 };
 
 use crate::{
@@ -70,6 +69,8 @@ use crate::{
     session::catalog,
     tools::ui::SurfaceViewer,
 };
+
+use self::replay::{Replayed, ReplayedFrom};
 
 /// How many events one client may fall behind before the daemon drops its
 /// subscription; it then reattaches with its cursor.
@@ -111,6 +112,10 @@ struct FeedState {
     turn_start_evicted: bool,
     /// The session's saved transcript, up to `turn_start`.
     transcript: SavedTranscript,
+    /// The transcript's last entry, from when it last grew until the next
+    /// event carries it: a client that followed the turn live has shown
+    /// everything saved through it once it has the events before that one.
+    entry_stamp: Option<EntryId>,
     /// The job state the last state event sent, so an attach reports the
     /// state its replay ends in.
     job: wire::JobState,
@@ -180,22 +185,31 @@ impl Subscriber {
     }
 }
 
-/// The events an attach replays, oldest first, and how many there are. A
-/// reset's transcript renders as its client takes it.
-struct ReplayEvents {
-    len: usize,
-    events: Box<dyn Iterator<Item = StreamEvent> + Send + Sync>,
+struct Buffered {
+    event: rho_protocol::StreamEvent,
+    bytes: usize,
 }
 
-struct Buffered {
-    event: StreamEvent,
-    bytes: usize,
+/// Where a client attaching resumes from: its seq cursor, and the last
+/// saved entry its stream sent, for when the cursor no longer resumes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ResumeFrom<'a> {
+    pub(super) after: Option<&'a Cursor>,
+    pub(super) entry: Option<&'a EntryId>,
+}
+
+impl<'a> ResumeFrom<'a> {
+    /// From the seq cursor `after` alone.
+    pub(super) fn cursor(after: Option<&'a Cursor>) -> Self {
+        Self { after, entry: None }
+    }
 }
 
 /// What an attach sends, before the session's live events.
 pub(super) struct Attached {
     pub(super) stream: StreamId,
-    pub(super) replay: Replay,
+    /// Where the replay starts.
+    from: ReplayedFrom,
     /// How many events the replay holds.
     pub(super) replay_events: u64,
     /// The job state as of the attach, which the replay ends in.
@@ -221,10 +235,10 @@ pub(super) struct Attached {
 pub(super) fn attach_response(
     workspace: &Path,
     attached: Attached,
-) -> (wire::SessionAttachResponse, Subscription) {
+) -> (wire::SessionAttachAnswer, Subscription) {
     let Attached {
         stream,
-        replay,
+        from,
         replay_events,
         job,
         turn,
@@ -235,6 +249,7 @@ pub(super) fn attach_response(
         background,
         subscription,
     } = attached;
+    let (replay, resumed_after) = from.wire();
     let response = wire::SessionAttachResponse {
         stream,
         workspace: workspace.to_path_buf(),
@@ -250,7 +265,9 @@ pub(super) fn attach_response(
         options,
         background,
     };
-    (response, subscription)
+    let mut answer = wire::SessionAttachAnswer::new(response);
+    answer.resumed_after = resumed_after;
+    (answer, subscription)
 }
 
 impl Feed {
@@ -275,6 +292,7 @@ impl Feed {
                 turn_start: Seq(0),
                 turn_start_evicted: false,
                 transcript: SavedTranscript::default(),
+                entry_stamp: None,
                 job,
                 turn,
                 // A stream that opens on a turn under way, as a subagent
@@ -452,9 +470,12 @@ impl Feed {
     /// What a client attaching with `after` replays, oldest first, as its
     /// subscription carries it.
     #[cfg(test)]
-    pub(super) fn replay_for_tests(&self, after: Option<&Cursor>) -> Vec<StreamEvent> {
-        let (_, replay) = self.state().replay_from(after);
-        replay.events.collect()
+    pub(super) fn replay_for_tests(
+        &self,
+        after: Option<&Cursor>,
+    ) -> Vec<rho_protocol::StreamEvent> {
+        let replayed = self.state().replay_from(after, /*entry*/ None);
+        replayed.events.events.collect()
     }
 
     /// Records that the turns since the last save saved as `saved`: it
@@ -485,6 +506,7 @@ impl Feed {
         let mut state = self.state();
         state.stream = StreamId::new(uuid::Uuid::new_v4().to_string());
         state.transcript = SavedTranscript::default();
+        state.entry_stamp = None;
         // The moved conversation's, which a rewind of its first message
         // may change.
         state.first_message = None;
@@ -506,12 +528,14 @@ impl Feed {
         }
     }
 
-    /// Subscribes a client resuming from `after`. A cursor this stream
-    /// still buffers resumes with the events after it; anything else
-    /// resets to the transcript and the turn in progress. Once the feed is
-    /// closed, the client gets that replay, then is detached.
-    pub(super) fn attach(&self, after: Option<&Cursor>) -> Attached {
-        self.attach_viewer(after, /*viewer*/ None)
+    /// Subscribes a client resuming from `from`. A cursor this stream
+    /// still buffers resumes with the events after it; else a saved entry
+    /// the transcript holds resumes with the transcript after it and the
+    /// turn in progress; anything else resets to the transcript and the
+    /// turn in progress. Once the feed is closed, the client gets that
+    /// replay, then is detached.
+    pub(super) fn attach(&self, from: ResumeFrom<'_>) -> Attached {
+        self.attach_viewer(from, /*viewer*/ None)
     }
 
     /// [`Self::attach`], for a client that may draw the session's
@@ -519,11 +543,14 @@ impl Feed {
     /// the client is gone.
     pub(super) fn attach_viewer(
         &self,
-        after: Option<&Cursor>,
+        from: ResumeFrom<'_>,
         viewer: Option<SurfaceViewer>,
     ) -> Attached {
         let mut state = self.state();
-        let (replay, events) = state.replay_from(after);
+        let Replayed {
+            from: replayed_from,
+            events,
+        } = state.replay_from(from.after, from.entry);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
         let (publisher, subscription) =
@@ -540,7 +567,7 @@ impl Feed {
         }
         Attached {
             stream: state.stream.clone(),
-            replay,
+            from: replayed_from,
             replay_events,
             job: state.job,
             turn: state.turn.clone(),
@@ -658,6 +685,7 @@ impl FeedState {
     /// message if no earlier turn could.
     fn save(&mut self, turn: SavedTurn) {
         self.transcript.push(turn);
+        self.entry_stamp = self.transcript.final_entry();
         if self.first_message.is_none() {
             self.first_message = first_message(self.transcript.last_turn_events());
         }
@@ -670,16 +698,19 @@ impl FeedState {
             return;
         };
         pushed.at = Some(unix_ms());
-        let event = &pushed.event;
         // A turn starting makes a settled session active, and clients hear
-        // that first.
+        // that first, so it carries the last save's entry.
         if self.activity == Some(wire::SessionActivity::Settled)
-            && matches!(event, wire::SessionEvent::State { state, .. } if state.in_progress())
+            && matches!(&pushed.event, wire::SessionEvent::State { state, .. } if state.in_progress())
         {
             self.push(wire::SessionEvent::Activity {
                 state: wire::SessionActivity::Active,
             });
         }
+        if let Some(entry) = self.entry_stamp.take() {
+            pushed.after_entry = Some(entry);
+        }
+        let event = &pushed.event;
         match event {
             wire::SessionEvent::State { state, turn } => {
                 // A turn waiting for input is still the same turn under way.
@@ -751,130 +782,6 @@ impl FeedState {
             }
         }
     }
-
-    /// What a client resuming from `after` is sent before the live events,
-    /// ending with the session's browser, once its tools ran, and its
-    /// activity, once the feed reports it.
-    fn replay_from(&self, after: Option<&Cursor>) -> (Replay, ReplayEvents) {
-        // The replay's buffered events are those after `from`.
-        let (replay, events, from) = match after.filter(|cursor| self.resumes(cursor)) {
-            Some(cursor) => {
-                let tail = self.events_after(cursor.seq);
-                let events = ReplayEvents {
-                    len: tail.len(),
-                    events: Box::new(tail.into_iter()),
-                };
-                (Replay::Tail, events, cursor.seq)
-            }
-            None => (Replay::Reset, self.reset_events(), self.turn_start),
-        };
-        // A replay whose last event is the activity event says the level
-        // already; any other gets it again, under the stream's last seq.
-        // The buffer's back is the stream's newest event unless that one
-        // alone outgrew the buffer and was evicted (an activity event never
-        // does), so the back says the level only while its seq is the last.
-        // NEXT_MAJOR(rho-protocol): report a session's activity as SessionAttachResponse::activity and stop replaying a trailing synthetic SessionEvent::Activity.
-        // A replay that ends with the browser says the activity after it
-        // again.
-        // NEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.
-        let browser = self.browser.clone().map(|browser| {
-            StreamEvent::new(
-                self.last,
-                wire::SessionEvent::Browser {
-                    browser: Box::new(browser),
-                },
-            )
-        });
-        let said = browser.is_none()
-            && self.buffer.back().is_some_and(|newest| {
-                newest.event.seq == self.last
-                    && newest.event.seq > from
-                    && matches!(newest.event.event, wire::SessionEvent::Activity { .. })
-            });
-        let activity = self
-            .activity
-            .filter(|_| !said)
-            .map(|state| StreamEvent::new(self.last, wire::SessionEvent::Activity { state }));
-        let events = ReplayEvents {
-            len: events.len + usize::from(browser.is_some()) + usize::from(activity.is_some()),
-            events: Box::new(events.events.chain(browser).chain(activity)),
-        };
-        (replay, events)
-    }
-
-    /// Whether `cursor` is a point of this stream the buffer resumes from:
-    /// every event after it is still buffered. Seq 0 is not a point: a
-    /// client holding it may have stopped partway through a transcript.
-    fn resumes(&self, cursor: &Cursor) -> bool {
-        let oldest = self
-            .buffer
-            .front()
-            .map_or(Seq(self.last.0 + 1), |buffered| buffered.event.seq);
-        cursor.stream == self.stream
-            && cursor.seq > Seq(0)
-            && cursor.seq <= self.last
-            && cursor.seq.0 + 1 >= oldest.0
-    }
-
-    fn events_after(&self, seq: Seq) -> Vec<StreamEvent> {
-        self.buffer
-            .iter()
-            .filter(|buffered| buffered.event.seq > seq)
-            .map(|buffered| buffered.event.clone())
-            .collect()
-    }
-
-    /// The agent, what the sessions this one starts open with, what runs
-    /// the session and what it can do, if the feed knows, the transcript,
-    /// and the usage as of its last save at seq 0 but the last event, which
-    /// carries the point the turn in progress began after, then
-    /// the turn's buffered events. No saved row holds the agent, that choice,
-    /// or usage, so without them a client that resets would not know the
-    /// agent or the choice, and would show no context or spend until the
-    /// next turn.
-    /// The transcript renders as the client takes it, so a reset never
-    /// holds a long session's events at once.
-    fn reset_events(&self) -> ReplayEvents {
-        let agent = wire::SessionEvent::Agent {
-            id: self.agent.clone(),
-        };
-        let evicted = self.turn_start_evicted.then(|| wire::SessionEvent::Notice {
-            text: TURN_START_EVICTED.to_owned(),
-        });
-        let started =
-            wire::SessionEvent::StartedSessionDefaults(self.started_session_defaults.clone());
-        let engine = self.engine.map(super::capabilities::engine_event);
-        let usage = self.saved_usage.map(usage_event);
-        let saved = 2
-            + usize::from(engine.is_some())
-            + self.transcript.len()
-            + usize::from(evicted.is_some())
-            + usize::from(usage.is_some());
-        let turn_start = self.turn_start;
-        let tail = self.events_after(turn_start);
-        let len = saved + tail.len();
-        let events = [agent, started]
-            .into_iter()
-            .chain(engine)
-            .map(FeedEvent::from)
-            .chain(self.transcript.events())
-            .chain(evicted.map(FeedEvent::from))
-            .chain(usage.map(FeedEvent::from))
-            .enumerate()
-            .map(move |(index, event)| {
-                let seq = if index + 1 == saved {
-                    turn_start
-                } else {
-                    Seq(0)
-                };
-                event.into_stream(seq)
-            })
-            .chain(tail);
-        ReplayEvents {
-            len,
-            events: Box::new(events),
-        }
-    }
 }
 
 /// What `event` says of the session's context use and spend, if it is a
@@ -902,6 +809,9 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
         cost_usd_micros: usage.cost_usd_micros,
     }
 }
+
+#[path = "feed_replay.rs"]
+mod replay;
 
 #[cfg(test)]
 #[path = "feed_tests.rs"]

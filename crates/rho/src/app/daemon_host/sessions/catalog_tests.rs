@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
+        feed::ResumeFrom,
         test_sessions::{load, load_owned, Load},
         Owner, Sessions,
     },
@@ -40,7 +41,7 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
     tokio::pin!(delete);
     // Past its first look for clients, waiting for the runtime.
     assert!(futures_util::poll!(delete.as_mut()).is_pending());
-    let _client = session.feed.attach(/*after*/ None);
+    let _client = session.feed.attach(ResumeFrom::default());
     drop(ended_turn);
     let refused = timeout(TEST_BUDGET, delete)
         .await

@@ -1184,6 +1184,7 @@ fn background_cards_carry_plain_text_and_tone() {
             },
             at: None,
             notification: row.info.map(Box::new),
+            after_entry: None,
         }]
     );
 }

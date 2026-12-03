@@ -15,8 +15,7 @@
 //! (see `engine_replay`).
 
 use rho_protocol::{
-    Cursor, DetachReason, ErrorCode, RpcError, SessionAttachResponse, SessionObserveParams,
-    Subscription,
+    DetachReason, ErrorCode, RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -29,7 +28,7 @@ use super::{
     options::available_auths,
     reopen::{parse_session, saved_to_read, saved_workspace},
     worktree::{Restore, Restored},
-    writing, Sessions,
+    writing, ResumeFrom, Sessions,
 };
 use crate::app::daemon_host::jobs::{JobId, JobRecord, SessionJob};
 
@@ -39,11 +38,15 @@ impl Sessions {
     /// session saved, after which the client is detached.
     pub(in crate::app::daemon_host) async fn observe(
         &self,
-        params: SessionObserveParams,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+        query: SessionObserveQuery,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         self.refuse_when_stopping()?;
-        let id = parse_session(&params.session)?;
-        let after = params.after.as_ref();
+        let id = parse_session(&query.params.session)?;
+        let after = query.params.after.as_ref();
+        let from = ResumeFrom {
+            after,
+            entry: query.after_entry.as_ref(),
+        };
         loop {
             let loaded = self.loaded().get(&id).cloned();
             if let Some(session) = loaded {
@@ -55,7 +58,7 @@ impl Sessions {
                 };
                 return Ok(attach_response(
                     &session.workspace,
-                    session.feed.attach(after),
+                    session.feed.attach(from),
                 ));
             }
             // A subagent run under way writes it: its stream is the run's.
@@ -69,7 +72,7 @@ impl Sessions {
             if self.loaded().contains_key(&id) {
                 continue;
             }
-            return self.read_unloaded(&id, after).await;
+            return self.read_unloaded(&id, from).await;
         }
     }
 
@@ -80,8 +83,8 @@ impl Sessions {
     async fn read_unloaded(
         &self,
         id: &SessionId,
-        after: Option<&Cursor>,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+        from: ResumeFrom<'_>,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         let mut last = match self.jobs.session_job(id) {
             SessionJob::Busy(job) => return Err(writing(&job, id)),
             SessionJob::Last(record) => Some(*record),
@@ -91,13 +94,13 @@ impl Sessions {
         let workspace = saved_workspace(id).await?;
         if let Some(engine) = saved_engine(workspace.clone(), id).await? {
             let run = self.jobs.last_writer(id);
-            return engine_replay::read(id, &workspace, engine, after, run.as_ref()).await;
+            return engine_replay::read(id, &workspace, engine, from.after, run.as_ref()).await;
         }
         let restored = match &mut last {
             Some(record) => self.restore_worktree(record, Restore::Reading).await?,
             None => Restored::Nothing,
         };
-        let observed = self.read_saved(id, after, last.clone()).await;
+        let observed = self.read_saved(id, from, last.clone()).await;
         // Removed again however the read went.
         if let (Restored::ForReading, Some(record)) = (restored, &last) {
             Self::end_read_checkout(record).await;
@@ -110,9 +113,9 @@ impl Sessions {
     async fn read_saved(
         &self,
         id: &SessionId,
-        after: Option<&Cursor>,
+        from: ResumeFrom<'_>,
         last: Option<JobRecord>,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         let stored = saved_to_read(id).await?;
         // A session no daemon has run is idle, with no last turn. Its job
         // is not registered: reading it records nothing.
@@ -136,7 +139,7 @@ impl Sessions {
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);
         feed.close(DetachReason::NotLoaded);
-        let observed = attach_response(runtime.workspace_root(), feed.attach(after));
+        let observed = attach_response(runtime.workspace_root(), feed.attach(from));
         runtime.shutdown().await;
         Ok(observed)
     }

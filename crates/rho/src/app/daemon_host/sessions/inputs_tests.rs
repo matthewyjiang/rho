@@ -887,7 +887,7 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
     let queued = |session: &super::LoadedSession| {
         session
             .feed
-            .attach(None)
+            .attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default())
             .inputs
             .iter()
             .find_map(|request| request.timeout.as_ref().map(|timeout| timeout.queued))

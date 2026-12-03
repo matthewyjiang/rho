@@ -48,7 +48,7 @@ use std::{
 
 use rho_protocol::{
     DetachReason, ErrorCode, RpcError, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
+    SessionAttachAnswer, SessionAttachQuery, SessionCancelParams, SessionCancelResponse,
     SessionHoldParams, SessionHoldResponse, SessionSurfaceActionParams,
     SessionSurfaceActionResponse, Subscription, Surfaces, TurnOutcome,
 };
@@ -144,7 +144,7 @@ use browser::watch_browser;
 use cache_warm::KeepWarm;
 pub(super) use child_feeds::{ChildFeeds, ChildStream};
 use child_questions::ChildQuestions;
-use feed::{attach_response, Feed};
+use feed::{attach_response, Feed, ResumeFrom};
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
@@ -791,9 +791,14 @@ impl Sessions {
     /// if the restart that ran this daemon interrupted it.
     pub(super) async fn attach(
         &self,
-        params: SessionAttachParams,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+        query: SessionAttachQuery,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         self.refuse_when_stopping()?;
+        let SessionAttachQuery {
+            params,
+            after_entry,
+            ..
+        } = query;
         // Taken under the turn lock a prompt starts its turn under, so an
         // attach never sees the last turn's end once the job list says the
         // next turn runs, and the idle unload never takes a session a client
@@ -831,7 +836,13 @@ impl Sessions {
                 };
                 Ok((
                     resumed,
-                    session.feed.attach_viewer(params.after.as_ref(), viewer),
+                    session.feed.attach_viewer(
+                        ResumeFrom {
+                            after: params.after.as_ref(),
+                            entry: after_entry.as_ref(),
+                        },
+                        viewer,
+                    ),
                 ))
             })
             .await?;
