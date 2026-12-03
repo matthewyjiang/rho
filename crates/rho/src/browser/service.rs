@@ -54,6 +54,17 @@ struct Current {
 }
 
 impl Browsers {
+    /// The service of a daemon in `home` whose `[browser]` is `config`, as
+    /// a test sets it up.
+    #[cfg(test)]
+    pub(crate) fn for_tests(home: &Path, config: BrowserConfig) -> Arc<Self> {
+        Self::for_daemon(
+            home,
+            Box::new(move || Box::pin(std::future::ready(config.clone()))),
+        )
+        .expect("a daemon built with the browser has a browser service")
+    }
+
     /// The service of the daemon of `rho_home`, its canonical path, which
     /// reads `[browser]` with `read_config`. Nothing starts until a session
     /// asks for its context.
@@ -326,6 +337,22 @@ impl SessionBrowser {
     /// Who drives the session's browser.
     pub(crate) fn driver(&self) -> Driver {
         self.view.borrow().driver
+    }
+
+    /// Hands the browser to the person at `connection`. Starts it first if
+    /// it is not running (never started, unloaded or crashed), as an agent's
+    /// call does, with the same config and sandbox. Refused, changing
+    /// nothing, when the session has no browser tools to carry out the
+    /// person's actions, or the browser cannot start.
+    pub(crate) async fn take_over(&self, connection: ConnectionId) -> Result<(), Refused> {
+        self.person_tabs().ok_or(Refused::NoTools)?;
+        if self.view.borrow().state != BrowserState::Running {
+            // The context only needs to open: the browser stays up for its
+            // idle time, as after an agent's call.
+            self.context().await.map_err(Refused::Browser)?;
+        }
+        self.control(Driver::Person, connection);
+        Ok(())
     }
 
     /// Hands the browser to `driver`, for the person at `connection` when

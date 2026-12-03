@@ -3468,6 +3468,11 @@
           "type": "string"
         },
         {
+          "const": "browser",
+          "description": "It has a browser: it serves the `rho/browser/*` methods, such as\n[`super::BROWSER_WATCH`], and gives its sessions the browser tools.\nA daemon built without one, like a daemon before 3.10, never names\nit, and answers those methods with\n[`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

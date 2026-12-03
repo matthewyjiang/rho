@@ -159,6 +159,23 @@ pub(super) struct DaemonHost {
     sync: sync::SecretSync,
 }
 
+/// What this daemon names in its hello: every [`DaemonFeature`] it does,
+/// and [`DaemonFeature::Browser`] only when built with the `browser`
+/// feature.
+fn features() -> BTreeSet<DaemonFeature> {
+    let mut features = BTreeSet::from([
+        DaemonFeature::PromptRetries,
+        DaemonFeature::SystemPrompts,
+        DaemonFeature::StoppingNotice,
+        DaemonFeature::JobChanges,
+        DaemonFeature::SetupModels,
+    ]);
+    if cfg!(feature = "browser") {
+        features.insert(DaemonFeature::Browser);
+    }
+    features
+}
+
 impl DaemonHost {
     /// A host for the daemon of `rho_home` listening on `socket` since
     /// `started_at` (Unix seconds), keeping its jobs in `jobs`, with
@@ -470,13 +487,7 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([
-            DaemonFeature::PromptRetries,
-            DaemonFeature::SystemPrompts,
-            DaemonFeature::StoppingNotice,
-            DaemonFeature::JobChanges,
-            DaemonFeature::SetupModels,
-        ])
+        features()
     }
 
     // Asked once per connection as the transport closes them, by when the
@@ -896,3 +907,7 @@ impl Service for DaemonHost {
         self.sessions.close_browser(params).await
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

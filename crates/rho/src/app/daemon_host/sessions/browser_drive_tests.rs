@@ -1,9 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+use futures_util::future::BoxFuture;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, BrowserControlDriver, BrowserControlParams, BrowserInput, BrowserInputParams,
-    ConnectionId, ErrorCode,
+    self as wire, BrowserControlDriver, BrowserControlParams, BrowserDestination, BrowserInput,
+    BrowserInputParams, BrowserTabAction, ConnectionId, ErrorCode,
 };
 use tempfile::TempDir;
 
@@ -17,8 +19,58 @@ use crate::{
         daemon_host::jobs::{JobRegistry, JobStore},
         pull_requests::ScriptedForge,
     },
-    browser::Browsers,
+    browser::{
+        config::BrowserConfig,
+        drive::{PersonTabs, Refused},
+        view::{BrowserState, Driver},
+        Browsers, SessionBrowser,
+    },
 };
+
+/// Browser tools that run but have no tabs, for a session whose person's
+/// actions the tests never carry out.
+struct NoTabs;
+
+impl PersonTabs for NoTabs {
+    fn input(&self, tab: String, _: BrowserInput) -> BoxFuture<'_, Result<(), Refused>> {
+        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    }
+
+    fn navigate(&self, tab: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
+        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    }
+
+    fn tab(&self, _: BrowserTabAction) -> BoxFuture<'_, Result<Option<String>, Refused>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn follow(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// A session browser of a daemon in `home` whose browser cannot start, so
+/// a test that starts one fails fast rather than download it.
+fn browser_that_cannot_start(home: &TempDir) -> SessionBrowser {
+    let config = BrowserConfig {
+        executable: Some(home.path().join("no-browser")),
+        ..BrowserConfig::default()
+    };
+    let browsers = Browsers::for_tests(home.path(), config);
+    Browsers::session(Some(&browsers), &rho_sdk::SessionId::new()).unwrap()
+}
+
+fn sessions_in(home: &TempDir) -> Arc<Sessions> {
+    Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    )
+}
 
 /// Who drives the session's browser, as its clients were last told.
 fn told_driver(session: &LoadedSession) -> Option<wire::BrowserDriver> {
@@ -35,19 +87,19 @@ fn told_driver(session: &LoadedSession) -> Option<wire::BrowserDriver> {
 
 // Covers: a person's input is refused with `NotDriver` until they take the
 // browser over; taking it over tells the session's clients a person
-// drives, even before the browser ever started; and when the connection
-// that took it leaves, the browser goes back to the agent, while another
-// connection leaving changes nothing. Owner: daemon browser driving.
+// drives; and when the connection that took it leaves, the browser goes
+// back to the agent, while another connection leaving changes nothing.
+// Owner: daemon browser driving.
 #[tokio::test]
 async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        ScriptedForge::new(),
-    );
-    let browser =
-        Browsers::session(sessions.browsers.as_ref(), &rho_sdk::SessionId::new()).unwrap();
+    let sessions = sessions_in(&home);
+    let browser = browser_that_cannot_start(&home);
+    let tools: Arc<dyn PersonTabs> = Arc::new(NoTabs);
+    browser.drive_with(Arc::downgrade(&tools));
+    // Shown running, as an agent's call left it, so taking over starts
+    // none.
+    browser.show(|view| view.state = BrowserState::Running);
     let session = load_browsing(&sessions, &root, browser).await;
     watch_browser(&session);
     let id = wire::SessionId::new(session.id.to_string());
@@ -84,4 +136,45 @@ async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
         (refused, after_other_left),
         (Some(ErrorCode::NotDriver), Some(wire::BrowserDriver::User))
     );
+}
+
+// Covers: a take-over that cannot give the person a browser changes
+// nothing: a session without browser tools, which could carry out none of
+// the person's actions, is refused before any browser starts, and one whose
+// browser cannot start is refused with why. Otherwise a client shows a
+// person driving a browser that is not there, or one nothing can drive.
+// Owner: daemon browser driving.
+#[tokio::test]
+async fn a_take_over_that_cannot_give_a_browser_changes_nothing() {
+    let cases = [
+        ("without browser tools", false, ErrorCode::InvalidParams),
+        ("whose browser cannot start", true, ErrorCode::InternalError),
+    ];
+    for (case, tools, code) in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = sessions_in(&home);
+        let browser = browser_that_cannot_start(&home);
+        let tools: Option<Arc<dyn PersonTabs>> = tools.then(|| Arc::new(NoTabs) as _);
+        browser.drive_with(tools.as_ref().map_or_else(
+            || Weak::<NoTabs>::new() as Weak<dyn PersonTabs>,
+            Arc::downgrade,
+        ));
+        let session = load_browsing(&sessions, &root, browser.clone()).await;
+        let id = wire::SessionId::new(session.id.to_string());
+
+        let refused = sessions
+            .control_browser(
+                ConnectionId::new(1),
+                BrowserControlParams::new(id, BrowserControlDriver::User),
+            )
+            .await
+            .err()
+            .and_then(|error| error.error_code());
+
+        assert_eq!(
+            (refused, browser.driver(), browser.view().borrow().state),
+            (Some(code), Driver::Agent, BrowserState::NotStarted),
+            "{case}"
+        );
+    }
 }

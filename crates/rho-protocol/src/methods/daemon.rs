@@ -227,6 +227,12 @@ pub enum DaemonFeature {
     /// conversation model, so a client sends the model as a
     /// [`super::SessionChange::Model`] with `setup` after the open instead.
     SetupModels,
+    /// It has a browser: it serves the `rho/browser/*` methods, such as
+    /// [`super::BROWSER_WATCH`], and gives its sessions the browser tools.
+    /// A daemon built without one, like a daemon before 3.10, never names
+    /// it, and answers those methods with
+    /// [`crate::ErrorCode::MethodNotFound`].
+    Browser,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -23,17 +23,19 @@ impl Sessions {
         params: BrowserControlParams,
     ) -> Result<BrowserControlResponse, RpcError> {
         let browser = self.session_browser(&params.session).await?;
-        let driver = match params.driver {
-            BrowserControlDriver::Agent => Driver::Agent,
-            BrowserControlDriver::User => Driver::Person,
+        match params.driver {
+            BrowserControlDriver::Agent => browser.control(Driver::Agent, connection),
+            BrowserControlDriver::User => browser
+                .take_over(connection)
+                .await
+                .map_err(|refused| answer(&params.session, refused))?,
             _ => {
                 return Err(RpcError::new(
                     ErrorCode::InvalidParams,
                     "an unknown browser driver",
                 ))
             }
-        };
-        browser.control(driver, connection);
+        }
         Ok(BrowserControlResponse::default())
     }
 
