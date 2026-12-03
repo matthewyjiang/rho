@@ -120,10 +120,12 @@ pub struct SessionAttachQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_entry: Option<EntryId>,
     /// Bounds a reset to the newest entries ([`ReplayWindow`]). A resume
-    /// from `after_entry` whose entries would not fit resets this way
-    /// instead. Absent, a reset replays the whole conversation. A daemon
-    /// that does not name [`super::DaemonFeature::ReplayWindows`] ignores
-    /// it.
+    /// from `after_entry` that would send more than such a reset resets this
+    /// way instead; one that would not resumes, even when the newest entry
+    /// alone is past the window. Absent, a reset replays the whole
+    /// conversation. A daemon that does not name
+    /// [`super::DaemonFeature::ReplayWindows`] ignores it, as does a session
+    /// an agent runtime ran, which saves no entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<ReplayWindow>,
 }

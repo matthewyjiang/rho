@@ -12274,7 +12274,7 @@
               "type": "null"
             }
           ],
-          "description": "Bounds a reset to the newest entries ([`ReplayWindow`]). A resume\nfrom `after_entry` whose entries would not fit resets this way\ninstead. Absent, a reset replays the whole conversation. A daemon\nthat does not name [`super::DaemonFeature::ReplayWindows`] ignores\nit."
+          "description": "Bounds a reset to the newest entries ([`ReplayWindow`]). A resume\nfrom `after_entry` that would send more than such a reset resets this\nway instead; one that would not resumes, even when the newest entry\nalone is past the window. Absent, a reset replays the whole\nconversation. A daemon that does not name\n[`super::DaemonFeature::ReplayWindows`] ignores it, as does a session\nan agent runtime ran, which saves no entries."
         }
       },
       "required": [
