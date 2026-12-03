@@ -51,6 +51,7 @@ pub(crate) enum ServiceCall {
     ReportSession(SessionReportParams),
     SessionTree(SessionTreeParams),
     SessionHistory(SessionHistoryParams),
+    SessionToolOutput(SessionToolOutputParams),
     PreviewSessionRewind(SessionRewindPreviewParams),
     RewindSession(SessionRewindParams),
     ReloadSessionHooks(SessionHooksReloadParams),
@@ -175,6 +176,9 @@ impl ServiceCall {
             SESSION_REPORT => decode_params::<SessionReportRead>(params).map(Self::ReportSession),
             SESSION_TREE => decode_params::<SessionTree>(params).map(Self::SessionTree),
             SESSION_HISTORY => decode_params::<SessionHistory>(params).map(Self::SessionHistory),
+            SESSION_TOOL_OUTPUT => {
+                decode_params::<SessionToolOutput>(params).map(Self::SessionToolOutput)
+            }
             SESSION_REWIND_PREVIEW => {
                 decode_params::<SessionRewindPreview>(params).map(Self::PreviewSessionRewind)
             }
@@ -262,6 +266,7 @@ impl ServiceCall {
             | Self::ReportSession(SessionReportParams { session, .. })
             | Self::SessionTree(SessionTreeParams { session, .. })
             | Self::SessionHistory(SessionHistoryParams { session, .. })
+            | Self::SessionToolOutput(SessionToolOutputParams { session, .. })
             | Self::PreviewSessionRewind(SessionRewindPreviewParams { session, .. })
             | Self::RewindSession(SessionRewindParams { session, .. })
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
@@ -433,6 +438,9 @@ impl ServiceCall {
             }
             Self::SessionHistory(params) => {
                 encode_result::<SessionHistory>(&service.session_history(params).await?)
+            }
+            Self::SessionToolOutput(params) => {
+                encode_result::<SessionToolOutput>(&service.session_tool_output(params).await?)
             }
             Self::PreviewSessionRewind(params) => encode_result::<SessionRewindPreview>(
                 &service.preview_session_rewind(params).await?,

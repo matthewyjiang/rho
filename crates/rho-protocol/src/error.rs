@@ -258,6 +258,15 @@ error_codes! {
         /// naming the limit. Read or close the connection's other streams
         /// ([`crate::HOST_STREAM_CLOSE`]) first.
         TooManyHostStreams = -32064 => crate::HostStreamLimit,
+        /// [`crate::SESSION_TOOL_OUTPUT`] asked for items the daemon no
+        /// longer holds or does not know: their call left the conversation,
+        /// as after a rewind, or the item was one only live events show,
+        /// such as a `diff`'s whole files, and the session's stream no
+        /// longer buffers the event that carried it. `data` is a
+        /// [`crate::ToolOutputGone`] naming each; the call sent none of its
+        /// items. Ask again for the others, and show the gone ones' calls as
+        /// their `display` draws them.
+        ToolOutputGone = -32035 => crate::ToolOutputGone,
         /// The turn ended before its prompt was saved, as when a cancel
         /// arrives before the turn begins, its time limit passes, or it
         /// fails first, for example because the provider's credentials

@@ -149,6 +149,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("DaemonFeature", reads_as(unseen(), DaemonFeature::Unknown)),
         ("DefaultStyle", reads_as(unseen(), DefaultStyle::Unknown)),
+        ("DeferredKind", reads_as(unseen(), DeferredKind::Unknown)),
         ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
