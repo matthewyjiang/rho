@@ -146,6 +146,10 @@ impl Service for FakeService {
         Err(no_such_session())
     }
 
+    async fn steer_session(&self, _: SessionSteerParams) -> Result<SessionSteerResponse, RpcError> {
+        Err(no_such_session())
+    }
+
     async fn answer_session(
         &self,
         _: SessionAnswerParams,
@@ -753,6 +757,44 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(10), not_supported),
             (id(11), not_supported),
             (id(12), not_supported),
+        ]
+    );
+}
+
+// Covers: a service that steers with text alone refuses a steer carrying
+// attachments rather than dropping them, and still passes one without on.
+// Owner: Service defaults.
+#[tokio::test]
+async fn a_text_only_service_refuses_a_steer_with_attachments() {
+    let image =
+        serde_json::json!({"type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo="});
+    let lines = [
+        hello_line(1, PROTOCOL_VERSION),
+        request_with_params(
+            2,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "look", "attachments": [image]}),
+        ),
+        request_with_params(
+            3,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "go on"}),
+        ),
+    ];
+
+    let mut outcomes = exchange(FakeService::costing(UNUSED), &lines).await;
+    outcomes.sort_by_key(|(id, _)| match id {
+        Some(RequestId::Number(id)) => *id,
+        other => panic!("unexpected response id {other:?}"),
+    });
+
+    let id = |id| Some(RequestId::Number(id));
+    assert_eq!(
+        outcomes,
+        vec![
+            (id(1), Ok(())),
+            (id(2), Err(Some(ErrorCode::InvalidParams))),
+            (id(3), Err(Some(ErrorCode::SessionNotFound))),
         ]
     );
 }

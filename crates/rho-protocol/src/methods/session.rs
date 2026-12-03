@@ -563,6 +563,69 @@ pub struct SessionSteerParams {
     pub text: String,
 }
 
+/// What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,
+/// and what that struct cannot take in a protocol minor. A client that
+/// sends only [`SessionSteerParams`] steers with text alone; one that sends
+/// this type asks with [`super::SessionSteerQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+///
+/// `SessionSteerParams` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_STEER`]'s params as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionSteerQuery {
+    #[serde(flatten)]
+    pub params: SessionSteerParams,
+    /// Blocks the steer's user message carries after `params.text`, as a
+    /// prompt's `content` carries them: [`ContentBlock::Image`],
+    /// [`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each
+    /// checked and shown to the model as a prompt's is. With attachments,
+    /// `params.text` may be empty, and the message is the attachments
+    /// alone. Any other block, or an image a prompt would be refused for,
+    /// is [`crate::ErrorCode::InvalidParams`]. A model without image input
+    /// gets a note in place of each image, as it does a prompt's. Send them
+    /// only to a daemon that names
+    /// [`super::DaemonFeature::SteerAttachments`]: an earlier one ignores
+    /// the field and steers with the text alone, or refuses the steer with
+    /// [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ContentBlock>,
+}
+
+impl SessionSteerQuery {
+    /// `params`, its message followed by `attachments`.
+    pub fn new(params: SessionSteerParams, attachments: Vec<ContentBlock>) -> Self {
+        Self {
+            params,
+            attachments,
+        }
+    }
+
+    /// The steer as a service that takes text alone serves it: its params,
+    /// or [`crate::ErrorCode::InvalidParams`] when it carries attachments,
+    /// which that service would otherwise drop.
+    pub(crate) fn text_alone(self) -> Result<SessionSteerParams, crate::RpcError> {
+        if self.attachments.is_empty() {
+            Ok(self.params)
+        } else {
+            Err(crate::RpcError::new(
+                crate::ErrorCode::InvalidParams,
+                "this daemon steers with text alone",
+            ))
+        }
+    }
+}
+
+impl From<SessionSteerParams> for SessionSteerQuery {
+    fn from(params: SessionSteerParams) -> Self {
+        Self::new(params, Vec::new())
+    }
+}
+
 /// Result of [`SESSION_STEER`]: the running turn accepted the input, which
 /// applies at the turn's next model request as a
 /// [`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops

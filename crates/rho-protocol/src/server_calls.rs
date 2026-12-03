@@ -26,7 +26,7 @@ pub(crate) enum ServiceCall {
     PromptSession(SessionPromptParams),
     PromptSent(SessionPromptSentParams),
     CancelSession(SessionCancelParams),
-    SteerSession(SessionSteerParams),
+    SteerSession(SessionSteerQuery),
     UnsteerSession(SessionUnsteerParams),
     AnswerSession(SessionAnswerParams),
     AnswerQuestion(SessionAnswerQuestionParams),
@@ -120,7 +120,7 @@ impl ServiceCall {
             SESSION_PROMPT => decode_params::<SessionPrompt>(params).map(Self::PromptSession),
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
             SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
-            SESSION_STEER => decode_params::<SessionSteer>(params).map(Self::SteerSession),
+            SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
             SESSION_ANSWER => decode_params::<SessionAnswer>(params).map(Self::AnswerSession),
             SESSION_ANSWER_QUESTION => {
@@ -244,7 +244,10 @@ impl ServiceCall {
             Self::PromptSession(SessionPromptParams { session, .. })
             | Self::PromptSent(SessionPromptSentParams { session, .. })
             | Self::CancelSession(SessionCancelParams { session, .. })
-            | Self::SteerSession(SessionSteerParams { session, .. })
+            | Self::SteerSession(SessionSteerQuery {
+                params: SessionSteerParams { session, .. },
+                ..
+            })
             | Self::UnsteerSession(SessionUnsteerParams { session, .. })
             | Self::AnswerSession(SessionAnswerParams { session, .. })
             | Self::AnswerQuestion(SessionAnswerQuestionParams { session, .. })
@@ -364,8 +367,8 @@ impl ServiceCall {
             Self::CancelSession(params) => {
                 encode_result::<SessionCancel>(&service.cancel_session(params).await?)
             }
-            Self::SteerSession(params) => {
-                encode_result::<SessionSteer>(&service.steer_session(params).await?)
+            Self::SteerSession(query) => {
+                encode_result::<SessionSteer>(&service.steer_session_query(query).await?)
             }
             Self::UnsteerSession(params) => {
                 encode_result::<SessionUnsteer>(&service.unsteer_session(params).await?)

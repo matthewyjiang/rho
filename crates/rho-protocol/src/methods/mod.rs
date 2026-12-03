@@ -16,7 +16,7 @@
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
-//! | [`SESSION_STEER`] | [`SessionSteerParams`] | [`SessionSteerResponse`] |
+//! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerParams`] | [`SessionAnswerResponse`] |
 //! | [`SESSION_ANSWER_QUESTION`] | [`SessionAnswerQuestionParams`] | [`SessionAnswerQuestionResponse`] |
@@ -365,6 +365,25 @@ impl Method for SessionNewQueried {
     type Result = SessionNewResponse;
 }
 
+/// [`SESSION_STEER`] as the daemon reads it, which [`crate::Client::request`]
+/// sends whole: [`SessionSteerQuery`], where [`SessionSteer`] sends its
+/// [`SessionSteerParams`] alone. The schema publishes the method once, under
+/// [`SessionSteer`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+///
+/// [`SessionSteerParams`] cannot gain fields in a minor, so the query that
+/// carries the attachments travels under this marker until the major.
+pub struct SessionSteerQueried;
+
+impl Method for SessionSteerQueried {
+    const NAME: &'static str = SESSION_STEER;
+    type Params = SessionSteerQuery;
+    type Result = SessionSteerResponse;
+}
+
 /// [`SESSION_ATTACH`] as the daemon reads and answers it, which
 /// [`crate::Client::request`] sends and decodes whole: [`SessionAttachQuery`]
 /// and [`SessionAttachAnswer`], where [`SessionAttach`] sends its
@@ -487,7 +506,8 @@ protocol! {
         SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
-        SessionSteer = SESSION_STEER: SessionSteerParams => SessionSteerResponse,
+        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+        SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         SessionAnswer = SESSION_ANSWER: SessionAnswerParams => SessionAnswerResponse,
         SessionAnswerQuestion = SESSION_ANSWER_QUESTION: SessionAnswerQuestionParams => SessionAnswerQuestionResponse,

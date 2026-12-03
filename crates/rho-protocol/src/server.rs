@@ -265,6 +265,23 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_STEER)
     }
 
+    /// Handles `rho/session/steer` as [`Self::steer_session`] does, with the
+    /// steer's attachments ([`SessionSteerQuery::attachments`]). By default,
+    /// [`Self::steer_session`] for a steer that carries none, and
+    /// [`crate::ErrorCode::InvalidParams`] for one that does, which such a
+    /// service does not take. A service that takes them names
+    /// [`DaemonFeature::SteerAttachments`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    fn steer_session_query(
+        &self,
+        query: SessionSteerQuery,
+    ) -> impl Future<Output = Result<SessionSteerResponse, RpcError>> + Send {
+        async move { self.steer_session(query.text_alone()?).await }
+    }
+
     /// Handles `rho/session/unsteer`: withdraw a steer the running turn has
     /// not applied yet, resolving with what became of it.
     fn unsteer_session(

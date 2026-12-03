@@ -107,7 +107,7 @@ def refuse_unknown_fields(document: dict) -> None:
 
 
 def cap_length(document: dict) -> None:
-    defs(document)["SessionSteerParams"]["properties"]["text"]["maxLength"] = 10
+    defs(document)["SessionSteerQuery"]["properties"]["text"]["maxLength"] = 10
 
 
 def reword(document: dict) -> None:
@@ -130,7 +130,7 @@ def reorder_option(document: dict) -> None:
 
 
 def unmodelled_keyword(document: dict) -> None:
-    defs(document)["SessionSteerParams"]["properties"]["text"]["if"] = {"type": "string"}
+    defs(document)["SessionSteerQuery"]["properties"]["text"]["if"] = {"type": "string"}
 
 
 def recursive_type(document: dict) -> None:
@@ -146,7 +146,7 @@ def narrow_through_all_of(document: dict) -> None:
 
 
 def cap_twice(document: dict) -> None:
-    text = defs(document)["SessionSteerParams"]["properties"]["text"]
+    text = defs(document)["SessionSteerQuery"]["properties"]["text"]
     text["maxLength"] = 10
     text["allOf"] = [{"maxLength": 3}]
 

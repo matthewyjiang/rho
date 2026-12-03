@@ -276,6 +276,13 @@ pub enum DaemonFeature {
     /// sends every item whole, and answers [`super::SESSION_TOOL_OUTPUT`]
     /// with [`crate::ErrorCode::MethodNotFound`].
     DeferredToolOutput,
+    /// It reads [`super::SessionSteerQuery`] for [`super::SESSION_STEER`]:
+    /// a steer's attachments join its text in the user message, or the
+    /// steer is refused as a prompt with them would be. An earlier daemon
+    /// ignores the field and steers with the text alone, or refuses the
+    /// steer with [`crate::ErrorCode::InvalidParams`], so a client sends
+    /// attachments only to a daemon that names this.
+    SteerAttachments,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
