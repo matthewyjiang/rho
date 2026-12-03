@@ -1,0 +1,310 @@
+//! The daemon's machine, as host calls read it for a person's frontend
+//! (`rho/host/*`; `docs/protocol.md`, "The daemon's machine"). Each call is
+//! logged with the connection and client that made it, since host calls
+//! read the user's files and environment outside any session's approvals.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use rho_protocol::{
+    methods::HOST_INFO, Caller, ClientEnvironment, ErrorCode, HostInfo, HostInfoParams, HostPath,
+    HostService, RpcError,
+};
+use tokio::sync::OnceCell;
+
+/// How long the login shell may take to print its environment.
+//
+// rho-ui gives its ssh setup, which runs the same `$SHELL -l -c env`, 30 s.
+// Here `zsh -l -c env` took 10 ms or less (5 runs), and 2.1 s over a fresh
+// ssh connection; 30 s catches a login profile that waits for input or a
+// home directory that hangs.
+const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
+
+/// What the login shell prints before its `env`, after whatever its login
+/// files print.
+const ENV_MARKER: &str = "--rho-login-environment--";
+
+/// The variables of the daemon's own environment a login shell starts
+/// with, as one sshd or login(1) starts would: who and where the user is,
+/// the locale, and where programs are. The rest of the daemon's
+/// environment, such as a session's depth or trust when an agent started
+/// the daemon, is the daemon's and never a login's. `HOME` and `SHELL` come
+/// from the passwd database.
+const LOGIN_VARIABLES: &[&str] = &[
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "TMPDIR",
+    "XDG_RUNTIME_DIR",
+];
+
+/// The daemon's machine.
+pub(super) struct Machine {
+    rho_home: PathBuf,
+    /// The user's home and login shell, as the passwd database names them,
+    /// which sshd starts too: an auto-started daemon's environment has no
+    /// `SHELL`. None on Windows, or when the lookup failed.
+    login: Option<Login>,
+    /// What the login shell printed the first time a call needed it, kept
+    /// until the daemon restarts. A shell that failed fast is asked again;
+    /// one that hung keeps its fallback, so no call waits on it twice.
+    login_environment: OnceCell<ClientEnvironment>,
+}
+
+/// Where the user logs in, and with what.
+#[derive(Clone)]
+struct Login {
+    home: PathBuf,
+    shell: PathBuf,
+}
+
+/// Why the login shell printed no environment.
+enum ShellFailed {
+    /// It ran past [`LOGIN_SHELL_DEADLINE`]: asking again would wait as long.
+    Hung,
+    Failed(String),
+}
+
+impl Machine {
+    /// The machine of the daemon whose home is `rho_home`.
+    pub(super) fn new(rho_home: &Path) -> Self {
+        #[cfg(unix)]
+        let login = match crate::daemon::login_account() {
+            Ok(account) => Some(Login {
+                home: account.home,
+                shell: account.shell,
+            }),
+            Err(error) => {
+                tracing::warn!("host info names no login shell: {error:#}");
+                None
+            }
+        };
+        #[cfg(not(unix))]
+        let login = None;
+        Self::with_login(rho_home, login)
+    }
+
+    fn with_login(rho_home: &Path, login: Option<Login>) -> Self {
+        Self {
+            rho_home: rho_home.to_path_buf(),
+            login,
+            login_environment: OnceCell::new(),
+        }
+    }
+
+    /// The environment a login shell starts with: what the user's login
+    /// shell printed or, when it failed, what it would have started from.
+    /// With no login shell, the daemon's own.
+    async fn login_environment(&self) -> ClientEnvironment {
+        let Some(login) = &self.login else {
+            return ClientEnvironment::of_this_process();
+        };
+        let read = self
+            .login_environment
+            .get_or_try_init(|| async {
+                match login_shell_environment(login).await {
+                    Ok(environment) => Ok(environment),
+                    Err(ShellFailed::Hung) => {
+                        tracing::warn!(
+                            shell = %login.shell.display(),
+                            "the login shell printed no environment within {} s, so host info gives the one it starts from until the daemon restarts",
+                            LOGIN_SHELL_DEADLINE.as_secs()
+                        );
+                        Ok(starting_environment(login))
+                    }
+                    Err(ShellFailed::Failed(why)) => Err(why),
+                }
+            })
+            .await;
+        match read {
+            Ok(environment) => environment.clone(),
+            Err(why) => {
+                tracing::warn!(
+                    shell = %login.shell.display(),
+                    "the login shell printed no environment, so host info gives the one it starts from: {why}"
+                );
+                starting_environment(login)
+            }
+        }
+    }
+}
+
+impl HostService for Machine {
+    async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
+        log_call(&caller, HOST_INFO);
+        let home = crate::paths::home_dir()
+            .or_else(|| Some(self.login.as_ref()?.home.clone()))
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    "neither the daemon's environment nor the passwd database names a home directory",
+                )
+            })?;
+        let shell = self
+            .login
+            .as_ref()
+            .map(|login| host_path(&login.shell))
+            .transpose()?;
+        Ok(HostInfo::new(
+            host_path(&home)?,
+            host_path(&self.rho_home)?,
+            self.login_environment().await,
+        )
+        .with_shell(shell))
+    }
+}
+
+/// Logs a host call: which, and who made it. The client names itself, so
+/// its name and version are quoted.
+fn log_call(caller: &Caller, method: &str) {
+    tracing::info!(
+        connection = ?caller.connection,
+        client = ?caller.client.name,
+        client_version = ?caller.client.version,
+        method,
+        "host call"
+    );
+}
+
+/// `path` as a host call spells it, if it is UTF-8.
+fn host_path(path: &Path) -> Result<HostPath, RpcError> {
+    path.to_str().map(HostPath::new).ok_or_else(|| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!(
+                "{} is not UTF-8, so a host call cannot name it",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// What a login shell for `login` starts with ([`LOGIN_VARIABLES`]).
+fn starting_variables(login: &Login) -> Vec<(OsString, OsString)> {
+    let mut variables: Vec<(OsString, OsString)> = LOGIN_VARIABLES
+        .iter()
+        .filter_map(|name| Some((OsString::from(name), std::env::var_os(name)?)))
+        .collect();
+    variables.push(("HOME".into(), login.home.clone().into()));
+    variables.push(("SHELL".into(), login.shell.clone().into()));
+    variables
+}
+
+/// [`starting_variables`] as a client sends them: a variable that is not
+/// UTF-8 is left out.
+fn starting_environment(login: &Login) -> ClientEnvironment {
+    starting_variables(login)
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// What `login`'s shell prints as its environment, after [`ENV_MARKER`],
+/// started in the home with only [`starting_variables`], as a login is.
+/// `env -0` would be easier to read, but macOS and the BSDs lack it.
+#[cfg(unix)]
+async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, ShellFailed> {
+    let script = format!("printf '\\n%s\\n' {ENV_MARKER}; env");
+    let child = tokio::process::Command::new(&login.shell)
+        .arg("-l")
+        .arg("-c")
+        .arg(script)
+        .env_clear()
+        .envs(starting_variables(login))
+        .current_dir(&login.home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        // Its own group, so whatever its login files started goes with it.
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| ShellFailed::Failed(format!("it did not start: {error}")))?;
+    let group = child.id();
+    let output = match tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output()).await {
+        Ok(output) => output.map_err(|error| ShellFailed::Failed(error.to_string()))?,
+        Err(_) => {
+            if let Some(group) = group.and_then(|group| libc::pid_t::try_from(group).ok()) {
+                // SAFETY: killpg takes no pointers; the group is the
+                // shell's, which it led until now.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+            }
+            return Err(ShellFailed::Hung);
+        }
+    };
+    if !output.status.success() {
+        return Err(ShellFailed::Failed(format!(
+            "it exited with {}",
+            output.status
+        )));
+    }
+    let marker = format!("\n{ENV_MARKER}\n");
+    let start = output
+        .stdout
+        .windows(marker.len())
+        .position(|window| window == marker.as_bytes())
+        .ok_or_else(|| ShellFailed::Failed("its output was cut short".to_owned()))?;
+    Ok(parse_env(&output.stdout[start + marker.len()..]))
+}
+
+#[cfg(not(unix))]
+async fn login_shell_environment(_: &Login) -> Result<ClientEnvironment, ShellFailed> {
+    Err(ShellFailed::Failed("no login shell here".to_owned()))
+}
+
+/// Reads `env`'s output: `NAME=value` lines, where a line that does not
+/// start with a word and `=` continues the value before it, which held a
+/// newline. Entries whose name isn't a variable's, such as the
+/// `BASH_FUNC_name%%=() {` lines of functions bash exports, are dropped
+/// with the lines that continue them, and so are values that are not
+/// UTF-8, which the wire cannot carry. A value whose own lines look like
+/// `NAME=value` reads wrong; `env` gives no way to tell. rho-ui reads the
+/// same over ssh the same way.
+fn parse_env(output: &[u8]) -> ClientEnvironment {
+    // Each variable's name and value, the value `None` once a line of it
+    // was not UTF-8.
+    let mut variables: Vec<(String, Option<String>)> = Vec::new();
+    let output = output.strip_suffix(b"\n").unwrap_or(output);
+    for line in output.split(|&byte| byte == b'\n') {
+        let line = std::str::from_utf8(line).ok();
+        match line.and_then(|line| line.split_once('=')) {
+            Some((name, value)) if !name.is_empty() && !name.contains(char::is_whitespace) => {
+                variables.push((name.to_owned(), Some(value.to_owned())));
+            }
+            _ => {
+                if let Some((_, value)) = variables.last_mut() {
+                    *value = value.take().zip(line).map(|(mut value, line)| {
+                        value.push('\n');
+                        value.push_str(line);
+                        value
+                    });
+                }
+            }
+        }
+    }
+    variables
+        .into_iter()
+        .filter(|(name, _)| is_name(name))
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
+}
+
+/// Whether `name` is a shell variable name: `[A-Za-z_][A-Za-z0-9_]*`.
+fn is_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[cfg(all(test, unix))]
+#[path = "machine_tests.rs"]
+mod tests;

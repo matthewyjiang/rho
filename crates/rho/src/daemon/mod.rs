@@ -47,6 +47,8 @@ pub(crate) use lock::{
     DaemonLock, LockHolder,
 };
 pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
+#[cfg(unix)]
+pub(crate) use platform::login_account;
 pub(crate) use platform::Stream as RawStream;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.

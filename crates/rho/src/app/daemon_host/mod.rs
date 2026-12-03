@@ -48,6 +48,7 @@ mod hooks_store;
 mod job_feed;
 mod jobs;
 mod logins;
+mod machine;
 mod mcp_probe;
 mod mcp_secrets;
 mod models;
@@ -157,6 +158,8 @@ pub(super) struct DaemonHost {
     store_environment: Option<CredentialStoreBackend>,
     /// The one-time keys `rho/sync/recipient` issued.
     sync: sync::SecretSync,
+    /// Answers host calls.
+    machine: machine::Machine,
 }
 
 /// What this daemon names in its hello: every [`DaemonFeature`] it does,
@@ -169,6 +172,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::StoppingNotice,
         DaemonFeature::JobChanges,
         DaemonFeature::SetupModels,
+        DaemonFeature::Host,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);
@@ -213,6 +217,7 @@ impl DaemonHost {
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
+            machine: machine::Machine::new(rho_home),
         }
     }
 
@@ -396,6 +401,10 @@ impl Service for DaemonHost {
 
     fn left(&self) {
         self.clients.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    fn host(&self) -> &impl rho_protocol::HostService {
+        &self.machine
     }
 
     fn left_connection(&self, connection: rho_protocol::ConnectionId) {

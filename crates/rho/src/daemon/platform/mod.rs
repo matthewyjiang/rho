@@ -75,4 +75,4 @@ pub(super) use imp::{
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
 #[cfg(unix)]
-pub(crate) use imp::{adopt, reap_exited_children, set_close_on_exec};
+pub(crate) use imp::{adopt, login_account, reap_exited_children, set_close_on_exec};
