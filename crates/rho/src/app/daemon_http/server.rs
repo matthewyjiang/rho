@@ -72,18 +72,66 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
     fn connect(&self) -> BoxFuture<anyhow::Result<Self::Stream>>;
 }
 
-/// How the HTTP server loads the active bearer token set on each upgrade.
+/// How the HTTP server loads the active bearer token set: on each upgrade,
+/// and again for each open WebSocket whenever the set may have changed, so
+/// a revoked or rotated token's WebSockets close.
 pub(super) trait TokenLoader: Send + Sync + 'static {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>>;
+
+    /// Resolves once the set may have changed since this was called.
+    fn changed(&self) -> BoxFuture<()>;
 }
 
-/// Production loader: reads the credential store fresh on every request so
-/// rotations and revocations apply immediately.
+/// How often each open WebSocket reads the token set again, which bounds
+/// how long a revoked or rotated token's WebSockets stay open.
+//
+// A person who revokes a token expects it cut off by the time they look
+// again, and `rho daemon token revoke` says within how long. A read of the
+// set took 16 µs from the file credential store and 0.52 ms from the OS
+// one through gnome-keyring (200 reads each, one Linux machine), so a
+// hundred open WebSockets spend about 10 ms a second on it at most.
+pub(super) const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Production loader: reads the credential store fresh each time, since
+/// `rho daemon token` changes it from another process, which tells this one
+/// nothing.
 struct StoreTokenLoader;
 
 impl TokenLoader for StoreTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
         Box::pin(token_store::load_fresh::<DaemonTokenSet>())
+    }
+
+    fn changed(&self) -> BoxFuture<()> {
+        Box::pin(tokio::time::sleep(RECHECK_INTERVAL))
+    }
+}
+
+/// Resolves once `presented` no longer authenticates: its token was revoked
+/// or rotated. A set that cannot be read keeps the WebSocket open until a
+/// later read says otherwise, which it logs once; new upgrades are refused
+/// meanwhile.
+async fn until_revoked(tokens: &impl TokenLoader, presented: &str) {
+    let mut unreadable = false;
+    loop {
+        tokens.changed().await;
+        match tokens.load().await {
+            Ok(set) if set.authenticate(presented).is_some() => {}
+            Ok(_) => return,
+            Err(error) => {
+                if !unreadable {
+                    eprintln!(
+                        "rho daemon serve: could not read the daemon HTTP tokens, so a revoked token's open WebSockets stay open until they can be read: {error:#}"
+                    );
+                }
+                unreadable = true;
+                continue;
+            }
+        }
+        if unreadable {
+            eprintln!("rho daemon serve: the daemon HTTP tokens can be read again");
+            unreadable = false;
+        }
     }
 }
 
@@ -351,7 +399,8 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
                     Some(websocket_config()),
                 )
                 .await;
-                relay_websocket(ws, daemon_stream, &state.host_env, draining).await;
+                let revoked = until_revoked(&state.tokens, &presented);
+                relay_websocket(ws, daemon_stream, &state.host_env, draining, revoked).await;
                 tracing::debug!(token = %token_name, "daemon WebSocket client disconnected");
             }
             Err(error) => {

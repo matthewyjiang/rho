@@ -17,7 +17,11 @@ use rho_protocol::{
     SessionNewResponse, SessionOptions, SettingsService, StatusParams, StoreSelectedBy, StreamId,
     Subscription, PROTOCOL_VERSION,
 };
-use tokio::{io::DuplexStream, net::TcpListener, sync::oneshot};
+use tokio::{
+    io::DuplexStream,
+    net::TcpListener,
+    sync::{oneshot, Notify},
+};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{
@@ -201,14 +205,31 @@ impl DaemonConnector for InMemoryConnector {
     }
 }
 
+/// Hands out the shared set, and says it changed whenever a test notifies
+/// `changes`, as the production loader says every few seconds.
 struct SharedTokenLoader {
     tokens: Arc<Mutex<DaemonTokenSet>>,
+    changes: Arc<Notify>,
+}
+
+impl SharedTokenLoader {
+    fn new(tokens: Arc<Mutex<DaemonTokenSet>>) -> Self {
+        Self {
+            tokens,
+            changes: Arc::default(),
+        }
+    }
 }
 
 impl TokenLoader for SharedTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
         let snapshot = self.tokens.lock().unwrap().clone();
         Box::pin(async move { Ok(snapshot) })
+    }
+
+    fn changed(&self) -> BoxFuture<()> {
+        let changes = Arc::clone(&self.changes);
+        Box::pin(async move { changes.notified().await })
     }
 }
 
@@ -217,6 +238,8 @@ struct TestHarness {
     secret: String,
     daemon: Arc<FakeDaemon>,
     tokens: Arc<Mutex<DaemonTokenSet>>,
+    /// Tells the server's open WebSockets the token set changed.
+    token_changes: Arc<Notify>,
     shutdown: oneshot::Sender<()>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -234,6 +257,8 @@ impl TestHarness {
             ("PATH".to_owned(), "/host/bin".to_owned()),
             ("HOST_ONLY".to_owned(), "yes".to_owned()),
         ]);
+        let loader = SharedTokenLoader::new(Arc::clone(&tokens));
+        let token_changes = Arc::clone(&loader.changes);
         let state = ServerState::new(
             ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
                 .into_iter()
@@ -244,9 +269,7 @@ impl TestHarness {
             InMemoryConnector {
                 service: Arc::clone(&daemon),
             },
-            SharedTokenLoader {
-                tokens: Arc::clone(&tokens),
-            },
+            loader,
         );
         let server = tokio::spawn(async move {
             accept_until(&listener, &state, async {
@@ -259,6 +282,7 @@ impl TestHarness {
             secret,
             daemon,
             tokens,
+            token_changes,
             shutdown,
             server,
         }
@@ -506,6 +530,53 @@ async fn rho_protocol_client_runs_rpc_and_notifications_over_websocket() {
     harness.stop().await;
 }
 
+// Covers: revoking a token, or rotating it, closes its open WebSockets
+// with `Policy` once the server reads the set again, and leaves another
+// token's WebSocket serving.
+// Owner: daemon_http::server token re-check + bridge close.
+#[tokio::test]
+async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
+    let harness = TestHarness::start().await;
+    let (rotated_secret, kept_secret) = {
+        let mut tokens = harness.tokens.lock().unwrap();
+        (
+            tokens.rotate("rotated").unwrap(),
+            tokens.rotate("kept").unwrap(),
+        )
+    };
+    let (revoked, _notifications, revoked_closed) =
+        connect_client(authorized_request(harness.addr, &harness.secret)).await;
+    let (rotated, _rotated_notifications, rotated_closed) =
+        connect_client(authorized_request(harness.addr, &rotated_secret)).await;
+    let (kept, _kept_notifications, _) =
+        connect_client(authorized_request(harness.addr, &kept_secret)).await;
+    // A round trip each: every relay now waits on the token set's changes.
+    for client in [&revoked, &rotated, &kept] {
+        client
+            .request::<methods::Status>(&StatusParams {})
+            .await
+            .unwrap();
+    }
+
+    {
+        let mut tokens = harness.tokens.lock().unwrap();
+        assert!(tokens.revoke("test-client"));
+        tokens.rotate("rotated").unwrap();
+    }
+    harness.token_changes.notify_waiters();
+
+    for closed in [revoked_closed, rotated_closed] {
+        assert_eq!(
+            closed.await.unwrap().map(|frame| frame.code),
+            Some(CloseCode::Policy)
+        );
+    }
+    kept.request::<methods::Status>(&StatusParams {})
+        .await
+        .unwrap();
+    harness.stop().await;
+}
+
 // Covers: non-Rust clients sending binary WebSocket frames are closed cleanly
 // with CloseCode::Unsupported (1003).
 // Owner: daemon_http::bridge.
@@ -559,9 +630,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         Vec::new(),
         ClientEnvironment::default(),
         InMemoryConnector { service: daemon },
-        SharedTokenLoader {
-            tokens: Arc::new(Mutex::new(set)),
-        },
+        SharedTokenLoader::new(Arc::new(Mutex::new(set))),
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();
     let server = tokio::spawn({

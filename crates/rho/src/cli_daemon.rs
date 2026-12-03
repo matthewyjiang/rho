@@ -115,7 +115,8 @@ pub struct DaemonServeArgs {
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum DaemonTokenCommand {
     /// Create token NAME, or give it a new secret, and print the secret once.
-    /// The old secret stops working at once.
+    /// The old secret stops working at once: a running bridge closes its
+    /// open WebSockets within 5 seconds.
     ///
     /// A daemon HTTP token grants full user-level daemon protocol access
     /// (opening sessions in any workspace, answering approvals, and editing
@@ -132,8 +133,7 @@ pub enum DaemonTokenCommand {
         json: bool,
     },
     /// Delete token NAME; new connections presenting it are refused at once.
-    /// Open WebSockets stay connected until they close or the bridge
-    /// restarts.
+    /// A running bridge closes its open WebSockets within 5 seconds.
     Revoke {
         #[arg(value_name = "NAME")]
         name: String,
