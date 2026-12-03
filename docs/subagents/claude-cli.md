@@ -172,6 +172,15 @@ Delegated runs are served no tools of Rho's. A [daemon session that runs on Clau
 
 Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answers v1. The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the stop reason that ends the turn (on v2, the session's `idle` state), not the exit code.
 
+### Background work
+
+Claude can leave work running after its turn, such as a Bash command or a subagent started in the background, and starts a turn of its own to report each one as it ends. On ACP v2, Rho keeps the adapter running until that work has reported: the turns Claude starts on its own count as the run's turns, and the last one's reply is the run's answer. Two limits apply, and both are tripwires:
+
+- **Background work budget, 10 minutes** after the prompted turn ends. This is the longest a foreground Bash command may run in Claude Code 2.1.334 (`BASH_MAX_TIMEOUT_MS`, default 600000 ms). When work is still running at that point, such as a dev server that never exits, Rho stops the agent. A notice names the budget, its limit and what was still running, and the run keeps the last reply.
+- **Follow-up wait, 30 seconds** after the last background item ends, for the turn that reports it. Measured against claude-agent-acp 0.114.0, that turn started 0.49 to 0.75 s after the work ended. A model that read the result during its turn starts no report, so such a run ends 30 seconds after its work does.
+
+A parent message that arrives while Rho waits goes to Claude as the next turn, and cancelling stops the run at once. On ACP v1 the adapter reports no background work, so Rho ends the run with the prompted turn.
+
 Rho does not check sign-in before a run. A signed-out or expired login fails the run at the prompt with `Authentication required`; run `/login claude-code`.
 
 ### Parent messages
@@ -213,6 +222,8 @@ Workflow plans freeze the resolved `claude-agent-acp` executable with no argumen
 ## Protocol facts
 
 Recorded 2026-12-03 against claude-agent-acp 0.114.0 on ACP v2 (Agent SDK 0.3.333, bundled Claude Code 2.1.334):
+
+- Every root `state_update` lists background work in `background`: a background command as its `terminal`, a background subagent as its `subagent`. As each one ends, Claude starts a turn of its own (`running`, its reply, then `idle`). The `running` comes with that turn's first output, 0.49 to 0.75 s after the work ended (Haiku, Sonnet and Opus).
 
 - A new session starts in the mode your Claude settings name, which can be `bypassPermissions`. The mode is the `mode` config option, so Rho sets it with `session/set_config_option` and checks the agent reports it before the first prompt.
 - A permission ask carries its own `title` and asks about its tool call as its `subject`. A tool call names its tool in `name`, where v1 put it in `_meta.claudeCode.toolName`.
