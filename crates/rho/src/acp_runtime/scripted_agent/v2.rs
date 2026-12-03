@@ -4,7 +4,7 @@
 //! the updates it plays between the prompt's acknowledgement and an `idle`
 //! state.
 
-use super::{fake_error, record_request, Record, Signal};
+use super::{fake_error, record_request, send_mcp, Record, Signal};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v2::{schema as v2, ConnectionTo, Responder},
@@ -63,8 +63,15 @@ pub(crate) enum V2Step {
     /// `cancelled`.
     Hang,
     /// Ask permission, to allow or reject once, for what `title` names,
-    /// recording the answer.
-    Permission { title: String },
+    /// about the tool call `call` when set, recording the answer.
+    Permission {
+        title: String,
+        #[serde(default)]
+        call: Option<Box<v2::ToolCallUpdate>>,
+    },
+    /// Send `mcp/message` with `envelope`, its placeholders filled as the
+    /// v1 dialect's [`super::Step::Mcp`], recording the reply.
+    Mcp { envelope: serde_json::Value },
 }
 
 /// Parse an update the way the wire does, as the v1 dialect does: inside
@@ -267,29 +274,40 @@ async fn play_turn(
                 cancelled.cancelled().await;
                 return cx.send_notification(idle(Some(v2::StopReason::Cancelled)));
             }
-            V2Step::Permission { title } => {
-                let answer = cx
-                    .send_request(v2::RequestPermissionRequest::new(
-                        SESSION.to_owned(),
-                        title,
-                        vec![
-                            v2::PermissionOption::new(
-                                "allow",
-                                "Allow",
-                                v2::PermissionOptionKind::AllowOnce,
-                            ),
-                            v2::PermissionOption::new(
-                                "reject",
-                                "Reject",
-                                v2::PermissionOptionKind::RejectOnce,
-                            ),
-                        ],
+            V2Step::Permission { title, call } => {
+                let subject = call.map(|call| {
+                    v2::RequestPermissionSubject::ToolCall(Box::new(
+                        v2::ToolCallPermissionSubject::new(*call),
                     ))
+                });
+                let answer = cx
+                    .send_request(
+                        v2::RequestPermissionRequest::new(
+                            SESSION.to_owned(),
+                            title,
+                            vec![
+                                v2::PermissionOption::new(
+                                    "allow",
+                                    "Allow",
+                                    v2::PermissionOptionKind::AllowOnce,
+                                ),
+                                v2::PermissionOption::new(
+                                    "reject",
+                                    "Reject",
+                                    v2::PermissionOptionKind::RejectOnce,
+                                ),
+                            ],
+                        )
+                        .subject(subject),
+                    )
                     .block_task()
                     .await?;
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
                 );
+            }
+            V2Step::Mcp { envelope } => {
+                send_mcp(&cx.clone().into_raw(), &record, vec![envelope], SESSION).await?;
             }
         }
     }

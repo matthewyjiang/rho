@@ -413,7 +413,13 @@ impl ScriptedAgent {
                         if let Some(script) = stdio_script {
                             stdio_mcp::start(&stdio, &record, &servers, script).await?;
                         }
-                        send_mcp(&connection, &record, setup_mcp, "scripted-session").await?;
+                        send_mcp(
+                            &connection.clone().into_raw(),
+                            &record,
+                            setup_mcp,
+                            "scripted-session",
+                        )
+                        .await?;
                         responder.respond(response)
                     })
                 },
@@ -563,7 +569,7 @@ impl ScriptedAgent {
 /// Sends `envelopes` as `mcp/message` requests to the server the last
 /// session setup declared, in order, recording each reply.
 async fn send_mcp(
-    cx: &ConnectionTo<Client>,
+    cx: &agent_client_protocol::ConnectionTo<Client>,
     record: &Mutex<Record>,
     envelopes: Vec<Value>,
     session: &str,
@@ -747,7 +753,7 @@ async fn play_turn(
             }
             Step::Mcp { envelope } => {
                 let session = request.session_id.to_string();
-                send_mcp(&cx, &record, vec![envelope], &session).await?;
+                send_mcp(&cx.clone().into_raw(), &record, vec![envelope], &session).await?;
             }
             Step::StdioMcp { message } => stdio_mcp::send(&stdio, &record, vec![message]).await,
             Step::Stop { reason } => {

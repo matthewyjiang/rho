@@ -349,6 +349,7 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
             V2Step::Running,
             V2Step::Permission {
                 title: "Edit a.txt".into(),
+                call: None,
             },
             V2Step::Hang,
         ]],
