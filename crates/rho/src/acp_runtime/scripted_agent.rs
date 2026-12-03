@@ -33,10 +33,14 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 
 mod stdio_mcp;
+mod v2;
 use stdio_mcp::SharedStdio;
 #[cfg(test)]
 pub(crate) use stdio_mcp::StdioMcp;
 pub(crate) use stdio_mcp::StdioMcpScript;
+pub(crate) use v2::V2Script;
+#[cfg(test)]
+pub(crate) use v2::V2Step;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Script {
@@ -101,6 +105,10 @@ pub(crate) struct Script {
     /// stdio bridge.
     #[serde(default)]
     pub(crate) stdio_mcp: Option<StdioMcpScript>,
+    /// Speak ACP v2 only, as this script says, instead of v1: everything
+    /// above is the v1 dialect's.
+    #[serde(default)]
+    pub(crate) v2: Option<V2Script>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -272,6 +280,9 @@ impl ScriptedAgent {
             record,
             signals,
         } = self;
+        if let Some(v2) = script.v2 {
+            return v2::run(v2, record, signals, transport).await;
+        }
         let closed = RunCancellation::new();
         let cancelled = RunCancellation::new();
         let initialize_record = Arc::clone(&record);

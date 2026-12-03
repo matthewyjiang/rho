@@ -43,8 +43,7 @@ use agent_client_protocol::{
         McpError, McpServer, McpServerAcp, McpServerAcpId, MessageMcpRequest, MessageMcpResponse,
         SessionId, SessionUpdate, ToolCallId,
     },
-    v1::ConnectionTo,
-    Agent, Error, Protocol, Responder, UntypedMessage,
+    Agent, ConnectionTo, Error, Protocol, Responder, UntypedMessage,
 };
 use futures_util::future::BoxFuture;
 use rho_tools::cancellation::RunCancellation;

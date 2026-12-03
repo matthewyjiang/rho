@@ -1,0 +1,456 @@
+//! The run boundary on ACP v2: setup and the mode fence, the turn that ends
+//! with the session's `idle` state, cancel, resume, and the fallback to v1
+//! for an agent that answers v1.
+
+use super::{
+    policy::{AcpProtocol, SessionConfigChoice},
+    scripted_agent::{Record, Script, ScriptedAgent, Step, V2Script, V2Step},
+    session::{run_on_channel, run_on_channels},
+    test_support::*,
+};
+use crate::{run_artifacts::AttachmentEvent, subagent::RunState};
+use agent_client_protocol::{
+    v1::schema::{ContentChunk, SessionUpdate, StopReason},
+    v2::schema as v2,
+    Channel,
+};
+use pretty_assertions::assert_eq;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+/// A select option `id` currently `current`, offering `values`.
+fn select(id: &str, current: &str, values: &[&str]) -> v2::SessionConfigOption {
+    v2::SessionConfigOption::select(
+        id.to_owned(),
+        id,
+        current.to_owned(),
+        values
+            .iter()
+            .map(|value| v2::SessionConfigSelectOption::new(value.to_string(), *value))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// A select option `id` currently `current`, offering `values` in one
+/// group, as v2 names groups (`groupId`).
+fn grouped(id: &str, current: &str, values: &[&str]) -> v2::SessionConfigOption {
+    let values = values
+        .iter()
+        .map(|value| v2::SessionConfigSelectOption::new(value.to_string(), *value))
+        .collect();
+    v2::SessionConfigOption::select(
+        id.to_owned(),
+        id,
+        current.to_owned(),
+        vec![v2::SessionConfigSelectGroup::new("all", "All", values)],
+    )
+}
+
+/// The mode option claude-agent-acp 0.114.0 offers, starting where the
+/// user's own Claude settings put it.
+fn mode(current: &str) -> v2::SessionConfigOption {
+    select("mode", current, &["default", "plan", "bypassPermissions"])
+        .category(v2::SessionConfigOptionCategory::Mode)
+}
+
+fn text(text: &str) -> V2Step {
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::AgentMessageChunk(v2::ContentChunk::new(
+            text.to_owned().into(),
+            "message",
+        ))),
+    }
+}
+
+fn idle() -> V2Step {
+    V2Step::Idle {
+        stop_reason: Some(v2::StopReason::EndTurn),
+    }
+}
+
+fn v2_script(config_options: Vec<v2::SessionConfigOption>, turns: Vec<Vec<V2Step>>) -> Script {
+    Script {
+        v2: Some(V2Script {
+            config_options,
+            turns,
+            ..V2Script::default()
+        }),
+        ..Script::default()
+    }
+}
+
+/// A policy that asks for v2, fencing `mode`.
+fn policy(dir: &std::path::Path, mode: Option<&str>) -> TestPolicy {
+    let mut policy = TestPolicy::new(dir);
+    policy.protocol = AcpProtocol::V2;
+    policy.mode = mode.map(str::to_owned);
+    policy
+}
+
+async fn exercise(dir: &std::path::Path, policy: TestPolicy, script: Script) -> Arc<Mutex<Record>> {
+    let (client, agent) = Channel::duplex();
+    let (fake, record, _signals) = ScriptedAgent::new(script);
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (client, agent) = tokio::join!(
+            run_on_channel(request(dir, None), policy, client),
+            fake.run(agent)
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
+    record
+}
+
+/// Each request's method, and the params of the setup ones a test reads.
+fn methods(record: &Mutex<Record>) -> Vec<Value> {
+    record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .map(|request| match request["method"].as_str().unwrap() {
+            "initialize" => json!(["initialize", request["params"]["protocolVersion"]]),
+            "session/set_config_option" => json!([
+                "session/set_config_option",
+                request["params"]["configId"],
+                request["params"]["value"]
+            ]),
+            "session/resume" => json!(["session/resume", request["params"].get("replayFrom")]),
+            method => json!([method]),
+        })
+        .collect()
+}
+
+// Covers: on v2 the run fences the session's mode, the config option of
+// category `mode`, before it prompts, since a new session starts in the mode
+// the user's own Claude settings name. The options the agent reported
+// while it set up, before rho set the mode, do not fail the run, and a
+// config choice offered in groups is set like any other. The turn ends with
+// the `idle` state after its work, not with the prompt's acknowledgement.
+// Owner: ACP runtime setup and turn boundary.
+#[tokio::test]
+async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut policy = policy(dir.path(), Some("default"));
+    policy.config = vec![SessionConfigChoice {
+        id: "model".to_owned().into(),
+        value: "haiku".to_owned().into(),
+    }];
+    let record = exercise(
+        dir.path(),
+        policy,
+        v2_script(
+            vec![
+                mode("bypassPermissions"),
+                grouped("model", "opus", &["opus", "haiku"]),
+            ],
+            vec![vec![V2Step::Running, text("answer"), idle()]],
+        ),
+    )
+    .await;
+    let (status, events) = read_artifacts(dir.path());
+    assert_eq!(
+        (
+            status.state,
+            status.runtime_session_id,
+            status.result,
+            status.turns,
+            terminal_events(&events)
+        ),
+        (
+            RunState::Ok,
+            Some("scripted-session".into()),
+            Some("answer".into()),
+            1,
+            vec![AttachmentEvent::Completed]
+        )
+    );
+    assert_eq!(
+        methods(&record),
+        vec![
+            json!(["initialize", 2]),
+            json!(["session/new"]),
+            json!(["session/set_config_option", "mode", "default"]),
+            json!(["session/set_config_option", "model", "haiku"]),
+            json!(["session/prompt"]),
+        ]
+    );
+    let record = record.lock().unwrap();
+    // Each value is a select's, which v2 tags.
+    assert_eq!(
+        record.requests[2]["params"]["type"],
+        json!("id"),
+        "{:?}",
+        record.requests[2]
+    );
+}
+
+// Covers: the v2 mode fence fails closed. A session without a mode option,
+// one that does not offer the policy's mode, an agent that keeps another
+// mode when asked, and one that moves the mode mid-turn each fail the run;
+// none of the first three ever prompts.
+// Owner: ACP runtime setup and turn boundary. Only diagnostic context is checked.
+#[tokio::test]
+async fn v2_mode_fence_fails_closed() {
+    let sticky = |options, turns| {
+        let mut script = v2_script(options, turns);
+        script.v2.as_mut().unwrap().sticky_config = vec!["mode".into()];
+        script
+    };
+    let moved = v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(vec![mode(
+        "bypassPermissions",
+    )]));
+    let cases = [
+        (
+            v2_script(vec![select("model", "opus", &["opus"])], vec![]),
+            "required mode `default`",
+            "category `mode`",
+            false,
+        ),
+        (
+            v2_script(
+                vec![select("mode", "bypassPermissions", &["bypassPermissions"])
+                    .category(v2::SessionConfigOptionCategory::Mode)],
+                vec![],
+            ),
+            "session/set_config_option `mode`",
+            "value `default` is not advertised",
+            false,
+        ),
+        (
+            sticky(vec![mode("bypassPermissions")], vec![]),
+            "acp",
+            "agent is in mode `bypassPermissions`, not required mode `default`",
+            false,
+        ),
+        (
+            v2_script(
+                vec![mode("default")],
+                vec![vec![
+                    V2Step::Running,
+                    V2Step::Update {
+                        session: None,
+                        update: Box::new(moved),
+                    },
+                    text("edited anyway"),
+                    idle(),
+                ]],
+            ),
+            "acp",
+            "agent is in mode `bypassPermissions`, not required mode `default`",
+            true,
+        ),
+    ];
+    for (script, step, detail, prompted) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let record = exercise(dir.path(), policy(dir.path(), Some("default")), script).await;
+        let (status, events) = read_artifacts(dir.path());
+        let error = status.error.unwrap();
+        assert!(
+            error.contains(step) && error.contains(detail),
+            "required ACP diagnostic context: {error}"
+        );
+        assert_eq!(
+            (status.state, terminal_events(&events)),
+            (RunState::Error, vec![AttachmentEvent::Failed(error)])
+        );
+        let prompts = methods(&record).contains(&json!(["session/prompt"]));
+        assert_eq!(
+            (prompts, status.runtime_session_id.is_some()),
+            (prompted, prompted),
+            "{detail}"
+        );
+    }
+}
+
+// Covers: a v2 turn the agent ends with an `error` stop fails the run with
+// the agent's own account of the failure, and still counts as a turn.
+// Owner: ACP runtime turn boundary. Only diagnostic context is checked.
+#[tokio::test]
+async fn v2_error_stop_fails_the_run_with_the_agents_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut failure = v2::Error::internal_error();
+    failure.message = "Claude Code stopped".into();
+    let failed = V2Step::Idle {
+        stop_reason: Some(v2::StopReason::Error(
+            v2::ErrorStopReason::new().error(failure),
+        )),
+    };
+    exercise(
+        dir.path(),
+        policy(dir.path(), None),
+        v2_script(vec![], vec![vec![V2Step::Running, failed]]),
+    )
+    .await;
+    let (status, _) = read_artifacts(dir.path());
+    let error = status.error.unwrap_or_default();
+    assert!(
+        error.contains("Claude Code stopped"),
+        "the agent's account of the failure: {error}"
+    );
+    assert_eq!((status.state, status.turns), (RunState::Error, 1));
+}
+
+// Covers: a v2 resume asks for no replay, since rho keeps its own
+// transcript, and the `idle` state the agent sends as it resumes, before
+// the prompt's work starts, does not end the turn.
+// Owner: ACP runtime setup and turn boundary.
+#[tokio::test]
+async fn v2_resume_replays_nothing_and_its_idle_snapshot_ends_no_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = request(dir.path(), None);
+    request.overrides.resume = Some("scripted-session".into());
+    let (client, agent) = Channel::duplex();
+    let (fake, record, _signals) = ScriptedAgent::new(v2_script(
+        vec![],
+        vec![vec![V2Step::Running, text("resumed"), idle()]],
+    ));
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (client, agent) = tokio::join!(
+            run_on_channel(request, policy(dir.path(), None), client),
+            fake.run(agent)
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
+    let (status, _) = read_artifacts(dir.path());
+    assert_eq!(
+        (status.state, status.result),
+        (RunState::Ok, Some("resumed".into()))
+    );
+    assert_eq!(
+        methods(&record),
+        vec![
+            json!(["initialize", 2]),
+            json!(["session/resume", null]),
+            json!(["session/prompt"]),
+        ]
+    );
+}
+
+// Covers: a cancel during a v2 turn sends `session/cancel` and the run
+// stops at the agent's `cancelled` idle; an ask for permission, which the
+// v2 client does not put to anyone, is declined rather than approved.
+// Owner: ACP runtime turn boundary.
+#[tokio::test]
+async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = request(dir.path(), None);
+    let cancellation = request.cancellation.clone();
+    let (client, agent) = Channel::duplex();
+    let (fake, record, mut signals) = ScriptedAgent::new(v2_script(
+        vec![],
+        vec![vec![
+            V2Step::Running,
+            V2Step::Permission {
+                title: "Edit a.txt".into(),
+            },
+            V2Step::Hang,
+        ]],
+    ));
+    tokio::time::timeout(TEST_BUDGET, async {
+        let cancel = async {
+            while let Some(signal) = signals.recv().await {
+                if signal == super::scripted_agent::Signal::Waiting {
+                    cancellation.cancel();
+                    break;
+                }
+            }
+        };
+        let (client, agent, ()) = tokio::join!(
+            run_on_channel(request, policy(dir.path(), None), client),
+            fake.run(agent),
+            cancel
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
+    let (status, events) = read_artifacts(dir.path());
+    assert_eq!(
+        (status.state, terminal_events(&events)),
+        (RunState::Stopped, vec![AttachmentEvent::Cancelled])
+    );
+    let record = record.lock().unwrap();
+    assert_eq!(
+        record.replies,
+        vec![json!({
+            "method": "session/request_permission",
+            "result": {"outcome": {"outcome": "cancelled"}}
+        })]
+    );
+    assert!(record
+        .requests
+        .iter()
+        .any(|request| request["method"] == "session/cancel"));
+}
+
+// Covers: an agent that answers v1 to rho's v2 `initialize` is started
+// again and runs on v1, so an older agent still works.
+// Owner: ACP runtime protocol negotiation.
+#[tokio::test]
+async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let v1_script = Script {
+        turns: vec![vec![
+            Step::Update {
+                update: Box::new(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    "from v1".to_owned().into(),
+                ))),
+            },
+            Step::Stop {
+                reason: StopReason::EndTurn,
+            },
+        ]],
+        ..Script::default()
+    };
+    let mut agents = Vec::new();
+    let mut records = Vec::new();
+    let connect = || {
+        let (client, agent) = Channel::duplex();
+        let (fake, record, _signals) = ScriptedAgent::new(v1_script.clone());
+        records.push(record);
+        agents.push(tokio::spawn(fake.run(agent)));
+        client
+    };
+    tokio::time::timeout(
+        TEST_BUDGET,
+        run_on_channels(request(dir.path(), None), policy(dir.path(), None), connect),
+    )
+    .await
+    .expect("ACP runtime finished")
+    .unwrap();
+    for agent in agents {
+        tokio::time::timeout(TEST_BUDGET, agent)
+            .await
+            .expect("agent finished")
+            .unwrap()
+            .unwrap();
+    }
+    let (status, _) = read_artifacts(dir.path());
+    assert_eq!(
+        (status.state, status.result),
+        (RunState::Ok, Some("from v1".into()))
+    );
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| methods(record))
+            .collect::<Vec<_>>(),
+        // The SDK hands a v1 agent rho's v2 `initialize` as v1.
+        vec![
+            vec![json!(["initialize", 1])],
+            vec![
+                json!(["initialize", 1]),
+                json!(["session/new"]),
+                json!(["session/prompt"])
+            ],
+        ]
+    );
+}

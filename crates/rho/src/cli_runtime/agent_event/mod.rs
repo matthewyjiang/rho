@@ -19,8 +19,10 @@ pub(crate) enum AgentEvent {
     /// One ACP session update, verbatim. Boxed because `SessionUpdate` dwarfs
     /// the other variants; build it with `AgentEvent::from(update)`.
     Update(Box<SessionUpdate>),
-    /// A prompt turn ended; the driver owns terminal classification.
-    TurnEnded(StopReason),
+    /// A prompt turn ended; the driver owns terminal classification. `None`
+    /// for an end v1 has no stop reason for, such as a v2 turn the agent
+    /// ended with an error.
+    TurnEnded(Option<StopReason>),
     /// Fail-soft diagnostic for drift, decoding, or unsupported events.
     Notice(String),
     /// The agent announced a call of a tool the run serves it

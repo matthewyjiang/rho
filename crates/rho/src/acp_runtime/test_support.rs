@@ -2,7 +2,7 @@
 
 use super::{
     permission::PermissionDecision,
-    policy::{AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice},
+    policy::{AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice},
     AcpSessionRequest,
 };
 use crate::{
@@ -39,6 +39,7 @@ pub(super) struct TestPolicy {
     pub(super) config: Vec<SessionConfigChoice>,
     pub(super) argv: Vec<OsString>,
     pub(super) env: Vec<(OsString, OsString)>,
+    pub(super) protocol: AcpProtocol,
 }
 
 impl TestPolicy {
@@ -52,6 +53,7 @@ impl TestPolicy {
             config: vec![],
             argv: vec![],
             env: vec![],
+            protocol: AcpProtocol::V1,
         }
     }
 }
@@ -84,6 +86,9 @@ impl AcpAgentPolicy for TestPolicy {
     }
     fn log_path(&self, output: &Path) -> PathBuf {
         output.with_file_name("fake.stderr.log")
+    }
+    fn protocol(&self) -> AcpProtocol {
+        self.protocol
     }
     fn auth_method(&self, _advertised: &[AuthMethod]) -> Option<AuthMethodId> {
         self.auth.clone().map(AuthMethodId::new)

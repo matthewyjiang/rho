@@ -1,6 +1,9 @@
 //! Bounded setup steps. Prompt turns themselves have no runtime time limit.
 
-use super::{person::Attendance, policy::AcpAgentPolicy};
+use super::{
+    person::Attendance,
+    policy::{AcpAgentPolicy, SessionConfigChoice},
+};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
@@ -212,33 +215,11 @@ pub(super) async fn require_config<P: AcpAgentPolicy>(
     let choices = policy.lock().expect("ACP policy").session_config();
     let mut options = created.config_options.cloned().unwrap_or_default();
     for choice in choices {
-        let step = format!("session/set_config_option `{}`", choice.id);
-        let Some((current, values)) = options
-            .iter()
-            .find(|option| option.id == choice.id)
-            .and_then(select_state)
-        else {
-            return Err(error(format!(
-                "acp: {step}: the agent does not advertise select option `{}`",
-                choice.id
-            )));
-        };
-        if !values.contains(&&choice.value) {
-            let available = values
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(error(format!(
-                "acp: {step}: value `{}` is not advertised (available: {available})",
-                choice.value
-            )));
-        }
-        if *current == choice.value {
+        if !needs_setting(&options, &choice)? {
             continue;
         }
         options = bounded(
-            &step,
+            &config_step(&choice),
             session
                 .connection()
                 .send_request(SetSessionConfigOptionRequest::new(
@@ -254,9 +235,45 @@ pub(super) async fn require_config<P: AcpAgentPolicy>(
     Ok(())
 }
 
+/// The setup step that sets `choice`, as errors name it.
+pub(super) fn config_step(choice: &SessionConfigChoice) -> String {
+    format!("session/set_config_option `{}`", choice.id)
+}
+
+/// Whether `choice` must be set: `false` when it is already current. Fails
+/// when `options`, the agent's current select options, do not offer it.
+pub(super) fn needs_setting(
+    options: &[SessionConfigOption],
+    choice: &SessionConfigChoice,
+) -> Result<bool, Error> {
+    let step = config_step(choice);
+    let Some((current, values)) = options
+        .iter()
+        .find(|option| option.id == choice.id)
+        .and_then(select_state)
+    else {
+        return Err(error(format!(
+            "acp: {step}: the agent does not advertise select option `{}`",
+            choice.id
+        )));
+    };
+    if !values.contains(&&choice.value) {
+        let available = values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(error(format!(
+            "acp: {step}: value `{}` is not advertised (available: {available})",
+            choice.value
+        )));
+    }
+    Ok(*current != choice.value)
+}
+
 /// Current value and every offered value of a select option; `None` for
 /// other (including future) option kinds.
-fn select_state(
+pub(super) fn select_state(
     option: &SessionConfigOption,
 ) -> Option<(&SessionConfigValueId, Vec<&SessionConfigValueId>)> {
     let SessionConfigKind::Select(select) = &option.kind else {

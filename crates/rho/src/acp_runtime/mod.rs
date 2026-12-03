@@ -6,6 +6,7 @@
 pub(crate) mod agent_tools;
 mod asks;
 pub(crate) mod config_probe;
+mod connection;
 mod driver;
 mod elicitation;
 mod handshake;
@@ -17,6 +18,7 @@ mod session;
 mod steering;
 mod transport;
 mod turn;
+mod v2;
 
 pub(crate) use policy::{
     AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, SessionConfigChoice,
@@ -57,3 +59,6 @@ mod process_tests;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "session_v2_tests.rs"]
+mod v2_tests;

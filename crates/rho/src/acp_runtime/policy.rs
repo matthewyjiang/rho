@@ -69,6 +69,13 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// Per-run setup, done before the agent is spawned.
     fn prepare(&mut self, run_dir: &Path) -> Result<(), String>;
     fn log_path(&self, output_file: &Path) -> PathBuf;
+    /// The newest ACP version the run asks the agent for. An agent that
+    /// answers v1 to a v2 `initialize` runs on v1, in a new process.
+    fn protocol(&self) -> AcpProtocol {
+        AcpProtocol::V1
+    }
+    /// Asked on protocol v1 only: a runtime that asks for v2 signs in
+    /// outside its runs, so the driver sends no v2 `auth/login`.
     fn auth_method(&self, advertised: &[AuthMethod]) -> Option<AuthMethodId>;
     /// A required mode must be advertised and successfully set before prompting,
     /// and the agent must stay in it: a `current_mode_update` to another mode
@@ -129,6 +136,23 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn status_effects(&self, _update: &SessionUpdate) -> Vec<StreamEffect> {
         Vec::new()
     }
+}
+
+/// An ACP protocol version the client speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AcpProtocol {
+    V1,
+    /// The draft v2 (`unstable_protocol_v2`): the prompt response only
+    /// acknowledges the prompt, the turn ends with the session's `idle`
+    /// state, and the session mode is the config option of category `mode`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no runtime asks for v2 before its client answers permission asks and questions"
+        )
+    )]
+    V2,
 }
 
 /// Fully materialized launch; `env` overrides apply to this child only, on

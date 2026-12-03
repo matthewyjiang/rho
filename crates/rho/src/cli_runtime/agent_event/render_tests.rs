@@ -264,7 +264,7 @@ fn turn_end_restarts_the_presentation_step() {
     };
     let effects = [
         AgentEvent::from(SessionUpdate::ToolCall(read_call())),
-        AgentEvent::TurnEnded(StopReason::MaxTokens),
+        AgentEvent::TurnEnded(Some(StopReason::MaxTokens)),
         AgentEvent::from(SessionUpdate::ToolCall(read_call())),
     ]
     .map(|event| renderer.render(event));
@@ -372,7 +372,7 @@ fn result_text_is_the_last_assistant_segment() {
             "a follow-up turn's reply replaces the previous turn's reply",
             vec![
                 text("first"),
-                AgentEvent::TurnEnded(StopReason::EndTurn),
+                AgentEvent::TurnEnded(Some(StopReason::EndTurn)),
                 text("second"),
             ],
             "second",
@@ -519,7 +519,7 @@ fn served_calls_show_their_own_cards_in_place_of_the_agents() {
             "never ran by the turn's end",
             vec![
                 AgentEvent::ServedToolCall(Box::new(announced())),
-                AgentEvent::TurnEnded(StopReason::Cancelled),
+                AgentEvent::TurnEnded(Some(StopReason::Cancelled)),
             ],
             vec![
                 attachment(AttachmentEvent::StepStarted),
@@ -670,7 +670,7 @@ fn a_hidden_served_call_draws_nothing_of_its_own() {
         }
         let effects = events
             .into_iter()
-            .chain([AgentEvent::TurnEnded(StopReason::EndTurn)])
+            .chain([AgentEvent::TurnEnded(Some(StopReason::EndTurn))])
             .flat_map(|event| renderer.render(event))
             .collect::<Vec<_>>();
 
