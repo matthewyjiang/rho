@@ -781,9 +781,12 @@ pub struct SessionEventEnvelope {
     pub notification: Option<Box<crate::display::NotificationInfo>>,
     /// Set when the events before this one show the session's saved
     /// conversation up to and including this entry, and nothing saved after
-    /// it: on the event after each saved entry a replay sends, on the first
-    /// event of a replay that starts after an entry, and on the first live
-    /// event after the daemon saved, which it does before it sends a turn's
+    /// it: in a replay, on the event after a saved entry once every event
+    /// of it went out (a call's open waits for its result, so an entry
+    /// between the two gets none), the newest where several meet, and on
+    /// the first event of a replay that starts after an entry, with that
+    /// entry or a later one; live, on the first event after the daemon
+    /// saved, which it does before it sends a turn's
     /// [`SessionEvent::TurnEnded`]. A client keeps the last one the stream
     /// sent as a cursor that outlasts the stream
     /// ([`super::SessionAttachQuery::after_entry`]). Only a daemon that names
