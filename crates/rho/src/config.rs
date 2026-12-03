@@ -24,7 +24,7 @@ pub(crate) use auth::{provider_auth_with_credentials, AuthOrigin};
 
 #[path = "config_conversation_model.rs"]
 mod conversation_model;
-pub(crate) use conversation_model::{ConversationModel, ModelRequired};
+pub(crate) use conversation_model::{names_a_model, ConversationModel, ModelRequired};
 
 #[path = "config_streaming.rs"]
 mod streaming;

@@ -259,7 +259,7 @@ impl App {
             return self.setup_state().signed_in;
         };
         let current = &options.model.current;
-        let names_one = !current.provider.is_empty() && !current.model.is_empty();
+        let names_one = crate::config::names_a_model(&current.provider, &current.model);
         options
             .model
             .available
