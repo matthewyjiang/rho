@@ -191,7 +191,8 @@ async fn start(
             Some(
                 ErrorCode::SessionOpenFailed
                 | ErrorCode::InvalidParams
-                | ErrorCode::AgentNotForSessions,
+                | ErrorCode::AgentNotForSessions
+                | ErrorCode::ModelRequired,
             ) => AutomationExit::configuration(message),
             // As a turn that failed on its credentials exits.
             Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),

@@ -34,10 +34,10 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{
-    configure::{set_up_started_agent_session, set_up_started_session},
+    configure::{set_up_new_session, set_up_started_agent_session},
     engine::Engine,
     grant,
-    open::{config_for_new, open_session, OpenWith, Opening, Workspace},
+    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, Workspace},
     options, reopen,
     store::store_blocking,
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
@@ -152,6 +152,18 @@ impl Sessions {
             ));
         }
         let global = config_for_new(&self.settings).await?;
+        // A model the client names, else the one the starting session
+        // chose, which the session switches to once it opens all the same
+        // (below). An agent on another runtime runs its own model.
+        let opens_on = match (engine, &with.setup.model, &choosing) {
+            (crate::agent::AgentRuntime::Rho, Some(asked), _) => {
+                Some(OpensOn::Asked(asked.clone()))
+            }
+            (crate::agent::AgentRuntime::Rho, None, Some(choosing)) => {
+                self.chosen_by(choosing).await?.model.map(OpensOn::Chosen)
+            }
+            _ => None,
+        };
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
         let (workspace, worktree) = match worktree {
@@ -169,6 +181,7 @@ impl Sessions {
                 workspace,
                 agent,
                 started_by: starter.map(|starter| starter.session),
+                model: opens_on,
             },
             &with,
             &self.subagents,
@@ -182,17 +195,23 @@ impl Sessions {
         // Read now, so a change a person made while the session opened
         // counts, and applied before it is added, so no prompt finds it on
         // the config's.
-        let set_up = match &choosing {
-            Some(choosing) => match self.chosen_by(choosing).await {
-                Ok(chosen) => match &mut opened.engine {
-                    Engine::Rho(runtime) => {
-                        set_up_started_session(runtime, &opened.config, &choosing.id, chosen).await
-                    }
-                    Engine::Acp(turns) => set_up_started_agent_session(turns, &choosing.id, chosen),
-                },
-                Err(error) => Err(error),
-            },
-            None => Ok(()),
+        let started = match &choosing {
+            Some(choosing) => self
+                .chosen_by(choosing)
+                .await
+                .map(|chosen| Some((&choosing.id, chosen))),
+            None => Ok(None),
+        };
+        let set_up = match (started, &mut opened.engine) {
+            (Err(error), _) => Err(error),
+            (Ok(started), Engine::Rho(runtime)) => {
+                let asked = with.setup.model.as_ref();
+                set_up_new_session(runtime, &opened.config, started, asked).await
+            }
+            (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
+                set_up_started_agent_session(turns, choosing, chosen)
+            }
+            (Ok(None), Engine::Acp(_)) => Ok(()),
         };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.

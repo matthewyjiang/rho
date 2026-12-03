@@ -18,7 +18,7 @@ use super::{assemble_tools_and_prompt, ToolsAndPromptOptions};
 fn advisor_config(advisor_mode: bool, with_model: bool) -> Config {
     let mut config = Config {
         advisor_mode,
-        ..Config::default()
+        ..Config::with_test_model()
     };
     if with_model {
         config.set_internal_agent_model(
@@ -193,7 +193,7 @@ async fn the_assembled_prompt_names_the_bound_model() {
     let config = Config {
         provider: "openai".into(),
         model: "gpt-5.6-sol".into(),
-        ..Config::default()
+        ..Config::with_test_model()
     };
 
     let (_, prompt) = assemble(&config, cwd.path()).await;
@@ -216,7 +216,7 @@ async fn await_catalog_names_decides_whether_assembly_waits_for_a_hydrate() {
     let _lock = rho_providers::model::models_dev::catalog_hydrate_lock_for_tests()
         .lock()
         .await;
-    let config = Config::default();
+    let config = Config::with_test_model();
 
     for (await_catalog_names, finishes) in [(false, true), (true, false)] {
         let assembled = tokio::time::timeout(
@@ -268,7 +268,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
             )]),
             invalid_servers: Vec::new(),
         },
-        ..Config::default()
+        ..Config::with_test_model()
     };
     let diagnostics = RuntimeDiagnostics::new(&config);
     let agent = bound_agent(&config);
@@ -337,7 +337,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
         openapi: OpenApiConfig {
             sources: BTreeMap::from([("api".to_owned(), source)]),
         },
-        ..Config::default()
+        ..Config::with_test_model()
     };
     let diagnostics = RuntimeDiagnostics::new(&config);
     let agent = bound_agent(&config);
@@ -481,7 +481,7 @@ fn mcp_attach_none_drops_user_and_plugin_servers() {
             servers: BTreeMap::from([("user".into(), stdio_server("sleep", vec!["120".into()]))]),
             invalid_servers: Vec::new(),
         },
-        ..Config::default()
+        ..Config::with_test_model()
     };
     let plugin = McpConfig {
         servers: BTreeMap::from([("plugin".into(), stdio_server("sleep", vec!["120".into()]))]),

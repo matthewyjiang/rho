@@ -110,30 +110,47 @@ impl<'a> ModelIds<'a> {
     }
 }
 
-/// Finds the choice in a session's [`wire::ModelOptions`] that a host's
-/// request names. The current model's row also answers to the id a current
-/// alias is listed under, since [`model_options`] puts the alias in that
-/// row's place: `mistral/mistral-small-2603` names a session's
+/// Finds the choice in a session's [`wire::ModelOptions`], or in a list
+/// no session runs on yet (`rho/model/list`), that a host's request names.
+/// A session's current model's row also answers to the id a current alias
+/// is listed under, since [`model_options`] puts the alias in that row's
+/// place: `mistral/mistral-small-2603` names a session's
 /// `mistral-small-latest` rather than a model it no longer offers.
 pub(crate) struct OfferedModels<'a> {
-    options: &'a wire::ModelOptions,
-    current: ModelIds<'a>,
+    available: &'a [wire::ModelChoice],
+    /// The session's current model and the ids it answers to.
+    current: Option<(&'a wire::ModelRef, ModelIds<'a>)>,
 }
 
 impl<'a> OfferedModels<'a> {
     pub(crate) fn new(options: &'a wire::ModelOptions) -> Self {
         Self {
-            options,
-            current: ModelIds::new(&options.current.provider, &options.current.model),
+            available: &options.available,
+            current: Some((
+                &options.current,
+                ModelIds::new(&options.current.provider, &options.current.model),
+            )),
         }
+    }
+
+    /// `available`, which no session runs on, so no row is current.
+    pub(crate) fn listed(available: &'a [wire::ModelChoice]) -> Self {
+        Self {
+            available,
+            current: None,
+        }
+    }
+
+    /// Every choice, in order.
+    pub(crate) fn available(&self) -> &'a [wire::ModelChoice] {
+        self.available
     }
 
     /// The choice `reference` (`provider/model`) names, split on its first
     /// `/` so a model id may itself contain slashes.
     pub(crate) fn by_reference(&self, reference: &str) -> Option<&'a wire::ModelChoice> {
         let (provider, model) = reference.split_once('/')?;
-        self.options
-            .available
+        self.available
             .iter()
             .find(|choice| choice.model.provider == provider && self.answers(choice, model))
     }
@@ -141,8 +158,9 @@ impl<'a> OfferedModels<'a> {
     /// Whether `choice` answers to the bare model id `model`.
     pub(crate) fn answers(&self, choice: &wire::ModelChoice, model: &str) -> bool {
         choice.model.model == model
-            || (choice.model == self.options.current
-                && self.current.is(&choice.model.provider, model))
+            || self.current.as_ref().is_some_and(|(current, ids)| {
+                choice.model == **current && ids.is(&choice.model.provider, model)
+            })
     }
 }
 

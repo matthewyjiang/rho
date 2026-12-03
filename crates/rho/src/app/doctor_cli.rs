@@ -92,6 +92,9 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     for outcome in collect_probes(handles, PROBE_DEADLINE).await {
         report.replace_checks(probe_checks(&outcome, &config.provider));
     }
+    if config.conversation_model().is_none() {
+        report.replace_checks(vec![crate::doctor::model_not_set_up_check()]);
+    }
 
     if json {
         println!(

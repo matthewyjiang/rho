@@ -412,10 +412,17 @@ fn cli_auth_profile(cli: &Cli) -> anyhow::Result<Option<&'static provider::Provi
         .transpose()
 }
 
+/// Settles `config`'s reasoning level on a level its model offers;
+/// whether it moved. With no model set up there are no levels to check:
+/// the session that binds on it fails with `ModelRequired`, and an agent's
+/// own model is settled once bound.
 pub(super) fn normalize_reasoning(
     config: &mut Config,
     source: rho_providers::model::ReasoningRequestSource,
 ) -> anyhow::Result<bool> {
+    if config.conversation_model().is_none() {
+        return Ok(false);
+    }
     let capabilities = if source == rho_providers::model::ReasoningRequestSource::Explicit {
         current_reasoning_capabilities(&config.provider, &config.model)
     } else {
@@ -740,10 +747,10 @@ async fn refresh_model_list_for_provider(
 }
 
 fn selected_model_for_refresh(config: &Config, provider: &str) -> Option<String> {
-    if provider == config.provider {
-        return Some(config.model.clone());
+    match config.conversation_model() {
+        Some(chosen) if chosen.provider == provider => Some(chosen.model.into()),
+        _ => catalog::default_model_for_provider(provider),
     }
-    catalog::default_model_for_provider(provider)
 }
 
 /// Whether startup must fetch `descriptor`'s model list before it can select.

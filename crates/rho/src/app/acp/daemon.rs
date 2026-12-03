@@ -45,6 +45,7 @@ pub(super) fn daemon_error(error: &ClientError) -> AcpError {
             | ErrorCode::LoginBusy
             | ErrorCode::EnvironmentOverride
             | ErrorCode::ProjectTrustMismatch
+            | ErrorCode::ModelRequired
             | ErrorCode::InvalidRequest,
         ) => AcpError::invalid_request(),
         Some(ErrorCode::DaemonStopping) => {

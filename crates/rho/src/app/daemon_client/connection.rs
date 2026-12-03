@@ -119,6 +119,9 @@ pub(crate) struct Link {
     /// Whether that daemon applies a setup's system prompt
     /// ([`DaemonFeature::SystemPrompts`]).
     applies_system_prompts: bool,
+    /// Whether that daemon opens a new session on its setup's model
+    /// ([`DaemonFeature::SetupModels`]).
+    applies_setup_models: bool,
     /// Whether that daemon follows a job list ([`DaemonFeature::JobChanges`]).
     follows_jobs: bool,
     /// Cancelled by the router once the connection closed, after it handed
@@ -169,6 +172,7 @@ impl Daemon {
         let features = client.daemon_features();
         let answers_retries = features.contains(&DaemonFeature::PromptRetries);
         let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
+        let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         let follows_jobs = features.contains(&DaemonFeature::JobChanges);
         let link = Arc::new(Link {
             client,
@@ -176,6 +180,7 @@ impl Daemon {
             skew: hello.skew,
             answers_retries,
             applies_system_prompts,
+            applies_setup_models,
             follows_jobs,
             closed,
             fences,
@@ -281,6 +286,12 @@ impl Link {
 
     pub(crate) fn applies_system_prompts(&self) -> bool {
         self.applies_system_prompts
+    }
+
+    /// Whether the daemon opens a new session on its setup's `model`; an
+    /// earlier one ignores it, so its client switches after the open.
+    pub(crate) fn applies_setup_models(&self) -> bool {
+        self.applies_setup_models
     }
 
     /// Whether the daemon follows a job list with `rho/job/changed`; an

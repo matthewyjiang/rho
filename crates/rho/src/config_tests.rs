@@ -80,7 +80,7 @@ fn bare_model_alias_keeps_configured_provider_and_auth() {
 
     assert_eq!(config.provider, "openai");
     assert_eq!(config.model, "gpt-5.5-mini");
-    assert_eq!(config.auth, Config::default().auth);
+    assert_eq!(config.auth, "api-key");
     assert_eq!(config.current_model_alias(), Some("fast"));
 }
 
@@ -141,7 +141,7 @@ fn undefined_model_alias_names_reference_site() {
     for (config, site) in [
         ("[model]\nmodel = \"@missing\"\n", "session model"),
         (
-            "[model]\nmodel = \"gpt-5.5\"\n\n[internal_agents.session-title]\nmodel = \"@missing\"\n",
+            "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[internal_agents.session-title]\nmodel = \"@missing\"\n",
             "internal agent 'session-title' model",
         ),
     ] {

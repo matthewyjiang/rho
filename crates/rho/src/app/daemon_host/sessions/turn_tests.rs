@@ -137,7 +137,7 @@ async fn loaded_session_under(
     jobs: &Arc<JobRegistry>,
     job: JobId,
 ) -> Arc<LoadedSession> {
-    let config = Config::default();
+    let config = Config::with_test_model();
     let provider: Arc<dyn rho_sdk::provider::ModelProvider> = Arc::new(HangUntilCancel);
     let sdk = rho_sdk::Rho::builder()
         .provider_shared(Arc::clone(&provider))
@@ -155,7 +155,7 @@ async fn loaded_session_under(
         OpenedSession {
             engine: super::super::engine::Engine::Rho(Box::new(runtime)),
             config,
-            global: Arc::new(Config::default()),
+            global: Arc::new(Config::with_test_model()),
             environment: SessionEnvironment::default(),
             setup: rho_protocol::SessionSetup::default(),
             owner: None,

@@ -78,7 +78,7 @@ fn a_stop_wins_and_an_unasked_cancel_fails() {
 #[tokio::test]
 async fn a_stopped_prompt_ends_its_session_once_as_failed() {
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let observer = Arc::new(RecordingObserver::new());
     let provider: Arc<dyn ModelProvider> = Arc::new(HangUntilCancel);
     let sdk = Rho::builder()

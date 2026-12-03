@@ -13,10 +13,11 @@ use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSet, SessionAttach, SessionConfigure},
     Applies, Client, ClientError, ClientName, ConfigChangedParams, ConfigError, ConfigGetParams,
     ConfigGetResponse, ConfigLayer, ConfigNamespace, ConfigRegisterParams, ConfigRevision,
-    ConfigSetParams, ConfigWriter, DaemonNotification, ErrorCode, ModelSelection, Notifications,
-    PermissionMode, RpcError, SessionAttachParams, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionSetup, SettingChange, SettingEntry, SettingKey, SettingKind,
-    SettingSpec, SettingValue, TurnError, TurnErrorKind, TurnOutcome, ValueSource,
+    ConfigSetParams, ConfigWriter, DaemonNotification, ErrorCode, ModelRef, ModelSelection,
+    Notifications, PermissionMode, RpcError, SessionAttachParams, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionId, SessionSetup, SettingChange, SettingEntry,
+    SettingKey, SettingKind, SettingSpec, SettingValue, SetupModel, TurnError, TurnErrorKind,
+    TurnOutcome, ValueSource,
 };
 use serde_json::Value;
 
@@ -710,6 +711,81 @@ async fn a_broken_config_still_reopens_an_unloaded_session() {
     assert_eq!(
         (new, reopened),
         (Err(ErrorCode::SessionOpenFailed as i64), Ok(())),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: nothing sets a conversation model up for a machine. While none
+// is, `rho/config/get` reads it unset and a new session fails with
+// ModelRequired, while one whose setup names its model opens on it and
+// keeps it, so it reopens after an unload; once a client sets the model
+// up, a new session opens on it.
+// Owner: daemon session open (conversation model).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn until_a_model_is_set_up_only_a_session_that_names_one_opens() {
+    let sandbox = Sandbox::new();
+    std::fs::write(
+        &sandbox.isolated.config_path,
+        "[web_search]\nmode = \"off\"\n",
+    )
+    .unwrap();
+    let client = sandbox
+        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
+        .await;
+    let state = get(&client, ConfigNamespace::Agent).await;
+    let try_new = async || {
+        sandbox
+            .try_new_session(&client, sandbox.client_environment())
+            .await
+            .map(drop)
+            .map_err(|error| error.code)
+    };
+    let unset = try_new().await;
+    // A model the catalog lists, as a setup screen offers; the fixture
+    // provider answers for it.
+    let fixture = ModelRef {
+        provider: "xai".into(),
+        model: "grok-4.7".into(),
+    };
+    let named = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                model: Some(SetupModel::new(fixture.clone()).with_auth("xai-oauth")),
+                ..SessionSetup::default()
+            },
+        )
+        .await;
+    // Saved, so the unload has a file to reopen.
+    sandbox.prompt(&client, &named).await.unwrap();
+    sandbox.wait_unloaded(&named, /*times*/ 1).await;
+    let reopened = sandbox.prompt(&client, &named).await;
+    let chosen = SettingValue::Model(ModelSelection::Rho {
+        provider: fixture.provider,
+        model: fixture.model,
+    });
+    set(
+        &client,
+        ConfigNamespace::Agent,
+        &state.revision,
+        vec![change("model", chosen)],
+    )
+    .await
+    .unwrap();
+    let set_up = try_new().await;
+
+    assert_eq!(
+        (value(&state, "model"), unset, reopened, set_up),
+        (
+            SettingEntry {
+                value: None,
+                source: ValueSource::Default,
+            },
+            Err(ErrorCode::ModelRequired as i64),
+            Ok(()),
+            Ok(()),
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

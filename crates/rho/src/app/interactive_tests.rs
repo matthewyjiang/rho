@@ -36,7 +36,7 @@ fn bound_agent(definition: crate::agent::AgentDefinition) -> crate::app::agent_b
             role: crate::app::agent_binding::AgentRole::InteractiveRoot,
             available_tools: crate::agent::AgentCapabilities::all_host_tools(),
         },
-        &crate::config::Config::default(),
+        &crate::config::Config::with_test_model(),
     )
     .unwrap()
 }

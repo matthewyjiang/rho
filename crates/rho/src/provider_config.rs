@@ -467,14 +467,16 @@ impl Config {
         if rho_providers::provider::legacy_provider_alias(&self.provider).is_some() {
             self.auth_origin = crate::config::AuthOrigin::Configured;
         }
-        normalize_selection(
-            &self.providers,
-            &mut self.provider,
-            &mut self.auth,
-            &mut self.model,
-            None,
-        )?;
-        ensure_serves_chat(&self.provider)?;
+        if self.conversation_model().is_some() {
+            normalize_selection(
+                &self.providers,
+                &mut self.provider,
+                &mut self.auth,
+                &mut self.model,
+                None,
+            )?;
+            ensure_serves_chat(&self.provider)?;
+        }
         // Delegating selections have no Rho provider or auth to normalize;
         // Claude Code owns both.
         for (id, selection) in &mut self.internal_agents {

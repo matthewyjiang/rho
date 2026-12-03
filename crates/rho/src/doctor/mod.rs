@@ -16,7 +16,7 @@ use std::path::Path;
 
 use rho_providers::{auth::login_dispatch::ProviderAuthentication, credentials::CredentialStore};
 
-pub(crate) use checks::{mcp_check, HerdrProbe};
+pub(crate) use checks::{mcp_check, model_not_set_up_check, HerdrProbe};
 pub(crate) use probes::{
     plan_probes, probe_checks, run_probe, DoctorProbeGate, DoctorProbeId, DoctorProbeOutcome,
 };
