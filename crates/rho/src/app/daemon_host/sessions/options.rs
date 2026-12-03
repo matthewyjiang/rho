@@ -127,6 +127,7 @@ pub(super) fn daemon_options(
 pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::StartedSessionDefaults {
     let StartedSessionDefaults {
         permission_mode,
+        runtime,
         model,
     } = match started {
         StartedSessions::Chosen(defaults) => defaults,
@@ -143,7 +144,8 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
             StartedMode::Known(mode) => (*mode).into(),
             StartedMode::Unknown(_) => wire::PermissionMode::Unknown,
         }),
-        runtime: None,
+        // Rho's loop is reported as no runtime.
+        runtime: (*runtime != crate::agent::AgentRuntime::Rho).then(|| (*runtime).into()),
         model: model
             .as_ref()
             .map(|StartedModel { provider, model }| wire::ModelRef {

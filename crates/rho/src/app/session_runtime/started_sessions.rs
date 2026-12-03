@@ -1,9 +1,11 @@
 //! What a person chose for the sessions a session starts through session
-//! control (the `sessions` tool's `new`): the permission mode and the model
-//! they open with. A host sets it (`rho/session/configure`), never a tool
-//! the model calls; the daemon applies it to each session it opens under
-//! this one (`daemon_host/sessions/new.rs`), and that session keeps it as
-//! its own choice, so the sessions it starts in turn open with it too. A
+//! control (the `sessions` tool's `new`): the permission mode, and the
+//! runtime and model, they open with. A host sets it
+//! (`rho/session/configure`), never a tool the model calls; the daemon
+//! applies it to each session it opens under this one
+//! (`daemon_host/sessions/new.rs`), and that session, on rho's loop, keeps
+//! it as its own choice, so the sessions it starts in turn open with it
+//! too; a session on another runtime keeps none yet. A
 //! fork keeps the choice of the session it forks. A session takes a copy
 //! of the choice as it opens: changing the starter's choice later does not
 //! change what the sessions it already started hand to the sessions they
@@ -21,24 +23,38 @@ use serde::{Deserialize, Serialize};
 
 use super::{SessionRuntime, SettingChangeError};
 use crate::{
-    agent::ModelPolicy, config::Config, permission::PermissionMode,
+    agent::{AgentRuntime, ModelPolicy},
+    config::Config,
+    permission::PermissionMode,
     session::Session as StoredSession,
 };
 
 /// The snapshot metadata key of a session's [`StartedSessionDefaults`].
 pub(super) const STARTED_SESSION_DEFAULTS_METADATA: &str = "rho.session.started_session_defaults";
 
-/// The permission mode and model the sessions a session starts open with,
-/// as its file keeps them. A part left `None` leaves it to the config those
-/// sessions open with. A record with a field this rho does not know, as a
-/// newer one may save, does not read: reading it would drop that field.
+/// The permission mode, runtime and model the sessions a session starts
+/// open with, as its file keeps them. A part left `None` leaves it to the
+/// config those sessions open with. A record with a field this rho does not
+/// know, as a newer one may save, does not read: reading it would drop that
+/// field, so a rho that predates `runtime` refuses to start sessions under a
+/// choice of another runtime rather than start them on its own loop.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StartedSessionDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) permission_mode: Option<StartedMode>,
+    /// The runtime they run on, as its built-in agent for another than
+    /// rho's; saved only then, so a choice of rho's loop reads in a rho that
+    /// predates the field.
+    #[serde(default, skip_serializing_if = "is_rho")]
+    pub(crate) runtime: AgentRuntime,
+    /// One of `runtime`'s models.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) model: Option<StartedModel>,
+}
+
+fn is_rho(runtime: &AgentRuntime) -> bool {
+    *runtime == AgentRuntime::Rho
 }
 
 /// A chosen permission mode, saved as [`PermissionMode::as_str`] names it.
@@ -169,8 +185,8 @@ impl StartedSessions {
     }
 }
 
-/// Why a started-session model change is refused while the saved choice
-/// does not read.
+/// Why a started-session runtime or model change is refused while the
+/// saved choice does not read.
 const UNREADABLE_MODEL_CHANGE: &str = "could not read the choice saved for the sessions this one starts, as when a newer rho saved it; set their permission mode first, which replaces it";
 
 impl SessionRuntime {
@@ -204,22 +220,26 @@ impl SessionRuntime {
         if let Some(mode) = mode {
             self.config_for_mode(mode, process_config)?;
         }
-        let model = match &self.started_sessions {
-            StartedSessions::Chosen(defaults) => defaults.model.clone(),
-            StartedSessions::Unreadable(_) => None,
+        let (runtime, model) = match &self.started_sessions {
+            StartedSessions::Chosen(defaults) => (defaults.runtime, defaults.model.clone()),
+            StartedSessions::Unreadable(_) => (AgentRuntime::Rho, None),
         };
         self.change_started_sessions(StartedSessions::Chosen(StartedSessionDefaults {
             permission_mode: mode.map(StartedMode::Known),
+            runtime,
             model,
         }))
     }
 
-    /// Opens the sessions this session starts on `model`, or on the
-    /// config's when `None`, and saves the choice when it changed. While a
-    /// saved choice does not read, [`SettingChangeError::Unsupported`]:
-    /// keeping its mode is not possible, and dropping it could loosen it.
-    pub(crate) fn set_started_session_model(
+    /// Opens the sessions this session starts on `runtime` and on `model`,
+    /// that runtime's default when `None`, and
+    /// saves the choice when it changed. The caller has checked that `model`
+    /// is one of `runtime`'s. While a saved choice does not read,
+    /// [`SettingChangeError::Unsupported`]: keeping its mode is not
+    /// possible, and dropping it could loosen it.
+    pub(crate) fn set_started_session_runtime(
         &mut self,
+        runtime: AgentRuntime,
         model: Option<StartedModel>,
     ) -> Result<(), SettingChangeError> {
         let StartedSessions::Chosen(defaults) = &self.started_sessions else {
@@ -228,6 +248,7 @@ impl SessionRuntime {
             ));
         };
         let defaults = StartedSessionDefaults {
+            runtime,
             model,
             ..defaults.clone()
         };

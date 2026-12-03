@@ -2,23 +2,28 @@
 //! worktree added for it, and registering the job of its turns.
 //!
 //! A session opened under a `parent` takes what a person chose for the
-//! sessions its choosing session starts (see `configure.rs`): its
+//! sessions its choosing session starts (see `configure.rs`): its runtime,
+//! unless the `new` names its own runtime, agent or model, and its
 //! permission mode and model, before anything else can reach it, kept as
-//! its own settings, and a copy of the choice itself, kept as its own, so
-//! the sessions it starts take it too. The choosing session is the nearest
-//! session a person or session control opened: the parent itself, or, for
-//! a subagent's or workflow node's session, the session whose turn runs
-//! that, found as the grant of a session it starts is, through the job
-//! writing it or, once that run ended, the latest run that wrote it. A
-//! parent this daemon has no job record of, such as a subagent whose job
-//! was never recorded or one an in-process rho runs, is found through its
-//! file instead: a subagent's session records the session that started it,
-//! with that session's workspace, followed up to the first session that is
-//! no subagent's. Its choice is read just before it applies: from its feed
-//! while it is loaded, as it is while its turn runs, else from its file. A
-//! choice that cannot be read or taken, or a recorded owner whose file
-//! cannot be read, fails the `new` rather than open the session on the
-//! config's, which may be looser.
+//! its own settings, and, on rho's loop, a copy of the choice itself, kept
+//! as its own, so the sessions it starts take it too; a session on another
+//! runtime keeps none yet, so the sessions it starts take the config's. The
+//! choosing session is the nearest session a person or session control
+//! opened: the parent itself, or, for a subagent's or workflow node's
+//! session, the session whose turn runs that, found as the grant of a
+//! session it starts is, through the job writing it or, once that run
+//! ended, the latest run that wrote it. A parent this daemon has no job
+//! record of, such as a subagent whose job was never recorded or one an
+//! in-process rho runs, is found through its file instead: a subagent's
+//! session records the session that started it, with that session's
+//! workspace, followed up to the first session that is no subagent's. Its
+//! choice is read before the session opens, for the runtime and model it
+//! opens on, and again just before it applies: from its feed while it is
+//! loaded, as it is while its turn runs, else from its file. A runtime the
+//! choice decided that changed between the two reads fails the `new` rather
+//! than run the session on one nobody chose now. A choice that cannot be
+//! read or taken, or a recorded owner whose file cannot be read, fails the
+//! `new` rather than open the session on the config's, which may be looser.
 //!
 //! One gap remains, reached only when this daemon has no job record of the
 //! parent: a parent whose file records no owner to follow, a workflow
@@ -80,6 +85,17 @@ fn runtime_agent(
     }
 }
 
+/// What decides a new session's runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RuntimeFrom {
+    /// Its `new`: the runtime, agent, or model of rho's it names, or, with
+    /// no choice that applies, rho's loop.
+    Request,
+    /// The choice of its choosing session: another runtime, or `None` for
+    /// rho's loop.
+    Choice(Option<wire::AgentRuntime>),
+}
+
 /// The session whose choice applies to the sessions a parent starts, as
 /// [`Sessions::choosing_session`] finds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +131,6 @@ impl Sessions {
             ..
         } = query;
         self.refuse_when_stopping()?;
-        let agent = runtime_agent(runtime, agent)?;
         let workspace = Workspace::parse("cwd", &cwd)?;
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
@@ -125,6 +140,22 @@ impl Sessions {
             Some(parent) => Some(self.choosing_session(parent, parent_job.as_ref()).await?),
             None => None,
         };
+        // Read for the runtime and model the session opens on; what it
+        // takes once it opened is read again (below).
+        let chosen = match &choosing {
+            Some(choosing) => Some(self.chosen_by(choosing).await?),
+            None => None,
+        };
+        let names_runtime = runtime.is_some() || agent.is_some() || setup.model.is_some();
+        let runtime_from = match &chosen {
+            Some(chosen) if !names_runtime => RuntimeFrom::Choice(chosen.runtime),
+            _ => RuntimeFrom::Request,
+        };
+        let chosen_runtime = match runtime_from {
+            RuntimeFrom::Choice(runtime) => runtime,
+            RuntimeFrom::Request => None,
+        };
+        let agent = runtime_agent(runtime.or(chosen_runtime), agent)?;
         // The session job whose turn runs the parent: the parent's own, or,
         // when a subagent run or workflow node writes the parent, that of
         // the session that started it. The new session opens with no more
@@ -143,24 +174,32 @@ impl Sessions {
         // Refused now, as `rho/runtime/list` tells the client it would be,
         // whether `runtime` or `agent` chose the runtime, rather than by
         // the session's first turn, which may wait for a slot first; and
-        // before a worktree is added for it.
+        // before a worktree is added for it. A runtime the starting session
+        // chose fails the same way, naming the choice, rather than open the
+        // session on rho's loop.
         let engine = crate::agent::session_engine(agent.as_deref());
         if let Some(reason) = runtimes::unavailable(engine, &with.environment) {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("could not open session: {reason}"),
-            ));
+            let message = match (chosen_runtime, &choosing) {
+                (Some(_), Some(choosing)) => format!(
+                    "could not open the session on {} chosen for the sessions {} starts: {reason}",
+                    engine.display_name(),
+                    choosing.id
+                ),
+                _ => format!("could not open session: {reason}"),
+            };
+            return Err(RpcError::new(ErrorCode::SessionOpenFailed, message));
         }
         let global = config_for_new(&self.settings).await?;
         // A model the client names, else the one the starting session
-        // chose, which the session switches to once it opens all the same
-        // (below). An agent on another runtime runs its own model.
-        let opens_on = match (engine, &with.setup.model, &choosing) {
+        // chose for rho's loop, which the session switches to once it opens
+        // all the same (below). An agent on another runtime takes its chosen
+        // model once it opened.
+        let opens_on = match (engine, &with.setup.model, chosen) {
             (crate::agent::AgentRuntime::Rho, Some(asked), _) => {
                 Some(OpensOn::Asked(asked.clone()))
             }
-            (crate::agent::AgentRuntime::Rho, None, Some(choosing)) => {
-                self.chosen_by(choosing).await?.model.map(OpensOn::Chosen)
+            (crate::agent::AgentRuntime::Rho, None, Some(chosen)) if chosen.runtime.is_none() => {
+                chosen.model.map(OpensOn::Chosen)
             }
             _ => None,
         };
@@ -202,6 +241,19 @@ impl Sessions {
                 .map(|chosen| Some((&choosing.id, chosen))),
             None => Ok(None),
         };
+        // A runtime the choice decided that changed meanwhile fails the
+        // open rather than run the session on one nobody chose now.
+        let started = match (runtime_from, started) {
+            (RuntimeFrom::Choice(decided), Ok(Some((choosing, now)))) if now.runtime != decided => {
+                Err(RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!(
+                        "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
+                    ),
+                ))
+            }
+            (_, started) => started,
+        };
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {
@@ -209,7 +261,7 @@ impl Sessions {
                 set_up_new_session(runtime, &opened.config, started, asked).await
             }
             (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
-                set_up_started_agent_session(turns, choosing, chosen)
+                set_up_started_agent_session(turns, engine, choosing, chosen)
             }
             (Ok(None), Engine::Acp(_)) => Ok(()),
         };
