@@ -508,6 +508,7 @@ pub use crate::methods::SessionSearchParams;
 pub use crate::methods::SessionSearchResponse;
 pub use crate::methods::SessionSetup;
 pub use crate::methods::SessionSteerParams;
+pub use crate::methods::SessionSteerQuery;
 pub use crate::methods::SessionSteerResponse;
 pub use crate::methods::SessionSummary;
 pub use crate::methods::SessionSurfaceActionParams;

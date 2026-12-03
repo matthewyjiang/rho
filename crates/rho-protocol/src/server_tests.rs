@@ -757,6 +757,79 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
     );
 }
 
+/// Steers with text alone, as a service built before steers carried
+/// attachments does: it implements only `steer_session`, and records each
+/// text that reaches it.
+#[derive(Default)]
+struct TextSteeringService {
+    steered: Arc<Mutex<Vec<String>>>,
+}
+
+impl Service for TextSteeringService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    async fn steer_session(
+        &self,
+        params: SessionSteerParams,
+    ) -> Result<SessionSteerResponse, RpcError> {
+        self.steered.lock().unwrap().push(params.text);
+        Ok(SessionSteerResponse {
+            id: SteerId::new("steer-1"),
+        })
+    }
+}
+
+impl SettingsService for TextSteeringService {}
+
+// Covers: a service that steers with text alone refuses a steer carrying
+// attachments rather than dropping them, and still takes one without.
+// Owner: Service defaults.
+#[tokio::test]
+async fn a_text_only_service_refuses_a_steer_with_attachments() {
+    let image =
+        serde_json::json!({"type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo="});
+    let lines = [
+        hello_line(1, PROTOCOL_VERSION),
+        request_with_params(
+            2,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "look", "attachments": [image]}),
+        ),
+        request_with_params(
+            3,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "go on"}),
+        ),
+    ];
+
+    let service = TextSteeringService::default();
+    let steered = Arc::clone(&service.steered);
+    let mut outcomes = exchange(service, &lines).await;
+    outcomes.sort_by_key(|(id, _)| match id {
+        Some(RequestId::Number(id)) => *id,
+        other => panic!("unexpected response id {other:?}"),
+    });
+
+    let id = |id| Some(RequestId::Number(id));
+    assert_eq!(
+        outcomes,
+        vec![
+            (id(1), Ok(())),
+            (id(2), Err(Some(ErrorCode::InvalidParams))),
+            (id(3), Ok(())),
+        ]
+    );
+    assert_eq!(*steered.lock().unwrap(), vec!["go on".to_owned()]);
+}
+
 /// Records who made each host call that reaches it, and answers
 /// `rho/host/info` after opening a stream that carries `hello`, as a host
 /// call that reads a file would.
