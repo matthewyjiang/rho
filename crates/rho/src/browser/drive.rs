@@ -24,6 +24,12 @@ pub(crate) trait PersonTabs: Send + Sync {
     /// Closes the session's tabs and their browser context.
     fn close(&self) -> BoxFuture<'_, ()>;
 
+    /// Renders every tab at the viewport the session's browser is sized
+    /// for now ([`super::SessionBrowser::viewport`]), once no agent call
+    /// holds the tabs. Starts no browser: the tabs of one that closed went
+    /// with it.
+    fn fit(&self) -> BoxFuture<'_, ()>;
+
     /// Keeps the session's view up to date with what the person's driving
     /// does to its tabs, such as a page retitling itself or opening a
     /// popup, until the agent drives again or the browser closes.

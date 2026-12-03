@@ -6,6 +6,8 @@
 //! close under it, and lets go when it returns, so an idle session leaves
 //! the browser free to close.
 
+mod sizing;
+
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
@@ -20,7 +22,7 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::manager::Context;
-use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Watch};
+use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
@@ -71,6 +73,8 @@ pub(super) struct Tabs {
     /// How many times a person had taken the browser over when the
     /// session's last call held its tabs.
     takeovers: u64,
+    /// The viewport the tabs render at.
+    sizing: sizing::Sizing,
 }
 
 pub(super) struct OpenTab {
@@ -83,6 +87,8 @@ pub(super) struct OpenTab {
     /// How many loads of the tab are under way, each held by a [`Loading`]:
     /// the tab shows loading until the last one ends.
     loads: Arc<AtomicUsize>,
+    /// The viewport the tab was last asked to render at.
+    size: Viewport,
 }
 
 /// What pages did to the session's tabs since the last look, as
@@ -255,7 +261,11 @@ impl SessionTabs {
                 break (tabs, takeovers);
             }
         };
-        self.held(tabs, Some(takeovers)).await
+        let mut held = self.held(tabs, Some(takeovers)).await?;
+        // The agent acts at its own size, whatever a person who drove
+        // before, or takes over while this call runs, views the tabs at.
+        held.tabs.fit(VIEWPORT).await;
+        Ok(held)
     }
 
     /// The session's context and tabs, starting the browser if it is not
@@ -263,7 +273,9 @@ impl SessionTabs {
     pub(super) async fn hold_now(&self) -> Result<Held<'_>, ToolError> {
         // Locked first, as in `hold`.
         let tabs = self.tabs.lock().await;
-        self.held(tabs, /*takeovers*/ None).await
+        let mut held = self.held(tabs, /*takeovers*/ None).await?;
+        held.tabs.fit(self.browser.viewport()).await;
+        Ok(held)
     }
 
     /// `tabs` with the session's context, which it gets once it holds them.
@@ -323,6 +335,7 @@ impl Tabs {
         *self = Self {
             opened: self.opened,
             takeovers: self.takeovers,
+            sizing: self.sizing,
             ..Self::default()
         };
         had_tabs
@@ -353,13 +366,14 @@ impl Tabs {
                 "This session has {TAB_LIMIT} tabs open, the most it may; close one with close_tab first."
             )));
         }
-        let tab = answer(Tab::open(context.connection(), context.id(), VIEWPORT))
+        let size = self.sizing.viewport();
+        let tab = answer(Tab::open(context.connection(), context.id(), size))
             .await
             .map_err(|error| execution(format!("could not open a tab: {error}")))?;
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab::new(id, tab));
+        self.open.push(OpenTab::new(id, tab, size));
         Ok(self.open.last_mut().expect("just pushed"))
     }
 
@@ -405,11 +419,12 @@ impl Tabs {
                 found.refused += 1;
                 continue;
             }
-            match answer(Tab::adopt(context.connection(), &target, VIEWPORT)).await {
+            let size = self.sizing.viewport();
+            match answer(Tab::adopt(context.connection(), &target, size)).await {
                 Ok(tab) => {
                     self.opened += 1;
                     let id = format!("tab-{}", self.opened);
-                    self.open.push(OpenTab::new(id.clone(), tab));
+                    self.open.push(OpenTab::new(id.clone(), tab, size));
                     found.taken.push(id);
                 }
                 // Closed, so that a tab the session could not take in stays
@@ -506,14 +521,15 @@ impl Tabs {
 }
 
 impl OpenTab {
-    /// `tab` as tab `id`, with no refs yet.
-    pub(super) fn new(id: String, tab: Tab) -> Self {
+    /// `tab`, which renders at `size`, as tab `id`, with no refs yet.
+    pub(super) fn new(id: String, tab: Tab, size: Viewport) -> Self {
         Self {
             id,
             tab,
             refs: Refs::default(),
             world: None,
             loads: Arc::default(),
+            size,
         }
     }
 

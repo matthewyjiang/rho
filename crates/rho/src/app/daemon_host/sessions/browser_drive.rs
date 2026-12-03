@@ -1,18 +1,21 @@
 //! A person driving a loaded session's browser from a client:
-//! `rho/browser/control`, `input`, `navigate`, `tab` and `close`. While a
-//! person drives it, the session's browser tools wait; the browser goes
-//! back to the agent when the person hands it back or their connection
-//! leaves.
+//! `rho/browser/control`, `input`, `navigate`, `tab`, `viewport` and
+//! `close`. While a person drives it, the session's browser tools wait,
+//! and its tabs render at the size the person's client reports; the
+//! browser goes back to the agent, and its tabs to the agent's size, when
+//! the person hands it back or their connection leaves.
 
+use rho_browser::tab::Viewport;
 use rho_protocol::{
     BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
     BrowserControlResponse, BrowserInputParams, BrowserInputResponse, BrowserNavigateParams,
-    BrowserNavigateResponse, BrowserTabParams, BrowserTabResponse, ConnectionId, ErrorCode,
-    RpcError, SessionId as WireSessionId,
+    BrowserNavigateResponse, BrowserTabParams, BrowserTabResponse, BrowserViewport,
+    BrowserViewportParams, BrowserViewportResponse, ConnectionId, ErrorCode, RpcError,
+    SessionId as WireSessionId,
 };
 
 use super::Sessions;
-use crate::browser::{drive::Refused, view::Driver, SessionBrowser};
+use crate::browser::{drive::Refused, view::Driver, wire_viewport, SessionBrowser, VIEWPORT};
 
 impl Sessions {
     /// Hands the session's browser to the person at `connection`, or back
@@ -23,10 +26,19 @@ impl Sessions {
         params: BrowserControlParams,
     ) -> Result<BrowserControlResponse, RpcError> {
         let browser = self.session_browser(&params.session).await?;
-        match params.driver {
-            BrowserControlDriver::Agent => browser.control(Driver::Agent, connection),
-            BrowserControlDriver::User => browser
-                .take_over(connection)
+        let viewport = match (params.driver, params.viewport) {
+            (BrowserControlDriver::Agent, Some(_)) => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "a hand-back names no viewport: the agent's tabs render at its own",
+                ))
+            }
+            (BrowserControlDriver::Agent, None) => {
+                browser.control(Driver::Agent, connection);
+                VIEWPORT
+            }
+            (BrowserControlDriver::User, asked) => browser
+                .take_over(connection, asked.map(person_viewport))
                 .await
                 .map_err(|refused| answer(&params.session, refused))?,
             _ => {
@@ -35,8 +47,22 @@ impl Sessions {
                     "an unknown browser driver",
                 ))
             }
-        }
-        Ok(BrowserControlResponse::default())
+        };
+        Ok(BrowserControlResponse::new(wire_viewport(viewport)))
+    }
+
+    /// Renders the session's tabs at the viewport the person driving views
+    /// them at, clamped, answering the one applied.
+    pub(in crate::app::daemon_host) async fn browser_viewport(
+        &self,
+        params: BrowserViewportParams,
+    ) -> Result<BrowserViewportResponse, RpcError> {
+        let browser = self.session_browser(&params.session).await?;
+        let viewport = person_viewport(params.viewport);
+        browser
+            .person_resize(viewport)
+            .map_err(|refused| answer(&params.session, refused))?;
+        Ok(BrowserViewportResponse::new(wire_viewport(viewport)))
     }
 
     /// Hands back every browser the person at `connection` drives, as
@@ -112,6 +138,16 @@ impl Sessions {
                     format!("session {session} is not loaded with a browser"),
                 )
             })
+    }
+}
+
+/// The viewport a person's tabs render at for the one their client asked
+/// for: clamped to the protocol's bounds, which the answer shows.
+fn person_viewport(asked: BrowserViewport) -> Viewport {
+    let clamped = BrowserViewportParams::clamp(asked);
+    Viewport {
+        width: clamped.width,
+        height: clamped.height,
     }
 }
 

@@ -11,11 +11,12 @@ use super::config::BrowserConfig;
 use super::drive::{PersonTabs, Refused};
 use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::Watches;
-use super::{start, ReadConfig};
+use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
 use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
+use rho_browser::tab::Viewport;
 use rho_browser::{CloseReason, Connection};
 use rho_protocol::{
     BrowserDestination, BrowserFrames, BrowserInput, BrowserTabAction, BrowserWatchId,
@@ -178,6 +179,10 @@ struct Control {
     person: Option<ConnectionId>,
     /// How many times a person has taken the browser over.
     takeovers: u64,
+    /// The viewport the person's client views the tabs at, while a person
+    /// drives and their client named one; the agent's otherwise. Set with
+    /// the driver, so the size never outlives the person it was for.
+    person_viewport: Option<Viewport>,
 }
 
 impl SessionBrowser {
@@ -339,36 +344,96 @@ impl SessionBrowser {
         self.view.borrow().driver
     }
 
-    /// Hands the browser to the person at `connection`. Starts it first if
-    /// it is not running (never started, unloaded or crashed), as an agent's
-    /// call does, with the same config and sandbox. Refused, changing
-    /// nothing, when the session has no browser tools to carry out the
-    /// person's actions, or the browser cannot start.
-    pub(crate) async fn take_over(&self, connection: ConnectionId) -> Result<(), Refused> {
+    /// Hands the browser to the person at `connection`, with the tabs at
+    /// `viewport` when their client named one, and answers the viewport the
+    /// tabs are sized for. Starts the browser first if it is not running
+    /// (never started, unloaded or crashed), as an agent's call does, with
+    /// the same config and sandbox, so the tabs the person opens there open
+    /// at the viewport. Refused, changing nothing, when the session has no
+    /// browser tools to carry out the person's actions, or the browser
+    /// cannot start.
+    pub(crate) async fn take_over(
+        &self,
+        connection: ConnectionId,
+        viewport: Option<Viewport>,
+    ) -> Result<Viewport, Refused> {
         self.person_tabs().ok_or(Refused::NoTools)?;
         if self.view.borrow().state != BrowserState::Running {
             // The context only needs to open: the browser stays up for its
             // idle time, as after an agent's call.
             self.context().await.map_err(Refused::Browser)?;
         }
-        self.control(Driver::Person, connection);
+        Ok(self.hand_over(Driver::Person, connection, viewport))
+    }
+
+    /// Sizes the session's tabs for `viewport`, the size the person driving
+    /// views them at. The tabs follow without the caller waiting, as soon
+    /// as no agent call holds them.
+    pub(crate) fn person_resize(&self, viewport: Viewport) -> Result<(), Refused> {
+        let mut control = lock(&self.control);
+        if control.person.is_none() {
+            return Err(Refused::NotDriver);
+        }
+        self.person_tabs().ok_or(Refused::NoTools)?;
+        control.person_viewport = Some(viewport);
+        drop(control);
+        self.fit_tabs();
         Ok(())
+    }
+
+    /// The viewport the session's tabs are sized for: the person's while
+    /// one drives and their client named it, the agent's [`VIEWPORT`]
+    /// otherwise. A tab may lag it until the browser tools fit it.
+    pub(crate) fn viewport(&self) -> Viewport {
+        lock(&self.control).person_viewport.unwrap_or(VIEWPORT)
     }
 
     /// Hands the browser to `driver`, for the person at `connection` when
     /// that is a person.
     pub(crate) fn control(&self, driver: Driver, connection: ConnectionId) {
+        self.hand_over(driver, connection, /*viewport*/ None);
+    }
+
+    /// Hands the browser to `driver`, sizing the tabs for `viewport` when
+    /// a person takes it with one, and for the agent's when the agent
+    /// does, and answers the viewport they are sized for.
+    fn hand_over(
+        &self,
+        driver: Driver,
+        connection: ConnectionId,
+        viewport: Option<Viewport>,
+    ) -> Viewport {
         let mut control = lock(&self.control);
         match driver {
             Driver::Person => {
                 control.person = Some(connection);
                 control.takeovers += 1;
+                if viewport.is_some() {
+                    control.person_viewport = viewport;
+                }
             }
-            Driver::Agent => control.person = None,
+            Driver::Agent => {
+                control.person = None;
+                control.person_viewport = None;
+            }
         }
+        let sized_for = control.person_viewport.unwrap_or(VIEWPORT);
         self.show(|view| view.driver = driver);
         drop(control);
-        self.follow_person();
+        if driver == Driver::Person {
+            self.follow_person();
+        }
+        self.fit_tabs();
+        sized_for
+    }
+
+    /// Has the browser tools fit the tabs to [`Self::viewport`], without
+    /// waiting: they do once no agent call holds the tabs. An agent call
+    /// sizes them for the agent itself before it acts.
+    fn fit_tabs(&self) {
+        if let Some(tabs) = self.person_tabs() {
+            tokio::spawn(async move { tabs.fit().await });
+        }
     }
 
     /// While a person drives, has the session's view follow what their
@@ -397,7 +462,10 @@ impl SessionBrowser {
         let mut control = lock(&self.control);
         if control.person == Some(connection) {
             control.person = None;
+            control.person_viewport = None;
             self.show(|view| view.driver = Driver::Agent);
+            drop(control);
+            self.fit_tabs();
         }
     }
 
@@ -442,20 +510,22 @@ impl SessionBrowser {
             .ok_or(WatchRefused::NoTab)?;
         // A watch never starts the browser: one that closed since the view
         // listed the tab took the tab along.
+        let context = self.running_context().await.ok_or(WatchRefused::NoTab)?;
+        self.browsers
+            .watches
+            .start(context, &target, fit, self.viewport())
+            .await
+            .map_err(|error| WatchRefused::Browser(error.to_string()))
+    }
+
+    /// The session's browser context, if its browser runs and has one,
+    /// without starting either.
+    pub(crate) async fn running_context(&self) -> Option<Context> {
         let manager = match &*self.browsers.current.lock().await {
             Service::Running(current) => Some(current.manager.clone()),
             Service::NotStarted | Service::Closed => None,
         };
-        let context = match manager {
-            Some(manager) => manager.existing_context(&self.session).await,
-            None => None,
-        }
-        .ok_or(WatchRefused::NoTab)?;
-        self.browsers
-            .watches
-            .start(context, &target, fit)
-            .await
-            .map_err(|error| WatchRefused::Browser(error.to_string()))
+        manager?.existing_context(&self.session).await
     }
 
     /// Closes the session's context and its tabs, such as when the session

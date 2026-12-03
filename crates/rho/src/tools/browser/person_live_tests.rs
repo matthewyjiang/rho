@@ -5,9 +5,11 @@ use super::super::tabs::SessionTabs;
 use crate::browser::config::BrowserConfig;
 use crate::browser::drive::PersonTabs;
 use crate::browser::view::{BrowserState, BrowserView, Driver};
-use crate::browser::{Browsers, SessionBrowser};
+use crate::browser::{Browsers, SessionBrowser, VIEWPORT};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::runtime::Evaluate;
+use rho_browser::screencast::Fit;
+use rho_browser::tab::Viewport;
 use rho_protocol::{
     BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
     BrowserMouseButton, BrowserTabAction, ConnectionId,
@@ -204,7 +206,7 @@ async fn take_over_and_load(
     connection: ConnectionId,
     page: &str,
 ) -> BrowserState {
-    browser.take_over(connection).await.unwrap();
+    browser.take_over(connection, None).await.unwrap();
     let taken = view.borrow().state;
     let opened = browser
         .person_tab(BrowserTabAction::New)
@@ -281,6 +283,109 @@ async fn taking_over_a_browser_that_is_not_running_starts_it() {
             BrowserState::Running,
             BrowserState::Running,
             BrowserState::Running
+        )
+    );
+}
+
+/// The size tab `tab` lays its page out at, as the page sees it.
+async fn laid_out_at(tabs: &SessionTabs, tab: &str) -> Viewport {
+    let mut held = tabs.hold_now().await.unwrap();
+    let size = held
+        .tabs
+        .get(Some(tab))
+        .unwrap()
+        .call(&Evaluate {
+            expression: "[innerWidth, innerHeight]".into(),
+            context_id: None,
+            return_by_value: true,
+            await_promise: false,
+            timeout: None,
+        })
+        .await
+        .unwrap()
+        .result
+        .value;
+    let size: (u32, u32) = serde_json::from_value(size.unwrap()).unwrap();
+    Viewport {
+        width: size.0,
+        height: size.1,
+    }
+}
+
+// Covers: a person who takes over a browser that is not running, naming
+// the size they view it at, gets tabs that open and lay out at that size,
+// and a watch starts at it; a resize while they drive lays the tabs out
+// again; and once they hand back, the agent's next call finds its tabs at
+// the agent's size. Otherwise the panel shows a page shrunk to its width
+// with half of it empty, or the agent's screenshots and coordinates come
+// at the person's size.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_persons_tabs_render_at_their_size_until_the_agent_gets_them_back() {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let browsers = Browsers::for_tests(
+        home.path(),
+        BrowserConfig {
+            executable: Some(executable.into()),
+            ..BrowserConfig::default()
+        },
+    );
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let person: Arc<dyn PersonTabs> = tabs.clone();
+    browser.drive_with(Arc::downgrade(&person));
+    let connection = ConnectionId::new(1);
+    let panel = Viewport {
+        width: 400,
+        height: 700,
+    };
+    let wider = Viewport {
+        width: 600,
+        height: 900,
+    };
+    let fit = Fit {
+        max_width: 800,
+        max_height: 900,
+    };
+
+    let taken = browser.take_over(connection, Some(panel)).await.unwrap();
+    let opened = browser.person_tab(BrowserTabAction::New).await.unwrap();
+    let at_take_over = laid_out_at(&tabs, "tab-1").await;
+    let (watched, _frames) = browser.watch("tab-1", fit).await.unwrap();
+    browser.person_resize(wider).unwrap();
+    // The person's next action holds the tabs after the resize's fit.
+    let after_resize = laid_out_at(&tabs, "tab-1").await;
+    browser.control(Driver::Agent, connection);
+    let (person_drove, for_the_agent) = {
+        let held = tabs.hold().await.unwrap();
+        (held.person_drove, held.tabs.has("tab-1"))
+    };
+    let after_hand_back = laid_out_at(&tabs, "tab-1").await;
+    browsers.close().await;
+
+    assert_eq!(
+        (
+            taken,
+            opened,
+            at_take_over,
+            watched.viewport,
+            after_resize,
+            (person_drove, for_the_agent),
+            after_hand_back,
+            browser.viewport(),
+        ),
+        (
+            panel,
+            Some("tab-1".to_owned()),
+            panel,
+            rho_protocol::BrowserViewport::new(400, 700),
+            wider,
+            (true, true),
+            VIEWPORT,
+            VIEWPORT,
         )
     );
 }
