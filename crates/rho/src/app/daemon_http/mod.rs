@@ -15,9 +15,10 @@
 //!   any `Origin` not listed in `--allow-origin`;
 //! - authenticates every upgrade with a bearer token from `rho daemon token`
 //!   (stored hashed in a dedicated credential-store account, read fresh per
-//!   upgrade, and again every few seconds for each open WebSocket, so a
-//!   rotation or revocation refuses the next connection and closes the open
-//!   ones with `1008`).
+//!   upgrade, and again when each WebSocket starts relaying and every few
+//!   seconds while it is open, so a rotation or revocation refuses the next
+//!   connection and closes the open ones with `1008`, and a store that
+//!   cannot be read closes them with `1011`).
 
 mod bridge;
 pub(super) mod cli;
