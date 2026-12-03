@@ -1083,6 +1083,14 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: `/attach` lists a session the session started, and Enter on it
+// follows that session.
+// Owner: attach picker, as a daemon client.
+#[test]
+fn attach_lists_a_started_session_and_enter_follows_it() {
+    assert_pass("attach_started_session");
+}
+
 // Covers: /attach must open a full-screen picker of running subagents by role.
 // Owner: interactive TUI
 #[test]
@@ -1523,7 +1531,8 @@ fn daemon_jobs_view_starts_a_session_in_a_worktree() {
     assert_pass("daemon_jobs_view_worktree");
 }
 
-// Covers: `/jobs` lists a session's subagent by its agent and title.
+// Covers: `/jobs` lists a session's subagent by its agent and title, and
+// Enter on it opens its run read-only.
 // Owner: interactive TUI as a daemon client
 #[test]
 fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {

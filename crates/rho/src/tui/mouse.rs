@@ -429,18 +429,13 @@ impl App {
                     self.input_ui.clear_selection();
                     self.history.clear_text_selection();
                     match target {
-                        SessionRailPointer::Agent(super::agent_rail::AgentRailTarget::Run(
-                            target,
+                        SessionRailPointer::Agent(super::agent_rail::AgentRailTarget::Child(
+                            child,
                         )) => {
-                            self.activate_subagent_row(&target);
-                        }
-                        SessionRailPointer::Agent(super::agent_rail::AgentRailTarget::Session(
-                            session,
-                        )) => {
-                            // Attaching switches sessions, which only the
-                            // event loop can do.
+                            // Following a session switches sessions, which
+                            // only the event loop can do.
                             self.input_ui.request_pointer_action(
-                                super::app_state::PointerAction::AttachSession(session),
+                                super::app_state::PointerAction::AttachChild(child),
                             );
                         }
                         SessionRailPointer::Agent(

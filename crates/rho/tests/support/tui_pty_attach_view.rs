@@ -7,7 +7,7 @@ use rho_tui_pty::{Key, PtyHarness, WaitTimeout};
 /// before and after the run ends.
 pub fn open(parent: &mut PtyHarness, wait: WaitTimeout) {
     parent.submit_text("/attach").unwrap();
-    parent.wait_for_text("attach subagent", wait).unwrap();
+    parent.wait_for_text("attach agent", wait).unwrap();
     parent.inject_key(&Key::Ctrl('r')).unwrap();
     parent.wait_for_text("running only", wait).unwrap();
     // Enter on an empty list only closes the picker, so wait for a selected

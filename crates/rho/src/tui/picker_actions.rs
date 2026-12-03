@@ -11,7 +11,9 @@ use super::{
     login_target::SignInTarget,
     model_picker,
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
-    provider_picker, App, ComposerMode, Entry, UiPicker,
+    provider_picker,
+    session_attach::AttachPhase,
+    App, ComposerMode, Entry, UiPicker,
 };
 
 enum PickerCommit<'a> {
@@ -189,8 +191,12 @@ impl App {
                 };
                 self.submit_workflow_selection(value, terminal).await
             }
-            PickerAction::AttachSubagent => {
-                self.submit_attach_selection(value);
+            PickerAction::AttachAgent => {
+                let phase = match commit {
+                    PickerCommit::Idle { terminal } => AttachPhase::Idle { terminal },
+                    PickerCommit::DuringTurn => AttachPhase::DuringTurn,
+                };
+                self.submit_attach_selection(value, phase).await;
                 Ok(())
             }
             PickerAction::Dismiss | PickerAction::ViewMcpServers | PickerAction::ViewDiff => Ok(()),
@@ -328,7 +334,7 @@ impl App {
             | PickerAction::Config
             | PickerAction::SelectTheme
             | PickerAction::EditAgent
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => Ok(()),
         }

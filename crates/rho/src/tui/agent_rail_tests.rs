@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
 use rho_protocol::SessionId;
 
-use super::{AgentRail, AgentRailTarget, RailState, StartedSession};
+use super::{AgentRail, AgentRailTarget, ChildTarget, RailState, StartedSession};
 use crate::{
     subagent::{RunState, RunStatus},
     tools::agent::SubagentSnapshot,
@@ -64,7 +64,7 @@ fn subagent_overflow_summary_opens_attach_picker() {
     );
     assert!(matches!(
         rail.attach_target_at(area, 1, 0),
-        Some(AgentRailTarget::Run(_))
+        Some(AgentRailTarget::Child(ChildTarget::Run(_)))
     ));
 }
 
@@ -109,7 +109,9 @@ fn a_started_session_is_an_agent_rail_row() {
                 .collect::<Vec<_>>(),
         )
     };
-    let followed = Some(AgentRailTarget::Session(session.clone()));
+    let followed = Some(AgentRailTarget::Child(ChildTarget::Session(
+        session.clone(),
+    )));
     let runs = vec!["aa0001".to_owned()];
 
     assert_eq!(

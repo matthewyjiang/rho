@@ -196,6 +196,7 @@ mod scrollbar;
 mod secret_ask;
 mod send_confirm;
 mod session_actions;
+mod session_attach;
 mod session_picker;
 mod session_title;
 mod sessions_hub;
@@ -631,8 +632,8 @@ struct App {
     sessions_hub_state: sessions_hub::SessionsHubState,
     /// Session list or delete running off the event loop.
     pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The session a `/jobs` that just closed asked to attach to.
-    jobs_view_attach: Option<jobs_view::Attach>,
+    /// The child a `/jobs` that just closed asked to attach.
+    jobs_view_attach: Option<agent_rail::ChildTarget>,
     daemon_options: Option<rho_protocol::SessionOptions>,
     daemon_option_requests: std::collections::VecDeque<rho_protocol::SessionChange>,
     /// The model `/login` asked the daemon session to switch to, whose

@@ -139,11 +139,13 @@ const ACTIONS_STEPS: &[Step] = &[
 ];
 
 // Covers: `/jobs` lists a subagent a session started under it led by the
-// agent it runs as, then its title, as the agent rail names it.
+// agent it runs as, then its title, as the agent rail names it; Enter on
+// it opens its run read-only in place, as the rail and `/attach` do,
+// rather than following the session that started it.
 // Owner: interactive TUI as a daemon client
 pub(super) const CHILD_SCENARIO: Scenario = Scenario::new(
     "daemon_jobs_view_child",
-    "List a session's subagent in /jobs by its agent and title",
+    "List a session's subagent in /jobs by its agent and title, and open its run",
     DEFAULT_SIZE,
     CHILD_STEPS,
     /*smoke*/ false,
@@ -172,6 +174,14 @@ const CHILD_STEPS: &[Step] = &[
         text: "└ worker  Fixture run title",
         timeout: SETTLE,
     },
+    Step::Phase("open_run"),
+    Step::Key(Key::Down),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "q back",
+        timeout: STREAM,
+    },
+    Step::AssertText("fixture delay"),
     Step::ExitCommand,
 ];
 

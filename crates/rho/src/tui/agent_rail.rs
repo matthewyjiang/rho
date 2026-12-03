@@ -79,11 +79,27 @@ pub(super) enum RailState {
 
 impl RailState {
     /// Whether the child is still at work, or waits on a person to go on:
-    /// such a row counts among the agents and can be clicked.
-    fn is_live(self) -> bool {
+    /// such a row counts among the agents and can be clicked, and `/attach`
+    /// lists it while it shows running children only.
+    pub(super) fn is_live(self) -> bool {
         match self {
             Self::Queued | Self::Starting | Self::Working | Self::NeedsInput => true,
             Self::Idle | Self::Done | Self::Failed | Self::Stopped => false,
+        }
+    }
+
+    /// What the child is doing, in the words the rail and `/attach` say it:
+    /// a working child's `activity` when it reported one.
+    pub(super) fn label(self, activity: Option<&str>) -> &str {
+        match self {
+            Self::Queued => "queued",
+            Self::Starting => "starting",
+            Self::Working => activity_label(activity),
+            Self::NeedsInput => "needs input",
+            Self::Idle => "✓ idle",
+            Self::Done => "✓ done",
+            Self::Failed => "✗ error",
+            Self::Stopped => "✗ stopped",
         }
     }
 }
@@ -120,20 +136,27 @@ pub(super) struct SubagentAttachTarget {
     pub(super) agent_id: String,
 }
 
-/// Pointer hit on the agent rail: attach one run, follow a session the
-/// followed session started, or open `/attach`.
+/// A child to attach, from the rail, `/attach`, or `/jobs`: a subagent run,
+/// which opens read-only in place, or a session the followed session
+/// started, which attaching follows (`session_attach.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum AgentRailTarget {
+pub(super) enum ChildTarget {
     Run(SubagentAttachTarget),
     Session(SessionId),
+}
+
+/// Pointer hit on the agent rail: attach a child, or open `/attach`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum AgentRailTarget {
+    Child(ChildTarget),
     OpenAttachPicker,
 }
 
 impl AgentRailTarget {
     pub(super) fn pointer_id(&self) -> &str {
         match self {
-            Self::Run(target) => target.run_id.as_str(),
-            Self::Session(session) => session.as_str(),
+            Self::Child(ChildTarget::Run(target)) => target.run_id.as_str(),
+            Self::Child(ChildTarget::Session(session)) => session.as_str(),
             Self::OpenAttachPicker => OPEN_ATTACH_PICKER_ID,
         }
     }
@@ -277,12 +300,14 @@ impl AgentRail {
                 .items()
                 .iter()
                 .find(|agent| agent.id == row_id)
-                .map(|agent| match &agent.child {
-                    RailChild::Run { agent_id, .. } => AgentRailTarget::Run(SubagentAttachTarget {
-                        run_id: agent.id.clone(),
-                        agent_id: agent_id.clone(),
-                    }),
-                    RailChild::Session { session, .. } => AgentRailTarget::Session(session.clone()),
+                .map(|agent| {
+                    AgentRailTarget::Child(match &agent.child {
+                        RailChild::Run { agent_id, .. } => ChildTarget::Run(SubagentAttachTarget {
+                            run_id: agent.id.clone(),
+                            agent_id: agent_id.clone(),
+                        }),
+                        RailChild::Session { session, .. } => ChildTarget::Session(session.clone()),
+                    })
                 }),
         }
     }
@@ -426,19 +451,15 @@ fn rail_identity(agent: &AgentRow, row_style: ratatui::style::Style) -> Vec<Span
 }
 
 fn agent_activity(agent: &AgentRow) -> (String, ratatui::style::Style) {
-    match agent.state {
-        RailState::Queued => ("queued".into(), Theme::text()),
-        RailState::Starting => ("starting".into(), Theme::text()),
-        RailState::Working => (
-            activity_label(agent.last_activity.as_deref()).to_owned(),
-            Theme::text(),
-        ),
-        RailState::NeedsInput => ("needs input".into(), Theme::warning()),
-        RailState::Idle => ("✓ idle".into(), Theme::activity_rail_success()),
-        RailState::Done => ("✓ done".into(), Theme::activity_rail_success()),
-        RailState::Failed => ("✗ error".into(), Theme::activity_rail_error()),
-        RailState::Stopped => ("✗ stopped".into(), Theme::activity_rail_dim()),
-    }
+    let style = match agent.state {
+        RailState::Queued | RailState::Starting | RailState::Working => Theme::text(),
+        RailState::NeedsInput => Theme::warning(),
+        RailState::Idle | RailState::Done => Theme::activity_rail_success(),
+        RailState::Failed => Theme::activity_rail_error(),
+        RailState::Stopped => Theme::activity_rail_dim(),
+    };
+    let label = agent.state.label(agent.last_activity.as_deref());
+    (label.to_owned(), style)
 }
 
 #[cfg(test)]

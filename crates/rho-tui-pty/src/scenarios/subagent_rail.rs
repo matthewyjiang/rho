@@ -247,3 +247,51 @@ pub(super) const STARTED_SESSION_RAIL_SCENARIO: Scenario = Scenario::new(
     STARTED_SESSION_RAIL_STEPS,
     /*smoke*/ false,
 );
+
+// Covers: `/attach` lists a session the followed session started, by its
+// title under the agent it runs as, beside the runs; Enter on it follows
+// that session, whose turn this TUI then shows, as a click on its rail row
+// does.
+// Owner: attach picker, as a daemon client.
+const ATTACH_STARTED_SESSION_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("start_session"),
+    Step::SubmitText(
+        r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"fixture delay"}]"#,
+    ),
+    Step::WaitText {
+        text: "sessions calls complete: 1",
+        timeout: STREAM,
+    },
+    Step::Custom(wait_for_started_session),
+    Step::Phase("open_attach_picker"),
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attach agent",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "attaching follows it",
+        timeout: SETTLE,
+    },
+    Step::AssertText(STARTED_TITLE),
+    Step::Phase("follow_it"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "partial assistant before cancellation",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const ATTACH_STARTED_SESSION_SCENARIO: Scenario = Scenario::new(
+    "attach_started_session",
+    "List a session the session started in /attach and follow it from there",
+    DEFAULT_SIZE,
+    ATTACH_STARTED_SESSION_STEPS,
+    /*smoke*/ false,
+);

@@ -111,18 +111,26 @@ impl DaemonRail {
 }
 
 /// The jobs of `kind` the session `session` started itself that a rail
-/// shows: those that may still change, those whose result the session has
-/// yet to be given, and those ended no longer than [`ENDED_RETENTION`]
-/// before `now` (Unix seconds). A session it started shows while its turn
-/// is under way or it waits on a person: between turns it otherwise waits
-/// on nobody, as an ended run does. A
-/// workflow's agent nodes are not the session's own, and keep their
-/// artifacts elsewhere.
+/// shows (see [`shows_on_rail`]).
 pub(super) fn rail_jobs<'a>(
     jobs: &'a [JobSummary],
     session: &str,
     kind: JobKind,
     now: u64,
+) -> Vec<&'a JobSummary> {
+    own_jobs(jobs, session, kind)
+        .into_iter()
+        .filter(|job| shows_on_rail(job, now))
+        .collect()
+}
+
+/// The jobs of `kind` the session `session` started itself, whatever they
+/// are doing. A workflow's agent nodes are not the session's own, and keep
+/// their artifacts elsewhere.
+pub(super) fn own_jobs<'a>(
+    jobs: &'a [JobSummary],
+    session: &str,
+    kind: JobKind,
 ) -> Vec<&'a JobSummary> {
     let own: HashSet<&JobId> = jobs
         .iter()
@@ -143,20 +151,24 @@ pub(super) fn rail_jobs<'a>(
                     .as_ref()
                     .is_some_and(|parent| own.contains(parent))
         })
-        .filter(|job| {
-            let working = match job.kind {
-                // Between turns, one still waits on a person while its
-                // subagent's question does.
-                JobKind::Session => job.state.in_progress() || daemon_job::needs_input(job),
-                JobKind::Subagent | JobKind::Workflow => may_still_change(job.state),
-                // `JobKind` is non-exhaustive.
-                _ => may_still_change(job.state),
-            };
-            working
-                || job.result_pending
-                || now.saturating_sub(job.updated_at) < ENDED_RETENTION.as_secs()
-        })
         .collect()
+}
+
+/// Whether a rail shows `job` at `now` (Unix seconds): while it may still
+/// change, while the session has yet to be given its result, and no longer
+/// than [`ENDED_RETENTION`] after it ended. A session the session started
+/// shows while its turn is under way or it waits on a person: between turns
+/// it otherwise waits on nobody, as an ended run does.
+pub(super) fn shows_on_rail(job: &JobSummary, now: u64) -> bool {
+    let working = match job.kind {
+        // Between turns, one still waits on a person while its
+        // subagent's question does.
+        JobKind::Session => job.state.in_progress() || daemon_job::needs_input(job),
+        JobKind::Subagent | JobKind::Workflow => may_still_change(job.state),
+        // `JobKind` is non-exhaustive.
+        _ => may_still_change(job.state),
+    };
+    working || job.result_pending || now.saturating_sub(job.updated_at) < ENDED_RETENTION.as_secs()
 }
 
 /// Whether a job in `state` may still change.
@@ -208,21 +220,23 @@ impl App {
         };
         let now = subagent::unix_now_secs();
         // A session not opened yet runs nothing.
-        let rail = |kind| match self.info.session.daemon.id() {
+        let session = self.info.session.daemon.id();
+        let rail = |kind| match session {
             Some(session) => rail_jobs(&jobs, session, kind, now),
             None => Vec::new(),
         };
-        let (workflows, subagents, sessions) = (
-            rail(JobKind::Workflow),
-            rail(JobKind::Subagent),
-            rail(JobKind::Session),
-        );
-        self.daemon_rail
-            .jobs
-            .answered(!workflows.is_empty() || !subagents.is_empty() || !sessions.is_empty());
+        let (workflows, subagents) = (rail(JobKind::Workflow), rail(JobKind::Subagent));
+        // `/attach` lists every session it started; the rail, those it shows.
+        let sessions = match session {
+            Some(session) => own_jobs(&jobs, session, JobKind::Session),
+            None => Vec::new(),
+        };
         self.show_daemon_workflows(&workflows, now);
         self.show_daemon_subagents(&subagents, now);
-        self.show_started_sessions(&sessions, now);
+        let shows_sessions = self.show_started_sessions(&sessions, now);
+        self.daemon_rail
+            .jobs
+            .answered(!workflows.is_empty() || !subagents.is_empty() || shows_sessions);
     }
 
     /// Forgets the session the rails showed, for the one followed next.
