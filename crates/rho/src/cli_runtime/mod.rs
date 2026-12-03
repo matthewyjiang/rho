@@ -17,6 +17,7 @@ mod log_tail;
 mod overrides;
 pub(crate) mod parent_messages;
 mod probe;
+mod prompt;
 pub(crate) mod status_sink;
 mod stderr_tail;
 pub(crate) mod stream_effect;
@@ -30,6 +31,7 @@ pub(crate) use overrides::{BeforeSpawn, CliSessionOverrides};
 #[cfg(all(test, unix))]
 pub(crate) use probe::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};
 pub(crate) use probe::{run_bounded_probe, BoundedOutput, ProbeError};
+pub(crate) use prompt::{CliPrompt, PromptBlock};
 pub(crate) use stderr_tail::StderrTail;
 #[cfg(all(test, unix))]
 pub(crate) use stderr_tail::MAX_STDERR_BYTES;

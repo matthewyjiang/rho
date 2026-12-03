@@ -845,3 +845,109 @@ async fn setup_and_connection_failures_are_terminal_errors() {
         );
     }
 }
+
+// Covers: ACP v1 forwards image content blocks verbatim when the agent
+// advertises `promptCapabilities.image`, and fails before `session/new` when
+// the agent does not advertise image prompt support.
+// Owner: ACP v1 driver (`acp_runtime::driver`).
+#[tokio::test]
+async fn v1_image_prompts_require_capability_and_forward_image_blocks() {
+    use crate::cli_runtime::{CliPrompt, PromptBlock};
+
+    let image_prompt = CliPrompt::from_blocks(vec![
+        PromptBlock::Text {
+            text: "inspect".into(),
+        },
+        PromptBlock::Image {
+            mime_type: "image/png".into(),
+            data: "iVBORw0KGgo=".into(),
+        },
+    ]);
+
+    let ok_dir = tempfile::tempdir().unwrap();
+    let mut ok_req = request(ok_dir.path(), None);
+    ok_req.prompt = image_prompt.clone();
+    let ok_record = exercise(
+        ok_req,
+        TestPolicy::new(ok_dir.path()),
+        Script {
+            image_prompts: true,
+            ..script(vec![vec![
+                text("saw image"),
+                Step::Stop {
+                    reason: StopReason::EndTurn,
+                },
+            ]])
+        },
+    )
+    .await;
+    let (ok_status, ok_events) = read_artifacts(ok_dir.path());
+    let sent: Vec<serde_json::Value> = ok_record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|req| req["method"] == "session/prompt")
+        .map(|req| req["params"]["prompt"].clone())
+        .collect();
+    assert_eq!(
+        (
+            ok_status.state,
+            ok_status.result,
+            sent,
+            ok_events.first().cloned()
+        ),
+        (
+            RunState::Ok,
+            Some("saw image".into()),
+            vec![json!([
+                {"type": "text", "text": "inspect"},
+                {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+            ])],
+            Some(AttachmentEvent::PromptContent(vec![
+                rho_protocol::ContentBlock::Text {
+                    text: "inspect".into(),
+                },
+                rho_protocol::ContentBlock::Image {
+                    mime_type: "image/png".into(),
+                    data: "iVBORw0KGgo=".into(),
+                },
+            ])),
+        )
+    );
+
+    let refused_dir = tempfile::tempdir().unwrap();
+    let mut refused_req = request(refused_dir.path(), None);
+    refused_req.prompt = image_prompt;
+    let refused_record = exercise(
+        refused_req,
+        TestPolicy::new(refused_dir.path()),
+        Script {
+            image_prompts: false,
+            ..script(vec![vec![
+                text("unreachable"),
+                Step::Stop {
+                    reason: StopReason::EndTurn,
+                },
+            ]])
+        },
+    )
+    .await;
+    let (refused_status, _) = read_artifacts(refused_dir.path());
+    let methods: Vec<String> = refused_record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .map(|req| req["method"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let error = refused_status.error.unwrap_or_default();
+    assert!(
+        error.contains("promptCapabilities.image"),
+        "expected missing capability diagnostic: {error}"
+    );
+    assert_eq!(
+        (refused_status.state, methods),
+        (RunState::Error, vec!["initialize".to_owned()])
+    );
+}

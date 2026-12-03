@@ -15,7 +15,7 @@ use crate::{
         read_log_tail,
         status_sink::StatusSink,
         stream_effect::TerminalResult,
-        BeforeSpawn, CliExecutable, CliSessionOverrides, OwnedChild,
+        BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild,
     },
     run_artifacts::RunArtifactIdentity,
     session_environment::Ambient,
@@ -36,7 +36,7 @@ use tokio::{
 /// Executor-facing inputs. ACP session ids are protocol metadata, not resume ids.
 pub(crate) struct AcpSessionRequest {
     pub(crate) identity: RunArtifactIdentity,
-    pub(crate) prompt: String,
+    pub(crate) prompt: CliPrompt,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) cancellation: RunCancellation,
@@ -91,12 +91,12 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 /// carries ahead of that, as a content block of their own, which show once
 /// it is sent. Takes the results from the overrides.
 fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
-    let text = match &request.overrides.preamble {
-        Some(preamble) => format!("{preamble}\n\n{}", request.prompt),
+    let prompt = match &request.overrides.preamble {
+        Some(preamble) => request.prompt.with_preamble(preamble),
         None => request.prompt.clone(),
     };
     SentPrompt {
-        text,
+        prompt,
         results: request.overrides.prompt_results.take(),
     }
 }
@@ -105,7 +105,7 @@ fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
 /// prompt carries them, so an agent process that never prompted, as one
 /// that answered v1 to v2, leaves them for the next.
 struct SentPrompt {
-    text: String,
+    prompt: CliPrompt,
     results: Option<ParentMessage>,
 }
 
@@ -267,7 +267,7 @@ async fn drive<P: AcpAgentPolicy>(
     let tools = request.overrides.agent_tools.clone();
     let policy = Arc::clone(policy);
     let context = driver::DriverContext {
-        prompt: &prompt.text,
+        prompt: &prompt.prompt,
         cwd: &request.cwd,
         resume: request.overrides.resume.as_deref(),
         cancellation: &request.cancellation,

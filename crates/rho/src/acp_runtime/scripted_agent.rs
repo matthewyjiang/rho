@@ -8,7 +8,7 @@ use agent_client_protocol::{
     v1::schema::{
         AgentCapabilities, AuthenticateRequest, AuthenticateResponse, CancelNotification,
         InitializeRequest, InitializeResponse, McpCapabilities, NewSessionRequest,
-        NewSessionResponse, PermissionOption, PromptRequest, PromptResponse,
+        NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest, PromptResponse,
         RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
         SessionConfigOption, SessionMode, SessionModeState, SessionNotification,
         SessionResumeCapabilities, SessionUpdate, SetSessionConfigOptionRequest,
@@ -80,6 +80,10 @@ pub(crate) struct Script {
     /// connection, as claude-agent-acp does.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
+    /// Advertise `promptCapabilities.image`: take image blocks in
+    /// `session/prompt`, as `claude-agent-acp` and `agy` do.
+    #[serde(default)]
+    pub(crate) image_prompts: bool,
     /// `mcp/message` envelopes sent, in order, before `session/new` is
     /// answered, as claude-agent-acp discovers and lists a server while it
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
@@ -327,6 +331,7 @@ impl ScriptedAgent {
         let steer_record = Arc::clone(&record);
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
+        let image_prompts = script.image_prompts;
         let new_stdio_script = script.stdio_mcp;
         let resume_stdio_script = new_stdio_script.clone();
         let stdio: SharedStdio = Arc::default();
@@ -356,7 +361,10 @@ impl ScriptedAgent {
                                                 resumes.then(SessionResumeCapabilities::new),
                                             ),
                                         )
-                                        .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp)),
+                                        .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp))
+                                        .prompt_capabilities(
+                                            PromptCapabilities::new().image(image_prompts),
+                                        ),
                                 )
                                 .meta(
                                     advertise_steering

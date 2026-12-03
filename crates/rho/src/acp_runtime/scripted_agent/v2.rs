@@ -35,6 +35,9 @@ pub(crate) struct V2Script {
     /// Advertise `session.mcp.acp`.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
+    /// Advertise `session.prompt.image`.
+    #[serde(default)]
+    pub(crate) image_prompts: bool,
     /// Each prompt plays the next turn, after acknowledging the prompt.
     pub(crate) turns: Vec<Vec<V2Step>>,
 }
@@ -86,6 +89,7 @@ pub(super) async fn run(
     let cancelled = RunCancellation::new();
     let sticky = script.sticky_config;
     let mcp_over_acp = script.mcp_over_acp;
+    let image_prompts = script.image_prompts;
     let (initialize_record, new_record, resume_record, config_record, prompt_record) = (
         Arc::clone(&record),
         Arc::clone(&record),
@@ -105,11 +109,14 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::InitializeRequest, responder, _cx| {
                 record_request(&initialize_record, "initialize", &request);
-                let session =
-                    v2::SessionCapabilities::new()
-                        .mcp(mcp_over_acp.then(|| {
-                            v2::McpCapabilities::new().acp(v2::McpAcpCapabilities::new())
-                        }));
+                let session = v2::SessionCapabilities::new()
+                    .mcp(
+                        mcp_over_acp
+                            .then(|| v2::McpCapabilities::new().acp(v2::McpAcpCapabilities::new())),
+                    )
+                    .prompt(image_prompts.then(|| {
+                        v2::PromptCapabilities::new().image(v2::PromptImageCapabilities::new())
+                    }));
                 responder.respond(
                     v2::InitializeResponse::new(
                         ProtocolVersion::V2,

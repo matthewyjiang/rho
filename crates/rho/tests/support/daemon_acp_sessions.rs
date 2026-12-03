@@ -491,10 +491,12 @@ async fn what_a_session_advertises_off_is_refused_typed() {
     for capability in [
         SessionCapability::SwitchModel,
         SessionCapability::PermissionMode,
+        SessionCapability::Attachments,
     ] {
         let asked = ask(&sandbox, &client, &agents, &environment, capability).await;
         taken.push((capability, asked));
     }
+    settled_job(&sandbox, &client, &agents).await;
     let unenforced = client
         .request::<SessionConfigure>(&SessionConfigureParams {
             session: agents.clone(),
@@ -533,14 +535,17 @@ async fn what_a_session_advertises_off_is_refused_typed() {
                     Can::McpReload,
                     Can::Hooks,
                     Can::ContextReports,
-                    Can::Attachments,
                     Can::Steer,
                     Can::SwitchRuntime,
                 ],
                 vec![Can::SwitchRuntime],
             ],
             expected,
-            vec![(Can::SwitchModel, Ok(())), (Can::PermissionMode, Ok(()))],
+            vec![
+                (Can::SwitchModel, Ok(())),
+                (Can::PermissionMode, Ok(())),
+                (Can::Attachments, Ok(())),
+            ],
             Err(Some(ErrorCode::InvalidParams)),
         ),
         "log:\n{}",
@@ -1323,6 +1328,125 @@ async fn the_runtime_list_offers_the_models_agy_last_showed() {
             (before, after),
             (RuntimeModels::Unlisted, seen.clone()),
             "{learns:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
+}
+
+// Covers: ACP daemon sessions (Claude Code and Antigravity) forward image
+// attachments to the ACP agent on both initial and resumed turns (including
+// image-only prompts), stream them live as UserMessage content blocks, and
+// replay the same image blocks after the session is reopened.
+// Owner: daemon ACP sessions (acp_turns + engine_replay).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_acp_session_forwards_and_replays_image_prompts() {
+    const PNG_BASE64: &str = "iVBORw0KGgo=";
+    let image_block = || ContentBlock::Image {
+        mime_type: "image/png".to_owned(),
+        data: PNG_BASE64.to_owned(),
+    };
+    let turn_1 = vec![
+        ContentBlock::Text {
+            text: "What is in this image?".to_owned(),
+        },
+        image_block(),
+    ];
+    let turn_2 = vec![image_block()];
+
+    for runtime in [AgentRuntime::ClaudeCli, AgentRuntime::Antigravity] {
+        let sandbox = Sandbox::new();
+        let (environment, journal_path) = match runtime {
+            AgentRuntime::ClaudeCli => (
+                fake_claude_playing(&sandbox, "session_replies.json"),
+                fake_claude_journal(&sandbox),
+            ),
+            AgentRuntime::Antigravity => (
+                fake_antigravity_playing(&sandbox, "session.json"),
+                fake_antigravity_journal(&sandbox),
+            ),
+            _ => unreachable!(),
+        };
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = match runtime {
+            AgentRuntime::ClaudeCli => {
+                new_claude_session(&sandbox, &client, environment.clone()).await
+            }
+            AgentRuntime::Antigravity => {
+                new_agent_session(&sandbox, &client, environment.clone()).await
+            }
+            _ => unreachable!(),
+        };
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+
+        for content in [&turn_1, &turn_2] {
+            client
+                .request::<SessionPrompt>(&SessionPromptParams {
+                    author: rho_protocol::PromptAuthor::Person,
+                    session: session.clone(),
+                    content: content.clone(),
+                    timeout_ms: None,
+                    environment: environment.clone(),
+                    idempotency_key: None,
+                    grant: None,
+                })
+                .await
+                .unwrap();
+            live.read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+                .await;
+            settled_job(&sandbox, &client, &session).await;
+        }
+        let live_events: Vec<SessionEvent> = live
+            .leave()
+            .await
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect();
+
+        // Reattach from scratch (reset replay) to verify journal replay agrees
+        // with the live stream on the image content blocks.
+        let (mut replayed, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        for _ in 0..attached.replay_events {
+            replayed.read_until(|_| true).await;
+        }
+        let replay_events: Vec<SessionEvent> = replayed
+            .leave()
+            .await
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect();
+
+        let user_contents = |events: &[SessionEvent]| -> Vec<Vec<ContentBlock>> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    SessionEvent::UserMessage { content, .. } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let agent_prompts = journaled(&journal_path, "session/prompt", Part::Param("prompt"));
+
+        assert_eq!(
+            (
+                user_contents(&live_events),
+                user_contents(&replay_events),
+                agent_prompts,
+            ),
+            (
+                vec![turn_1.clone(), turn_2.clone()],
+                vec![turn_1.clone(), turn_2.clone()],
+                vec![
+                    serde_json::json!([
+                        {"type": "text", "text": "What is in this image?"},
+                        {"type": "image", "mimeType": "image/png", "data": PNG_BASE64},
+                    ]),
+                    serde_json::json!([
+                        {"type": "image", "mimeType": "image/png", "data": PNG_BASE64},
+                    ]),
+                ],
+            ),
+            "runtime {runtime:?}, log:\n{}",
             sandbox.isolated.daemon_log()
         );
     }

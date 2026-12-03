@@ -72,6 +72,11 @@ impl ExternalEvents {
                 content: vec![ContentBlock::Text { text: text.clone() }],
                 steer: None,
             }],
+            AttachmentEvent::PromptContent(content) => vec![WireEvent::UserMessage {
+                message: fresh_message_id(),
+                content: content.clone(),
+                steer: None,
+            }],
             AttachmentEvent::Message(message) => {
                 let row = DisplayRow::Notification(Box::new(NotificationRow {
                     card: (**message).clone(),

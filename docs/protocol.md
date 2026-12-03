@@ -647,7 +647,7 @@ A session on another runtime than rho's keeps its conversation, tools, model and
 | `steer` | `rho/session/steer` and `rho/session/unsteer`. |
 | `switch_runtime` | A `model` change to a model of another runtime. No session has it: its runtime is fixed once it opens, so a client offers another runtime's models for a new session instead. |
 
-A session rho's loop runs has every capability but `switch_runtime`. A session on Claude Code or Antigravity has `switch_model` and `permission_mode`, each applying from its next turn, and none of the rest. A client reads a `capability` it does not know as one it cannot offer.
+A session rho's loop runs has every capability but `switch_runtime`. A session on Claude Code or Antigravity has `switch_model`, `permission_mode`, and `attachments` (with model and permission changes applying from its next turn), and none of the rest. A client reads a `capability` it does not know as one it cannot offer.
 
 ### What started sessions run with
 

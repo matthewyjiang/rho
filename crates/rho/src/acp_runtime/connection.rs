@@ -13,8 +13,9 @@ use crate::cli_runtime::{
     parent_messages::{Delivered, ParentMessage},
     status_sink::StatusSink,
     stream_effect::{StatusPatch, StreamEffect},
+    CliPrompt, PromptBlock,
 };
-use agent_client_protocol::{Error, ErrorCode};
+use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 use rho_tools::cancellation::RunCancellation;
 
 /// The tools the run serves its agent, declared over the connection when
@@ -51,14 +52,45 @@ pub(super) fn resume_refused(sink: &mut StatusSink, refused: Error) -> Error {
     error(format!("acp: session/resume: {refused}"))
 }
 
-/// The texts of the run's first prompt, in order: the background results
-/// it carries as a block of their own, ahead of the prompt, so the agent
-/// reads where they end and the person's text begins.
-pub(super) fn first_prompt(prompt: &str, results: Option<&ParentMessage>) -> Vec<String> {
+/// The blocks of the run's first prompt, in order: the background results
+/// it carries as a text block of their own, ahead of the prompt's blocks,
+/// so the agent reads where they end and the person's content begins.
+pub(super) fn first_prompt(
+    prompt: &CliPrompt,
+    results: Option<&ParentMessage>,
+) -> Vec<PromptBlock> {
     results
-        .map(ParentMessage::framed)
+        .map(|results| PromptBlock::Text {
+            text: results.framed(),
+        })
         .into_iter()
-        .chain([prompt.to_owned()])
+        .chain(prompt.blocks().iter().cloned())
+        .collect()
+}
+
+/// Converts `blocks` into ACP v1 prompt content blocks.
+pub(super) fn v1_blocks(blocks: Vec<PromptBlock>) -> Vec<v1::ContentBlock> {
+    blocks
+        .into_iter()
+        .map(|block| match block {
+            PromptBlock::Text { text } => text.into(),
+            PromptBlock::Image { mime_type, data } => {
+                v1::ContentBlock::Image(v1::ImageContent::new(data, mime_type))
+            }
+        })
+        .collect()
+}
+
+/// Converts `blocks` into ACP v2 prompt content blocks.
+pub(super) fn v2_blocks(blocks: Vec<PromptBlock>) -> Vec<v2::ContentBlock> {
+    blocks
+        .into_iter()
+        .map(|block| match block {
+            PromptBlock::Text { text } => text.into(),
+            PromptBlock::Image { mime_type, data } => {
+                v2::ContentBlock::Image(v2::ImageContent::new(data, mime_type))
+            }
+        })
         .collect()
 }
 

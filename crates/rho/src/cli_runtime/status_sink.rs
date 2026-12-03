@@ -16,6 +16,7 @@ use crate::{
     subagent::RunStatus,
 };
 
+use super::prompt::CliPrompt;
 use super::stream_effect::{RateLimitInfo, StreamEffect, TerminalResult};
 use super::stream_format::apply_status_patch;
 
@@ -88,19 +89,21 @@ impl StatusSink {
     pub(crate) fn new(
         path: PathBuf,
         identity: &RunArtifactIdentity,
-        prompt: &str,
+        prompt: &CliPrompt,
         status_tx: Option<watch::Sender<RunStatus>>,
         rate_limits: Option<Box<dyn RateLimitRecorder>>,
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
-        let mut inner = RunArtifactSink::open(path, identity, prompt, status_tx)?;
+        let opening = prompt.to_attachment_event();
+        let mut inner =
+            RunArtifactSink::open_with_prompt(path, identity, opening.clone(), status_tx)?;
         inner.status.last_activity = Some(label.starting_activity.into());
         inner.publish();
         Ok(Self {
             inner,
             rate_limits,
             observer: None,
-            opening: Some(AttachmentEvent::Prompt(prompt.to_owned())),
+            opening: Some(opening),
         })
     }
 
@@ -109,14 +112,14 @@ impl StatusSink {
     pub(crate) fn continue_from(
         path: PathBuf,
         mut status: RunStatus,
-        prompt: &str,
+        prompt: &CliPrompt,
         status_tx: Option<watch::Sender<RunStatus>>,
         overrides: &super::CliSessionOverrides,
         rate_limits: Option<Box<dyn RateLimitRecorder>>,
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
         status.last_activity = Some(label.starting_activity.into());
-        let opening = overrides.prompt_record.event(prompt);
+        let opening = overrides.prompt_record.event(prompt.to_attachment_event());
         let mut inner = RunArtifactSink::continue_from(
             path,
             status,

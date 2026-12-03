@@ -18,6 +18,7 @@ use crate::cli_runtime::{
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
     stream_effect::StreamEffect,
+    CliPrompt,
 };
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
@@ -102,7 +103,7 @@ pub(super) fn answer_extension<P: AcpAgentPolicy, Marker: Protocol>(
 }
 
 pub(super) struct DriverContext<'a> {
-    pub(super) prompt: &'a str,
+    pub(super) prompt: &'a CliPrompt,
     pub(super) cwd: &'a Path,
     /// The agent's session to resume instead of starting one.
     pub(super) resume: Option<&'a str>,
@@ -176,6 +177,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = handshake::initialize(&cx, &policy, attendance) => result?,
             };
+            if prompt.has_images() && !features.image {
+                return Err(error(
+                    "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
+                ));
+            }
             let session_meta = policy.lock().expect("ACP policy").session_meta();
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
@@ -324,12 +330,10 @@ async fn turns<P: AcpAgentPolicy>(
     let session_id = session.session_id().to_string();
     sink.mark_running();
     let prompt_results = prompt_results.take();
-    session.send_prompt_blocks(
-        connection::first_prompt(prompt, prompt_results.as_ref())
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-    )?;
+    session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(
+        prompt,
+        prompt_results.as_ref(),
+    )))?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();
     let mut cancelled_by_us = false;

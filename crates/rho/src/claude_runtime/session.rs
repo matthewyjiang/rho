@@ -10,7 +10,8 @@ use crate::{
     acp_runtime::{self, AcpSessionRequest},
     agent::PromptPolicy,
     cli_runtime::{
-        parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliSessionOverrides,
+        parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliPrompt,
+        CliSessionOverrides,
     },
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
@@ -43,7 +44,7 @@ pub(crate) struct ClaudeSessionRequest {
     pub(crate) inherit_claude_config: bool,
     /// Exact Claude turn cap, set from the step limit at bind time.
     pub(crate) max_turns: u64,
-    pub(crate) prompt: String,
+    pub(crate) prompt: CliPrompt,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) permission_mode: PermissionMode,

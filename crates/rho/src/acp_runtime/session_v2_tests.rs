@@ -454,3 +454,89 @@ async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
         ]
     );
 }
+
+// Covers: ACP v2 forwards image content blocks verbatim when the agent
+// advertises `session.prompt.image`, and fails before `session/new` when the
+// agent does not advertise image prompt support.
+// Owner: ACP v2 driver (`acp_runtime::v2`).
+#[tokio::test]
+async fn v2_image_prompts_require_capability_and_forward_image_blocks() {
+    use crate::cli_runtime::{CliPrompt, PromptBlock};
+
+    let image_prompt = CliPrompt::from_blocks(vec![
+        PromptBlock::Text {
+            text: "inspect".into(),
+        },
+        PromptBlock::Image {
+            mime_type: "image/png".into(),
+            data: "iVBORw0KGgo=".into(),
+        },
+    ]);
+
+    let ok_dir = tempfile::tempdir().unwrap();
+    let mut ok_req = request(ok_dir.path(), None);
+    ok_req.prompt = image_prompt.clone();
+    let (client, agent) = Channel::duplex();
+    let mut ok_script = v2_script(vec![], vec![vec![V2Step::Running, text("saw v2"), idle()]]);
+    ok_script.v2.as_mut().unwrap().image_prompts = true;
+    let (fake, ok_record, _signals) = ScriptedAgent::new(ok_script);
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (client, agent) = tokio::join!(
+            run_on_channel(ok_req, policy(ok_dir.path(), None), client),
+            fake.run(agent)
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP v2 image run finished");
+    let (ok_status, _) = read_artifacts(ok_dir.path());
+    let sent: Vec<Value> = ok_record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|req| req["method"] == "session/prompt")
+        .map(|req| req["params"]["prompt"].clone())
+        .collect();
+    assert_eq!(
+        (ok_status.state, ok_status.result, sent),
+        (
+            RunState::Ok,
+            Some("saw v2".into()),
+            vec![json!([
+                {"type": "text", "text": "inspect"},
+                {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+            ])],
+        )
+    );
+
+    let refused_dir = tempfile::tempdir().unwrap();
+    let mut refused_req = request(refused_dir.path(), None);
+    refused_req.prompt = image_prompt;
+    let (client, agent) = Channel::duplex();
+    let (fake, refused_record, _signals) = ScriptedAgent::new(v2_script(
+        vec![],
+        vec![vec![V2Step::Running, text("unreachable"), idle()]],
+    ));
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (client, agent) = tokio::join!(
+            run_on_channel(refused_req, policy(refused_dir.path(), None), client),
+            fake.run(agent)
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP v2 refused image run finished");
+    let (refused_status, _) = read_artifacts(refused_dir.path());
+    let error = refused_status.error.unwrap_or_default();
+    assert!(
+        error.contains("session.prompt.image"),
+        "expected missing v2 capability diagnostic: {error}"
+    );
+    assert_eq!(
+        (refused_status.state, methods(&refused_record)),
+        (RunState::Error, vec![json!(["initialize", 2])])
+    );
+}

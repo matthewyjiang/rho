@@ -69,6 +69,9 @@ pub(super) struct AgentFeatures {
     /// The agent takes an MCP server carried over this connection
     /// (`mcpCapabilities.acp`).
     pub(super) mcp_over_acp: bool,
+    /// The agent takes image content blocks in `session/prompt`
+    /// (`promptCapabilities.image`).
+    pub(super) image: bool,
 }
 
 /// What a session set up with, new or resumed: the modes and config
@@ -151,6 +154,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
             .resume
             .is_some(),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
+        image: response.agent_capabilities.prompt_capabilities.image,
     })
 }
 

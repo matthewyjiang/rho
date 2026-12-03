@@ -557,7 +557,7 @@ async fn sink_collects_rate_limits_until_settle() {
     let mut sink = StatusSink::new(
         output,
         &identity,
-        "prompt",
+        &crate::cli_runtime::CliPrompt::text("prompt"),
         None,
         Some(Box::new(ClaudeRateLimitRecorder::new(Some(
             rate_limit_path.clone(),
