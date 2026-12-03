@@ -5,7 +5,7 @@ use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 
 use super::{
-    server::{serve_http, HttpOptions},
+    server::{serve_http, HttpOptions, RECHECK_INTERVAL},
     tokens::DaemonTokenSet,
 };
 use crate::{
@@ -74,7 +74,8 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
             // The secret alone on stdout, so a script can capture it.
             println!("{secret}");
             eprintln!(
-                "saved daemon token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`."
+                "saved daemon token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`. A running `rho daemon serve --http` closes connections that use its old secret within {} s.",
+                RECHECK_INTERVAL.as_secs()
             );
         }
         DaemonTokenCommand::List { json } => {
@@ -101,7 +102,10 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
                 }
                 Ok(())
             })?;
-            println!("revoked daemon token {name:?}");
+            println!(
+                "revoked daemon token {name:?}; a running `rho daemon serve --http` closes its open connections within {} s",
+                RECHECK_INTERVAL.as_secs()
+            );
         }
     }
     Ok(())
