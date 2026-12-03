@@ -8,10 +8,11 @@
 //! snapshot a session sends as it sets up, ends nothing. Updates of other
 //! sessions, such as the agent's own subagents, are not followed here.
 
-use super::{setup, updates, updates::TurnEnd, v1_options, Updates};
+use super::{setup, tool_calls::ToolCalls, updates, updates::TurnEnd, v1_options, Updates};
 use crate::acp_runtime::{
+    agent_tools::Served,
     connection,
-    driver::{render, DriverOutcome, CANCEL_DRAIN_BUDGET},
+    driver::{render, Deciders, DriverOutcome, CANCEL_DRAIN_BUDGET},
     handshake::error,
     policy::AcpAgentPolicy,
     turn::TurnClassification,
@@ -23,6 +24,7 @@ use crate::cli_runtime::{
     CliPrompt,
 };
 use agent_client_protocol::{
+    v1::schema as v1,
     v2::{schema as v2, ActiveSession},
     Agent, Error,
 };
@@ -48,6 +50,8 @@ pub(super) struct Turns<'a> {
     pub(super) renderer: &'a mut EventRenderer,
     pub(super) sink: &'a mut StatusSink,
     pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    /// The tools the run serves the agent, if it gets any.
+    pub(super) served: Option<&'a Served>,
 }
 
 pub(super) async fn run<P: AcpAgentPolicy>(
@@ -64,7 +68,10 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         renderer,
         sink,
         prompt_results,
+        served,
     } = context;
+    let deciders = Deciders { policy, served };
+    let mut tool_calls = ToolCalls::default();
     let session_id = session.session_id().to_string();
     sink.mark_running();
     updates.prompting();
@@ -119,8 +126,16 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         setup::check_mode(&v1_options(&update.config_options), required.as_ref())?;
                         continue;
                     }
+                    v2::SessionUpdate::ToolCallUpdate(call) => {
+                        show(tool_calls.v1(&call), &deciders, renderer, sink);
+                        continue;
+                    }
                     update => {
-                        show(&update, policy, renderer, sink);
+                        match updates::rendered(&update) {
+                            None => {}
+                            Some(Ok(update)) => show(update, &deciders, renderer, sink),
+                            Some(Err(source)) => render(renderer, sink, AgentEvent::Notice(source.to_string())),
+                        }
                         continue;
                     }
                 };
@@ -153,25 +168,28 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     }
 }
 
-/// Renders `update` as far as the v2 client shows it, with the status its
-/// policy reads off it, such as a rate limit in a usage update's `_meta`.
+/// Renders `update`, a v2 update in v1 form, with the status its policy
+/// reads off it, such as a rate limit in a usage update's `_meta`. The run's
+/// tools hear it first; a call of one of them draws its own card, so the
+/// agent's is held back, as on v1.
 fn show<P: AcpAgentPolicy>(
-    update: &v2::SessionUpdate,
-    policy: &Mutex<P>,
+    update: v1::SessionUpdate,
+    deciders: &Deciders<'_, P>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
 ) {
-    let update = match updates::rendered(update) {
-        None => return,
-        Some(Ok(update)) => update,
-        Some(Err(source)) => {
-            render(renderer, sink, AgentEvent::Notice(source.to_string()));
-            return;
-        }
-    };
-    let status = policy.lock().expect("ACP policy").status_effects(&update);
+    let status = deciders
+        .policy
+        .lock()
+        .expect("ACP policy")
+        .status_effects(&update);
     for effect in status {
         sink.apply_effect(effect);
     }
-    render(renderer, sink, AgentEvent::from(update));
+    let served = deciders.hear(&update);
+    let event = match update {
+        v1::SessionUpdate::ToolCall(call) if served => AgentEvent::ServedToolCall(Box::new(call)),
+        update => AgentEvent::from(update),
+    };
+    render(renderer, sink, event);
 }

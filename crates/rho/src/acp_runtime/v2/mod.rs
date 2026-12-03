@@ -17,14 +17,16 @@
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
 mod options;
+mod permissions;
 mod setup;
+mod tool_calls;
 mod turns;
 mod updates;
 
 use super::{
     agent_tools::{self, AgentTools, Served},
     connection,
-    driver::{answer_extension, DriverContext, DriverOutcome},
+    driver::{answer_extension, Deciders, DriverContext, DriverOutcome},
     handshake::{bounded, error},
     policy::AcpAgentPolicy,
 };
@@ -139,6 +141,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let extension_policy = Arc::clone(&policy);
     let extension_tx = events_tx.clone();
     let declined_tx = events_tx.clone();
+    let (asks_policy, asks_served) = (Arc::clone(&policy), served.clone());
     let outcome = Client
         .v2()
         .name("rho")
@@ -151,13 +154,15 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         )
         .on_receive_request(
             async move |request: v2::RequestPermissionRequest, responder, _cx| {
-                let _ = declined_tx.send(AgentEvent::Notice(format!(
-                    "acp: declined the agent's permission ask `{}`: rho answers none on ACP v2",
-                    request.title
-                )));
-                responder.respond(v2::RequestPermissionResponse::new(
-                    v2::RequestPermissionOutcome::Cancelled(v2::CancelledPermissionOutcome::new()),
-                ))
+                let deciders = Deciders { policy: &asks_policy, served: asks_served.as_deref() };
+                let outcome = permissions::answer(&request, &deciders);
+                if matches!(outcome, v2::RequestPermissionOutcome::Cancelled(_)) {
+                    let _ = declined_tx.send(AgentEvent::Notice(format!(
+                        "acp: declined the agent's permission ask `{}`: rho answers none on ACP v2 but those for its own tools",
+                        request.title
+                    )));
+                }
+                responder.respond(v2::RequestPermissionResponse::new(outcome))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -243,7 +248,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results };
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served };
             turns::run(&session, &policy, context, &mut updates, &mut events_rx)
                 .await
                 .map(Driven::Ran)

@@ -511,15 +511,15 @@ fn is_turn_content(update: &SessionUpdate) -> bool {
 
 /// Who decides the agent's permission asks: the tools' owner, as each call
 /// runs, for a tool the run serves; the policy for the rest.
-struct Deciders<'p, P> {
-    policy: &'p Mutex<P>,
-    served: Option<&'p Served>,
+pub(super) struct Deciders<'p, P> {
+    pub(super) policy: &'p Mutex<P>,
+    pub(super) served: Option<&'p Served>,
 }
 
 impl<P: AcpAgentPolicy> Deciders<'_, P> {
     /// The tool the run serves that the agent's tool call `call` runs, if
     /// it runs one.
-    fn served_tool<'c>(&self, call: AgentToolCallRef<'c>) -> Option<&'c str> {
+    pub(super) fn served_tool<'c>(&self, call: AgentToolCallRef<'c>) -> Option<&'c str> {
         // The tools are asked outside the policy's lock.
         let named = self.policy.lock().expect("ACP policy").agent_tool(call);
         named.filter(|name| self.served.is_some_and(|served| served.serves(name)))
@@ -527,7 +527,7 @@ impl<P: AcpAgentPolicy> Deciders<'_, P> {
 
     /// Tells the run's server of `update` (see [`Served::heard`]), and
     /// whether it announces a call of a tool the run serves.
-    fn hear(&self, update: &SessionUpdate) -> bool {
+    pub(super) fn hear(&self, update: &SessionUpdate) -> bool {
         let tool = match update {
             SessionUpdate::ToolCall(call) => self.served_tool(call.into()),
             _ => None,
