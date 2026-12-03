@@ -23,8 +23,9 @@
 //! | [`SESSION_ANSWER_QUESTION_BY_AGENT`] | [`SessionAnswerQuestionByAgentParams`] | [`SessionAnswerQuestionByAgentResponse`] |
 //! | [`SESSION_HOLD`] | [`SessionHoldParams`] | [`SessionHoldResponse`] |
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
-//! | [`SESSION_ATTACH`] | [`SessionAttachParams`] | [`SessionAttachResponse`] |
-//! | [`SESSION_OBSERVE`] | [`SessionObserveParams`] | [`SessionAttachResponse`] |
+//! | [`SESSION_ATTACH`] | [`SessionAttachQuery`]: [`SessionAttachParams`], with an entry cursor and a window beside it | [`SessionAttachAnswer`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
+//! | [`SESSION_OBSERVE`] | [`SessionObserveQuery`]: [`SessionObserveParams`], with an entry cursor and a window beside it | [`SessionAttachAnswer`] |
+//! | [`SESSION_HISTORY`] | [`SessionHistoryParams`] | [`SessionHistoryResponse`] |
 //! | [`SESSION_DETACH`] | [`SessionDetachParams`] | [`SessionDetachResponse`] |
 //! | [`SESSION_MCP`] | [`SessionMcpParams`] | [`SessionMcpInventory`] |
 //! | [`SESSION_MCP_CATALOG`] | [`SessionMcpCatalogParams`] | [`SessionMcpCatalog`] |
@@ -132,6 +133,7 @@ mod catalog;
 mod config;
 mod config_table;
 mod daemon;
+mod entries;
 mod event;
 mod fs;
 mod git_head;
@@ -177,6 +179,7 @@ pub use catalog::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use entries::*;
 pub use event::*;
 pub use fs::*;
 pub use git_head::*;
@@ -337,6 +340,38 @@ impl Method for SessionNewQueried {
     type Result = SessionNewResponse;
 }
 
+/// [`SESSION_ATTACH`] as the daemon reads and answers it, which
+/// [`crate::Client::request`] sends and decodes whole: [`SessionAttachQuery`]
+/// and [`SessionAttachAnswer`], where [`SessionAttach`] sends its
+/// [`SessionAttachParams`] and reads its [`SessionAttachResponse`] alone.
+/// The schema publishes the method once, under [`SessionAttach`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+pub struct SessionAttachQueried;
+
+impl Method for SessionAttachQueried {
+    const NAME: &'static str = SESSION_ATTACH;
+    type Params = SessionAttachQuery;
+    type Result = SessionAttachAnswer;
+}
+
+/// [`SESSION_OBSERVE`] as the daemon reads and answers it, as
+/// [`SessionAttachQueried`] is for [`SESSION_ATTACH`]. The schema publishes
+/// the method once, under [`SessionObserve`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+pub struct SessionObserveQueried;
+
+impl Method for SessionObserveQueried {
+    const NAME: &'static str = SESSION_OBSERVE;
+    type Params = SessionObserveQuery;
+    type Result = SessionAttachAnswer;
+}
+
 /// A notification the daemon sends, typed like [`Method`].
 ///
 /// Implemented by the zero-sized markers this module declares. The daemon
@@ -433,8 +468,11 @@ protocol! {
         SessionAnswerQuestionByAgent = SESSION_ANSWER_QUESTION_BY_AGENT: SessionAnswerQuestionByAgentParams => SessionAnswerQuestionByAgentResponse,
         SessionHold = SESSION_HOLD: SessionHoldParams => SessionHoldResponse,
         SessionSurfaceAction = SESSION_SURFACE_ACTION: SessionSurfaceActionParams => SessionSurfaceActionResponse,
-        SessionAttach = SESSION_ATTACH: SessionAttachParams => SessionAttachResponse,
-        SessionObserve = SESSION_OBSERVE: SessionObserveParams => SessionAttachResponse,
+        // NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
+        // NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+        SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
+        SessionHistory = SESSION_HISTORY: SessionHistoryParams => SessionHistoryResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
         // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
@@ -527,7 +565,7 @@ protocol! {
         FsRemoveEmptyFolder = FS_REMOVE_EMPTY_FOLDER: FsRemoveEmptyFolderParams => FsRemoveEmptyFolderResponse,
     }
     notifications {
-        // NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.
+        // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.
         SessionEventNotification = SESSION_EVENT: SessionEventParams as SessionEventEnvelope,
         SessionDetachedNotification = SESSION_DETACHED: SessionDetachedParams,
         AuthLoginPromptNotification = AUTH_LOGIN_PROMPT: AuthLoginPromptParams,

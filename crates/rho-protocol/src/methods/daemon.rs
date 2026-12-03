@@ -243,6 +243,18 @@ pub enum DaemonFeature {
     /// daemon that does not name it answers them with
     /// [`crate::ErrorCode::MethodNotFound`].
     HostFs,
+    /// It marks where a session's saved conversation stands in its stream
+    /// ([`super::SessionEventEnvelope::after_entry`]) and resumes an attach
+    /// or observe from such an entry
+    /// ([`super::SessionAttachQuery::after_entry`]). An earlier daemon
+    /// stamps no event and ignores the field.
+    EntryCursors,
+    /// It bounds a reset to the newest saved entries
+    /// ([`super::SessionAttachQuery::window`]) and serves
+    /// [`super::SESSION_HISTORY`]. An earlier daemon ignores the field,
+    /// replays whole, and answers [`super::SESSION_HISTORY`] with
+    /// [`crate::ErrorCode::MethodNotFound`].
+    ReplayWindows,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

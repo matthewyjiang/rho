@@ -1219,6 +1219,41 @@ impl Service for AttachService {
         };
         Ok((response, subscription))
     }
+
+    /// Attaches as [`Self::attach_session`] does, and answers with the
+    /// query's entry as where it resumed, and its window's budget in the
+    /// entry it left out, so a test sees what the route passed on.
+    async fn attach_session_query(
+        &self,
+        query: SessionAttachQuery,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+        let resumed_after = query.after_entry.clone();
+        let earlier = query
+            .window
+            .map(|window| EntryId::new(format!("before {}", window.max_bytes)));
+        let (response, subscription) = self.attach_session(query.params).await?;
+        let mut answer = SessionAttachAnswer::new(response);
+        answer.resumed_after = resumed_after;
+        answer.earlier = earlier;
+        Ok((answer, subscription))
+    }
+
+    /// Answers as [`Self::attach_session_query`] does for the same session,
+    /// entry and window.
+    async fn observe_session_query(
+        &self,
+        query: SessionObserveQuery,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+        let mut attach = SessionAttachQuery::new(SessionAttachParams {
+            session: query.params.session,
+            after: query.params.after,
+            environment: ClientEnvironment::default(),
+            setup: Default::default(),
+        });
+        attach.after_entry = query.after_entry;
+        attach.window = query.window;
+        self.attach_session_query(attach).await
+    }
 }
 
 impl SettingsService for AttachService {}
@@ -1454,11 +1489,18 @@ async fn reattach_replaces_and_detach_stops_the_forwarder() {
 /// When [`timed_card`] happened.
 const CARD_AT: u64 = 1_764_158_400_123;
 
-/// Event 1, timed at [`CARD_AT`], with a failed process's notification.
+/// The saved entry [`timed_card`] comes after.
+fn card_entry() -> EntryId {
+    EntryId::new("node-1/3")
+}
+
+/// Event 1, timed at [`CARD_AT`], with a failed process's notification,
+/// after [`card_entry`].
 fn timed_card() -> StreamEvent {
     let mut published = StreamEvent::new(Seq(1), notice(1));
     published.at = Some(CARD_AT);
     published.notification = Some(Box::new(card_notification()));
+    published.after_entry = Some(card_entry());
     published
 }
 
@@ -1477,12 +1519,12 @@ fn card_notification() -> NotificationInfo {
     )
 }
 
-// Covers: an event's time and notification reach the client beside it, in
-// the one `rho/session/event` notification, so a forwarder that dropped
-// either would lose it for every client.
+// Covers: an event's time, notification and entry reach the client beside
+// it, in the one `rho/session/event` notification, so a forwarder that
+// dropped any would lose it for every client.
 // Owner: protocol server forwarding.
 #[tokio::test]
-async fn an_events_time_and_notification_ride_beside_it() {
+async fn an_events_time_notification_and_entry_ride_beside_it() {
     let (service, mut publishers) = AttachService::new(8, 0);
     let mut peer = Peer::connect(service);
     peer.send(hello_line(1, PROTOCOL_VERSION)).await;
@@ -1496,7 +1538,59 @@ async fn an_events_time_and_notification_ride_beside_it() {
     };
     expected.at = Some(CARD_AT);
     expected.notification = Some(Box::new(card_notification()));
+    expected.after_entry = Some(card_entry());
     assert_eq!(peer.take(1).await, vec![Seen::Event(expected)]);
+}
+
+// Covers: an attach or observe query's entry cursor and window reach the
+// service, and its answer's resume point and left-out entry reach a
+// `Client` that sent the query. A route that decoded the bare params, or
+// encoded the bare response, would drop them for every client resuming
+// after an unload.
+// Owner: protocol server routing.
+#[tokio::test]
+async fn attach_and_observe_queries_and_their_answers_carry_entry_cursors() {
+    let (service, _publishers) = AttachService::new(8, 0);
+    let (client, server) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let hello = crate::ClientHello::frontend(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    });
+    let (client, _notifications, _) = Client::handshake(client, hello).await.unwrap();
+    let attach = SessionAttachQuery::new(SessionAttachParams {
+        session: SessionId::new("s"),
+        after: None,
+        environment: ClientEnvironment::default(),
+        setup: Default::default(),
+    })
+    .with_after_entry(card_entry())
+    .with_window(ReplayWindow::new(65_536));
+    let observe = SessionObserveQuery::new(SessionObserveParams {
+        session: SessionId::new("s"),
+        after: None,
+    })
+    .with_after_entry(card_entry())
+    .with_window(ReplayWindow::new(65_536));
+
+    let answers = tokio::time::timeout(RESPONSE_DEADLINE, async {
+        [
+            client.request::<SessionAttachQueried>(&attach).await,
+            client.request::<SessionObserveQueried>(&observe).await,
+        ]
+    })
+    .await
+    .expect("both answer within RESPONSE_DEADLINE");
+    for (name, answer) in ["attach", "observe"].into_iter().zip(answers) {
+        let answer = answer.unwrap();
+        assert_eq!(
+            (answer.resumed_after, answer.earlier),
+            (Some(card_entry()), Some(EntryId::new("before 65536"))),
+            "{name}"
+        );
+    }
 }
 
 // Covers: a `Client` whose notifications opted into envelopes receives an
@@ -1517,6 +1611,7 @@ async fn only_a_client_that_opts_in_receives_an_events_time_and_notification() {
     let mut envelope = SessionEventEnvelope::new(params.clone());
     envelope.at = Some(CARD_AT);
     envelope.notification = Some(Box::new(card_notification()));
+    envelope.after_entry = Some(card_entry());
     /// How a case sets up a client's notifications.
     type Setup = fn(Notifications) -> Notifications;
     let cases: [(&str, Setup, DaemonNotification); 2] = [

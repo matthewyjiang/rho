@@ -50,6 +50,7 @@ pub(crate) enum ServiceCall {
     InspectSession(SessionInspectParams),
     ReportSession(SessionReportParams),
     SessionTree(SessionTreeParams),
+    SessionHistory(SessionHistoryParams),
     PreviewSessionRewind(SessionRewindPreviewParams),
     RewindSession(SessionRewindParams),
     ReloadSessionHooks(SessionHooksReloadParams),
@@ -173,6 +174,7 @@ impl ServiceCall {
             SESSION_INSPECT => decode_params::<SessionInspect>(params).map(Self::InspectSession),
             SESSION_REPORT => decode_params::<SessionReportRead>(params).map(Self::ReportSession),
             SESSION_TREE => decode_params::<SessionTree>(params).map(Self::SessionTree),
+            SESSION_HISTORY => decode_params::<SessionHistory>(params).map(Self::SessionHistory),
             SESSION_REWIND_PREVIEW => {
                 decode_params::<SessionRewindPreview>(params).map(Self::PreviewSessionRewind)
             }
@@ -259,6 +261,7 @@ impl ServiceCall {
             | Self::InspectSession(SessionInspectParams { session, .. })
             | Self::ReportSession(SessionReportParams { session, .. })
             | Self::SessionTree(SessionTreeParams { session, .. })
+            | Self::SessionHistory(SessionHistoryParams { session, .. })
             | Self::PreviewSessionRewind(SessionRewindPreviewParams { session, .. })
             | Self::RewindSession(SessionRewindParams { session, .. })
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
@@ -427,6 +430,9 @@ impl ServiceCall {
             }
             Self::SessionTree(params) => {
                 encode_result::<SessionTree>(&service.session_tree(params).await?)
+            }
+            Self::SessionHistory(params) => {
+                encode_result::<SessionHistory>(&service.session_history(params).await?)
             }
             Self::PreviewSessionRewind(params) => encode_result::<SessionRewindPreview>(
                 &service.preview_session_rewind(params).await?,

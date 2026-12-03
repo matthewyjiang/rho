@@ -117,7 +117,9 @@ error_codes! {
         /// which its preview reported: a turn ended, a node was selected,
         /// or a change saved a row, so the rewind would undo what the
         /// preview did not show. Nothing was changed. Preview again
-        /// ([`crate::SESSION_REWIND_PREVIEW`]) and send the new `tip`.
+        /// ([`crate::SESSION_REWIND_PREVIEW`]) and send the new `tip`. For
+        /// [`crate::SESSION_HISTORY`]: the session's conversation no longer
+        /// holds the entry it names, as after a rewind; attach again.
         ConversationMoved = -32031,
         /// The credential store could not be opened, read, or written, as
         /// when the OS keyring is locked or the daemon has no session D-Bus

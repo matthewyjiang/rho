@@ -617,7 +617,9 @@ pub enum UnsteerOutcome {
 pub struct SessionAttachParams {
     pub session: SessionId,
     /// The last event this client has, to resume after it. Absent, from
-    /// another stream, or older than the daemon keeps: [`Replay::Reset`].
+    /// another stream, or older than the daemon keeps: [`Replay::Reset`],
+    /// unless the query's entry resumes it
+    /// ([`super::SessionAttachQuery::after_entry`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Cursor>,
     /// The environment the session opens with if this attach reopens it
@@ -649,7 +651,8 @@ pub struct SessionAttachParams {
 pub struct SessionObserveParams {
     pub session: SessionId,
     /// The last event this client has, to resume after it, as for
-    /// [`SESSION_ATTACH`]. A session observed unloaded always resets.
+    /// [`SESSION_ATTACH`]. A session observed unloaded resets, unless the
+    /// query's entry resumes it ([`super::SessionObserveQuery::after_entry`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Cursor>,
 }
@@ -712,7 +715,9 @@ pub struct SessionAttachResponse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Replay {
-    /// The events after the client's cursor follow.
+    /// The events after the client's cursor follow, or, when the answer
+    /// names [`super::SessionAttachAnswer::resumed_after`], those after
+    /// that entry ([`super::SessionAttachAnswer::start`]).
     Tail,
     /// Discard what you have for this session, cursor included: its saved
     /// transcript follows, then the turn in progress.
@@ -736,7 +741,8 @@ pub struct SessionEventParams {
     pub session: SessionId,
     /// Rises by one per live event. A reset's transcript events carry 0,
     /// except the last, which carries the seq the turn in progress began
-    /// after. So the highest seq a client has seen since its attach
+    /// after; a tail resumed from an entry numbers its replay the same
+    /// way. So the highest seq a client has seen since its attach
     /// response, once above 0, is always a cursor it can resume from: one
     /// that detaches partway through a transcript resets again.
     pub seq: Seq,
@@ -749,7 +755,7 @@ pub struct SessionEventParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.
+/// NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.
 ///
 /// `SessionEventParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -773,15 +779,30 @@ pub struct SessionEventEnvelope {
     /// a card saved before the daemon typed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification: Option<Box<crate::display::NotificationInfo>>,
+    /// Set when the events before this one show the session's saved
+    /// conversation up to and including this entry, and nothing saved after
+    /// it: in a replay, on the event after a saved entry once every event
+    /// of it went out (a call's open waits for its result, so an entry
+    /// between the two gets none), the newest where several meet, and on
+    /// the first event of a replay that starts after an entry, with that
+    /// entry or a later one; live, on the first event after the daemon
+    /// saved, which it does before it sends a turn's
+    /// [`SessionEvent::TurnEnded`]. A client keeps the last one the stream
+    /// sent as a cursor that outlasts the stream
+    /// ([`super::SessionAttachQuery::after_entry`]). Only a daemon that names
+    /// [`super::DaemonFeature::EntryCursors`] sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_entry: Option<super::EntryId>,
 }
 
 impl SessionEventEnvelope {
-    /// `params`, with no time or notification.
+    /// `params`, with no time, notification or entry.
     pub fn new(params: SessionEventParams) -> Self {
         Self {
             params,
             at: None,
             notification: None,
+            after_entry: None,
         }
     }
 }

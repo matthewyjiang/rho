@@ -599,6 +599,54 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_OBSERVE)
     }
 
+    /// Handles `rho/session/attach` as [`Self::attach_session`] does, also
+    /// reading the query's entry cursor and window and saying how the
+    /// replay used them ([`SessionAttachAnswer`]). By default,
+    /// [`Self::attach_session`] of the query's params, which ignores both;
+    /// a service that overrides it names [`DaemonFeature::EntryCursors`] or
+    /// [`DaemonFeature::ReplayWindows`], for what it reads, in
+    /// [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    fn attach_session_query(
+        &self,
+        query: SessionAttachQuery,
+    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
+        async move {
+            let (response, subscription) = self.attach_session(query.params).await?;
+            Ok((SessionAttachAnswer::new(response), subscription))
+        }
+    }
+
+    /// Handles `rho/session/observe` as [`Self::observe_session`] does, as
+    /// [`Self::attach_session_query`] does for an attach.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    fn observe_session_query(
+        &self,
+        query: SessionObserveQuery,
+    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
+        async move {
+            let (response, subscription) = self.observe_session(query.params).await?;
+            Ok((SessionAttachAnswer::new(response), subscription))
+        }
+    }
+
+    /// Answers `rho/session/history`: a page of the session's saved
+    /// conversation through an entry. A service that serves it names
+    /// [`DaemonFeature::ReplayWindows`] in [`Self::features`].
+    fn session_history(
+        &self,
+        params: SessionHistoryParams,
+    ) -> impl Future<Output = Result<SessionHistoryResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_HISTORY)
+    }
+
     /// Answers `rho/session/list`: a page of the saved sessions a person
     /// can resume.
     fn list_sessions(
