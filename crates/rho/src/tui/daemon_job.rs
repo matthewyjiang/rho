@@ -5,7 +5,7 @@
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, JobKind, JobState, JobSummary};
 
 use super::session_picker::short_session_id;
-use crate::agent::{AgentRuntime, DEFAULT_AGENT_ID};
+use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
 
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
@@ -60,25 +60,24 @@ impl ChildAgent {
         })
     }
 
-    /// How a row names the agent: not at all for rho's default agent, as
-    /// a session a client started is not named; by its runtime's name for
-    /// the agent a runtime runs sessions as; else by its id, then the
-    /// runtime that runs it unless that is rho's own loop.
+    /// How a row names the agent: as [`agent_display_name`] shows it, so
+    /// not at all for rho's default agent, as a session a client started is
+    /// not named, and by its runtime's name for a runtime's own agent; any
+    /// other agent with the runtime that runs it after it, unless that is
+    /// rho's own loop.
     pub(super) fn label(&self) -> Option<String> {
         let runtime = match self.engine.map(AgentRuntime::try_from) {
             None | Some(Ok(AgentRuntime::Rho)) => None,
             Some(Ok(runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity))) => {
-                if runtime.session_agent() == Some(self.id.as_str()) {
-                    return Some(runtime.display_name().to_owned());
-                }
                 Some(runtime.display_name())
             }
             Some(Err(_)) => Some("another runtime"),
         };
         match runtime {
-            Some(runtime) => Some(format!("{} ({runtime})", self.id)),
-            None if self.id == DEFAULT_AGENT_ID => None,
-            None => Some(self.id.clone()),
+            Some(runtime) if session_agent_runtime(&self.id).is_none() => {
+                Some(format!("{} ({runtime})", self.id))
+            }
+            Some(_) | None => agent_display_name(&self.id).map(str::to_owned),
         }
     }
 }

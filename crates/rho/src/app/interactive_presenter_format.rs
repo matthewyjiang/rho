@@ -32,8 +32,12 @@ use crate::tools::mcp::exported_name::McpToolNames;
 
 pub(super) fn presentation(view: &ToolView, mut card: ToolCard) -> ToolPresentation {
     card.push_notice_facts(view.metadata.presentation_notices());
-    // Metadata can refine Process/Other family after start; keep builders honest.
-    card.family = family_for_kind(&view.kind, Some(&view.metadata));
+    // Metadata can refine Process/Other family after start; keep builders
+    // honest. A sessions card's family follows its action, which its
+    // builder knows: a `new` call's card is an agent call's.
+    if !matches!(view.kind, ToolKind::Sessions) {
+        card.family = family_for_kind(&view.kind, Some(&view.metadata));
+    }
     ToolPresentation {
         card,
         image_asset: view

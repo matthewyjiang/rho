@@ -106,6 +106,61 @@ fn todo_cards_project_streaming_arguments_and_completion_outcomes() {
     }
 }
 
+// Covers: a `sessions new` call's card keeps the agent family its builder
+// gives it through the presenter, live and on replay, so every client draws
+// it as an `agent` call's card, while other sessions calls stay default.
+// Owner: interactive presenter.
+#[test]
+fn a_started_sessions_card_keeps_the_agent_family() {
+    use rho_protocol::display::{
+        Presentation, ToolBody, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
+    };
+
+    let call = ToolCall::new(
+        "sessions-1".into(),
+        "sessions".into(),
+        serde_json::json!({"action": "new", "workspace": "/w", "prompt": "Fix it", "agent": "worker"}),
+    );
+    let quoted = ToolFact::Meta {
+        text: "\"Fix it\"".into(),
+    };
+    let card = |status, detail: &str| {
+        ToolCard::new(
+            status,
+            ToolFamily::Agent,
+            ToolHeader::status_first("worker", detail),
+        )
+        .with_body(ToolBody::Lines(vec!["Fix it".into()]))
+    };
+    let mut presenter = InteractiveToolPresenter::new(PathBuf::from("."), Default::default());
+    let live = presenter.proposed(call.clone()).card;
+    let replay = presenter
+        .historical(&call, /*ok*/ false, "unknown agent: worker")
+        .presentation;
+    pretty_assertions::assert_eq!(
+        (live, replay),
+        (
+            card(ToolCardStatus::Running, "starting session").with_facts(vec![quoted.clone()]),
+            Presentation::SummaryCard(
+                card(ToolCardStatus::Error, "could not start session").with_facts(vec![
+                    quoted,
+                    ToolFact::Error {
+                        text: "unknown agent: worker".into(),
+                    },
+                ])
+            ),
+        )
+    );
+
+    let wait = ToolCall::new(
+        "sessions-2".into(),
+        "sessions".into(),
+        serde_json::json!({"action": "wait", "session": "1a2b3c4d-0000-4000-8000-000000000000"}),
+    );
+    // The family follows the action, not the tool.
+    assert_eq!(presenter.proposed(wait).card.family, ToolFamily::Default);
+}
+
 // Covers: every selectable edit schema routes through file-diff presentation,
 // while saved calls to the removed hashline `edit` tool replay as generic cards
 // Owner: interactive presenter

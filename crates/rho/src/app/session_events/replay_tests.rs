@@ -872,6 +872,56 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
     );
 }
 
+// Covers: a sessions call's title names its action and target without the
+// card header's tense verb: a new session by its quoted first prompt and
+// the agent it runs as, though its card's header leads with the agent.
+// Owner: session event titles, through the registered sessions tool.
+#[test]
+fn sessions_calls_are_titled_by_action_and_target() {
+    let config = Config::default();
+    let tool_set = AppToolSet::new(
+        &config,
+        RuntimeDiagnostics::new(&config),
+        ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Sessions].into())),
+    );
+    let call = |id: &str, arguments| {
+        model::ContentBlock::ToolCall(model::ToolCall::new(
+            id.into(),
+            "sessions".into(),
+            arguments,
+        ))
+    };
+    let messages = [Message::assistant(AssistantMessage::from_content(vec![
+        call(
+            "a",
+            json!({"action": "new", "workspace": "/w", "prompt": "Fix it\nthen test"}),
+        ),
+        call(
+            "b",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "worker"}),
+        ),
+        call(
+            "c",
+            json!({"action": "wait", "session": "1a2b3c4d-0000-4000-8000-000000000000"}),
+        ),
+    ]))];
+    let titles: Vec<_> = replay_with(&tool_set, &messages)
+        .into_iter()
+        .filter_map(|event| match event {
+            WireEvent::ToolCall(update) => update.title,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "new \"Fix it\"",
+            "new \"Port it\" (worker)",
+            "wait 1a2b3c4d"
+        ]
+    );
+}
+
 // Covers: a process call's title says what it runs, as a shell call's does:
 // a start is titled by its bare command, which Zed shows as an execute
 // card's command, and a poll or stop names the process it acts on. Replay

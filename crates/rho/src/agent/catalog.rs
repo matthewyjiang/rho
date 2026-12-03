@@ -30,6 +30,17 @@ pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
         .find(|runtime| runtime.session_agent() == Some(id))
 }
 
+/// How a person is shown the agent `id` a session or subagent runs as: not
+/// at all for the default agent, which a session runs as unless told
+/// otherwise; by the runtime's name for a runtime's own agent; else by its
+/// id.
+pub(crate) fn agent_display_name(id: &str) -> Option<&str> {
+    if id == DEFAULT_AGENT_ID {
+        return None;
+    }
+    Some(session_agent_runtime(id).map_or(id, |runtime| runtime.display_name()))
+}
+
 /// What runs a session saved as `agent`: the runtime whose session agent it
 /// is, else rho's loop. Sound because those ids are reserved from every
 /// tier.

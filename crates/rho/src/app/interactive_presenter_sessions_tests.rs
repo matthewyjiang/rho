@@ -18,6 +18,16 @@ fn done(verb: &str, target: &str) -> ToolCard {
     card(ToolCardStatus::Ok, verb, target)
 }
 
+/// A `new` call's card, as an `agent` call's.
+fn child(status: ToolCardStatus, agent: &str, detail: &str, prompt: &[&str]) -> ToolCard {
+    ToolCard::new(
+        status,
+        ToolFamily::Agent,
+        ToolHeader::status_first(agent, detail),
+    )
+    .with_body(lines(prompt))
+}
+
 fn meta(text: &str) -> ToolFact {
     ToolFact::Meta { text: text.into() }
 }
@@ -31,8 +41,11 @@ fn pretty(value: Value) -> String {
 }
 
 // Covers: before a result, a card names its target from the arguments
-// alone, in the running tense while the call runs or never ended: a new
-// session's quoted prompt, the session shortened, a search's query; a
+// alone, in the running tense while the call runs or never ended: the
+// session shortened, a search's query; a new session's card reads as an
+// `agent` call's, by the agent it runs as (the runtime's name for another
+// runtime, `session` with the verb alone for rho's default agent, named or
+// not) with its prompt's first line as a fact and the whole to expand; a
 // history read names no session, since its argument is a search handle, and
 // a null `anchor` still means a live read.
 // Owner: sessions card presenter.
@@ -47,10 +60,44 @@ fn preview_names_the_target_in_the_running_tense() {
             card(running, "listing", "sessions"),
         ),
         (
-            "new",
+            "new, on the default agent",
             json!({"action": "new", "workspace": "/w", "prompt": "Fix the fold\nthen test"}),
             running,
-            card(running, "starting", "\"Fix the fold\""),
+            child(
+                running,
+                "session",
+                "starting",
+                &["Fix the fold", "then test"],
+            )
+            .with_facts(vec![meta("\"Fix the fold\"")]),
+        ),
+        (
+            "new, on the default agent named",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "default"}),
+            running,
+            child(running, "session", "starting", &["Port it"])
+                .with_facts(vec![meta("\"Port it\"")]),
+        ),
+        (
+            "new, on another runtime",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "runtime": "claude-cli"}),
+            running,
+            child(running, "Claude Code", "starting session", &["Port it"])
+                .with_facts(vec![meta("\"Port it\"")]),
+        ),
+        (
+            "new, as a runtime's own agent",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "antigravity"}),
+            running,
+            child(running, "Antigravity", "starting session", &["Port it"])
+                .with_facts(vec![meta("\"Port it\"")]),
+        ),
+        (
+            "new, on rho's runtime named",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "runtime": "rho"}),
+            running,
+            child(running, "session", "starting", &["Port it"])
+                .with_facts(vec![meta("\"Port it\"")]),
         ),
         (
             "wait",
@@ -99,10 +146,11 @@ fn preview_names_the_target_in_the_running_tense() {
 
 // Covers: a finished control call names its session by the title its result
 // carries, else its short id, and shows what happened without its JSON: a
-// list's state tally, filters and table; a new session's place and how it
-// runs; the first line of a sent message, with all of it to expand only when
-// that line left some out; an answer's picks; a live read's window; a wait's
-// standing with its answer, error, or questions. A failure shows its error
+// list's state tally, filters and table; a new session as an agent call's
+// card, with its place and model, or that it could not start; the first
+// line of a sent message, with all of it to expand only when that line left
+// some out; an answer's picks; a live read's window; a wait's standing with
+// its answer, error, or questions. A failure shows its error
 // and a result the card cannot read shows as it came.
 // Owner: sessions card presenter.
 #[test]
@@ -189,12 +237,30 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
                    "agent": "worker", "model": "opus", "worktree": true}),
             new.as_str(),
             true,
-            done("started", "\"Fix the fold\"")
+            child(
+                ToolCardStatus::Ok,
+                "worker",
+                "started session",
+                &["Fix the fold", "then test"],
+            )
+            .with_facts(vec![
+                meta("\"Fix the fold\""),
+                meta("1a2b3c4d · rho · worktree rho/fold"),
+                meta("opus"),
+            ]),
+        ),
+        (
+            "new, failed",
+            json!({"action": "new", "workspace": "/src/rho", "prompt": "Fix it", "agent": "worker"}),
+            "unknown agent: worker",
+            false,
+            child(ToolCardStatus::Error, "worker", "could not start session", &["Fix it"])
                 .with_facts(vec![
-                    meta("1a2b3c4d · rho · worktree rho/fold"),
-                    meta("as worker · opus"),
-                ])
-                .with_body(lines(&["Fix the fold", "then test"])),
+                    meta("\"Fix it\""),
+                    ToolFact::Error {
+                        text: "unknown agent: worker".into(),
+                    },
+                ]),
         ),
         (
             "prompt, titled, one line with a double space",

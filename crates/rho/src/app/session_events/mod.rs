@@ -35,7 +35,7 @@ use rho_sdk::{
 use serde_json::Value;
 
 use crate::{
-    app::interactive_presenter::call_header,
+    app::interactive_presenter::{call_header, sessions_title_target},
     display_transcript::{DisplayRow, DisplayTranscript},
     tools::{
         mcp::exported_name::McpToolNames,
@@ -271,7 +271,10 @@ fn tool_title(
         // the call ended: the action names it instead.
         ToolHeader::StatusFirst { detail, .. } if name == crate::session::search::TOOL_NAME => {
             match arguments.and_then(|arguments| arguments.get("action")?.as_str()) {
-                Some(action) => format!("{action} {detail}"),
+                Some(action) => {
+                    let target = arguments.and_then(sessions_title_target).unwrap_or(detail);
+                    format!("{action} {target}")
+                }
                 None => name.to_owned(),
             }
         }

@@ -44,7 +44,8 @@ pub(super) const SESSIONS_CONTROL_SCENARIO: Scenario = Scenario::new(
 /// Each card's header and first fact, as both views show them.
 fn cards() -> [String; 6] {
     [
-        "✓ started  \"Find the fold jump.\"".to_owned(),
+        // As an `agent` call's card: the agent, then what the call did.
+        "✓ session  started".to_owned(),
         format!("✓ waited  {TITLE} · completed"),
         format!("✓ prompted  {TITLE}"),
         "└ \"Now add a test.\"".to_owned(),
