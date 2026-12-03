@@ -1,12 +1,11 @@
 //! Supervise one ACP process and funnel every outcome through one terminal write.
 
 use super::{
-    agent_tools::AgentTools,
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
     transport::child_transport,
     turn::TurnClassification,
-    v2::{self, V2Run},
+    v2::{self, Driven},
     AcpSpawnPlan,
 };
 use crate::{
@@ -90,12 +89,23 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 /// which nothing records, then the prompt; and the background results it
 /// carries ahead of that, as a content block of their own, which show once
 /// it is sent. Takes the results from the overrides.
-fn sent_prompt(request: &mut AcpSessionRequest) -> (String, Option<ParentMessage>) {
-    let prompt = match &request.overrides.preamble {
+fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
+    let text = match &request.overrides.preamble {
         Some(preamble) => format!("{preamble}\n\n{}", request.prompt),
         None => request.prompt.clone(),
     };
-    (prompt, request.overrides.prompt_results.take())
+    SentPrompt {
+        text,
+        results: request.overrides.prompt_results.take(),
+    }
+}
+
+/// The run's first prompt ([`sent_prompt`]). Its results stay here until a
+/// prompt carries them, so an agent process that never prompted, as one
+/// that answered v1 to v2, leaves them for the next.
+struct SentPrompt {
+    text: String,
+    results: Option<ParentMessage>,
 }
 
 pub(super) async fn run_child<P: AcpAgentPolicy>(
@@ -108,7 +118,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         return Ok(stopped());
     }
     prepare(request, &mut policy)?;
-    let (prompt, mut prompt_results) = sent_prompt(request);
+    let mut prompt = sent_prompt(request);
     let executable = match request.overrides.executable.take() {
         Some(executable) => executable,
         None => policy.resolve_executable(&request.environment)?,
@@ -141,19 +151,11 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             let driver = drive(
                 protocol,
                 child_transport(stdin, stdout, program),
-                Arc::clone(&policy),
-                driver::DriverContext {
-                    prompt: &prompt,
-                    cwd: &request.cwd,
-                    resume: request.overrides.resume.as_deref(),
-                    cancellation: &request.cancellation,
-                    inbox: &mut request.parent_messages,
-                    renderer: &mut *renderer,
-                    sink: &mut *sink,
-                    person: request.overrides.person.as_ref(),
-                    prompt_results: &mut prompt_results,
-                },
-                request.overrides.agent_tools.clone(),
+                &policy,
+                request,
+                &mut prompt,
+                renderer,
+                sink,
             );
             tokio::pin!(driver);
             // Observe leader exit alongside the protocol: a descendant can inherit
@@ -186,8 +188,8 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
             }
         })?;
         match outcome {
-            V2Run::Ran(outcome) => return Ok(outcome),
-            V2Run::SpeaksV1 => protocol = fall_back_to_v1(renderer, sink),
+            Driven::Ran(outcome) => return Ok(outcome),
+            Driven::AgentSpeaksV1 => protocol = fall_back_to_v1(renderer, sink),
         }
     }
 }
@@ -196,14 +198,29 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
 async fn drive<P: AcpAgentPolicy>(
     protocol: AcpProtocol,
     transport: impl agent_client_protocol::ConnectTo<agent_client_protocol::Client> + 'static,
-    policy: Arc<Mutex<P>>,
-    context: driver::DriverContext<'_>,
-    tools: Option<Arc<dyn AgentTools>>,
-) -> Result<V2Run, String> {
+    policy: &Arc<Mutex<P>>,
+    request: &mut AcpSessionRequest,
+    prompt: &mut SentPrompt,
+    renderer: &mut EventRenderer,
+    sink: &mut StatusSink,
+) -> Result<Driven, String> {
+    let tools = request.overrides.agent_tools.clone();
+    let policy = Arc::clone(policy);
+    let context = driver::DriverContext {
+        prompt: &prompt.text,
+        cwd: &request.cwd,
+        resume: request.overrides.resume.as_deref(),
+        cancellation: &request.cancellation,
+        inbox: &mut request.parent_messages,
+        renderer,
+        sink,
+        person: request.overrides.person.as_ref(),
+        prompt_results: &mut prompt.results,
+    };
     match protocol {
         AcpProtocol::V1 => driver::run(transport, policy, context, tools)
             .await
-            .map(V2Run::Ran),
+            .map(Driven::Ran),
         AcpProtocol::V2 => v2::run(transport, policy, context, tools).await,
     }
 }
@@ -323,31 +340,25 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
     let mut renderer = EventRenderer::new(request.cwd.clone());
     let outcome = match prepare(&request, &mut policy) {
         Ok(()) => {
-            let (prompt, mut prompt_results) = sent_prompt(&mut request);
+            let mut prompt = sent_prompt(&mut request);
             let mut protocol = policy.protocol();
             let policy = Arc::new(Mutex::new(policy));
             loop {
                 let outcome = drive(
                     protocol,
                     connect(),
-                    Arc::clone(&policy),
-                    driver::DriverContext {
-                        prompt: &prompt,
-                        cwd: &request.cwd,
-                        resume: request.overrides.resume.as_deref(),
-                        cancellation: &request.cancellation,
-                        inbox: &mut request.parent_messages,
-                        renderer: &mut renderer,
-                        sink: &mut sink,
-                        person: request.overrides.person.as_ref(),
-                        prompt_results: &mut prompt_results,
-                    },
-                    request.overrides.agent_tools.clone(),
+                    &policy,
+                    &mut request,
+                    &mut prompt,
+                    &mut renderer,
+                    &mut sink,
                 )
                 .await;
                 match outcome {
-                    Ok(V2Run::Ran(outcome)) => break Ok(outcome),
-                    Ok(V2Run::SpeaksV1) => protocol = fall_back_to_v1(&mut renderer, &mut sink),
+                    Ok(Driven::Ran(outcome)) => break Ok(outcome),
+                    Ok(Driven::AgentSpeaksV1) => {
+                        protocol = fall_back_to_v1(&mut renderer, &mut sink)
+                    }
                     Err(error) => break Err(error),
                 }
             }

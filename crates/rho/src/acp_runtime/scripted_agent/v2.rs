@@ -46,6 +46,7 @@ pub(crate) enum V2Step {
     Update {
         #[serde(default)]
         session: Option<String>,
+        #[serde(deserialize_with = "update_from_value")]
         update: Box<v2::SessionUpdate>,
     },
     /// The root session's `running` state.
@@ -61,6 +62,17 @@ pub(crate) enum V2Step {
     /// Ask permission, to allow or reject once, for what `title` names,
     /// recording the answer.
     Permission { title: String },
+}
+
+/// Parse an update the way the wire does, as the v1 dialect does: inside
+/// the internally tagged [`V2Step`], serde buffers the nested internally
+/// tagged update, and the schema's default-on-error fields then silently
+/// drop.
+fn update_from_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<v2::SessionUpdate>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
 }
 
 pub(super) async fn run(

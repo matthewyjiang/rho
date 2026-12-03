@@ -3,7 +3,7 @@
 //!
 //! v2 differs from v1 where it matters to the driver:
 //! - `initialize` may answer v1, which this connection cannot carry: the run
-//!   then starts the agent again on v1 ([`V2Run::SpeaksV1`]).
+//!   then starts the agent again on v1 ([`Driven::AgentSpeaksV1`]).
 //! - The session mode is a config option, fenced in [`setup`].
 //! - `session/prompt` only acknowledges the prompt. The turn ends with the
 //!   session's `idle` state after the foreground work it started.
@@ -37,11 +37,11 @@ use setup::Initialized;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-/// What one connection to a v2-asking run's agent came to.
-pub(super) enum V2Run {
+/// What one connection to a run's agent came to.
+pub(super) enum Driven {
     Ran(DriverOutcome),
-    /// The agent answered v1 to `initialize`; nothing else was sent.
-    SpeaksV1,
+    /// The agent answered v1 to a v2 `initialize`; nothing else was sent.
+    AgentSpeaksV1,
 }
 
 /// Converts between the v1 and v2 forms of a type whose wire shape v2 kept.
@@ -80,7 +80,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     policy: Arc<Mutex<P>>,
     context: DriverContext<'_>,
     tools: Option<Arc<dyn AgentTools>>,
-) -> Result<V2Run, String> {
+) -> Result<Driven, String> {
     let DriverContext {
         prompt,
         cwd,
@@ -140,11 +140,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let (renderer, sink) = (session_renderer, session_sink);
             let initialized = tokio::select! {
                 biased;
-                _ = cancellation.cancelled() => return Ok(V2Run::Ran(DriverOutcome::stopped(renderer, None))),
+                _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 initialized = setup::initialize(&cx) => initialized?,
             };
             let mcp_over_acp = match initialized {
-                Initialized::SpeaksV1 => return Ok(V2Run::SpeaksV1),
+                Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
                 Initialized::V2 { mcp_over_acp } => mcp_over_acp,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
@@ -172,7 +172,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
-                        _ = cancellation.cancelled() => return Ok(V2Run::Ran(DriverOutcome::stopped(renderer, None))),
+                        _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         setup = bounded("session/new", cx.build_session_from(request).start_session().block_task()) => setup?,
                     };
                     policy
@@ -188,7 +188,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
-                        _ = cancellation.cancelled() => return Ok(V2Run::Ran(DriverOutcome::stopped(renderer, None))),
+                        _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         // The agent's own refusal, not a timeout or sign-in,
                         // says the conversation is not there to resume.
                         setup = bounded("session/resume", async {
@@ -213,13 +213,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 biased;
                 // Before its prompt: nothing resumes a session that never
                 // took one.
-                _ = cancellation.cancelled() => return Ok(V2Run::Ran(DriverOutcome::stopped(renderer, None))),
+                _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy) => fenced?,
             }
             let context = DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person: None, prompt_results };
             turns::run(&session, &policy, context, &mut updates_rx, &mut events_rx)
                 .await
-                .map(V2Run::Ran)
+                .map(Driven::Ran)
         })
         .await;
     match outcome {
@@ -231,7 +231,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 sink,
                 AgentEvent::Notice(format!("acp: after cancellation: {source}")),
             );
-            Ok(V2Run::Ran(DriverOutcome::stopped(renderer, None)))
+            Ok(Driven::Ran(DriverOutcome::stopped(renderer, None)))
         }
         Err(source) => Err(format!("acp: {source}")),
     }
