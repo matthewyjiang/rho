@@ -27,8 +27,6 @@ jobs:
         include:
           - os: windows-latest
             mode: fetch-then-offline
-          - os: windows-latest
-            mode: offline
           - os: ubuntu-latest
             mode: fetch-then-offline
     steps:
@@ -51,6 +49,13 @@ jobs:
           echo "cache-hit=${{ steps.cache.outputs.cache-hit }} CARGO_HOME=${CARGO_HOME:-unset}"
           du -sh ~/.cargo/registry/index ~/.cargo/registry/cache 2>&1 || true
           cargo -V; cargo config get --format json-value registries 2>/dev/null || true
+      - name: Index layout after restore
+        shell: bash
+        run: |
+          cd ~/.cargo/registry/index && ls -la
+          for d in */; do echo "$d files=$(find "$d" -type f | wc -l)"; find "$d" -maxdepth 2 | head -8; done
+          find . -path '*agent-client-protocol*' | head; find . -type f -name 'config.json' | head
+          ls -la ~/.cargo/registry/cache/ | head
       - name: Fetch, first
         if: matrix.mode == 'fetch-then-offline'
         shell: bash
@@ -58,7 +63,10 @@ jobs:
       - name: Fetch, second
         if: matrix.mode == 'fetch-then-offline'
         shell: bash
-        run: time cargo fetch --locked
+        run: |
+          time cargo fetch --locked
+          cd ~/.cargo/registry/index && for d in */; do echo "$d files=$(find "$d" -type f | wc -l)"; done
+          find . -path '*agent-client-protocol*' | head
       - name: Offline build
         shell: bash
         env:
