@@ -26,16 +26,22 @@ pub(crate) fn with_disk_login<'a>(
     config: &'a Config,
     config_path: &Path,
 ) -> anyhow::Result<Cow<'a, Config>> {
-    let needs_login = rho_providers::provider::provider_descriptor(&config.provider)
-        .is_some_and(|descriptor| descriptor.collects_login_endpoint());
-    if !needs_login {
+    let Some(provider) = config
+        .conversation_model
+        .as_ref()
+        .map(|chosen| &chosen.provider)
+        .filter(|provider| {
+            rho_providers::provider::provider_descriptor(provider)
+                .is_some_and(|descriptor| descriptor.collects_login_endpoint())
+        })
+    else {
         return Ok(Cow::Borrowed(config));
-    }
+    };
     let on_disk = ConfigRepository::new(Some(config_path.to_path_buf())).load()?;
-    let mut config = config.clone();
-    config.providers.ollama = on_disk.providers.ollama;
-    config.providers.require_endpoint_login(&config.provider)?;
-    Ok(Cow::Owned(config))
+    let mut login_config = config.clone();
+    login_config.providers.ollama = on_disk.providers.ollama;
+    login_config.providers.require_endpoint_login(provider)?;
+    Ok(Cow::Owned(login_config))
 }
 
 /// Records a finished login to a host logged in through its endpoint, at

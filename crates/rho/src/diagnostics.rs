@@ -151,7 +151,14 @@ impl RuntimeDiagnostics {
     pub fn new(config: &Config) -> Self {
         Self {
             state: Arc::new(RwLock::new(RuntimeState {
-                identity: RuntimeIdentity::new(&config.provider, &config.model, config.reasoning),
+                identity: {
+                    // Diagnostics name no model while none is set up.
+                    let (provider, model) = config
+                        .conversation_model
+                        .as_ref()
+                        .map_or(("", ""), |chosen| (&*chosen.provider, &*chosen.model));
+                    RuntimeIdentity::new(provider, model, config.reasoning)
+                },
                 context: None,
                 compaction: None,
                 compaction_metrics: CompactionMetrics::default(),

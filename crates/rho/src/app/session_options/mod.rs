@@ -18,7 +18,7 @@ use rho_sdk::ReasoningLevel;
 use crate::{
     app::{
         session_commands::{CommandScope, CommandSet},
-        session_runtime::{model_scoped_config, CurrentModel, SessionRuntime},
+        session_runtime::{CurrentModel, SessionRuntime},
     },
     config::Config,
     permission::PermissionMode,
@@ -53,7 +53,7 @@ pub(crate) fn of(
     let home = crate::paths::home_dir();
     let scope = CommandScope::of(runtime, home.as_deref(), process_config);
     let mut options = build(
-        &runtime.current_model(),
+        Some(&runtime.current_model()),
         process_config,
         available_auths,
         runtime.reasoning_level(),
@@ -75,7 +75,7 @@ pub(crate) fn of(
 /// stays on the session across a model switch, like the TUI's `/fast`, so a
 /// switch back to a fast model shows it again.
 fn build(
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     process_config: &Config,
     available_auths: &[String],
     reasoning: ReasoningLevel,
@@ -89,11 +89,11 @@ fn build(
             &process_config.favorite_models,
             catalog::available_models_for_auths(available_auths),
         ),
-        reasoning: reasoning::reasoning_options(
-            &model_scoped_config(current, process_config),
-            reasoning,
-        ),
-        fast_mode: supports_fast_mode(&current.provider, &current.model, &current.auth)
+        reasoning: reasoning::reasoning_options(current, reasoning),
+        fast_mode: current
+            .is_some_and(|current| {
+                supports_fast_mode(&current.provider, &current.model, &current.auth)
+            })
             .then_some(fast_mode),
         permission_mode: wire::PermissionModeOptions {
             current: permission_mode.into(),

@@ -29,11 +29,18 @@ pub(crate) fn finished(outcome: &RunOutcome) -> TurnOutcome {
 /// runs as `model` selects: its kind, and the error with its causes.
 pub(crate) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
     let kind = failure_kind(error);
+    // Every session runs on a model; without one there is none to name.
+    let Some(chosen) = &model.conversation_model else {
+        return TurnError {
+            kind,
+            message: chain_message(error),
+        };
+    };
     let message = match kind {
         // The provider's text may echo credentials, so an authentication
         // failure names only the selection and how to fix it.
-        TurnErrorKind::Authentication => authentication_message(&model.provider, &model.auth),
-        TurnErrorKind::Provider => provider_message(model, &chain_message(error)),
+        TurnErrorKind::Authentication => authentication_message(&chosen.provider, &chosen.auth),
+        TurnErrorKind::Provider => provider_message(model, &chosen.provider, &chain_message(error)),
         _ => chain_message(error),
     };
     TurnError { kind, message }
@@ -45,8 +52,7 @@ pub(crate) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
 /// credentials or a query, so it shows whole. A compaction summarizer on
 /// another provider may be the one that failed, and the error cannot say
 /// which, so then it names no host rather than maybe the wrong one.
-fn provider_message(model: &Config, message: &str) -> String {
-    let provider = &model.provider;
+fn provider_message(model: &Config, provider: &str, message: &str) -> String {
     let summarizer = crate::compaction::CompactionConfig::from(model).summarizer;
     if summarizer.is_some_and(|summarizer| summarizer.provider != *provider) {
         return message.to_owned();

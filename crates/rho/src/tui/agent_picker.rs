@@ -79,8 +79,14 @@ impl<'a> From<&'a RuntimeModelView> for AgentModelView<'a> {
 impl<'a> From<&'a crate::config::Config> for AgentModelView<'a> {
     fn from(config: &'a crate::config::Config) -> Self {
         Self {
-            provider: &config.provider,
-            model: &config.model,
+            provider: config
+                .conversation_model
+                .as_ref()
+                .map_or("", |chosen| &chosen.provider),
+            model: config
+                .conversation_model
+                .as_ref()
+                .map_or("", |chosen| &chosen.model),
             internal_agents: &config.internal_agents,
         }
     }

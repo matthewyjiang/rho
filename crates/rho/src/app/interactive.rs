@@ -122,12 +122,19 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     let config_upgrade_note = crate::paths::rho_dir()
         .ok()
         .and_then(|rho_dir| crate::config::take_upgrade_note(&rho_dir));
-    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&config.provider);
+    // The TUI names no model, with empty strings, until its setup or the
+    // daemon's session names one.
+    let (provider, model, auth) = config
+        .conversation_model
+        .map_or_else(Default::default, |chosen| {
+            (chosen.provider, chosen.model, chosen.auth)
+        });
+    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&provider);
     let result = tui::run(TuiBootstrap {
         runtime: RuntimeModelView {
             cwd,
-            provider: config.provider,
-            model: config.model,
+            provider,
+            model,
             model_aliases: config.model_aliases,
             reasoning: config.reasoning,
             service_tier: config
@@ -143,7 +150,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             prompt_cache_ttl,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,
-            auth: config.auth,
+            auth,
             internal_agents: config.internal_agents,
             favorite_models: config.favorite_models,
             max_tool_output_lines: settings.max_tool_output_lines,

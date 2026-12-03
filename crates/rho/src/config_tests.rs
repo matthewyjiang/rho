@@ -65,8 +65,8 @@ fn model_alias_resolves_session_model_at_load() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "anthropic");
-    assert_eq!(config.model, "claude-opus-4-8");
+    assert_eq!(config.expect_conversation_model().provider, "anthropic");
+    assert_eq!(config.expect_conversation_model().model, "claude-opus-4-8");
     assert_eq!(config.current_model_alias(), Some("deep"));
 }
 
@@ -78,9 +78,9 @@ fn bare_model_alias_keeps_configured_provider_and_auth() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "openai");
-    assert_eq!(config.model, "gpt-5.5-mini");
-    assert_eq!(config.auth, "api-key");
+    assert_eq!(config.expect_conversation_model().provider, "openai");
+    assert_eq!(config.expect_conversation_model().model, "gpt-5.5-mini");
+    assert_eq!(config.expect_conversation_model().auth, "api-key");
     assert_eq!(config.current_model_alias(), Some("fast"));
 }
 
@@ -103,8 +103,8 @@ model = "gpt-5.5"
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "openai");
-    assert_eq!(config.model, "gpt-5.5");
+    assert_eq!(config.expect_conversation_model().provider, "openai");
+    assert_eq!(config.expect_conversation_model().model, "gpt-5.5");
     assert_eq!(config.current_model_alias(), None);
 }
 
@@ -235,7 +235,7 @@ fn stale_title_model_alias_saves_the_concrete_model() {
 
 #[test]
 fn effective_internal_agent_models_are_independent() {
-    let mut config = Config::default();
+    let mut config = Config::with_test_model();
     config.set_internal_agent_model(
         "session-title",
         "anthropic".into(),
@@ -249,9 +249,9 @@ fn effective_internal_agent_models_are_independent() {
     assert_eq!(title.provider, "anthropic");
     assert_eq!(title.model, "claude-haiku-4-5");
     assert_eq!(title.source, EffectiveModelSource::Override);
-    assert_eq!(judge.provider, config.provider);
-    assert_eq!(judge.model, config.model);
-    assert_eq!(judge.auth, config.auth);
+    assert_eq!(judge.provider, config.expect_conversation_model().provider);
+    assert_eq!(judge.model, config.expect_conversation_model().model);
+    assert_eq!(judge.auth, config.expect_conversation_model().auth);
     assert_eq!(judge.source, EffectiveModelSource::Conversation);
 }
 
@@ -268,8 +268,11 @@ fn model_alias_round_trips_through_save() {
     assert!(saved.contains("model = \"@deep\""), "{saved}");
     assert!(saved.contains("[model.aliases]"), "{saved}");
     let reloaded = Config::load(Some(path)).unwrap();
-    assert_eq!(reloaded.provider, "anthropic");
-    assert_eq!(reloaded.model, "claude-opus-4-8");
+    assert_eq!(reloaded.expect_conversation_model().provider, "anthropic");
+    assert_eq!(
+        reloaded.expect_conversation_model().model,
+        "claude-opus-4-8"
+    );
     assert_eq!(reloaded.current_model_alias(), Some("deep"));
 }
 
@@ -280,12 +283,15 @@ fn stale_model_alias_saves_the_concrete_model() {
     alias_config(&path, "@deep");
 
     let mut config = Config::load(Some(path.clone())).unwrap();
-    config.model = "claude-haiku-4-5".into();
+    config.conversation_model.as_mut().unwrap().model = "claude-haiku-4-5".into();
     assert_eq!(config.current_model_alias(), None);
     config.save(Some(path.clone())).unwrap();
 
     let reloaded = Config::load(Some(path)).unwrap();
-    assert_eq!(reloaded.model, "claude-haiku-4-5");
+    assert_eq!(
+        reloaded.expect_conversation_model().model,
+        "claude-haiku-4-5"
+    );
     assert_eq!(reloaded.current_model_alias(), None);
 }
 
@@ -344,8 +350,8 @@ model = "title-model"
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "ollama");
-    assert_eq!(config.auth, "none");
+    assert_eq!(config.expect_conversation_model().provider, "ollama");
+    assert_eq!(config.expect_conversation_model().auth, "none");
     assert_eq!(
         config
             .internal_agent_model("compaction")

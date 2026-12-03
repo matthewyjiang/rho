@@ -375,7 +375,8 @@ fn a_conversation_model_nobody_chose_stays_unset() {
     let loaded = |text: &str| {
         let (config, warnings) = parse_settings(&format!("{text}\n{ALIASES}")).unwrap();
         let chosen = config
-            .conversation_model()
+            .conversation_model
+            .as_ref()
             .map(|chosen| format!("{}/{}", chosen.provider, chosen.model));
         let agents = config.internal_agents.keys().cloned().collect::<Vec<_>>();
         let waiting = warnings
@@ -433,8 +434,12 @@ fn a_write_keeps_an_entry_waiting_for_a_conversation_model() {
     })
     .unwrap();
     Config::edit(&path, |config| {
-        config.provider = "anthropic".into();
-        config.model = "claude-opus-4-8".into();
+        config.set_conversation_model(
+            "anthropic".into(),
+            "claude-opus-4-8".into(),
+            "anthropic-api-key".into(),
+            crate::config::AuthOrigin::Inferred,
+        );
     })
     .unwrap();
 
@@ -480,9 +485,9 @@ model = "opus"
     assert_eq!(
         conversation_triple(&config, "compaction"),
         (
-            config.provider.clone(),
-            config.model.clone(),
-            config.auth.clone()
+            config.expect_conversation_model().provider.clone(),
+            config.expect_conversation_model().model.clone(),
+            config.expect_conversation_model().auth.clone()
         )
     );
     assert_eq!(
@@ -600,9 +605,9 @@ reasoning = "high"
             None,
             Some(("anthropic", "claude-opus-4-8")),
             (
-                config.provider.clone(),
-                config.model.clone(),
-                config.auth.clone()
+                config.expect_conversation_model().provider.clone(),
+                config.expect_conversation_model().model.clone(),
+                config.expect_conversation_model().auth.clone()
             )
         )
     );

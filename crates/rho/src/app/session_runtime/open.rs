@@ -279,13 +279,15 @@ impl SessionRuntime {
             ),
             SessionPersistence::Ephemeral => SessionStorage::ephemeral(cwd.to_path_buf()),
         };
+        let chosen = config.require_conversation_model()?;
+        let (auth, auth_origin) = (chosen.auth.clone(), chosen.auth_origin);
         Ok(Self::new(OpenedSession {
             build,
             built,
             storage,
             agent,
-            auth: config.auth,
-            auth_origin: config.auth_origin,
+            auth,
+            auth_origin,
             host_mcp,
             added_dirs,
             permission,
@@ -354,6 +356,8 @@ impl SessionRuntime {
                 )
             })
             .flatten();
+        let chosen = config.require_conversation_model()?;
+        let (auth, auth_origin) = (chosen.auth.clone(), chosen.auth_origin);
         let mut runtime = Self::new(OpenedSession {
             build,
             built,
@@ -361,8 +365,8 @@ impl SessionRuntime {
             agent,
             // The restored child may use a different auth family than
             // the process.
-            auth: config.auth,
-            auth_origin: config.auth_origin,
+            auth,
+            auth_origin,
             host_mcp,
             added_dirs,
             permission,

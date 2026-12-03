@@ -349,7 +349,11 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
             }
             let cli = Cli::try_parse_from([&["rho"][..], args].concat()).unwrap();
             apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
-            ([cfg.provider, cfg.model, cfg.auth], cfg.auth_origin)
+            let chosen = cfg.expect_conversation_model().clone();
+            (
+                [chosen.provider, chosen.model, chosen.auth],
+                chosen.auth_origin,
+            )
         };
         let resolved = match cached {
             Some((provider, models)) => {
@@ -467,9 +471,9 @@ async fn cli_github_copilot_provider_override_refreshes_empty_cache() {
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);
 
-    assert_eq!(cfg.provider, "github-copilot");
-    assert_eq!(cfg.model, "copilot-api-model");
-    assert_eq!(cfg.auth, "github-copilot");
+    assert_eq!(cfg.expect_conversation_model().provider, "github-copilot");
+    assert_eq!(cfg.expect_conversation_model().model, "copilot-api-model");
+    assert_eq!(cfg.expect_conversation_model().auth, "github-copilot");
 }
 
 // Covers: a decision-model host cannot become the conversation's provider,
@@ -664,10 +668,20 @@ fn only_capability_backed_providers_prepare_capabilities_during_startup() {
     let kimi = Config::with_model("kimi-code", "unseen-model", "kimi-oauth");
     let anthropic = Config::with_model("anthropic", "unseen-model", "anthropic-api-key");
 
-    assert!(!super::needs_startup_capability_refresh(&xai, &refresh));
-    assert!(super::needs_startup_capability_refresh(&kimi, &refresh));
+    assert!(!super::needs_startup_capability_refresh(
+        &xai,
+        xai.expect_conversation_model(),
+        &refresh
+    ));
     assert!(super::needs_startup_capability_refresh(
-        &anthropic, &refresh
+        &kimi,
+        kimi.expect_conversation_model(),
+        &refresh
+    ));
+    assert!(super::needs_startup_capability_refresh(
+        &anthropic,
+        anthropic.expect_conversation_model(),
+        &refresh
     ));
 }
 
@@ -686,8 +700,8 @@ fn cli_model_override_resolves_user_defined_alias() {
         let changed = apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
 
         assert!(changed);
-        assert_eq!(cfg.provider, "anthropic");
-        assert_eq!(cfg.model, "claude-sonnet-4-5");
+        assert_eq!(cfg.expect_conversation_model().provider, "anthropic");
+        assert_eq!(cfg.expect_conversation_model().model, "claude-sonnet-4-5");
         assert_eq!(cfg.current_model_alias(), Some("deep"));
     });
 }
@@ -732,7 +746,11 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
                 apply_overrides(&mut cfg, &cli, store).unwrap();
 
                 assert_eq!(
-                    (cfg.provider.as_str(), cfg.model.as_str(), cfg.auth.as_str()),
+                    (
+                        cfg.expect_conversation_model().provider.as_str(),
+                        cfg.expect_conversation_model().model.as_str(),
+                        cfg.expect_conversation_model().auth.as_str()
+                    ),
                     ("keyedhost", "vendor/model-a", expected_auth),
                     "{args:?}"
                 );
@@ -756,7 +774,11 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
             let mut cfg = configured.clone();
             let cli = Cli::try_parse_from([&["rho"][..], args].concat()).unwrap();
             apply_overrides(&mut cfg, &cli, &keyless).unwrap();
-            assert_eq!(cfg.auth, "keyedhost-api-key", "{args:?}");
+            assert_eq!(
+                cfg.expect_conversation_model().auth,
+                "keyedhost-api-key",
+                "{args:?}"
+            );
         }
     });
 }
@@ -779,7 +801,10 @@ fn cli_provider_switches_between_openai_and_codex_siblings() {
             apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
 
             assert_eq!(
-                (cfg.provider.as_str(), cfg.auth.as_str()),
+                (
+                    cfg.expect_conversation_model().provider.as_str(),
+                    cfg.expect_conversation_model().auth.as_str()
+                ),
                 (to, expected_auth)
             );
         }
@@ -803,7 +828,11 @@ fn cli_selection_prefers_stored_key_over_configured_auth_without_credentials() {
 
         apply_overrides(&mut cfg, &cli, &store).unwrap();
 
-        assert_eq!(cfg.auth, "xai-api-key", "{args:?}");
+        assert_eq!(
+            cfg.expect_conversation_model().auth,
+            "xai-api-key",
+            "{args:?}"
+        );
     }
 }
 

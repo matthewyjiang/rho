@@ -127,22 +127,31 @@ static MODEL: Setting<Config, ConversationModelSetting> = Setting {
     spec: RHO_ONLY,
     // Unset, with no default, until someone chooses one.
     get: |config| {
-        ConversationModelSetting(config.conversation_model().map(|chosen| ModelSetting::Rho {
-            provider: chosen.provider.into(),
-            model: match config.current_model_alias() {
-                Some(alias) => format!("@{alias}"),
-                None => chosen.model.into(),
-            },
-            auth: config.configured_auth(),
+        ConversationModelSetting(config.conversation_model.as_ref().map(|chosen| {
+            ModelSetting::Rho {
+                provider: chosen.provider.clone(),
+                model: match config.current_model_alias() {
+                    Some(alias) => format!("@{alias}"),
+                    None => chosen.model.clone(),
+                },
+                auth: chosen.configured_auth(),
+            }
         }))
     },
     set: |config, model| match model.0 {
-        None => config.clear_conversation_model(),
+        None => config.conversation_model = None,
         Some(ModelSetting::Rho {
             provider,
             model,
             auth,
         }) => {
+            // Only one of provider and model chooses nothing, except an
+            // `@alias` that names its provider, which load resolves (see
+            // `Config::resolve_model_alias`).
+            if model.is_empty() || (provider.is_empty() && !model.starts_with('@')) {
+                config.conversation_model = None;
+                return;
+            }
             let (auth, origin) = match auth {
                 Some(auth) => (auth, AuthOrigin::Configured),
                 None => (

@@ -400,7 +400,7 @@ pub(crate) async fn assemble_tools_and_prompt(
         PromptBase::Template(extra) => {
             // The bound model, not the host one: a delegated agent that
             // pins its own model must be told the model it is running on.
-            let running = options.agent.prompt_model();
+            let running = options.agent.prompt_model()?;
             let advisor = advisor_capable
                 .then(|| crate::tools::advisor::advisor_model(options.config))
                 .flatten()

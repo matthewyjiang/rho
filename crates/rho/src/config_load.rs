@@ -237,11 +237,6 @@ pub(crate) fn resolve(
     if !errors.is_empty() {
         return Err(errors);
     }
-    // A `[model]` table naming only one of provider and model, or an
-    // `@alias` that names no provider, chooses nothing.
-    if config.conversation_model().is_none() {
-        config.clear_conversation_model();
-    }
     let mut waiting = BTreeMap::new();
     config.internal_agents = internal_agents
         .unwrap_or_default()
@@ -476,14 +471,14 @@ fn internal_agent_selection(
                 (provider, model) => {
                     let chosen = conversation_model_to_fill(id, cfg, warnings)?;
                     (
-                        provider.unwrap_or_else(|| chosen.provider.into()),
-                        model.unwrap_or_else(|| chosen.model.into()),
+                        provider.unwrap_or_else(|| chosen.provider.clone()),
+                        model.unwrap_or_else(|| chosen.model.clone()),
                     )
                 }
             };
-            let auth = group
-                .auth
-                .unwrap_or_else(|| inferred_provider_auth(&provider, &cfg.provider, &cfg.auth));
+            let auth = group.auth.unwrap_or_else(|| {
+                inferred_provider_auth(&provider, cfg.conversation_model.as_ref())
+            });
             let mut selection = InternalAgentModelConfig::new(provider, model, auth);
             if let InternalAgentTarget::Rho(rho) = &mut selection.target {
                 rho.kind = group.kind;
@@ -498,9 +493,9 @@ fn internal_agent_selection(
         InternalAgentRuntimeKey::Rejected => {
             let chosen = conversation_model_to_fill(id, cfg, warnings)?;
             InternalAgentModelConfig::new(
-                chosen.provider.into(),
-                chosen.model.into(),
-                chosen.auth.into(),
+                chosen.provider.clone(),
+                chosen.model.clone(),
+                chosen.auth.clone(),
             )
         }
         InternalAgentRuntimeKey::ClaudeCli => {
@@ -532,8 +527,8 @@ fn conversation_model_to_fill<'a>(
     id: &str,
     cfg: &'a Config,
     warnings: &mut Vec<ConfigWarning>,
-) -> Option<crate::config::ConversationModel<'a>> {
-    let chosen = cfg.conversation_model();
+) -> Option<&'a crate::config::ConversationModel> {
+    let chosen = cfg.conversation_model.as_ref();
     if chosen.is_none() {
         warnings.push(ConfigWarning::Normalized {
             key: "internal_agents",

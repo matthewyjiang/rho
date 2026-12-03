@@ -73,23 +73,26 @@ pub(super) async fn open(
 
     // A model first, since it decides which reasoning levels it may take.
     let mut changes = Vec::new();
-    let launch_model = || ModelRef {
-        provider: config.provider.clone(),
-        model: config.model.clone(),
-    };
-    match (provider.is_some() || model.is_some(), auth) {
-        (true, _) => changes.push(LaunchChange::Change(SessionChange::Model {
-            model: launch_model(),
-            auth: auth.is_some().then(|| config.auth.clone()),
-            setup: true,
-        })),
-        // The flag may name another provider's profile, which the launch's
-        // config then holds.
-        (false, Some(_)) => changes.push(LaunchChange::Auth {
-            auth: config.auth.clone(),
-            on: launch_model(),
-        }),
-        (false, None) => {}
+    // Startup refuses model flags that set up no model.
+    if let Some(chosen) = &config.conversation_model {
+        let launch_model = || ModelRef {
+            provider: chosen.provider.clone(),
+            model: chosen.model.clone(),
+        };
+        match (provider.is_some() || model.is_some(), auth) {
+            (true, _) => changes.push(LaunchChange::Change(SessionChange::Model {
+                model: launch_model(),
+                auth: auth.is_some().then(|| chosen.auth.clone()),
+                setup: true,
+            })),
+            // The flag may name another provider's profile, which the
+            // launch's config then holds.
+            (false, Some(_)) => changes.push(LaunchChange::Auth {
+                auth: chosen.auth.clone(),
+                on: launch_model(),
+            }),
+            (false, None) => {}
+        }
     }
     if reasoning.is_some() {
         changes.push(LaunchChange::Change(SessionChange::Reasoning {

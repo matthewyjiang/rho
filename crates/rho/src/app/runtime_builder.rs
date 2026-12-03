@@ -210,7 +210,8 @@ pub(crate) fn automatic_compaction_policy(
 }
 
 pub(crate) fn configured_context_window(config: &Config) -> Option<u64> {
-    cached_model_metadata(&config.provider, &config.model)
+    let chosen = config.conversation_model.as_ref()?;
+    cached_model_metadata(&chosen.provider, &chosen.model)
         .and_then(|metadata| metadata.display_context_window())
 }
 

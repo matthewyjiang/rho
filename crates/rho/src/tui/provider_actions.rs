@@ -9,8 +9,12 @@ impl App {
             return;
         }
         let result = self.info.services.config_repository.update(|config| {
-            if config.provider == target.provider {
-                config.choose_auth(target.auth.clone());
+            if let Some(chosen) = config
+                .conversation_model
+                .as_mut()
+                .filter(|chosen| chosen.provider == target.provider)
+            {
+                chosen.choose_auth(target.auth.clone());
             }
         });
         if let Err(err) = result {

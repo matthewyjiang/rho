@@ -47,7 +47,18 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     if let Err(error) = super::cli_config::refresh_model_cache(cli, &config, store.as_ref()).await {
         eprintln!("warning: could not refresh model list: {error:#}");
     }
-    apply_doctor_overrides(&mut config, cli, store.as_ref())?;
+    let without_model = apply_doctor_overrides(&mut config, cli, store.as_ref())?;
+    // Doctor reports on the provider the flags named even when they set up
+    // no model; with neither, it names none.
+    let (provider, model, auth) = match (&config.conversation_model, &without_model) {
+        (Some(chosen), _) => (
+            chosen.provider.as_str(),
+            chosen.model.as_str(),
+            chosen.auth.as_str(),
+        ),
+        (None, Some(named)) => (named.provider.as_str(), "", named.auth.as_str()),
+        (None, None) => ("", "", ""),
+    };
 
     let cwd = std::env::current_dir()?;
     let home = crate::paths::home_dir();
@@ -67,11 +78,11 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
 
     let available_auths = available_auth_modes(store.as_ref());
     let clipboard = crate::clipboard::doctor_report();
-    let probes = plan_probes(&config, &config.provider, DoctorProbeGate::Live);
+    let probes = plan_probes(&config, provider, DoctorProbeGate::Live);
     let mut report = build_report(DoctorInputs {
-        provider: &config.provider,
-        model: &config.model,
-        auth: &config.auth,
+        provider,
+        model,
+        auth,
         available_auths: &available_auths,
         credential_store: store.as_ref(),
         config_path: &config_path,
@@ -90,9 +101,9 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
         .map(|id| (id.clone(), tokio::spawn(run_probe(id, store.clone()))))
         .collect();
     for outcome in collect_probes(handles, PROBE_DEADLINE).await {
-        report.replace_checks(probe_checks(&outcome, &config.provider));
+        report.replace_checks(probe_checks(&outcome, provider));
     }
-    if config.conversation_model().is_none() {
+    if config.conversation_model.is_none() {
         report.replace_checks(vec![crate::doctor::model_not_set_up_check()]);
     }
 
@@ -121,8 +132,9 @@ fn apply_doctor_overrides(
     config: &mut crate::config::Config,
     cli: &Cli,
     store: &dyn CredentialStore,
-) -> anyhow::Result<()> {
-    super::cli_config::apply_overrides_allowing_empty_cache(config, cli, store)?;
+) -> anyhow::Result<Option<super::cli_config::ProviderWithoutModel>> {
+    let without_model =
+        super::cli_config::apply_overrides_allowing_empty_cache(config, cli, store)?;
     super::cli_config::normalize_reasoning(
         config,
         if cli.reasoning.is_some() {
@@ -131,7 +143,7 @@ fn apply_doctor_overrides(
             rho_providers::model::ReasoningRequestSource::PersistedOrDefault
         },
     )?;
-    Ok(())
+    Ok(without_model)
 }
 
 /// Collect every spawned probe under one shared deadline. A probe that

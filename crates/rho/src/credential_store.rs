@@ -12,7 +12,7 @@ use rho_providers::credentials::{
     CredentialStoreBackend, CredentialStoreProbe, OsCredentialStore, WebSearchCredential,
 };
 
-use crate::config::{Config, ProviderConfigs};
+use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
 
 mod client;
 mod selection;
@@ -335,17 +335,18 @@ pub(crate) fn initialize_from_config(
     activate(backend)?;
     let promoted = config.promote_stored_custom_auth(&AppCredentialStore);
     if absorbed || promoted {
-        let (backend, provider, auth) = (
-            config.credential_store,
-            config.provider.clone(),
-            config.auth.clone(),
-        );
+        let backend = config.credential_store;
+        let promoted = promoted
+            .then(|| config.conversation_model.clone())
+            .flatten();
         Config::edit(config_path, |saved| {
             saved.credential_store = backend;
             // A CLI override may have picked another provider; promote only
             // the saved one.
-            if promoted && saved.provider == provider {
-                saved.choose_auth(auth);
+            if let (Some(promoted), Some(saved)) = (promoted, saved.conversation_model.as_mut()) {
+                if saved.provider == promoted.provider {
+                    saved.choose_auth(promoted.auth);
+                }
             }
         })?;
     }
@@ -442,10 +443,13 @@ pub(crate) async fn build_provider(
     credentials: Arc<dyn CredentialStore>,
 ) -> Result<Arc<dyn rho_sdk::provider::ModelProvider>, rho_providers::model::ModelError> {
     let config = Config {
-        provider: provider.into(),
-        model: model.into(),
+        conversation_model: Some(ConversationModel::new(
+            provider,
+            model,
+            auth,
+            AuthOrigin::Inferred,
+        )),
         reasoning,
-        auth: auth.into(),
         providers: providers.clone(),
         ..Config::default()
     };

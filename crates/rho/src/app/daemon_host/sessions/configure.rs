@@ -782,7 +782,7 @@ fn model_selection(
     resolve_model(
         &model.provider,
         &model.model,
-        &runtime.current_model(),
+        Some(&runtime.current_model()),
         auth,
     )
     .map_err(|refused| invalid(refused.to_string()))

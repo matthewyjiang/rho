@@ -127,7 +127,13 @@ fn a_model_write_keeps_only_a_chosen_auth() {
         let (config, _) = resolve(&ConfigDocument::parse(&written).unwrap()).unwrap();
 
         assert_eq!(
-            (written, (config.provider.as_str(), config.auth.as_str())),
+            (
+                written,
+                (
+                    config.expect_conversation_model().provider.as_str(),
+                    config.expect_conversation_model().auth.as_str()
+                )
+            ),
             (expected, loaded),
             "{provider} -> {picked}"
         );
@@ -220,13 +226,15 @@ fn rho_model(provider: &str, model: &str) -> SettingValue {
 // fails on, and refused as the file's fault otherwise. Resetting an
 // internal agent's model removes its whole entry, so no leftover key keeps
 // it overridden. A value above what the file can store, the credential
-// store, or auto permissions with no classifier model, is refused.
+// store, auto permissions with no classifier model, or a conversation
+// model whose `@alias` sets up no model, is refused.
 // Owner: config wire changes.
 #[test]
 fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
     let aliases = "\n[model.aliases]\nfast = \"openai/gpt-5.5\"\n";
     let judge = "[internal_agents.compaction]\nreasoning = \"high\"\n";
     let broken = "[output]\nmax_output_bytes = 0\n";
+    let aliases_without_provider = "[model.aliases]\nmini = \"gpt-5.5-mini\"\n";
     /// A case's name, file, changes, and what `applied` returns.
     type Case = (&'static str, String, Vec<SettingChange>, Written);
     let cases: Vec<Case> = vec![
@@ -235,6 +243,18 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             format!("[model]\nprovider = \"openai\"\nmodel = \"@fast\"\nauth = \"api-key\"\n{aliases}"),
             vec![set("model", rho_model("openai", "gpt-5.5"))],
             Ok(format!("[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n{aliases}")),
+        ),
+        (
+            "a model whose alias names no provider is refused",
+            aliases_without_provider.to_owned(),
+            vec![set("model", rho_model("", "@mini"))],
+            Err(vec!["`model`: cannot hold that value; set the setting it belongs to first"]),
+        ),
+        (
+            "a model on an undefined alias is refused",
+            String::new(),
+            vec![set("model", rho_model("", "@missing"))],
+            Err(vec!["`model`: cannot hold that value; set the setting it belongs to first"]),
         ),
         (
             "another internal agent's entry stays as written",

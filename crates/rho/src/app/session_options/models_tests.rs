@@ -83,7 +83,7 @@ fn model_options_list_favorites_first_with_short_unique_labels() {
     ];
     let options = with_catalog_names(&names, || {
         model_options(
-            &current("openai", "gpt-4"),
+            Some(&current("openai", "gpt-4")),
             &["xai/grok-3".into()],
             vec![
                 entry("openai", "gpt-4"),
@@ -125,23 +125,27 @@ fn model_options_list_favorites_first_with_short_unique_labels() {
 fn current_model_absent_from_available_is_appended_when_it_names_one() {
     let cases = [
         (
-            current("custom", "local-model"),
+            Some(current("custom", "local-model")),
             vec![
                 choice("xai/grok-3", "grok-3"),
                 choice("custom/local-model", "local-model"),
             ],
         ),
-        (current("", ""), vec![choice("xai/grok-3", "grok-3")]),
+        (None, vec![choice("xai/grok-3", "grok-3")]),
     ];
     for (current, available) in cases {
         let options = with_catalog_names(&[], || {
-            model_options(&current, &[], vec![entry("xai", "grok-3")])
+            model_options(current.as_ref(), &[], vec![entry("xai", "grok-3")])
+        });
+        // The protocol sends an empty current model while none is set up.
+        let (provider, model, auth) = current.as_ref().map_or(("", "", ""), |current| {
+            (&*current.provider, &*current.model, &*current.auth)
         });
         assert_eq!(
             options,
             wire::ModelOptions {
-                current: model_ref(&current.provider, &current.model),
-                auth: "api-key".into(),
+                current: model_ref(provider, model),
+                auth: auth.into(),
                 available,
             }
         );
@@ -166,7 +170,7 @@ fn a_current_alias_takes_its_listed_rows_place() {
         )
         .unwrap();
         let options = model_options(
-            &current("mistral", "mistral-small-latest"),
+            Some(&current("mistral", "mistral-small-latest")),
             &[],
             vec![
                 entry("mistral", "mistral-small-2603"),
@@ -232,14 +236,14 @@ fn resolve_model_keeps_the_current_model_and_refuses_unknown_ones() {
         resolve_model(
             provider,
             model,
-            &current("xai", "grok-3"),
+            Some(&current("xai", "grok-3")),
             AuthPick::AnyOf(&available_auths),
         )
     });
     let kept = resolve_model(
         "custom",
         "local-model",
-        &current("custom", "local-model"),
+        Some(&current("custom", "local-model")),
         AuthPick::AnyOf(&available_auths),
     );
 
@@ -287,7 +291,7 @@ fn a_pick_that_names_its_auth_runs_on_it_or_is_refused() {
         ("xai", "grok-4.7", "codex"),
     ]
     .map(|(provider, model, auth)| {
-        resolve_model(provider, model, &on_key, AuthPick::Named(auth))
+        resolve_model(provider, model, Some(&on_key), AuthPick::Named(auth))
             .map(|selection| selection.auth)
     });
 

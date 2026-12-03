@@ -2,33 +2,54 @@
 //!
 //! Nothing chooses one for a machine: a missing `config.toml`, one without
 //! a `[model]` table, and a table that names only one of `provider` and
-//! `model` all leave it unset. Until someone sets it, through the TUI's
-//! setup, a client's setup screen, or the file, every session that would
-//! run on it fails to open with [`ModelRequired`]; one whose request or
-//! agent names its own model still opens.
-//!
-//! TODO(after 3.10): hold the conversation model as
-//! `Option<ConversationModel>` on [`Config`] instead of its three strings,
-//! empty while unset, so the type rules out reading them unset. Until
-//! then, [`Config::conversation_model`] is the only way to ask whether it
-//! is chosen, and every way into a session checks it before anything reads
-//! the strings.
+//! `model` all leave [`Config::conversation_model`] `None`. Until someone
+//! sets it, through the TUI's setup, a client's setup screen, or the file,
+//! every session that would run on it fails to open with
+//! [`ModelRequired`]; one whose request or agent names its own model still
+//! opens.
 
 use super::{AuthOrigin, Config};
 
 /// The conversation model someone chose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ConversationModel<'a> {
-    pub(crate) provider: &'a str,
-    pub(crate) model: &'a str,
-    pub(crate) auth: &'a str,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversationModel {
+    /// The provider. Empty only while loading, or applying a wire change,
+    /// holds an `@alias` model that names it, until
+    /// `Config::resolve_model_alias` resolves the alias.
+    pub provider: String,
+    /// A concrete model id: load resolves an `@alias` to its target, the
+    /// only raw value it holds and only in the same window as `provider`.
+    pub model: String,
+    /// The auth profile. A change that decides whether someone chose it
+    /// goes through [`Self::choose_auth`] or [`Self::infer_auth`], which
+    /// set [`Self::auth_origin`] with it.
+    pub auth: String,
+    /// Whether someone chose [`Self::auth`] or it was filled in, which
+    /// decides whether a session starts on it as it is.
+    pub(crate) auth_origin: AuthOrigin,
+    /// The alias `provider`/`model` was resolved from, if any. Consult it
+    /// through [`Config::current_model_alias`], which drops it once the
+    /// selection no longer matches the alias table.
+    pub(crate) alias: Option<String>,
 }
 
-/// Whether `provider` and `model` name a model: both are set. The one
-/// test of it, for the conversation model and for a model a session not
-/// opened yet runs on, which names none while nobody chose one.
-pub(crate) fn names_a_model(provider: &str, model: &str) -> bool {
-    !provider.is_empty() && !model.is_empty()
+impl ConversationModel {
+    /// `provider`'s `model` on `auth`, whose origin is `auth_origin`, named
+    /// directly rather than through an alias.
+    pub(crate) fn new(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        auth: impl Into<String>,
+        auth_origin: AuthOrigin,
+    ) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+            auth: auth.into(),
+            auth_origin,
+            alias: None,
+        }
+    }
 }
 
 /// A session needed the conversation model, and nobody has chosen one.
@@ -39,20 +60,9 @@ pub(crate) fn names_a_model(provider: &str, model: &str) -> bool {
 pub(crate) struct ModelRequired;
 
 impl Config {
-    /// The conversation model, or `None` while nobody has chosen one.
-    pub(crate) fn conversation_model(&self) -> Option<ConversationModel<'_>> {
-        names_a_model(&self.provider, &self.model).then_some(ConversationModel {
-            provider: &self.provider,
-            model: &self.model,
-            auth: &self.auth,
-        })
-    }
-
     /// The conversation model, for a session that runs on it.
-    pub(crate) fn require_conversation_model(
-        &self,
-    ) -> Result<ConversationModel<'_>, ModelRequired> {
-        self.conversation_model().ok_or(ModelRequired)
+    pub(crate) fn require_conversation_model(&self) -> Result<&ConversationModel, ModelRequired> {
+        self.conversation_model.as_ref().ok_or(ModelRequired)
     }
 
     /// Chooses `provider`'s `model` on `auth`, whose origin is `origin`, as
@@ -66,11 +76,40 @@ impl Config {
         auth: String,
         origin: AuthOrigin,
     ) {
-        self.provider = provider;
-        self.model = model;
-        self.auth = auth;
-        self.auth_origin = origin;
-        self.model_alias = None;
+        self.conversation_model = Some(ConversationModel::new(provider, model, auth, origin));
+    }
+
+    /// Runs on `provider`'s `model` on `auth`, keeping whether the auth was
+    /// chosen and the alias the model came from, which
+    /// [`Config::current_model_alias`] drops once it no longer matches: a
+    /// session's own config moved onto the model it runs on.
+    pub(crate) fn run_conversation_on(
+        &mut self,
+        provider: String,
+        model: String,
+        auth: String,
+    ) -> &mut ConversationModel {
+        let (auth_origin, alias) = self
+            .conversation_model
+            .take()
+            .map_or((AuthOrigin::Inferred, None), |chosen| {
+                (chosen.auth_origin, chosen.alias)
+            });
+        self.conversation_model.insert(ConversationModel {
+            provider,
+            model,
+            auth,
+            auth_origin,
+            alias,
+        })
+    }
+
+    /// The conversation model, for a test that set one up.
+    #[cfg(test)]
+    pub(crate) fn expect_conversation_model(&self) -> &ConversationModel {
+        self.conversation_model
+            .as_ref()
+            .expect("the test sets up a conversation model")
     }
 
     /// The default config with a conversation model chosen, for tests whose
@@ -89,22 +128,14 @@ impl Config {
         model: impl Into<String>,
         auth: impl Into<String>,
     ) -> Self {
-        let mut config = Self::default();
-        config.set_conversation_model(
-            provider.into(),
-            model.into(),
-            auth.into(),
-            AuthOrigin::Inferred,
-        );
-        config
-    }
-
-    /// Leaves the conversation model unset, as a machine starts.
-    pub(crate) fn clear_conversation_model(&mut self) {
-        self.provider.clear();
-        self.model.clear();
-        self.auth.clear();
-        self.auth_origin = AuthOrigin::Inferred;
-        self.model_alias = None;
+        Self {
+            conversation_model: Some(ConversationModel::new(
+                provider,
+                model,
+                auth,
+                AuthOrigin::Inferred,
+            )),
+            ..Self::default()
+        }
     }
 }

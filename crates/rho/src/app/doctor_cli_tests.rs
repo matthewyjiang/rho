@@ -83,14 +83,25 @@ async fn collect_probes_times_out_slow_tasks() {
 }
 
 // Covers: `rho --provider ollama doctor` must print a report even when the
-// model cache is empty; catalog resolution cannot abort the command.
+// model cache is empty; catalog resolution cannot abort the command, and
+// the report names the host though it sets up no model.
 // Owner: CLI (pure selection)
 #[test]
 fn provider_override_with_empty_cache_still_selects_the_host() {
     let mut config = crate::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "ollama", "doctor"]).unwrap();
-    apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).unwrap();
-    assert_eq!(config.provider, "ollama");
+    let named =
+        apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).unwrap();
+    assert_eq!(
+        (named, config.conversation_model),
+        (
+            Some(crate::app::cli_config::ProviderWithoutModel {
+                provider: "ollama".into(),
+                auth: "none".into(),
+            }),
+            None
+        )
+    );
 }
 
 // Covers: unknown --provider still fails instead of producing a silent report.
@@ -152,7 +163,11 @@ fn doctor_overrides_reject_errors_that_run_rejects() {
             "{name} must fail"
         );
         assert_ne!(
-            config.model, raw_model,
+            config
+                .conversation_model
+                .as_ref()
+                .map(|chosen| chosen.model.as_str()),
+            Some(raw_model),
             "{name} must not store the raw --model flag"
         );
     }

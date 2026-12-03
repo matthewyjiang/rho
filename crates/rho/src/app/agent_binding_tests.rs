@@ -192,8 +192,22 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 
     assert_eq!(bound.prompt(), &PromptPolicy::Replace("frozen".into()));
     assert_eq!(bound.step_limit(), 17);
-    assert_eq!(bound.rho_config().unwrap().provider, "anthropic");
-    assert_eq!(bound.rho_config().unwrap().model, "claude-sonnet-4-6");
+    assert_eq!(
+        bound
+            .rho_config()
+            .unwrap()
+            .expect_conversation_model()
+            .provider,
+        "anthropic"
+    );
+    assert_eq!(
+        bound
+            .rho_config()
+            .unwrap()
+            .expect_conversation_model()
+            .model,
+        "claude-sonnet-4-6"
+    );
     assert_eq!(
         bound.rho_config().unwrap().permission_mode,
         crate::permission::PermissionMode::Plan
@@ -483,7 +497,11 @@ fn only_an_agent_that_names_its_whole_model_binds_while_none_is_set_up() {
         )
         .map(|bound| {
             let config = bound.rho_config().unwrap();
-            format!("{}/{}", config.provider, config.model)
+            format!(
+                "{}/{}",
+                config.expect_conversation_model().provider,
+                config.expect_conversation_model().model
+            )
         })
         .map_err(|error| error.downcast::<crate::config::ModelRequired>().unwrap())
     };
@@ -581,8 +599,8 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
     assert!(bound.rho_config().is_none());
     assert!(bound.rho_capabilities().is_none());
     // Host config is not mutated through binding.
-    assert_eq!(host.provider, "openai");
-    assert_eq!(host.model, "gpt-5.5");
+    assert_eq!(host.expect_conversation_model().provider, "openai");
+    assert_eq!(host.expect_conversation_model().model, "gpt-5.5");
 }
 
 // Covers: a claude-cli agent binds as a delegated child or a daemon
@@ -764,9 +782,9 @@ fn provider_without_auth_keeps_compatible_host_auth() {
     )
     .unwrap();
     let config = bound.rho_config().unwrap();
-    assert_eq!(config.provider, "xai");
-    assert_eq!(config.auth, "xai-oauth");
-    assert_eq!(config.model, "grok-4.5");
+    assert_eq!(config.expect_conversation_model().provider, "xai");
+    assert_eq!(config.expect_conversation_model().auth, "xai-oauth");
+    assert_eq!(config.expect_conversation_model().model, "grok-4.5");
 }
 
 // Covers: explicit auth pin overrides host auth for the bound run
@@ -791,8 +809,8 @@ fn explicit_auth_pin_overrides_host_auth() {
     )
     .unwrap();
     let config = bound.rho_config().unwrap();
-    assert_eq!(config.provider, "xai");
-    assert_eq!(config.auth, "xai-api-key");
+    assert_eq!(config.expect_conversation_model().provider, "xai");
+    assert_eq!(config.expect_conversation_model().auth, "xai-api-key");
 }
 
 // Covers: cross-provider delegated launches use the target provider's host login.
@@ -874,9 +892,9 @@ fn provider_switch_without_auth_uses_available_host_credentials() {
         let config = bound.rho_config().unwrap();
         pretty_assertions::assert_eq!(
             (
-                config.provider.as_str(),
-                config.auth.as_str(),
-                config.model.as_str()
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().auth.as_str(),
+                config.expect_conversation_model().model.as_str()
             ),
             ("xai", *expected_auth, "grok-4.5"),
             "selection={selection}, available={available:?}",
@@ -986,7 +1004,7 @@ fn bound_agent_prompt_model_reflects_model_policy() {
         )
         .unwrap();
 
-        pretty_assertions::assert_eq!(bound.prompt_model(), expected, "{name}");
+        pretty_assertions::assert_eq!(bound.prompt_model().unwrap(), expected, "{name}");
     }
 }
 
@@ -1018,7 +1036,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
         .unwrap();
 
         pretty_assertions::assert_eq!(
-            bound.prompt_model(),
+            bound.prompt_model().unwrap(),
             PromptModel::ExternalCli {
                 runtime: crate::agent::AgentRuntime::ClaudeCli,
                 requested: model,
@@ -1162,9 +1180,9 @@ fn configured_model_override_replaces_the_definition_model() {
         let config = bound.rho_config().expect("rho config");
         assert_eq!(
             (
-                config.provider.as_str(),
-                config.model.as_str(),
-                config.auth.as_str(),
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().model.as_str(),
+                config.expect_conversation_model().auth.as_str(),
                 config.fast_mode,
                 config.reasoning,
             ),
@@ -1260,7 +1278,10 @@ fn configured_model_override_skips_built_in_agents() {
     .expect("bind");
     let config = bound.rho_config().expect("rho config");
     assert_eq!(
-        (config.provider.as_str(), config.model.as_str()),
+        (
+            config.expect_conversation_model().provider.as_str(),
+            config.expect_conversation_model().model.as_str()
+        ),
         ("openai-codex", "gpt-5.5")
     );
 }

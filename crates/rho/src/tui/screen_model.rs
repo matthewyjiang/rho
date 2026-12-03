@@ -134,7 +134,7 @@ impl App {
             .map(|descriptor| {
                 crate::config::provider_auth_with_credentials(
                     descriptor,
-                    &self.info.runtime.auth,
+                    Some(&self.info.runtime.auth),
                     &self.available_auths,
                 )
             })

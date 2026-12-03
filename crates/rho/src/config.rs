@@ -20,11 +20,12 @@ pub(crate) use provider_config::ensure_serves_chat;
 
 #[path = "config_auth.rs"]
 mod auth;
-pub(crate) use auth::{provider_auth_with_credentials, AuthOrigin};
+pub(crate) use auth::{provider_auth_with_credentials, settled_inferred_auth, AuthOrigin};
 
 #[path = "config_conversation_model.rs"]
 mod conversation_model;
-pub(crate) use conversation_model::{names_a_model, ConversationModel, ModelRequired};
+pub use conversation_model::ConversationModel;
+pub(crate) use conversation_model::ModelRequired;
 
 #[path = "config_streaming.rs"]
 mod streaming;
@@ -181,22 +182,12 @@ pub const MAX_AGENT_CONCURRENCY: usize = 64;
 pub struct Config {
     pub questionnaire: QuestionnaireConfig,
     pub codemode: CodemodeConfig,
-    pub provider: String,
-    pub model: String,
+    /// The model sessions run on unless their request or agent names one;
+    /// `None` until someone chooses it.
+    pub conversation_model: Option<ConversationModel>,
     /// User-defined short names for concrete models; see `ModelAliases`.
     pub model_aliases: ModelAliases,
-    /// Alias the current `provider`/`model` was resolved from, if any.
-    /// Consult it through `current_model_alias`, which drops it once the
-    /// selection no longer matches the alias table.
-    pub model_alias: Option<String>,
     pub max_output_bytes: usize,
-    /// The conversation model's auth profile. A change that decides
-    /// whether someone chose it goes through [`Config::choose_auth`] or
-    /// [`Config::infer_auth`], which set [`Self::auth_origin`] with it.
-    pub auth: String,
-    /// Whether someone chose [`Self::auth`] or it was filled in, which
-    /// decides whether a session starts on it as it is.
-    pub(crate) auth_origin: AuthOrigin,
     pub reasoning: ReasoningLevel,
     /// Faster serving for models that support `/fast`.
     ///
@@ -262,17 +253,24 @@ pub(super) fn provider_default_auth(provider: &str) -> String {
     )
 }
 
+/// The auth an internal agent on `provider` runs on when its entry names
+/// none: the conversation model's when it is on the same provider, else
+/// the provider's default, else, for a provider rho does not describe, the
+/// conversation model's.
 pub(super) fn inferred_provider_auth(
     provider: &str,
-    current_provider: &str,
-    current_auth: &str,
+    current: Option<&ConversationModel>,
 ) -> String {
-    if provider == current_provider {
-        return current_auth.into();
+    if let Some(current) = current.filter(|current| current.provider == provider) {
+        return current.auth.clone();
     }
     provider::provider_descriptor(provider)
         .map(|descriptor| descriptor.default_auth().id.into())
-        .unwrap_or_else(|| current_auth.into())
+        .unwrap_or_else(|| {
+            current
+                .map(|current| current.auth.clone())
+                .unwrap_or_default()
+        })
 }
 
 impl Default for Config {
@@ -281,14 +279,9 @@ impl Default for Config {
         Self {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
-            // No conversation model until someone chooses one.
-            provider: String::new(),
-            model: String::new(),
+            conversation_model: None,
             model_aliases: ModelAliases::default(),
-            model_alias: None,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
-            auth: String::new(),
-            auth_origin: AuthOrigin::Inferred,
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
             auto_compact: compaction.auto_compact,
@@ -472,21 +465,17 @@ impl EditTool {
 }
 
 impl Config {
-    /// Resolves the edit preference for the configured provider.
+    /// Resolves the edit preference for the conversation model's provider,
+    /// including its custom `auto` override.
     pub(crate) fn resolved_edit_tool(&self) -> rho_tools::EditFormat {
-        self.resolved_edit_tool_for_provider(&self.provider)
-    }
-
-    /// Resolves the configured edit preference for a provider, including its
-    /// custom `auto` override. This explicit form supports a live provider that
-    /// differs from the last config saved to disk.
-    pub(crate) fn resolved_edit_tool_for_provider(&self, provider: &str) -> rho_tools::EditFormat {
-        match self.edit_tool {
-            EditTool::Auto => self
+        match (self.edit_tool, &self.conversation_model) {
+            (EditTool::Pinned(format), _) => format,
+            (EditTool::Auto, Some(chosen)) => self
                 .providers
-                .auto_edit_format(provider)
-                .unwrap_or_else(|| preferred_edit_format_for_provider(provider)),
-            EditTool::Pinned(format) => format,
+                .auto_edit_format(&chosen.provider)
+                .unwrap_or_else(|| preferred_edit_format_for_provider(&chosen.provider)),
+            // No provider to prefer a format: the most reliable surface.
+            (EditTool::Auto, None) => rho_tools::EditFormat::StrReplace,
         }
     }
 }
@@ -643,25 +632,35 @@ impl Config {
     ///
     /// Runs once at load time, before any model-specific behavior, so every
     /// downstream consumer sees only concrete model ids.
+    ///
+    /// A `[model]` table may leave `provider` empty for an `@alias` to name;
+    /// one whose alias names none chooses nothing, so this leaves the
+    /// conversation model unset.
     fn resolve_model_alias(&mut self) -> anyhow::Result<()> {
+        let Some(chosen) = &mut self.conversation_model else {
+            return Ok(());
+        };
         let resolved = self
             .model_aliases
-            .resolve(&self.model)
+            .resolve(&chosen.model)
             .map_err(|error| anyhow::anyhow!("session model: {error}"))?;
-        self.model_alias = resolved.alias;
+        chosen.alias = resolved.alias;
         if let Some(provider) = resolved
             .provider
             .as_deref()
-            .filter(|provider| *provider != self.provider)
+            .filter(|provider| *provider != chosen.provider)
         {
             // An auth chosen for the provider the alias replaces cannot
             // run it.
             if let Some(descriptor) = provider::provider_descriptor(provider) {
-                self.infer_auth(descriptor.default_auth().id);
+                chosen.infer_auth(descriptor.default_auth().id);
             }
-            self.provider = provider.to_string();
+            chosen.provider = provider.to_string();
         }
-        self.model = resolved.model;
+        chosen.model = resolved.model;
+        if chosen.provider.is_empty() || chosen.model.is_empty() {
+            self.conversation_model = None;
+        }
         Ok(())
     }
 
@@ -707,12 +706,18 @@ impl Config {
                     source: EffectiveModelSource::Override,
                 }
             }
-            None => EffectiveModelConfig {
-                provider: self.provider.clone(),
-                model: self.model.clone(),
-                auth: self.auth.clone(),
-                source: EffectiveModelSource::Conversation,
-            },
+            None => {
+                let chosen = self
+                    .conversation_model
+                    .as_ref()
+                    .expect("no conversation model to fall back on");
+                EffectiveModelConfig {
+                    provider: chosen.provider.clone(),
+                    model: chosen.model.clone(),
+                    auth: chosen.auth.clone(),
+                    source: EffectiveModelSource::Conversation,
+                }
+            }
         }
     }
 
@@ -760,10 +765,11 @@ impl Config {
     /// The alias behind the current model selection, provided the alias table
     /// still maps it there; stale aliases silently drop out.
     pub fn current_model_alias(&self) -> Option<&str> {
-        let name = self.model_alias.as_deref()?;
+        let chosen = self.conversation_model.as_ref()?;
+        let name = chosen.alias.as_deref()?;
         let target = self.model_aliases.get(name)?;
-        (target.model == self.model
-            && target.provider.as_deref().unwrap_or(&self.provider) == self.provider)
+        (target.model == chosen.model
+            && target.provider.as_deref().unwrap_or(&chosen.provider) == chosen.provider)
             .then_some(name)
     }
 }

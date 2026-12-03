@@ -6,7 +6,7 @@ use rho_providers::{
     model::catalog,
 };
 
-use crate::config::Config;
+use crate::config::{AuthOrigin, Config, ConversationModel};
 
 /// New references choose an available auth profile; resumed selections must
 /// validate and keep the exact profile that the child already used.
@@ -39,8 +39,13 @@ pub(super) fn bind_config(
     let resolve = || -> anyhow::Result<Config> {
         let resolved = host.model_aliases.resolve(reference)?;
         let available = credentials::available_auth_modes(store);
+        // The catalog takes an empty host provider and auth for none.
+        let (host_provider, host_auth) = host
+            .conversation_model
+            .as_ref()
+            .map_or(("", ""), |chosen| (&*chosen.provider, &*chosen.auth));
         let auth_context = catalog::SelectionAuthContext {
-            current: Some(&host.auth),
+            current: Some(host_auth),
             available: &available,
         };
         let selection = match resolved.provider.as_deref() {
@@ -50,14 +55,14 @@ pub(super) fn bind_config(
                 auth_context,
             )?,
             None if resolved.alias.is_some() => catalog::resolve_model_selection_for_provider(
-                &host.provider,
+                host_provider,
                 &resolved.model,
                 auth_context,
             )?,
             None => catalog::resolve_model_selection_for_auths(
                 &resolved.model,
-                &host.provider,
-                &host.auth,
+                host_provider,
+                host_auth,
                 &available,
             )?,
         };
@@ -67,12 +72,16 @@ pub(super) fn bind_config(
                 selection.provider, selection.model, selection.auth
             );
         }
-        let mut config = host.clone();
-        config.provider = selection.provider;
-        config.model = selection.model;
-        config.choose_auth(selection.auth);
-        config.model_alias = resolved.alias;
-        Ok(config)
+        Ok(Config {
+            conversation_model: Some(ConversationModel {
+                provider: selection.provider,
+                model: selection.model,
+                auth: selection.auth,
+                auth_origin: AuthOrigin::Configured,
+                alias: resolved.alias,
+            }),
+            ..host.clone()
+        })
     };
     resolve().map_err(|error| {
         anyhow::anyhow!("agent '{agent_id}' model override '{reference}': {error}")
@@ -109,14 +118,15 @@ fn restore_config(
         "agent '{agent_id}': no credentials available for saved {provider}/{model} with auth '{auth}'"
     );
     // Chosen when the override was first resolved, so it stays chosen.
-    let mut config = Config {
-        provider: selection.provider,
-        model: selection.model,
-        model_alias: None,
+    Ok(Config {
+        conversation_model: Some(ConversationModel::new(
+            selection.provider,
+            selection.model,
+            selection.auth,
+            AuthOrigin::Configured,
+        )),
         ..host.clone()
-    };
-    config.choose_auth(selection.auth);
-    Ok(config)
+    })
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use rho_sdk::model::ModelIdentity;
 use crate::{
     agent::AgentRuntime,
     claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
-    config::{Config, InternalAgentModelConfig, InternalAgentTarget},
+    config::{ConversationModel, InternalAgentModelConfig, InternalAgentTarget},
     subagent::{RecordedRuntime, RunStatus},
 };
 
@@ -52,10 +52,10 @@ pub(crate) enum PromptModel {
 
 impl PromptModel {
     /// The model the conversation itself runs on.
-    pub(crate) fn from_config(config: &Config) -> Self {
+    pub(crate) fn from_conversation(chosen: &ConversationModel) -> Self {
         Self::Rho {
-            provider: config.provider.clone(),
-            model: config.model.clone(),
+            provider: chosen.provider.clone(),
+            model: chosen.model.clone(),
         }
     }
 

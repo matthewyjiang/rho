@@ -266,6 +266,7 @@ where
     // from_config already scopes custom-provider resolution. Do not hold a
     // thread-local overlay across the catalog await: Tokio may resume on
     // another worker and Drop would pop the wrong stack.
+    let chosen = login_config.require_conversation_model()?;
     let sdk_options = SdkBootstrapOptions::from_config(&login_config, cwd)?;
     let credentials = ApplicationCredentialSource::new(environment.credentials());
     let built = match missing_login {
@@ -297,7 +298,7 @@ where
         (Err(error), SignIn::Required) => return Err(error.into()),
         (Err(error), SignIn::Optional) => (
             Arc::new(UnavailableProvider::standing_in_for(
-                ModelIdentity::new(&login_config.provider, "unavailable", &login_config.model),
+                ModelIdentity::new(&chosen.provider, "unavailable", &chosen.model),
                 error,
             )) as Arc<dyn ModelProvider>,
             ProviderCredentials::Missing,
