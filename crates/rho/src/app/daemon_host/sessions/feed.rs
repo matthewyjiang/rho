@@ -191,17 +191,22 @@ struct Buffered {
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
-/// saved entry its stream sent, for when the cursor no longer resumes.
+/// saved entry its stream sent, for when the cursor no longer resumes; and
+/// how much of the saved conversation it takes when it does not.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ResumeFrom<'a> {
     pub(super) after: Option<&'a Cursor>,
     pub(super) entry: Option<&'a EntryId>,
+    pub(super) window: Option<wire::ReplayWindow>,
 }
 
 impl<'a> ResumeFrom<'a> {
-    /// From the seq cursor `after` alone.
+    /// From the seq cursor `after` alone, the conversation whole.
     pub(super) fn cursor(after: Option<&'a Cursor>) -> Self {
-        Self { after, entry: None }
+        Self {
+            after,
+            ..Self::default()
+        }
     }
 }
 
@@ -249,11 +254,10 @@ pub(super) fn attach_response(
         background,
         subscription,
     } = attached;
-    let (replay, resumed_after) = from.wire();
     let response = wire::SessionAttachResponse {
         stream,
         workspace: workspace.to_path_buf(),
-        replay,
+        replay: from.replay(),
         replay_events,
         state: job,
         turn,
@@ -266,7 +270,7 @@ pub(super) fn attach_response(
         background,
     };
     let mut answer = wire::SessionAttachAnswer::new(response);
-    answer.resumed_after = resumed_after;
+    from.answer(&mut answer);
     (answer, subscription)
 }
 
@@ -474,7 +478,7 @@ impl Feed {
         &self,
         after: Option<&Cursor>,
     ) -> Vec<rho_protocol::StreamEvent> {
-        let replayed = self.state().replay_from(after, /*entry*/ None);
+        let replayed = self.state().replay_from(ResumeFrom::cursor(after));
         replayed.events.events.collect()
     }
 
@@ -550,7 +554,7 @@ impl Feed {
         let Replayed {
             from: replayed_from,
             events,
-        } = state.replay_from(from.after, from.entry);
+        } = state.replay_from(from);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
         let (publisher, subscription) =
@@ -810,6 +814,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
     }
 }
 
+#[path = "feed_history.rs"]
+mod history;
 #[path = "feed_replay.rs"]
 mod replay;
 

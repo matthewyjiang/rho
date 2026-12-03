@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
-use super::{Feed, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
+use super::{Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
 use crate::{
     app::{
         session_events::{LiveEvents, SavedTurn},
@@ -14,7 +14,7 @@ use crate::{
     tools::sdk_registry::AppToolSet,
 };
 
-fn notice(text: &str) -> wire::SessionEvent {
+pub(super) fn notice(text: &str) -> wire::SessionEvent {
     wire::SessionEvent::Notice { text: text.into() }
 }
 
@@ -27,7 +27,7 @@ const SAVED_AT: u64 = 1_700_000_000_000;
 
 /// `texts` saved as one save's display rows, a user message each, saved in
 /// a node named after its text at [`SAVED_AT`].
-fn saved(texts: &[&str]) -> SavedTurn {
+pub(super) fn saved(texts: &[&str]) -> SavedTurn {
     let rows: Vec<_> = texts
         .iter()
         .map(|text| ProjectedMessage {
@@ -50,7 +50,7 @@ fn saved(texts: &[&str]) -> SavedTurn {
 }
 
 /// The event a reset replays [`saved`]'s row of `text` as.
-fn shown(text: &str) -> wire::SessionEvent {
+pub(super) fn shown(text: &str) -> wire::SessionEvent {
     wire::SessionEvent::UserMessage {
         message: wire::MessageId::new(format!("saved-{text}-0-0")),
         content: vec![wire::ContentBlock::Text { text: text.into() }],
@@ -72,8 +72,8 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
     let super::Replayed { from, events } =
-        feed.state().replay_from(after.as_ref(), /*entry*/ None);
-    let (replay, _) = from.wire();
+        feed.state().replay_from(ResumeFrom::cursor(after.as_ref()));
+    let replay = from.replay();
     let len = events.len;
     let mut events: Vec<_> = events
         .events
@@ -116,7 +116,7 @@ fn options(mode: wire::PermissionMode) -> wire::SessionOptions {
     }
 }
 
-fn idle_feed() -> Feed {
+pub(super) fn idle_feed() -> Feed {
     Feed::new(
         wire::JobState::Idle,
         /*turn*/ None,
@@ -188,14 +188,20 @@ fn attach_resumes_a_buffered_cursor_and_resets_anything_else() {
 type Stamped = (u64, wire::SessionEvent, Option<wire::EntryId>);
 
 /// What an attach from `after`, or failing that from saved entry `entry`,
-/// replays: its kind, the entry a tail resumed after, and its events.
-fn replay_from_entry(
+/// with a window of `max_bytes`, if any, replays: where it starts, and its
+/// events.
+fn resumed(
     feed: &Feed,
     after: Option<Cursor>,
     entry: Option<&str>,
-) -> (Replay, Option<wire::EntryId>, Vec<Stamped>) {
+    max_bytes: Option<u64>,
+) -> (ReplayedFrom, Vec<Stamped>) {
     let entry = entry.map(wire::EntryId::new);
-    let replayed = feed.state().replay_from(after.as_ref(), entry.as_ref());
+    let replayed = feed.state().replay_from(ResumeFrom {
+        after: after.as_ref(),
+        entry: entry.as_ref(),
+        window: max_bytes.map(wire::ReplayWindow::new),
+    });
     let len = replayed.events.len;
     let events: Vec<_> = replayed
         .events
@@ -203,12 +209,23 @@ fn replay_from_entry(
         .map(|event| (event.seq.0, event.event, event.after_entry))
         .collect();
     assert_eq!(len, events.len(), "the reported replay length");
-    let (replay, resumed_after) = replayed.from.wire();
-    (replay, resumed_after, events)
+    (replayed.from, events)
 }
 
 fn entry(id: &str) -> Option<wire::EntryId> {
     Some(wire::EntryId::new(id))
+}
+
+/// A replay that resumed after saved entry `id`.
+fn after_entry(id: &str) -> ReplayedFrom {
+    ReplayedFrom::Entry(wire::EntryId::new(id))
+}
+
+/// A replay from the transcript's start, or after `earlier`.
+fn reset_after(earlier: Option<&str>) -> ReplayedFrom {
+    ReplayedFrom::Reset {
+        earlier: earlier.map(wire::EntryId::new),
+    }
 }
 
 // Covers: once a client's seq cursor no longer resumes, as after an unload
@@ -241,8 +258,7 @@ fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
         seq: Seq(9),
     });
     let reset = (
-        Replay::Reset,
-        None,
+        reset_after(None),
         [
             state(0).to_vec(),
             vec![
@@ -267,8 +283,7 @@ fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
             stale.clone(),
             Some("two/0"),
             (
-                Replay::Tail,
-                entry("two/0"),
+                after_entry("two/0"),
                 [
                     state(0).to_vec(),
                     vec![
@@ -284,8 +299,7 @@ fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
             stale.clone(),
             Some("three/0"),
             (
-                Replay::Tail,
-                entry("three/0"),
+                after_entry("three/0"),
                 [
                     state(1).to_vec(),
                     vec![(2, notice("live"), entry("three/0"))],
@@ -298,13 +312,166 @@ fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
             cursor(&feed, 1),
             Some("one/0"),
             (
-                Replay::Tail,
-                None,
+                ReplayedFrom::Cursor,
                 vec![(2, notice("live"), entry("three/0"))],
             ),
         ),
     ] {
-        assert_eq!(replay_from_entry(&feed, after, from), expected, "{name}");
+        assert_eq!(
+            resumed(&feed, after, from, /*max_bytes*/ None),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+// Covers: a window bounds a reset to the newest whole saved entries whose
+// events fit, at least the newest, and names the newest it left out as
+// `earlier`, which the first saved event carries; the turn since the last
+// save comes whole. A resume after an entry that would send more than that
+// reset resets that way instead, and one that would not resumes, even past
+// the window; a buffered cursor still wins. A client on a
+// thin link would otherwise wait for the whole conversation before it
+// sees the latest turn.
+// Owner: daemon session feed
+#[test]
+fn a_window_replays_the_newest_saved_entries_that_fit() {
+    let feed = idle_feed();
+    feed.end_turn(saved(&["one", "two"]));
+    feed.end_turn(saved(&["three"]));
+    feed.publish(notices(&["live"]));
+    // Each entry's events: one shown message.
+    let (two, three) = {
+        let state = feed.state();
+        (state.transcript.bytes(1, 2), state.transcript.bytes(2, 3))
+    };
+    let stale = Some(Cursor {
+        stream: rho_protocol::StreamId::new("an unloaded stream"),
+        seq: Seq(9),
+    });
+    let state = [
+        (0, agent(AGENT), None),
+        (
+            0,
+            wire::SessionEvent::StartedSessionDefaults(Default::default()),
+            None,
+        ),
+    ]
+    .to_vec();
+    let from_three = (
+        reset_after(Some("two/0")),
+        [
+            state.clone(),
+            vec![
+                (0, shown("three"), entry("two/0")),
+                (1, notice("live"), entry("three/0")),
+            ],
+        ]
+        .concat(),
+    );
+    for (name, after, from, max_bytes, expected) in [
+        (
+            "the newest two fit",
+            stale.clone(),
+            None,
+            two + three,
+            (
+                reset_after(Some("one/0")),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("two"), entry("one/0")),
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "only the newest fits",
+            stale.clone(),
+            None,
+            three,
+            from_three.clone(),
+        ),
+        ("none fits", stale.clone(), None, 1, from_three.clone()),
+        (
+            "all fit",
+            stale.clone(),
+            None,
+            u64::MAX,
+            (
+                reset_after(None),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("one"), None),
+                        (0, shown("two"), entry("one/0")),
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest fits",
+            stale.clone(),
+            Some("two/0"),
+            three,
+            (
+                after_entry("two/0"),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest is the newest entry, past the window",
+            stale.clone(),
+            Some("two/0"),
+            1,
+            (
+                after_entry("two/0"),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest does not fit",
+            stale.clone(),
+            Some("one/0"),
+            three,
+            from_three.clone(),
+        ),
+        (
+            "a buffered cursor",
+            cursor(&feed, 0).map(|cursor| Cursor {
+                seq: Seq(1),
+                ..cursor
+            }),
+            None,
+            1,
+            (ReplayedFrom::Cursor, vec![]),
+        ),
+    ] {
+        assert_eq!(
+            resumed(&feed, after, from, Some(max_bytes)),
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -325,10 +492,9 @@ fn the_first_live_event_after_a_save_carries_its_entry() {
     feed.publish([running.clone()]);
 
     assert_eq!(
-        replay_from_entry(&feed, cursor(&feed, 1), None),
+        resumed(&feed, cursor(&feed, 1), None, /*max_bytes*/ None),
         (
-            Replay::Tail,
-            None,
+            ReplayedFrom::Cursor,
             vec![
                 (2, activity(wire::SessionActivity::Active), entry("one/0")),
                 (3, running, None),

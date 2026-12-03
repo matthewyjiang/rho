@@ -174,6 +174,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::SetupModels,
         DaemonFeature::Host,
         DaemonFeature::EntryCursors,
+        DaemonFeature::ReplayWindows,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);
@@ -744,6 +745,13 @@ impl Service for DaemonHost {
         query: SessionObserveQuery,
     ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         self.sessions.observe(query).await
+    }
+
+    async fn session_history(
+        &self,
+        params: SessionHistoryParams,
+    ) -> Result<SessionHistoryResponse, RpcError> {
+        self.sessions.history(params).await
     }
 
     async fn list_sessions(
