@@ -15,10 +15,13 @@
 //! (see `engine_replay`).
 
 use rho_protocol::{RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription};
-use rho_sdk::SessionId;
 
 use super::{
-    attach_response, engine_replay, reopen::parse_session, unloaded::Unloaded, ResumeFrom, Sessions,
+    attach_response, engine_replay,
+    locate::Located,
+    reopen::{parse_session, ReopenGuard},
+    unloaded::Unloaded,
+    ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -39,44 +42,41 @@ impl Sessions {
             deferral: query.defer_tool_output,
         };
         loop {
-            let loaded = self.loaded().get(&id).cloned();
-            if let Some(session) = loaded {
-                // Under the turn lock and marked in use, as an attach, so
-                // the idle unload cannot take it meanwhile. Taken already:
-                // looked up again, which no longer finds it loaded.
-                let Some(_turn) = session.enter() else {
-                    continue;
-                };
-                return Ok(attach_response(
-                    &session.workspace,
-                    session.feed.attach(from),
-                ));
+            match self.locate(&id).await {
+                Located::Loaded(session) => {
+                    // Under the turn lock and marked in use, as an attach,
+                    // so the idle unload cannot take it meanwhile. Taken
+                    // already: looked up again, which no longer finds it
+                    // loaded.
+                    let Some(_turn) = session.enter() else {
+                        continue;
+                    };
+                    return Ok(attach_response(
+                        &session.workspace,
+                        session.feed.attach(from),
+                    ));
+                }
+                // A subagent run under way writes it: its stream is the run's.
+                Located::Unloaded { run: Some(run), .. } => return Ok(run.attach(from)),
+                Located::Unloaded {
+                    run: None,
+                    reopening,
+                } => return self.observe_unloaded(from, &reopening).await,
             }
-            // A subagent run under way writes it: its stream is the run's.
-            if let Some(observed) = self.subagents.feeds().attach(&id, from) {
-                return Ok(observed);
-            }
-            // Held while reading, so no request loads the session meanwhile
-            // and the read does not find its file held.
-            let _reopening = self.reopening.lock(&id).await;
-            // A request that held the lock first may have loaded it.
-            if self.loaded().contains_key(&id) {
-                continue;
-            }
-            return self.observe_unloaded(&id, from).await;
         }
     }
 
-    /// The replay of saved session `id`, which the daemon has not loaded,
-    /// as a client resuming from `from` gets it, then nothing: the session
-    /// is read and shut down again (see [`Self::read_unloaded`]). Its
-    /// reopen lock is held.
+    /// The replay of the saved session whose reopen lock `reopening` holds,
+    /// which the daemon has not loaded, as a client resuming from `from`
+    /// gets it, then nothing: the session is read and shut down again (see
+    /// [`Self::read_unloaded`]).
     async fn observe_unloaded(
         &self,
-        id: &SessionId,
         from: ResumeFrom<'_>,
+        reopening: &ReopenGuard<'_>,
     ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        match self.read_unloaded(id).await? {
+        let id = reopening.id();
+        match self.read_unloaded(reopening).await? {
             Unloaded::Engine {
                 workspace,
                 engine,
