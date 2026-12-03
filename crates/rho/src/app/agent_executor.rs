@@ -661,7 +661,7 @@ impl AgentExecutor {
 
             let started_status = task_status_tx.borrow().clone();
             match bound.into_launch(super::agent_binding::CliRunInputs {
-                prompt: prompt.clone(),
+                prompt: crate::cli_runtime::CliPrompt::text(prompt.clone()),
                 output_file: output_file.clone(),
                 cwd: cwd.clone(),
                 cancellation: task_cancellation.clone(),

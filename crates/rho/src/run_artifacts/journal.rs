@@ -17,6 +17,10 @@ use super::previews::{PreviewReader, ToolPreviews};
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub(crate) enum AttachmentEvent {
     Prompt(String),
+    /// A prompt carrying images or multiple content blocks, in order. Plain
+    /// text prompts stay [`Self::Prompt`]. Absent from old journals; old
+    /// readers render unknown variants as a skipped-event notice.
+    PromptContent(Vec<rho_protocol::ContentBlock>),
     Message(Box<rho_protocol::display::NotificationCard>),
     AssistantTextDelta(String),
     ReasoningDelta(String),
@@ -125,13 +129,33 @@ pub(crate) enum PromptRecord {
 }
 
 impl PromptRecord {
-    /// The event the journal records for `prompt`, if any.
-    pub(crate) fn event(&self, prompt: &str) -> Option<AttachmentEvent> {
+    /// The event the journal records for `shown`, if any.
+    pub(crate) fn event(&self, shown: AttachmentEvent) -> Option<AttachmentEvent> {
         match self {
-            Self::Shown => Some(AttachmentEvent::Prompt(prompt.to_owned())),
+            Self::Shown => Some(shown),
             Self::Hidden { notice } => notice.clone().map(AttachmentEvent::Notice),
         }
     }
+}
+
+/// Plain-text summary of a multimodal prompt's content blocks, for views and
+/// helpers that show a prompt as a single string.
+pub(crate) fn prompt_summary(content: &[rho_protocol::ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            rho_protocol::ContentBlock::Text { text } if !text.is_empty() => Some(text.clone()),
+            rho_protocol::ContentBlock::Image { mime_type, .. } => {
+                Some(format!("[image: {mime_type}]"))
+            }
+            rho_protocol::ContentBlock::Resource { uri, .. }
+            | rho_protocol::ContentBlock::ResourceLink { uri, .. } => Some(uri.clone()),
+            rho_protocol::ContentBlock::Text { .. }
+            | rho_protocol::ContentBlock::Context { .. }
+            | _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl AttachmentWriter {
@@ -189,6 +213,7 @@ impl AttachmentWriter {
             | AttachmentEvent::Cancelled
             | AttachmentEvent::Failed(_) => self.flush_previews()?,
             AttachmentEvent::Prompt(_)
+            | AttachmentEvent::PromptContent(_)
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
@@ -272,6 +297,7 @@ pub(crate) fn read_prompt(run_directory: &Path) -> Option<String> {
     std::io::BufReader::new(file).read_line(&mut first).ok()?;
     match serde_json::from_str(&first).ok()? {
         AttachmentEvent::Prompt(prompt) => Some(prompt),
+        AttachmentEvent::PromptContent(content) => Some(prompt_summary(&content)),
         _ => None,
     }
 }

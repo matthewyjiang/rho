@@ -256,6 +256,9 @@ impl AttachmentApp {
         }
         match event {
             AttachmentEvent::Prompt(prompt) => self.transcript.push(Entry::User(prompt)),
+            AttachmentEvent::PromptContent(content) => self
+                .transcript
+                .push(Entry::User(crate::run_artifacts::prompt_summary(&content))),
             AttachmentEvent::Message(message) => {
                 // Finished entries survive retry resets, so their count stays
                 // monotonic even when transcript indexes shift on reindexing.

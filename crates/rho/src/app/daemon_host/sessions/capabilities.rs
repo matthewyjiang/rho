@@ -8,8 +8,8 @@
 //! Rho's own loop does everything but switch runtime, which no session
 //! does. An agent of another runtime keeps its own conversation, tools and
 //! context, so rho can do none of what needs them (see `acp_turns.rs`); it
-//! takes a model of its own runtime and a permission mode from its next
-//! turn on.
+//! takes image attachments, and a model of its own runtime and a permission
+//! mode from its next turn on.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
@@ -56,8 +56,11 @@ pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -
             format!("{agent} keeps this conversation, so rho can't open a side chat on it")
         }
         (ClaudeCli | Antigravity, Can::Compact) => format!("{agent} compacts its own context"),
-        // From the next turn, whose process starts on it.
-        (ClaudeCli | Antigravity, Can::SwitchModel | Can::PermissionMode) => return None,
+        // SwitchModel and PermissionMode apply from the next turn, whose
+        // process starts on them; Attachments travel as ACP image content blocks.
+        (ClaudeCli | Antigravity, Can::SwitchModel | Can::PermissionMode | Can::Attachments) => {
+            return None
+        }
         (ClaudeCli | Antigravity, Can::ModelSettings) => {
             format!("{agent} sets its model's reasoning itself")
         }
@@ -75,7 +78,6 @@ pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -
         (ClaudeCli | Antigravity, Can::ContextReports) => {
             format!("{agent} keeps its own context, which rho can't report on")
         }
-        (ClaudeCli | Antigravity, Can::Attachments) => format!("{agent} takes text prompts only"),
         (ClaudeCli | Antigravity, Can::Steer) => {
             format!("{agent} takes a message only between its turns")
         }

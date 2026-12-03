@@ -22,7 +22,7 @@ const NEVER_RHO: &str = "an external agent is bound to an external runtime";
 /// A CLI runtime's session request takes all of it; a Rho agent ignores it,
 /// since its child run takes the same values from its launch request.
 pub(crate) struct CliRunInputs {
-    pub(crate) prompt: String,
+    pub(crate) prompt: crate::cli_runtime::CliPrompt,
     pub(crate) output_file: std::path::PathBuf,
     pub(crate) cwd: std::path::PathBuf,
     pub(crate) cancellation: rho_tools::cancellation::RunCancellation,

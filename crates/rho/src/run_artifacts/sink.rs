@@ -152,10 +152,31 @@ impl RunArtifactSink {
         prompt: &str,
         status_tx: Option<watch::Sender<RunStatus>>,
     ) -> anyhow::Result<Self> {
+        Self::open_with_prompt(
+            path,
+            identity,
+            AttachmentEvent::Prompt(prompt.to_string()),
+            status_tx,
+        )
+    }
+
+    /// Open a new run boundary with a pre-built opening prompt event.
+    pub(crate) fn open_with_prompt(
+        path: PathBuf,
+        identity: &RunArtifactIdentity,
+        opening: AttachmentEvent,
+        status_tx: Option<watch::Sender<RunStatus>>,
+    ) -> anyhow::Result<Self> {
         let status = identity.starting_status();
         subagent::initialize_status(&path, &status)?;
-        let opening = Some(AttachmentEvent::Prompt(prompt.to_string()));
-        Self::from_started(path, status, opening, status_tx, None, JournalStart::New)
+        Self::from_started(
+            path,
+            status,
+            Some(opening),
+            status_tx,
+            None,
+            JournalStart::New,
+        )
     }
 
     /// Continue after the launcher already wrote the Starting boundary.
@@ -324,6 +345,7 @@ impl RunArtifactSink {
             | AttachmentEvent::ToolPreview { .. }
             | AttachmentEvent::ToolUpdated { .. } => true,
             AttachmentEvent::Prompt(_)
+            | AttachmentEvent::PromptContent(_)
             | AttachmentEvent::Message(_)
             | AttachmentEvent::ToolStarted { .. }
             | AttachmentEvent::ToolFinished { .. }

@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// What `initialize` settled.
 pub(super) enum Initialized {
     /// The agent speaks v2, with these optional features.
-    V2 { mcp_over_acp: bool },
+    V2 { mcp_over_acp: bool, image: bool },
     /// The agent answered v1: this connection cannot carry it.
     SpeaksV1,
 }
@@ -54,6 +54,12 @@ pub(super) async fn initialize(cx: &ConnectionTo<Agent>) -> Result<Initialized, 
                 .as_ref()
                 .and_then(|session| session.mcp.as_ref())
                 .is_some_and(|mcp| mcp.acp.is_some()),
+            image: response
+                .capabilities
+                .session
+                .as_ref()
+                .and_then(|session| session.prompt.as_ref())
+                .is_some_and(|prompt| prompt.image.is_some()),
         }),
         InitializeOutcome::LowerVersion(_) => Ok(Initialized::SpeaksV1),
         // `InitializeOutcome` is non-exhaustive.

@@ -56,7 +56,7 @@ async fn sink_applies_stream_effects_and_finalizes_success() {
     let mut sink = StatusSink::new(
         output.clone(),
         &identity(),
-        "prompt",
+        &super::CliPrompt::text("prompt"),
         Some(tx),
         None,
         TEST_LABEL,
@@ -104,7 +104,7 @@ async fn sink_fail_and_stop_are_terminal() {
     let mut sink = StatusSink::new(
         output.clone(),
         &identity(),
-        "prompt",
+        &super::CliPrompt::text("prompt"),
         None,
         None,
         TEST_LABEL,
@@ -123,7 +123,7 @@ async fn sink_fail_and_stop_are_terminal() {
     let mut sink = StatusSink::new(
         output.clone(),
         &identity(),
-        "prompt",
+        &super::CliPrompt::text("prompt"),
         None,
         None,
         TEST_LABEL,
@@ -146,7 +146,7 @@ async fn second_terminal_finish_is_ignored() {
     let mut sink = StatusSink::new(
         output.clone(),
         &identity(),
-        "prompt",
+        &super::CliPrompt::text("prompt"),
         None,
         None,
         TEST_LABEL,
@@ -203,8 +203,15 @@ async fn an_observer_hears_each_end_then_the_reply() {
         let directory = TempDir::new().unwrap();
         let output = directory.path().join(subagent::RESULT_FILE_NAME);
         let (tx, rx) = watch::channel(RunStatus::default());
-        let mut sink =
-            StatusSink::new(output, &identity(), "prompt", Some(tx), None, TEST_LABEL).unwrap();
+        let mut sink = StatusSink::new(
+            output,
+            &identity(),
+            &super::CliPrompt::text("prompt"),
+            Some(tx),
+            None,
+            TEST_LABEL,
+        )
+        .unwrap();
         let observer = Heard {
             told: std::sync::Arc::default(),
             status: rx.clone(),

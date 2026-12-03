@@ -29,10 +29,11 @@ use rho_sdk::{model::Message, CancellationToken};
 
 use super::{
     super::turn::{DaemonTurn, DaemonView, Ran},
-    text_of, AcpTurns, PromptSave, ServedTools, TurnPrompt, UnsentPrompt,
+    prompt_of, AcpTurns, PromptSave, ServedTools, TurnPrompt, UnsentPrompt,
 };
 use crate::{
     app::session_runtime::{Turn, TurnStart},
+    cli_runtime::CliPrompt,
     run_artifacts::PromptRecord,
     session_environment::Ambient,
 };
@@ -58,9 +59,10 @@ impl AcpTurns {
         // Read before anything is reserved. A daemon turn calls no tools
         // ahead of its prompt.
         let prompt = match &start {
-            TurnStart::Prompt(Turn { display, model, .. }) => {
-                Some((text_of(display)?, text_of(model)?))
-            }
+            TurnStart::Prompt(Turn { display, model, .. }) => Some((
+                Message::User(display.blocks().to_vec().into()),
+                prompt_of(model)?,
+            )),
             TurnStart::Continue => None,
         };
         if cancel.is_cancelled() {
@@ -78,7 +80,7 @@ impl AcpTurns {
                     record,
                 },
                 None => TurnPrompt {
-                    save: PromptSave::OnceSent(Message::user_text(&shown)),
+                    save: PromptSave::OnceSent(shown),
                     sent,
                     record,
                 },
@@ -96,7 +98,7 @@ impl AcpTurns {
                 };
                 TurnPrompt {
                     save: PromptSave::OnceSent(Message::user_text(&results)),
-                    sent: DELIVERY_PROMPT.to_owned(),
+                    sent: CliPrompt::text(DELIVERY_PROMPT),
                     record,
                 }
             }

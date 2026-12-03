@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol as wire;
 use rho_sdk::{
-    model::{ContentBlock, Message, ModelIdentity},
+    model::{Message, ModelIdentity},
     CancellationToken, SessionId,
 };
 use rho_tools::cancellation::RunCancellation;
@@ -60,7 +60,7 @@ use crate::{
         session_runtime::{first_user_message, TitleJob, TitleState},
         title_agent::TitleRequest,
     },
-    cli_runtime::status_sink::RunObserver,
+    cli_runtime::{status_sink::RunObserver, CliPrompt},
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
@@ -400,13 +400,13 @@ impl AcpTurns {
         cancel: &CancellationToken,
     ) -> Result<Ran, wire::TurnError> {
         let Prompt { person, context } = prompt;
-        let shown = text_of(&person)?;
-        let sent = text_of(&context.before(person))?;
+        let saved = Message::User(person.blocks().to_vec().into());
+        let sent = prompt_of(&context.before(person))?;
         if cancel.is_cancelled() {
             return Ok(Ran::Cancelled);
         }
         let asked = TurnPrompt {
-            save: PromptSave::First(Message::user_text(&shown)),
+            save: PromptSave::First(saved),
             sent,
             record: PromptRecord::Shown,
         };
@@ -538,7 +538,7 @@ impl AcpTurns {
     /// whose run sends `sent`: saves a person's prompt, notes the prompt the
     /// run has yet to send ([`UnsentPrompt`]), and writes the run's
     /// starting status. Nothing ran if it fails.
-    fn prepare(&mut self, save: &PromptSave, sent: &str) -> Result<(), wire::TurnError> {
+    fn prepare(&mut self, save: &PromptSave, sent: &CliPrompt) -> Result<(), wire::TurnError> {
         if let PromptSave::First(message) = save {
             self.save_messages(vec![message.clone()])
                 .map_err(|error| failed(format!("could not save the prompt: {error:#}")))?;
@@ -587,7 +587,7 @@ impl AcpTurns {
     async fn run(
         &mut self,
         view: &mut DaemonView,
-        prompt: String,
+        prompt: CliPrompt,
         record: PromptRecord,
         background: Option<TurnBackground>,
         environment: Ambient,
@@ -727,7 +727,7 @@ impl AcpTurns {
 /// clients see live and as it replays, records for it.
 struct TurnPrompt {
     save: PromptSave,
-    sent: String,
+    sent: CliPrompt,
     record: PromptRecord,
 }
 
@@ -867,19 +867,9 @@ fn restore_settings(agent: &mut ExternalAgent, artifacts: &Path) -> anyhow::Resu
     }
 }
 
-/// The text of `input`: an agent of another runtime takes text alone.
-fn text_of(input: &rho_sdk::UserInput) -> Result<String, wire::TurnError> {
-    input
-        .blocks()
-        .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => Ok(text.as_str()),
-            ContentBlock::Image(_) | ContentBlock::ToolCall(_) => Err(failed(
-                "an agent of another runtime takes text prompts only".to_owned(),
-            )),
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|texts| texts.join("\n\n"))
+/// Converts `input` into the text and image blocks an external runtime takes.
+fn prompt_of(input: &rho_sdk::UserInput) -> Result<CliPrompt, wire::TurnError> {
+    CliPrompt::from_user_input(input).map_err(|message| failed(message.to_owned()))
 }
 
 fn failed(message: String) -> wire::TurnError {

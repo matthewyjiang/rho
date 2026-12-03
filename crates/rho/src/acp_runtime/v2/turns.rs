@@ -20,6 +20,7 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
+    CliPrompt,
 };
 use agent_client_protocol::{
     v2::{schema as v2, ActiveSession},
@@ -41,7 +42,7 @@ fn send(session: &ActiveSession<Agent>, prompt: Vec<v2::ContentBlock>) -> Ack {
 ///
 /// [`DriverContext`]: crate::acp_runtime::driver::DriverContext
 pub(super) struct Turns<'a> {
-    pub(super) prompt: &'a str,
+    pub(super) prompt: &'a CliPrompt,
     pub(super) cancellation: &'a RunCancellation,
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
@@ -68,8 +69,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     sink.mark_running();
     updates.prompting();
     let prompt_results = prompt_results.take();
-    let first = connection::first_prompt(prompt, prompt_results.as_ref());
-    let mut ack = Some(send(session, first.into_iter().map(Into::into).collect()));
+    let first = connection::v2_blocks(connection::first_prompt(prompt, prompt_results.as_ref()));
+    let mut ack = Some(send(session, first));
     connection::prompt_sent(sink, prompt_results, &session_id);
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;

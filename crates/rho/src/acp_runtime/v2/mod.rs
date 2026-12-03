@@ -179,10 +179,18 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 initialized = setup::initialize(&cx) => initialized?,
             };
-            let mcp_over_acp = match initialized {
+            let (mcp_over_acp, image) = match initialized {
                 Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
-                Initialized::V2 { mcp_over_acp } => mcp_over_acp,
+                Initialized::V2 {
+                    mcp_over_acp,
+                    image,
+                } => (mcp_over_acp, image),
             };
+            if prompt.has_images() && !image {
+                return Err(error(
+                    "acp: the agent does not take image prompts: it does not advertise session.prompt.image",
+                ));
+            }
             let session_meta = policy.lock().expect("ACP policy").session_meta();
             let served = connection::serve(served.as_deref(), mcp_over_acp, "session.mcp.acp", renderer, sink);
             let mcp_servers = served

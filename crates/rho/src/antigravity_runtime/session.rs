@@ -9,7 +9,7 @@ use rho_tools::cancellation::RunCancellation;
 use crate::{
     acp_runtime::{self, AcpSessionRequest},
     agent::{AntigravityTool, PromptPolicy},
-    cli_runtime::{parent_messages::ParentMessageInbox, CliSessionOverrides},
+    cli_runtime::{parent_messages::ParentMessageInbox, CliPrompt, CliSessionOverrides},
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
     subagent::RunStatus,
@@ -26,7 +26,7 @@ pub(crate) struct AntigravitySessionRequest {
     pub(crate) identity: RunArtifactIdentity,
     /// Declared tools; the fence narrows them for the permission mode.
     pub(crate) tools: Vec<AntigravityTool>,
-    pub(crate) prompt: String,
+    pub(crate) prompt: CliPrompt,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) permission_mode: PermissionMode,

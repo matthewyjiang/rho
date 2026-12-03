@@ -20,18 +20,28 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::cli_runtime::CliPrompt;
+
 use super::PromptSave;
 
 /// Where in the session's folder the unsent prompt is kept.
-const UNSENT_PROMPT_FILE: &str = "unsent-prompt.txt";
+const UNSENT_PROMPT_FILE: &str = "unsent-prompt.json";
+/// Legacy plain-text unsent prompt file written before multimodal prompts.
+const LEGACY_UNSENT_PROMPT_FILE: &str = "unsent-prompt.txt";
 
 /// The session's unsent prompt, in its folder.
-pub(super) struct UnsentPrompt(PathBuf);
+pub(super) struct UnsentPrompt {
+    path: PathBuf,
+    legacy_path: PathBuf,
+}
 
 impl UnsentPrompt {
     /// The unsent prompt of the session whose folder is `artifacts`.
     pub(super) fn in_folder(artifacts: &Path) -> Self {
-        Self(artifacts.join(UNSENT_PROMPT_FILE))
+        Self {
+            path: artifacts.join(UNSENT_PROMPT_FILE),
+            legacy_path: artifacts.join(LEGACY_UNSENT_PROMPT_FILE),
+        }
     }
 
     /// Notes, as a turn's run starts, the prompt it has yet to send: `sent`,
@@ -39,17 +49,18 @@ impl UnsentPrompt {
     /// starts, unless it resends the one kept. A note that fails only costs
     /// a restart's continuation the person's prompt, so it is logged, not
     /// fatal.
-    pub(super) fn track(&self, save: &PromptSave, sent: &str) {
+    pub(super) fn track(&self, save: &PromptSave, sent: &CliPrompt) {
         let written = match save {
-            PromptSave::First(_) => {
-                crate::config_writer::write_bytes_atomically(&self.0, sent.as_bytes())
-            }
+            PromptSave::First(_) => serde_json::to_vec(sent)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| crate::config_writer::write_bytes_atomically(&self.path, &bytes))
+                .and_then(|()| remove_if_present(&self.legacy_path)),
             PromptSave::OnceSent(_) => self.clear(),
             PromptSave::Saved => Ok(()),
         };
         if let Err(error) = written {
             tracing::warn!(
-                path = %self.0.display(),
+                path = %self.path.display(),
                 %error,
                 "could not note the prompt the turn's run has yet to send"
             );
@@ -57,15 +68,22 @@ impl UnsentPrompt {
     }
 
     /// The prompt the last turn's run never sent, if any.
-    pub(super) fn read(&self) -> Option<String> {
-        std::fs::read_to_string(&self.0).ok()
+    pub(super) fn read(&self) -> Option<CliPrompt> {
+        if let Ok(bytes) = std::fs::read(&self.path) {
+            if let Ok(prompt) = serde_json::from_slice::<CliPrompt>(&bytes) {
+                return Some(prompt);
+            }
+        }
+        std::fs::read_to_string(&self.legacy_path)
+            .ok()
+            .map(CliPrompt::text)
     }
 
     /// The run is about to send its prompt: none is unsent now.
     pub(super) fn sent(&self) {
         if let Err(error) = self.clear() {
             tracing::warn!(
-                path = %self.0.display(),
+                path = %self.path.display(),
                 %error,
                 "could not clear the prompt the turn's run sent"
             );
@@ -73,9 +91,14 @@ impl UnsentPrompt {
     }
 
     fn clear(&self) -> std::io::Result<()> {
-        match std::fs::remove_file(&self.0) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            removed => removed,
-        }
+        remove_if_present(&self.path)?;
+        remove_if_present(&self.legacy_path)
+    }
+}
+
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
 }
