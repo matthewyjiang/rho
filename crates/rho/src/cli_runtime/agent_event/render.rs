@@ -121,18 +121,19 @@ impl EventRenderer {
                 self.step_started = false;
                 self.result_segment_closed = true;
                 let label = match reason {
-                    StopReason::EndTurn => "end_turn",
-                    StopReason::MaxTokens => "max_tokens",
-                    StopReason::MaxTurnRequests => "max_turn_requests",
-                    StopReason::Refusal => "refusal",
-                    StopReason::Cancelled => "cancelled",
-                    _ => {
+                    None => "turn ended".to_owned(),
+                    Some(StopReason::EndTurn) => "turn ended: end_turn".to_owned(),
+                    Some(StopReason::MaxTokens) => "turn ended: max_tokens".to_owned(),
+                    Some(StopReason::MaxTurnRequests) => "turn ended: max_turn_requests".to_owned(),
+                    Some(StopReason::Refusal) => "turn ended: refusal".to_owned(),
+                    Some(StopReason::Cancelled) => "turn ended: cancelled".to_owned(),
+                    Some(_) => {
                         effects.extend(notice("acp: unhandled stop reason".into()));
                         return effects;
                     }
                 };
                 effects.push(StreamEffect::Status(StatusPatch {
-                    last_activity: Some(format!("turn ended: {label}")),
+                    last_activity: Some(label),
                     ..StatusPatch::default()
                 }));
                 effects

@@ -16,13 +16,15 @@
 //!
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
+mod options;
 mod setup;
 mod turns;
 mod updates;
 
 use super::{
     agent_tools::{self, AgentTools, Served},
-    driver::{answer_extension, render, DriverContext, DriverOutcome},
+    connection,
+    driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
     policy::AcpAgentPolicy,
 };
@@ -32,9 +34,13 @@ use agent_client_protocol::{
     v2::{schema as v2, ConnectionTo, SessionSetup},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
 };
+use options::v1_options;
 use serde::{de::DeserializeOwned, Serialize};
 use setup::Initialized;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::mpsc;
 
 /// What one connection to a run's agent came to.
@@ -42,6 +48,49 @@ pub(super) enum Driven {
     Ran(DriverOutcome),
     /// The agent answered v1 to a v2 `initialize`; nothing else was sent.
     AgentSpeaksV1,
+}
+
+/// The session updates the agent sent, in order, less those the session's
+/// setup already read past.
+struct Updates {
+    rx: mpsc::UnboundedReceiver<v2::UpdateSessionNotification>,
+    queued: VecDeque<v2::UpdateSessionNotification>,
+}
+
+impl Updates {
+    /// Sets aside what arrived by the setup answer just read. A config
+    /// update among it is no newer than the options that answer carries,
+    /// and the latest list wins, so it is dropped; the rest waits for the
+    /// turn.
+    fn answered(&mut self) {
+        while let Ok(notification) = self.rx.try_recv() {
+            if !matches!(
+                notification.update,
+                v2::SessionUpdate::ConfigOptionUpdate(_)
+            ) {
+                self.queued.push_back(notification);
+            }
+        }
+    }
+
+    /// Called before the first prompt goes out: a state the session reported
+    /// so far is of work before that prompt, so it is dropped. A config
+    /// update since the last setup answer is newer than it, and is kept.
+    fn prompting(&mut self) {
+        while let Ok(notification) = self.rx.try_recv() {
+            self.queued.push_back(notification);
+        }
+        self.queued.retain(|notification| {
+            !matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
+        });
+    }
+
+    async fn next(&mut self) -> Option<v2::UpdateSessionNotification> {
+        match self.queued.pop_front() {
+            Some(notification) => Some(notification),
+            None => self.rx.recv().await,
+        }
+    }
 }
 
 /// Converts between the v1 and v2 forms of a type whose wire shape v2 kept.
@@ -54,23 +103,6 @@ fn bridge<From: Serialize, To: DeserializeOwned>(value: &From) -> Result<To, Err
                 std::any::type_name::<From>()
             ))
         })
-}
-
-/// The agent's v2 config options in v1 form, which the policy and the
-/// shared select checks take. v2 renamed an option's `id` to `configId`
-/// and kept the rest of a select. An option without a v1 form is left out,
-/// so a check of it fails as unadvertised.
-fn v1_options(options: &[v2::SessionConfigOption]) -> Vec<v1::SessionConfigOption> {
-    options
-        .iter()
-        .filter_map(|option| {
-            let mut value = serde_json::to_value(option).ok()?;
-            let fields = value.as_object_mut()?;
-            let id = fields.remove("configId")?;
-            fields.insert("id".into(), id);
-            serde_json::from_value(value).ok()
-        })
-        .collect()
 }
 
 /// Runs one agent process's session on v2 to its end. `tools`, when set,
@@ -93,7 +125,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt_results,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-    let (updates_tx, mut updates_rx) = mpsc::unbounded_channel();
+    let (updates_tx, updates_rx) = mpsc::unbounded_channel();
+    let mut updates = Updates {
+        rx: updates_rx,
+        queued: VecDeque::new(),
+    };
     // The guard ends the server's calls however the run ends.
     let (served, _ends_calls) = tools
         .map(|tools| Served::new(tools, events_tx.clone()))
@@ -148,19 +184,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 Initialized::V2 { mcp_over_acp } => mcp_over_acp,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
-            // Over the connection to an agent that takes it there, else
-            // over a stdio bridge, as on v1.
-            let served = match (served.as_deref(), mcp_over_acp) {
-                (Some(served), true) => Some(served),
-                (Some(served), false) => match served.open_bridge() {
-                    Ok(()) => Some(served),
-                    Err(why) => {
-                        render(renderer, sink, AgentEvent::Notice(format!("acp: the agent takes no MCP server over its connection (session.mcp.acp), and rho could not serve it one over stdio, so it gets none of rho's tools: {why}")));
-                        None
-                    }
-                },
-                (None, _) => None,
-            };
+            let served = connection::serve(served.as_deref(), mcp_over_acp, "session.mcp.acp", renderer, sink);
             let mcp_servers = served
                 .iter()
                 .map(|served| setup::mcp_server(served.declaration()))
@@ -175,6 +199,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         setup = bounded("session/new", cx.build_session_from(request).start_session().block_task()) => setup?,
                     };
+                    updates.answered();
                     policy
                         .lock()
                         .expect("ACP policy")
@@ -189,20 +214,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                        // The agent's own refusal, not a timeout or sign-in,
-                        // says the conversation is not there to resume.
                         setup = bounded("session/resume", async {
                             Ok(cx.resume_session_from(request).start_session().block_task().await)
                         }) => match setup? {
                             Ok(setup) => setup,
-                            Err(refused) => {
-                                if refused.code != agent_client_protocol::ErrorCode::AUTH_REQUIRED {
-                                    sink.conversation_not_restored();
-                                }
-                                return Err(error(format!("acp: session/resume: {refused}")));
-                            }
+                            Err(refused) => return Err(connection::resume_refused(sink, refused)),
                         },
                     };
+                    updates.answered();
                     (session, response.config_options)
                 }
             };
@@ -214,25 +233,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 // Before its prompt: nothing resumes a session that never
                 // took one.
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                fenced = setup::require_mode_and_config(&session, &offered, &policy) => fenced?,
+                fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person: None, prompt_results };
-            turns::run(&session, &policy, context, &mut updates_rx, &mut events_rx)
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results };
+            turns::run(&session, &policy, context, &mut updates, &mut events_rx)
                 .await
                 .map(Driven::Ran)
         })
         .await;
-    match outcome {
-        Ok(outcome) => Ok(outcome),
-        // Local cancellation is authoritative on every path, as on v1.
-        Err(source) if cancellation.is_cancelled() => {
-            render(
-                renderer,
-                sink,
-                AgentEvent::Notice(format!("acp: after cancellation: {source}")),
-            );
-            Ok(Driven::Ran(DriverOutcome::stopped(renderer, None)))
-        }
-        Err(source) => Err(format!("acp: {source}")),
-    }
+    connection::ended(outcome, cancellation, renderer, sink, Driven::Ran)
 }

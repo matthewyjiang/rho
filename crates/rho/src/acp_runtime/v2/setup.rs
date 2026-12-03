@@ -9,7 +9,7 @@
 //! fence sets the policy's mode and then checks the agent reports it,
 //! failing the run before it prompts otherwise.
 
-use super::{bridge, v1_options};
+use super::{bridge, v1_options, Updates};
 use crate::acp_runtime::{
     handshake::{self, bounded, error, needs_setting, select_state},
     policy::{AcpAgentPolicy, SessionConfigChoice},
@@ -75,11 +75,13 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
 /// Sets the policy's required mode, then its select options, on the agent's
 /// options `offered` as the session set up with, and checks the agent ends
 /// in the required mode. Each answer carries the whole option set, so each
-/// choice is checked against the latest.
+/// choice is checked against the latest, and the config updates that came
+/// with it are set aside ([`Updates::answered`]).
 pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
     offered: &[v2::SessionConfigOption],
     policy: &Mutex<P>,
+    updates: &mut Updates,
 ) -> Result<(), Error> {
     let (required, config) = {
         let policy = policy.lock().expect("ACP policy");
@@ -106,6 +108,7 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
                 .block_task(),
         )
         .await?;
+        updates.answered();
         options = v1_options(&response.config_options);
     }
     check_mode(&options, required.as_ref())

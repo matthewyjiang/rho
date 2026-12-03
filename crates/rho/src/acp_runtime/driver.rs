@@ -3,6 +3,7 @@
 use super::{
     agent_tools::{self, AgentTools, Served},
     asks::{self, Asker, PendingAsk},
+    connection,
     elicitation::AgentForm,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
     permission::{choose_option, is_allowed, PermissionDecision},
@@ -16,7 +17,7 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    stream_effect::{StatusPatch, StreamEffect},
+    stream_effect::StreamEffect,
 };
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
@@ -176,20 +177,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 result = handshake::initialize(&cx, &policy, attendance) => result?,
             };
             let session_meta = policy.lock().expect("ACP policy").session_meta();
-            // Declared over the connection to an agent that takes it there,
-            // else over a stdio bridge; one no bridge opens for is told
-            // nothing of it, and the run says so.
-            let served = match (served.as_deref(), features.mcp_over_acp) {
-                (Some(served), true) => Some(served),
-                (Some(served), false) => match served.open_bridge() {
-                    Ok(()) => Some(served),
-                    Err(why) => {
-                        render(renderer, sink, AgentEvent::Notice(format!("acp: the agent takes no MCP server over its connection (mcpCapabilities.acp), and rho could not serve it one over stdio, so it gets none of rho's tools: {why}")));
-                        None
-                    }
-                },
-                (None, _) => None,
-            };
+            let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have
             // no deadline.
@@ -210,8 +198,6 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        // The agent's own refusal, not a timeout or sign-in,
-                        // says the conversation is not there to resume.
                         setup = bounded("session/resume", async {
                             Ok(cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
                                 .block_task()
@@ -219,12 +205,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                 .await)
                         }) => match setup? {
                             Ok(setup) => setup,
-                            Err(refused) => {
-                                if refused.code != agent_client_protocol::ErrorCode::AUTH_REQUIRED {
-                                    sink.conversation_not_restored();
-                                }
-                                return Err(error(format!("acp: session/resume: {refused}")));
-                            }
+                            Err(refused) => return Err(connection::resume_refused(sink, refused)),
                         },
                     };
                     (session, SetUpBy::Resume(response))
@@ -245,21 +226,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             }
             turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results }, &events_tx, &mut events_rx).await
         }).await;
-    match outcome {
-        Ok(outcome) => Ok(outcome),
-        // Local cancellation is authoritative on every path, not only when a
-        // stop reason arrives: an agent that closes stdio, or a failed
-        // session/cancel send, still settles as Stopped. Keep the diagnostic.
-        Err(source) if cancellation.is_cancelled() => {
-            render(
-                renderer,
-                sink,
-                AgentEvent::Notice(format!("acp: after cancellation: {source}")),
-            );
-            Ok(DriverOutcome::stopped(renderer, None))
-        }
-        Err(source) => Err(format!("acp: {source}")),
-    }
+    connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
 
 /// The answer to the request that set the session up.
@@ -357,28 +324,13 @@ async fn turns<P: AcpAgentPolicy>(
     let session_id = session.session_id().to_string();
     sink.mark_running();
     let prompt_results = prompt_results.take();
-    match &prompt_results {
-        // A block of their own, ahead of the prompt, so the agent reads
-        // where they end and the person's text begins.
-        Some(results) => {
-            session.send_prompt_blocks(vec![results.framed().into(), prompt.to_owned().into()])?
-        }
-        None => session.send_prompt(prompt)?,
-    }
-    // The prompt carried them.
-    for event in prompt_results
-        .into_iter()
-        .flat_map(|results| results.settle(Delivered::NextTurn))
-    {
-        sink.apply_effect(StreamEffect::Attachment(event));
-    }
-    // Recorded once the prompt is out, never before: a later turn resumes the
-    // session this names, and one that never took a prompt holds no
-    // conversation to resume.
-    sink.apply_effect(StreamEffect::Status(StatusPatch {
-        runtime_session_id: Some(session_id.clone()),
-        ..StatusPatch::default()
-    }));
+    session.send_prompt_blocks(
+        connection::first_prompt(prompt, prompt_results.as_ref())
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    )?;
+    connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
@@ -458,7 +410,7 @@ async fn turns<P: AcpAgentPolicy>(
                         }
                     }
                     while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
-                    render(renderer, sink, AgentEvent::TurnEnded(stop));
+                    render(renderer, sink, AgentEvent::TurnEnded(Some(stop)));
                     if cancelled_while_settling {
                         if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
                         return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
@@ -472,7 +424,7 @@ async fn turns<P: AcpAgentPolicy>(
                             sink.turn_replied(renderer.result_text());
                             session.send_prompt(text.framed())?;
                             tracking.turn_live = false;
-                            for event in text.settle(Delivered::NextTurn) { sink.apply_effect(StreamEffect::Attachment(event)); }
+                            connection::delivered(sink, text);
                             continue;
                         }
                     } else if let Some(text) = steering.take_declined() {

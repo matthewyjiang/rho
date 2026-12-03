@@ -26,9 +26,8 @@ pub(super) fn rendered(update: &v2::SessionUpdate) -> Option<Result<v1::SessionU
 pub(super) struct TurnEnd {
     pub(super) classification: TurnClassification,
     /// What the renderer labels the turn's end with; `None` for a stop
-    /// reason v1 has no name for, which `detail` explains.
+    /// reason v1 has no name for.
     pub(super) reason: Option<v1::StopReason>,
-    pub(super) detail: Option<String>,
 }
 
 impl TurnEnd {
@@ -44,31 +43,20 @@ impl TurnEnd {
             Some(v2::StopReason::Cancelled) => Some(v1::StopReason::Cancelled),
             Some(_) => None,
         };
-        if let Some(reason) = reason {
-            return Self {
-                classification: classify_stop(&reason, cancelled_by_us),
-                reason: Some(reason),
-                detail: None,
-            };
-        }
-        let (classification, detail) = match stop {
-            _ if cancelled_by_us => (TurnClassification::Stopped, None),
-            Some(v2::StopReason::Error(stopped)) => (
-                TurnClassification::Failure { subtype: "error" },
-                Some(match stopped.error.as_deref() {
-                    Some(failure) => format!("acp: the agent's turn failed: {}", failure.message),
-                    None => "acp: the agent's turn failed".to_owned(),
-                }),
-            ),
-            other => (
-                TurnClassification::Invalid,
-                Some(format!("acp: unknown stop reason {other:?}")),
-            ),
+        let classification = match (&reason, stop) {
+            (Some(reason), _) => classify_stop(reason, cancelled_by_us),
+            _ if cancelled_by_us => TurnClassification::Stopped,
+            (None, Some(v2::StopReason::Error(stopped))) => TurnClassification::AgentFailed {
+                message: stopped
+                    .error
+                    .as_deref()
+                    .map(|failure| failure.message.clone()),
+            },
+            (None, _) => TurnClassification::Invalid,
         };
         Self {
             classification,
-            reason: None,
-            detail,
+            reason,
         }
     }
 }

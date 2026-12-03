@@ -8,24 +8,25 @@
 //! snapshot a session sends as it sets up, ends nothing. Updates of other
 //! sessions, such as the agent's own subagents, are not followed here.
 
-use super::{setup, updates, updates::TurnEnd, v1_options};
+use super::{setup, updates, updates::TurnEnd, v1_options, Updates};
 use crate::acp_runtime::{
-    driver::{render, DriverContext, DriverOutcome, CANCEL_DRAIN_BUDGET},
+    connection,
+    driver::{render, DriverOutcome, CANCEL_DRAIN_BUDGET},
     handshake::error,
     policy::AcpAgentPolicy,
     turn::TurnClassification,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
-    parent_messages::{Delivered, ParentMessageInbox},
+    parent_messages::{ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    stream_effect::{StatusPatch, StreamEffect},
 };
 use agent_client_protocol::{
     v2::{schema as v2, ActiveSession},
     Agent, Error,
 };
-use std::{collections::VecDeque, future::Future, pin::Pin, sync::Mutex};
+use rho_tools::cancellation::RunCancellation;
+use std::{future::Future, pin::Pin, sync::Mutex};
 use tokio::sync::mpsc;
 
 /// The agent's answer to a prompt: that it took it, or why not.
@@ -35,55 +36,41 @@ fn send(session: &ActiveSession<Agent>, prompt: Vec<v2::ContentBlock>) -> Ack {
     Box::pin(session.send_prompt_blocks(prompt).block_task())
 }
 
+/// What a v2 session's turns read and write: the parts of a
+/// [`DriverContext`] that outlive the session's setup.
+///
+/// [`DriverContext`]: crate::acp_runtime::driver::DriverContext
+pub(super) struct Turns<'a> {
+    pub(super) prompt: &'a str,
+    pub(super) cancellation: &'a RunCancellation,
+    pub(super) inbox: &'a mut Option<ParentMessageInbox>,
+    pub(super) renderer: &'a mut EventRenderer,
+    pub(super) sink: &'a mut StatusSink,
+    pub(super) prompt_results: &'a mut Option<ParentMessage>,
+}
+
 pub(super) async fn run<P: AcpAgentPolicy>(
     session: &ActiveSession<Agent>,
     policy: &Mutex<P>,
-    context: DriverContext<'_>,
-    updates_rx: &mut mpsc::UnboundedReceiver<v2::UpdateSessionNotification>,
+    context: Turns<'_>,
+    updates: &mut Updates,
     events_rx: &mut mpsc::UnboundedReceiver<AgentEvent>,
 ) -> Result<DriverOutcome, Error> {
-    let DriverContext {
+    let Turns {
         prompt,
         cancellation,
         inbox,
         renderer,
         sink,
         prompt_results,
-        ..
     } = context;
     let session_id = session.session_id().to_string();
     sink.mark_running();
+    updates.prompting();
     let prompt_results = prompt_results.take();
-    let first = match &prompt_results {
-        // A block of their own, ahead of the prompt, so the agent reads
-        // where they end and the person's text begins.
-        Some(results) => vec![results.framed().into(), prompt.to_owned().into()],
-        None => vec![prompt.to_owned().into()],
-    };
-    let mut ack = Some(send(session, first));
-    for event in prompt_results
-        .into_iter()
-        .flat_map(|results| results.settle(Delivered::NextTurn))
-    {
-        sink.apply_effect(StreamEffect::Attachment(event));
-    }
-    // Recorded once the prompt is out, never before: a later turn resumes
-    // the session this names.
-    sink.apply_effect(StreamEffect::Status(StatusPatch {
-        runtime_session_id: Some(session_id.clone()),
-        ..StatusPatch::default()
-    }));
-    // What arrived while the session set up. A config update among it is
-    // older than the options the fence checked last, and the latest list
-    // wins, so it is not checked again.
-    let mut queued: VecDeque<_> = std::iter::from_fn(|| updates_rx.try_recv().ok())
-        .filter(|notification: &v2::UpdateSessionNotification| {
-            !matches!(
-                notification.update,
-                v2::SessionUpdate::ConfigOptionUpdate(_)
-            )
-        })
-        .collect();
+    let first = connection::first_prompt(prompt, prompt_results.as_ref());
+    let mut ack = Some(send(session, first.into_iter().map(Into::into).collect()));
+    connection::prompt_sent(sink, prompt_results, &session_id);
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
     // Foreground work started since the last prompt was sent.
@@ -98,7 +85,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
             }
             _ = async { match cancel_deadline { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } } => {
-                render(renderer, sink, AgentEvent::Notice("acp: session/cancel did not end the turn within shutdown grace budget 200 ms; terminating agent".into()));
+                // With no work running, no `idle` is owed (the SDK's
+                // `cancel_active_work`), so only work left running is news.
+                if working {
+                    render(renderer, sink, AgentEvent::Notice("acp: session/cancel did not end the turn within shutdown grace budget 200 ms; terminating agent".into()));
+                }
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
             took = async { match ack.as_mut() { Some(ack) => ack.await, None => std::future::pending().await } } => {
@@ -110,7 +101,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     Err(refused) => return Err(error(format!("acp: session/prompt: {refused}"))),
                 }
             }
-            Some(notification) = async { match queued.pop_front() { Some(notification) => Some(notification), None => updates_rx.recv().await } } => {
+            Some(notification) = updates.next() => {
                 if notification.session_id.to_string() != session_id {
                     continue;
                 }
@@ -134,12 +125,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 };
                 let end = TurnEnd::of(idle.stop_reason.as_ref(), cancelled_by_us);
                 while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
-                if let Some(detail) = end.detail {
-                    render(renderer, sink, AgentEvent::Notice(detail));
-                }
-                if let Some(reason) = end.reason {
-                    render(renderer, sink, AgentEvent::TurnEnded(reason));
-                }
+                render(renderer, sink, AgentEvent::TurnEnded(end.reason));
                 if end.classification == TurnClassification::Success {
                     // Atomic with sends: a racing message either becomes the
                     // next turn or is rejected.
@@ -148,7 +134,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         sink.turn_replied(renderer.result_text());
                         ack = Some(send(session, vec![text.framed().into()]));
                         working = false;
-                        for event in text.settle(Delivered::NextTurn) { sink.apply_effect(StreamEffect::Attachment(event)); }
+                        connection::delivered(sink, text);
                         continue;
                     }
                 }

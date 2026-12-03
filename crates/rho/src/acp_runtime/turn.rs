@@ -5,7 +5,14 @@ use agent_client_protocol::v1::schema::StopReason;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TurnClassification {
     Success,
-    Failure { subtype: &'static str },
+    Failure {
+        subtype: &'static str,
+    },
+    /// The agent ended the turn with an error of its own, which v2 can
+    /// report as a stop reason; `message` is the agent's account of it.
+    AgentFailed {
+        message: Option<String>,
+    },
     Stopped,
     Invalid,
 }
@@ -42,6 +49,10 @@ impl TurnClassification {
                 subtype: "cancelled",
             } => Some("acp: agent cancelled the turn".into()),
             Self::Failure { subtype } => Some(format!("acp: turn ended with {subtype}")),
+            Self::AgentFailed {
+                message: Some(message),
+            } => Some(format!("acp: the agent's turn failed: {message}")),
+            Self::AgentFailed { message: None } => Some("acp: the agent's turn failed".into()),
             Self::Invalid => Some("acp: invalid stop reason".into()),
         }
     }

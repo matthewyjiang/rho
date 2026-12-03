@@ -23,6 +23,7 @@ use crate::{
 };
 use rho_tools::cancellation::RunCancellation;
 use std::{
+    ops::ControlFlow,
     path::PathBuf,
     process::Stdio,
     sync::{Arc, Mutex},
@@ -124,72 +125,128 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         None => policy.resolve_executable(&request.environment)?,
     };
     let log_path = policy.log_path(&request.output_file);
-    let program = policy.label().program;
-    let mut protocol = policy.protocol();
+    let asked = policy.protocol();
     // Shared with the connection after setup; callers keep no mutable
     // policy while the agent is running.
     let policy = Arc::new(Mutex::new(policy));
+    let mut run = Run {
+        request,
+        prompt: &mut prompt,
+        renderer,
+        sink,
+    };
+    let mut protocol = asked;
     loop {
-        let plan = policy.lock().expect("ACP policy").spawn_plan()?;
-        let log = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .await
-            .map_err(|source| format!("{program}: could not open log file: {source}"))?
-            .into_std()
-            .await;
-        let (mut child, stdin, stdout) = spawn_agent(
-            program,
-            &executable,
-            plan,
-            log.into(),
-            request.overrides.before_spawn.as_ref(),
-            &request.environment,
-        )?;
-        let (outcome, exit) = {
-            let driver = drive(
-                protocol,
-                child_transport(stdin, stdout, program),
-                &policy,
-                request,
-                &mut prompt,
-                renderer,
-                sink,
-            );
-            tokio::pin!(driver);
-            // Observe leader exit alongside the protocol: a descendant can inherit
-            // stdout, so EOF alone may never come. OwnedChild::wait kills the rest of
-            // the group, which closes the pipe; the driver then drains what was already
-            // sent (a buffered stop reason still wins) and reports the closed transport.
-            tokio::select! {
-                outcome = &mut driver => (outcome, None),
-                status = child.wait() => (driver.await, Some(status)),
-            }
-        };
-        if exit.is_none() {
-            // An ACP agent need not exit on stdin EOF after a turn (a recorded one
-            // never did within 10 s, 10/10 runs; see the commit that removed the
-            // cursor runtime). Always terminate, even on success; OwnedChild gives
-            // 200 ms then kills the tree.
-            child.terminate().await;
+        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
+        match after_process(protocol, driven, &mut run) {
+            ControlFlow::Break(outcome) => return outcome,
+            ControlFlow::Continue(next) => protocol = next,
         }
-        let tail = read_log_tail(&log_path).await;
-        let outcome = outcome.map_err(|source| {
-            let source = match exit {
-                Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
-                Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
-                None => source,
-            };
-            if tail.is_empty() {
-                source
-            } else {
-                format!("{source}: {tail}")
-            }
-        })?;
-        match outcome {
-            Driven::Ran(outcome) => return Ok(outcome),
-            Driven::AgentSpeaksV1 => protocol = fall_back_to_v1(renderer, sink),
+    }
+}
+
+/// Runs one agent process on `protocol`, from spawn to terminate.
+async fn run_process<P: AcpAgentPolicy>(
+    protocol: AcpProtocol,
+    policy: &Arc<Mutex<P>>,
+    run: &mut Run<'_>,
+    executable: &CliExecutable,
+    log_path: &std::path::Path,
+) -> Result<Driven, String> {
+    let program = policy.lock().expect("ACP policy").label().program;
+    let plan = policy.lock().expect("ACP policy").spawn_plan()?;
+    let log = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .await
+        .map_err(|source| format!("{program}: could not open log file: {source}"))?
+        .into_std()
+        .await;
+    let (mut child, stdin, stdout) = spawn_agent(
+        program,
+        executable,
+        plan,
+        log.into(),
+        run.request.overrides.before_spawn.as_ref(),
+        &run.request.environment,
+    )?;
+    let (outcome, exit) = {
+        let driver = drive(
+            protocol,
+            child_transport(stdin, stdout, program),
+            policy,
+            run,
+        );
+        tokio::pin!(driver);
+        // Observe leader exit alongside the protocol: a descendant can inherit
+        // stdout, so EOF alone may never come. OwnedChild::wait kills the rest of
+        // the group, which closes the pipe; the driver then drains what was already
+        // sent (a buffered stop reason still wins) and reports the closed transport.
+        tokio::select! {
+            outcome = &mut driver => (outcome, None),
+            status = child.wait() => (driver.await, Some(status)),
+        }
+    };
+    if exit.is_none() {
+        // An ACP agent need not exit on stdin EOF after a turn (a recorded one
+        // never did within 10 s, 10/10 runs; see the commit that removed the
+        // cursor runtime). Always terminate, even on success; OwnedChild gives
+        // 200 ms then kills the tree.
+        child.terminate().await;
+    }
+    let tail = read_log_tail(log_path).await;
+    outcome.map_err(|source| {
+        let source = match exit {
+            Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
+            Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
+            None => source,
+        };
+        if tail.is_empty() {
+            source
+        } else {
+            format!("{source}: {tail}")
+        }
+    })
+}
+
+/// What each agent process of a run works from and writes to.
+struct Run<'a> {
+    request: &'a mut AcpSessionRequest,
+    prompt: &'a mut SentPrompt,
+    renderer: &'a mut EventRenderer,
+    sink: &'a mut StatusSink,
+}
+
+/// What the run does once an agent process on `protocol` came to
+/// `driven`: settle, or start another on the protocol it continues with. An
+/// agent that answers v1 to v2 runs again, in a new process, on v1, unless
+/// the run was cancelled meanwhile; the run says so, since it then runs
+/// without what v2 adds. Nothing continues from v1, so a run starts at most
+/// two processes.
+fn after_process(
+    protocol: AcpProtocol,
+    driven: Driven,
+    run: &mut Run<'_>,
+) -> ControlFlow<Result<DriverOutcome, String>, AcpProtocol> {
+    match (driven, protocol) {
+        (Driven::Ran(outcome), _) => ControlFlow::Break(Ok(outcome)),
+        (Driven::AgentSpeaksV1, AcpProtocol::V2) if run.request.cancellation.is_cancelled() => {
+            ControlFlow::Break(Ok(stopped()))
+        }
+        (Driven::AgentSpeaksV1, AcpProtocol::V2) => {
+            driver::render(
+                run.renderer,
+                run.sink,
+                AgentEvent::Notice(
+                    "acp: the agent speaks ACP v1 only, so rho runs it on v1; a newer version of it may speak v2"
+                        .into(),
+                ),
+            );
+            ControlFlow::Continue(AcpProtocol::V1)
+        }
+        (Driven::AgentSpeaksV1, AcpProtocol::V1) => {
+            ControlFlow::Break(Err("acp: the agent answered v1 to v1".into()))
         }
     }
 }
@@ -199,11 +256,14 @@ async fn drive<P: AcpAgentPolicy>(
     protocol: AcpProtocol,
     transport: impl agent_client_protocol::ConnectTo<agent_client_protocol::Client> + 'static,
     policy: &Arc<Mutex<P>>,
-    request: &mut AcpSessionRequest,
-    prompt: &mut SentPrompt,
-    renderer: &mut EventRenderer,
-    sink: &mut StatusSink,
+    run: &mut Run<'_>,
 ) -> Result<Driven, String> {
+    let Run {
+        request,
+        prompt,
+        renderer,
+        sink,
+    } = run;
     let tools = request.overrides.agent_tools.clone();
     let policy = Arc::clone(policy);
     let context = driver::DriverContext {
@@ -223,20 +283,6 @@ async fn drive<P: AcpAgentPolicy>(
             .map(Driven::Ran),
         AcpProtocol::V2 => v2::run(transport, policy, context, tools).await,
     }
-}
-
-/// The agent answered v1 to a v2 `initialize`: the run starts it again on
-/// v1, and says so, since it then runs without what v2 adds.
-fn fall_back_to_v1(renderer: &mut EventRenderer, sink: &mut StatusSink) -> AcpProtocol {
-    driver::render(
-        renderer,
-        sink,
-        AgentEvent::Notice(
-            "acp: the agent speaks ACP v1 only, so rho runs it on v1; a newer version of it may speak v2"
-                .into(),
-        ),
-    );
-    AcpProtocol::V1
 }
 
 /// Spawn the agent from its plan with piped protocol stdio, returning the
@@ -321,7 +367,12 @@ pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, 
     ) {
         (TurnClassification::Success, _) => sink.succeed(&terminal).await,
         (TurnClassification::Stopped, _) => sink.stop("cancelled", &terminal).await,
-        (TurnClassification::Failure { .. } | TurnClassification::Invalid, detail) => {
+        (
+            TurnClassification::Failure { .. }
+            | TurnClassification::AgentFailed { .. }
+            | TurnClassification::Invalid,
+            detail,
+        ) => {
             let detail = detail.expect("a failed turn has a detail");
             sink.fail_turn(&terminal, detail).await;
         }
@@ -341,25 +392,23 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
     let outcome = match prepare(&request, &mut policy) {
         Ok(()) => {
             let mut prompt = sent_prompt(&mut request);
-            let mut protocol = policy.protocol();
+            let asked = policy.protocol();
             let policy = Arc::new(Mutex::new(policy));
+            let mut run = Run {
+                request: &mut request,
+                prompt: &mut prompt,
+                renderer: &mut renderer,
+                sink: &mut sink,
+            };
+            let mut protocol = asked;
             loop {
-                let outcome = drive(
-                    protocol,
-                    connect(),
-                    &policy,
-                    &mut request,
-                    &mut prompt,
-                    &mut renderer,
-                    &mut sink,
-                )
-                .await;
-                match outcome {
-                    Ok(Driven::Ran(outcome)) => break Ok(outcome),
-                    Ok(Driven::AgentSpeaksV1) => {
-                        protocol = fall_back_to_v1(&mut renderer, &mut sink)
-                    }
+                let driven = match drive(protocol, connect(), &policy, &mut run).await {
+                    Ok(driven) => driven,
                     Err(error) => break Err(error),
+                };
+                match after_process(protocol, driven, &mut run) {
+                    ControlFlow::Break(outcome) => break outcome,
+                    ControlFlow::Continue(next) => protocol = next,
                 }
             }
         }

@@ -17,11 +17,7 @@ fn v2_stop_reasons_classify_the_turn() {
         (
             None,
             false,
-            (
-                TurnClassification::Success,
-                Some(v1::StopReason::EndTurn),
-                None,
-            ),
+            (TurnClassification::Success, Some(v1::StopReason::EndTurn)),
         ),
         (
             Some(v2::StopReason::MaxTokens),
@@ -31,39 +27,27 @@ fn v2_stop_reasons_classify_the_turn() {
                     subtype: "max_tokens",
                 },
                 Some(v1::StopReason::MaxTokens),
-                None,
             ),
         ),
         (
             Some(failed()),
             false,
             (
-                TurnClassification::Failure { subtype: "error" },
+                TurnClassification::AgentFailed {
+                    message: Some("model overloaded".to_owned()),
+                },
                 None,
-                Some("acp: the agent's turn failed: model overloaded".to_owned()),
             ),
         ),
-        (
-            Some(failed()),
-            true,
-            (TurnClassification::Stopped, None, None),
-        ),
+        (Some(failed()), true, (TurnClassification::Stopped, None)),
         (
             Some(v2::StopReason::EndTurn),
             true,
-            (
-                TurnClassification::Stopped,
-                Some(v1::StopReason::EndTurn),
-                None,
-            ),
+            (TurnClassification::Stopped, Some(v1::StopReason::EndTurn)),
         ),
     ];
     for (stop, cancelled_by_us, expected) in cases {
         let end = TurnEnd::of(stop.as_ref(), cancelled_by_us);
-        assert_eq!(
-            (end.classification, end.reason, end.detail),
-            expected,
-            "{stop:?}"
-        );
+        assert_eq!((end.classification, end.reason), expected, "{stop:?}");
     }
 }

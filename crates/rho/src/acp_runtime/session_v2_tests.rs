@@ -31,6 +31,21 @@ fn select(id: &str, current: &str, values: &[&str]) -> v2::SessionConfigOption {
     )
 }
 
+/// A select option `id` currently `current`, offering `values` in one
+/// group, as v2 names groups (`groupId`).
+fn grouped(id: &str, current: &str, values: &[&str]) -> v2::SessionConfigOption {
+    let values = values
+        .iter()
+        .map(|value| v2::SessionConfigSelectOption::new(value.to_string(), *value))
+        .collect();
+    v2::SessionConfigOption::select(
+        id.to_owned(),
+        id,
+        current.to_owned(),
+        vec![v2::SessionConfigSelectGroup::new("all", "All", values)],
+    )
+}
+
 /// The mode option claude-agent-acp 0.114.0 offers, starting where the
 /// user's own Claude settings put it.
 fn mode(current: &str) -> v2::SessionConfigOption {
@@ -112,9 +127,9 @@ fn methods(record: &Mutex<Record>) -> Vec<Value> {
 // Covers: on v2 the run fences the session's mode, the config option of
 // category `mode`, before it prompts, since a new session starts in the mode
 // the user's own Claude settings name. The options the agent reported
-// while it set up, before rho set the mode, do not fail the run. The turn
-// ends with the `idle` state after its work, not with the prompt's
-// acknowledgement.
+// while it set up, before rho set the mode, do not fail the run, and a
+// config choice offered in groups is set like any other. The turn ends with
+// the `idle` state after its work, not with the prompt's acknowledgement.
 // Owner: ACP runtime setup and turn boundary.
 #[tokio::test]
 async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
@@ -130,7 +145,7 @@ async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
         v2_script(
             vec![
                 mode("bypassPermissions"),
-                select("model", "opus", &["opus", "haiku"]),
+                grouped("model", "opus", &["opus", "haiku"]),
             ],
             vec![vec![V2Step::Running, text("answer"), idle()]],
         ),
@@ -249,6 +264,34 @@ async fn v2_mode_fence_fails_closed() {
             "{detail}"
         );
     }
+}
+
+// Covers: a v2 turn the agent ends with an `error` stop fails the run with
+// the agent's own account of the failure, and still counts as a turn.
+// Owner: ACP runtime turn boundary. Only diagnostic context is checked.
+#[tokio::test]
+async fn v2_error_stop_fails_the_run_with_the_agents_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut failure = v2::Error::internal_error();
+    failure.message = "Claude Code stopped".into();
+    let failed = V2Step::Idle {
+        stop_reason: Some(v2::StopReason::Error(
+            v2::ErrorStopReason::new().error(failure),
+        )),
+    };
+    exercise(
+        dir.path(),
+        policy(dir.path(), None),
+        v2_script(vec![], vec![vec![V2Step::Running, failed]]),
+    )
+    .await;
+    let (status, _) = read_artifacts(dir.path());
+    let error = status.error.unwrap_or_default();
+    assert!(
+        error.contains("Claude Code stopped"),
+        "the agent's account of the failure: {error}"
+    );
+    assert_eq!((status.state, status.turns), (RunState::Error, 1));
 }
 
 // Covers: a v2 resume asks for no replay, since rho keeps its own
