@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams},
     server_codec::{decode_params, encode_result, unsupported},
+    server_host_fs::{FsCall, FsService},
     ConnectionId, ErrorCode, RpcError,
 };
 
@@ -58,13 +59,16 @@ impl Caller {
         Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
     }
 
-    /// Passes on what a call answered, first closing the streams it opened
-    /// if it failed.
-    fn closing_on_error<T>(&self, answer: Result<T, RpcError>) -> Result<T, RpcError> {
+    /// Encodes what a call of `M` answered, first closing the streams it
+    /// opened if it failed.
+    pub(crate) fn answer<M: Method>(
+        &self,
+        answer: Result<M::Result, RpcError>,
+    ) -> Result<Value, RpcError> {
         if answer.is_err() {
             self.close_opened();
         }
-        answer
+        encode_result::<M>(&answer?)
     }
 
     fn close_opened(&self) {
@@ -142,6 +146,12 @@ pub trait HostService: Send + Sync {
         let _ = (caller, params);
         unsupported(HOST_INFO)
     }
+
+    /// What answers `rho/fs/*`. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn fs(&self) -> &impl FsService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -150,23 +160,38 @@ pub(crate) struct NoHost;
 
 impl HostService for NoHost {}
 
+impl FsService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
+    Fs(FsCall),
 }
 
 impl HostCall {
-    /// The host methods.
-    pub(crate) const METHODS: [&str; 3] = [HOST_INFO, HOST_STREAM_READ, HOST_STREAM_CLOSE];
+    /// Every method named under it is a call of the host core.
+    const PREFIX: &str = "rho/host/";
 
-    /// Decodes a request for one of [`Self::METHODS`], or refuses another.
+    /// Whether `method` is a host call, of any area, by its prefix: the one
+    /// test both dispatch and the `answer` gate read, so no method named
+    /// under an area's prefix can be served ungated.
+    pub(crate) fn handles(method: &str) -> bool {
+        [Self::PREFIX, FsCall::PREFIX]
+            .iter()
+            .any(|prefix| method.starts_with(prefix))
+    }
+
+    /// Decodes a request for a method [`Self::handles`], or refuses another.
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
+            method if method.starts_with(FsCall::PREFIX) => {
+                FsCall::decode(method, params).map(Self::Fs)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -183,9 +208,9 @@ impl HostCall {
         match self {
             Self::Info(params) => {
                 let call = caller.clone();
-                let info = host.host_info(caller, params).await;
-                encode_result::<HostInfoMethod>(&call.closing_on_error(info)?)
+                call.answer::<HostInfoMethod>(host.host_info(caller, params).await)
             }
+            Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Read(params) => {
                 encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
             }

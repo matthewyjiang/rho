@@ -3548,6 +3548,11 @@
           "type": "string"
         },
         {
+          "const": "host_fs",
+          "description": "It serves the `rho/fs/*` host calls, such as [`super::FS_READ`]. A\ndaemon that does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4046,6 +4051,581 @@
           "type": "string"
         }
       ]
+    },
+    "FsFilesParams": {
+      "description": "Params of [`FS_FILES`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder whose files to list."
+        },
+        "limit": {
+          "description": "The most bytes of paths to stream, their NUL endings included; the\nstream ends [`super::HostStreamEnd::Truncated`] before the path that\nwould pass it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "folder",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "FsFilesResponse": {
+      "description": "Result of [`FS_FILES`]. Protocol minors may add fields.",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/HostStreamId",
+          "description": "The paths, each ended by a NUL byte: relative to the folder, parts\njoined by `/` on every machine, under the folder only, UTF-8, one\nthat is not left out. In a git\nwork tree, the files git tracks that are there and those it does\nnot ignore; elsewhere every file, a symlink as one, depth first."
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "FsGitCheckout": {
+      "description": "A subfolder that is the top of a git checkout.",
+      "properties": {
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitHead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its `HEAD` file names; absent when it cannot be read."
+        }
+      },
+      "type": "object"
+    },
+    "FsIsFileParams": {
+      "description": "Params of [`FS_IS_FILE`].",
+      "properties": {
+        "paths": {
+          "description": "Absolute paths to check.",
+          "items": {
+            "$ref": "#/$defs/HostPath"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "FsIsFileResponse": {
+      "description": "Result of [`FS_IS_FILE`]. Protocol minors may add fields.",
+      "properties": {
+        "is_file": {
+          "description": "For each path asked, in order, whether it is a file, through any\nsymlink.",
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "is_file"
+      ],
+      "type": "object"
+    },
+    "FsListing": {
+      "anyOf": [
+        {
+          "description": "Its subfolders, in no particular order: the client sorts them.",
+          "properties": {
+            "kind": {
+              "const": "listed",
+              "type": "string"
+            },
+            "real": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HostPath"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The folder with its symlinks resolved; absent when it cannot be\nentered."
+            },
+            "subfolders": {
+              "items": {
+                "$ref": "#/$defs/FsSubfolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "subfolders"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there, a broken symlink included.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something other than a folder is there.",
+          "properties": {
+            "kind": {
+              "const": "not_folder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The daemon may not read it.",
+          "properties": {
+            "kind": {
+              "const": "denied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reading it failed otherwise, for the reason `message` gives people.",
+          "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a folder to list holds. Protocol minors may add outcomes."
+    },
+    "FsLookParams": {
+      "description": "Params of [`FS_LOOK`]: what to look at. Either may be absent; the answer\nhas a part for each one asked.",
+      "properties": {
+        "list": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A folder whose subfolders to list."
+        },
+        "resolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A folder to resolve: its real path and its project."
+        }
+      },
+      "type": "object"
+    },
+    "FsLookResponse": {
+      "description": "Result of [`FS_LOOK`]. Protocol minors may add fields.",
+      "properties": {
+        "listing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FsListing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the folder to list holds; present when one was asked."
+        },
+        "resolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FsResolved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the folder to resolve is; present when one was asked."
+        }
+      },
+      "type": "object"
+    },
+    "FsMakeFolderParams": {
+      "description": "Params of [`FS_MAKE_FOLDER`].",
+      "properties": {
+        "name": {
+          "description": "The new folder's name, one path part: the folder made is the first\nof `name`, `name-2`, `name-3`, … that nothing holds, taken by making\nit, so two clients never get the same one. Absent: make `parent`\nitself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder to make the new one in, made with its parents if it is\nnot there."
+        }
+      },
+      "required": [
+        "parent"
+      ],
+      "type": "object"
+    },
+    "FsMakeFolderResponse": {
+      "description": "Result of [`FS_MAKE_FOLDER`]. Protocol minors may add fields.",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder made, or `parent` without a `name`, with its symlinks\nresolved."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsRead": {
+      "anyOf": [
+        {
+          "description": "A file, through any symlink.",
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/FsReadContent"
+            },
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "modified_ns": {
+              "description": "When it last changed, in nanoseconds since the Unix epoch, where\nthe machine says. With `size`, a stamp a client compares to skip\nreading a file it holds again; past 2^53, so a client that reads\nJSON numbers as doubles compares it rounded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Its size when opened, which may differ from what reads, as for\na file that grows or one the system makes up as it is read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size",
+            "content"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there, or something other than a file, such as a folder\nor a pipe.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FS_READ`]. Protocol minors may add outcomes."
+    },
+    "FsReadContent": {
+      "anyOf": [
+        {
+          "description": "What was read, up to the read's `limit`, in the answer.",
+          "properties": {
+            "data": {
+              "description": "The bytes, base64-encoded.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "inline",
+              "type": "string"
+            },
+            "truncated": {
+              "description": "The file has more than the read's `limit`, which `data` holds.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "More than the answer may carry: read it from this stream.",
+          "properties": {
+            "kind": {
+              "const": "stream",
+              "type": "string"
+            },
+            "stream": {
+              "$ref": "#/$defs/HostStreamId"
+            }
+          },
+          "required": [
+            "kind",
+            "stream"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a file read holds. Protocol minors may add kinds, none of which\ncarries a stream a client did not ask for: one that reads it as\n`Unknown` could not close it."
+    },
+    "FsReadParams": {
+      "description": "Params of [`FS_READ`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder `path` is in, which must be a folder."
+        },
+        "inline_bytes": {
+          "description": "The most bytes the answer may carry itself, sparing the client a\nstream read's round trip for a small file; a file with more streams.\nNo more than [`FS_READ_INLINE_MAX_BYTES`] whatever this asks\n([`Self::inline_limit`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The most bytes to read; a longer file's read is marked `truncated`\n([`FsReadContent::Inline`]) or its stream ends\n[`super::HostStreamEnd::Truncated`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The file: relative to `folder`, or absolute."
+        }
+      },
+      "required": [
+        "folder",
+        "path",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "FsRemoveEmptyFolderParams": {
+      "description": "Params of [`FS_REMOVE_EMPTY_FOLDER`].",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder to remove, which must be empty: one that is not stays,\nand the call fails."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsRemoveEmptyFolderResponse": {
+      "description": "Result of [`FS_REMOVE_EMPTY_FOLDER`].",
+      "type": "object"
+    },
+    "FsResolved": {
+      "anyOf": [
+        {
+          "description": "A folder, through any symlinks.",
+          "properties": {
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/HostPath",
+              "description": "The project it belongs to: the main checkout of the git\nrepository it is in, a linked worktree's included, or the\nworktree itself for a bare repository's; `real` outside a\nrepository."
+            },
+            "real": {
+              "$ref": "#/$defs/HostPath",
+              "description": "The folder with its symlinks resolved."
+            }
+          },
+          "required": [
+            "kind",
+            "real",
+            "project"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing there, something other than a folder, or a folder the\ndaemon cannot enter.",
+          "properties": {
+            "kind": {
+              "const": "not_folder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a folder to resolve is. Protocol minors may add outcomes."
+    },
+    "FsSubfolder": {
+      "description": "One subfolder of a listed folder, through any symlink: hidden ones too,\nwhich a client may leave out. One whose name is not UTF-8 is left out,\nsince a host call cannot name it.",
+      "properties": {
+        "git": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FsGitCheckout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when it is the top of a git checkout: it holds a `.git`\nfolder, or a `.git` file naming one."
+        },
+        "name": {
+          "description": "Its name, not its path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "GitHead": {
+      "anyOf": [
+        {
+          "description": "A branch, unborn ones included, by its whole ref, such as\n`refs/heads/main`.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reference"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A commit, by its whole id; a client shortens it to show.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "detached",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a git checkout's `HEAD` names. Protocol minors may add kinds.\n\nWhole names, unlike [`super::BranchLookup::Detached`]'s short commit or\n[`super::BranchPullRequest::branch`]'s short branch name."
     },
     "GrantAccess": {
       "description": "What a grant lets its holder do to sessions. Both sides read it, and it\nis closed: an access a daemon does not know must fail, never widen.",
@@ -17992,6 +18572,9 @@
     "-32000": {
       "name": "HandshakeRequired"
     },
+    "-32077": {
+      "name": "HostCallFailed"
+    },
     "-32011": {
       "name": "InputNotOpen"
     },
@@ -18297,6 +18880,54 @@
       },
       "result": {
         "$ref": "#/$defs/StopResponse"
+      }
+    },
+    "rho/fs/files": {
+      "params": {
+        "$ref": "#/$defs/FsFilesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsFilesResponse"
+      }
+    },
+    "rho/fs/is_file": {
+      "params": {
+        "$ref": "#/$defs/FsIsFileParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsIsFileResponse"
+      }
+    },
+    "rho/fs/look": {
+      "params": {
+        "$ref": "#/$defs/FsLookParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsLookResponse"
+      }
+    },
+    "rho/fs/make_folder": {
+      "params": {
+        "$ref": "#/$defs/FsMakeFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsMakeFolderResponse"
+      }
+    },
+    "rho/fs/read": {
+      "params": {
+        "$ref": "#/$defs/FsReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsRead"
+      }
+    },
+    "rho/fs/remove_empty_folder": {
+      "params": {
+        "$ref": "#/$defs/FsRemoveEmptyFolderParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsRemoveEmptyFolderResponse"
       }
     },
     "rho/hello": {

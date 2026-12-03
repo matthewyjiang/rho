@@ -106,9 +106,7 @@ impl ServiceCall {
             method if method.starts_with(BrowserCall::PREFIX) => {
                 BrowserCall::decode(method, params).map(Self::Browser)
             }
-            method if HostCall::METHODS.contains(&method) => {
-                HostCall::decode(method, params).map(Self::Host)
-            }
+            method if HostCall::handles(method) => HostCall::decode(method, params).map(Self::Host),
             DAEMON_STATUS => decode_params::<Status>(params).map(|StatusParams {}| Self::Status),
             DAEMON_STOP => decode_params::<Stop>(params).map(|StopParams {}| Self::Stop),
             DAEMON_RESTART => {

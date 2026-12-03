@@ -129,12 +129,12 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// socket or reads the credential store or `config.toml` itself. Custom
 /// per-method permissions may come after the beta (#1810).
 ///
-/// Every host call needs `answer` too ([`HostCall::METHODS`]): host calls
-/// read the user's files and environment, which may hold secrets, outside
-/// any session's approvals. The list host calls are decoded by is the one
-/// gated, so a host method cannot be added ungated.
+/// Every host call needs `answer` too ([`HostCall::handles`]): host calls
+/// read and write the user's files and read their environment, which may
+/// hold secrets, outside any session's approvals. The test host calls are
+/// decoded by is the one gated, so a host method cannot be added ungated.
 fn needed_by(method: &str) -> Option<ClientCapability> {
-    (NEEDS_ANSWER.contains(&method) || HostCall::METHODS.contains(&method))
+    (NEEDS_ANSWER.contains(&method) || HostCall::handles(method))
         .then_some(ClientCapability::Answer)
 }
 

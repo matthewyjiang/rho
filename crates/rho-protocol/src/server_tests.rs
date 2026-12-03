@@ -21,9 +21,9 @@ use crate::{
     jsonrpc, login_relay, serve_connection,
     server_host::{Caller, HostService},
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
-    ConfigWatch, DaemonNotification, ErrorCode, FrameError, JobWatch, LoginRelay, Message,
-    MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher, RequestId,
-    Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE, PROTOCOL_VERSION,
+    ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
+    Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher,
+    RequestId, Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE, PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize
@@ -482,6 +482,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_INFO, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
+                (FS_READ, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -726,6 +727,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             serde_json::json!({"watch": "w1", "seq": 1}),
         ),
         request_line(11, HOST_INFO),
+        request_with_params(12, FS_IS_FILE, serde_json::json!({"paths": []})),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -750,6 +752,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(9), not_supported),
             (id(10), not_supported),
             (id(11), not_supported),
+            (id(12), not_supported),
         ]
     );
 }
@@ -794,6 +797,84 @@ impl HostService for HostingService {
             ClientEnvironment::default(),
         ))
     }
+
+    fn fs(&self) -> &impl FsService {
+        self
+    }
+}
+
+impl FsService for HostingService {
+    async fn is_file(
+        &self,
+        _: Caller,
+        params: FsIsFileParams,
+    ) -> Result<FsIsFileResponse, RpcError> {
+        Ok(FsIsFileResponse::new(vec![true; params.paths.len()]))
+    }
+
+    async fn make_folder(
+        &self,
+        caller: Caller,
+        _: FsMakeFolderParams,
+    ) -> Result<FsMakeFolderResponse, RpcError> {
+        let _stream = caller.open_stream()?;
+        Err(RpcError::new(ErrorCode::HostCallFailed, "Couldn't make it"))
+    }
+}
+
+// Covers: an `rho/fs/*` call reaches the fs service the host hands out, and
+// one that fails after opening a stream closes it, since the client never
+// learns its id. Owner: protocol server dispatch.
+#[tokio::test]
+async fn an_fs_call_reaches_the_host_and_a_failed_one_closes_its_stream() {
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        let service = Arc::new(HostingService::default());
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, PROTOCOL_VERSION),
+            request_with_params(2, FS_IS_FILE, serde_json::json!({"paths": ["/a"]})),
+            request_with_params(3, FS_MAKE_FOLDER, serde_json::json!({"parent": "/b"})),
+        ],
+    )
+    .await;
+    let mut outcomes = vec![
+        next_outcome(&mut reader).await,
+        next_outcome(&mut reader).await,
+        next_outcome(&mut reader).await,
+    ];
+    outcomes.sort_by_key(|outcome| format!("{:?}", outcome.as_ref().map(|(id, _)| id)));
+    assert_eq!(
+        outcomes,
+        vec![
+            Some((id(1), Ok(()))),
+            Some((id(2), Ok(()))),
+            Some((id(3), Err(Some(ErrorCode::HostCallFailed)))),
+        ]
+    );
+
+    // The failed call opened the connection's first stream.
+    send_lines(
+        &mut write,
+        &[request_with_params(
+            4,
+            HOST_STREAM_READ,
+            serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 100}),
+        )],
+    )
+    .await;
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(4), Err(Some(ErrorCode::InvalidParams))))
+    );
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
 }
 
 // Covers: a host call reaches the service's host with the client its
