@@ -96,11 +96,11 @@ const BACKGROUND_AGENT_AUTO_DELIVERY_STEPS: &[Step] = &[
         text: "background agent completion received with delegated result (delivery 1)",
         timeout: STREAM,
     },
-    // The finished rail row leaves in the repaint that lands the result card,
+    // The finished row leaves in the repaint that lands the result card,
     // so it is already gone once the parent replies. The short budget only
     // absorbs a partially read frame; a timed linger would outlast it.
     Step::WaitTextGone {
-        text: "✓ done",
+        text: "1 finished",
         timeout: WaitTimeout::millis(300, "finished rail row left with delivery"),
     },
     Step::WaitQuiet {

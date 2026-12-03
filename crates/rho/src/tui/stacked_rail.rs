@@ -12,6 +12,11 @@ pub(super) trait RailItem {
     fn id(&self) -> &str;
     fn is_live(&self) -> bool;
     fn is_failure(&self) -> bool;
+    /// Whether the row gives way while the rail's other rows fill every
+    /// slot, as a row that only summarizes others does.
+    fn yields(&self) -> bool {
+        false
+    }
 }
 
 /// What a pointer hit on a capped rail means.
@@ -21,13 +26,14 @@ pub(super) enum RailHit {
     Overflow,
 }
 
-/// Which rows accept hover, press, and activate.
+/// Whether the overflow row accepts hover, press, and activate, as every
+/// row it does not hide does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RailPointerPolicy {
-    /// Finished, undelivered rows stay clickable. Overflow is display-only.
-    LiveOrFinished,
-    /// Only live rows activate. Overflow uses `overflow_id`.
-    LiveAndOverflow { overflow_id: &'static str },
+    /// The overflow row only summarizes what it hides.
+    OverflowDisplayOnly,
+    /// The overflow row activates as `overflow_id`.
+    OverflowOpens { overflow_id: &'static str },
 }
 
 #[derive(Clone, Debug)]
@@ -118,24 +124,31 @@ impl<T: RailItem + PartialEq> StackedRail<T> {
     }
 
     fn pointer_active(&self, id: &str) -> bool {
-        match self.pointer {
-            RailPointerPolicy::LiveOrFinished => self.items.iter().any(|item| item.id() == id),
-            RailPointerPolicy::LiveAndOverflow { overflow_id } => {
-                (id == overflow_id && self.overflow_active())
-                    || self
-                        .items
-                        .iter()
-                        .any(|item| item.id() == id && item.is_live())
+        let overflow = match self.pointer {
+            RailPointerPolicy::OverflowDisplayOnly => false,
+            RailPointerPolicy::OverflowOpens { overflow_id } => {
+                id == overflow_id && self.overflow_active()
             }
-        }
+        };
+        overflow || self.items.iter().any(|item| item.id() == id)
     }
 
     fn overflow_active(&self) -> bool {
-        self.items.len() > activity::MAX_VISIBLE_RAIL_ROWS
+        self.listed(activity::MAX_VISIBLE_RAIL_ROWS).len() > activity::MAX_VISIBLE_RAIL_ROWS
     }
 }
 
 impl<T: RailItem> StackedRail<T> {
+    /// The rows that compete for `cap` slots: every row, unless the rows
+    /// that do not yield fill them, when those that do give way.
+    fn listed(&self, cap: usize) -> Vec<&T> {
+        let others = self.items.iter().filter(|item| !item.yields()).count();
+        self.items
+            .iter()
+            .filter(|item| others < cap || !item.yields())
+            .collect()
+    }
+
     pub(super) fn live_count(&self) -> usize {
         self.items.iter().filter(|item| item.is_live()).count()
     }
@@ -150,7 +163,7 @@ impl<T: RailItem> StackedRail<T> {
             rows.iter()
                 .position(|item| item.id() == id)
                 .or_else(|| match (hidden, self.pointer) {
-                    (Some(_), RailPointerPolicy::LiveAndOverflow { overflow_id })
+                    (Some(_), RailPointerPolicy::OverflowOpens { overflow_id })
                         if id == overflow_id =>
                     {
                         Some(rows.len())
@@ -174,44 +187,32 @@ impl<T: RailItem> StackedRail<T> {
         let index = row.saturating_sub(area.y) as usize;
         let (rows, hidden) = self.visible(area.height as usize);
         if index < rows.len() {
-            let item = rows[index];
-            return match self.pointer {
-                RailPointerPolicy::LiveOrFinished => Some(RailHit::Item(item.id().to_owned())),
-                RailPointerPolicy::LiveAndOverflow { .. } if item.is_live() => {
-                    Some(RailHit::Item(item.id().to_owned()))
-                }
-                RailPointerPolicy::LiveAndOverflow { .. } => None,
-            };
+            return Some(RailHit::Item(rows[index].id().to_owned()));
         }
         if hidden.is_some() && index == rows.len() {
             return match self.pointer {
-                RailPointerPolicy::LiveAndOverflow { .. } => Some(RailHit::Overflow),
-                RailPointerPolicy::LiveOrFinished => None,
+                RailPointerPolicy::OverflowOpens { .. } => Some(RailHit::Overflow),
+                RailPointerPolicy::OverflowDisplayOnly => None,
             };
         }
         None
     }
 
     pub(super) fn visible(&self, height: usize) -> (Vec<&T>, Option<usize>) {
+        let listed = self.listed(activity::MAX_VISIBLE_RAIL_ROWS.min(height));
         let (indices, hidden) = activity::select_capped_rail_rows(
-            &self.items,
+            &listed,
             height,
             |item| item.is_live(),
             |item| item.is_failure(),
         );
         (
-            indices
-                .into_iter()
-                .map(|index| &self.items[index])
-                .collect(),
+            indices.into_iter().map(|index| listed[index]).collect(),
             hidden,
         )
     }
 
-    pub(super) fn row_state(&self, id: &str, live: bool) -> RailRowState {
-        if matches!(self.pointer, RailPointerPolicy::LiveAndOverflow { .. }) && !live {
-            return RailRowState::Idle;
-        }
+    pub(super) fn row_state(&self, id: &str) -> RailRowState {
         if self.pressed_id.as_deref() == Some(id) {
             RailRowState::Pressed
         } else if self.hovered_id.as_deref() == Some(id) {
@@ -223,10 +224,8 @@ impl<T: RailItem> StackedRail<T> {
 
     pub(super) fn overflow_row_state(&self) -> RailRowState {
         match self.pointer {
-            RailPointerPolicy::LiveAndOverflow { overflow_id } => {
-                self.row_state(overflow_id, /*live*/ true)
-            }
-            RailPointerPolicy::LiveOrFinished => RailRowState::Idle,
+            RailPointerPolicy::OverflowOpens { overflow_id } => self.row_state(overflow_id),
+            RailPointerPolicy::OverflowDisplayOnly => RailRowState::Idle,
         }
     }
 }

@@ -1091,6 +1091,14 @@ fn attach_lists_a_started_session_and_enter_follows_it() {
     assert_pass("attach_started_session");
 }
 
+// Covers: a finished child folds into one rail row, and a click on it
+// opens `/attach` on every child.
+// Owner: daemon agent rail.
+#[test]
+fn a_finished_child_folds_into_one_row_that_opens_attach() {
+    assert_pass("agent_rail_finished_fold");
+}
+
 // Covers: /attach must open a full-screen picker of running subagents by role.
 // Owner: interactive TUI
 #[test]

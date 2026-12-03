@@ -26,7 +26,7 @@ pub(super) struct WorkflowPanel {
 impl Default for WorkflowPanel {
     fn default() -> Self {
         Self {
-            rail: StackedRail::new(RailPointerPolicy::LiveOrFinished),
+            rail: StackedRail::new(RailPointerPolicy::OverflowDisplayOnly),
             pending_watch: None,
         }
     }
@@ -104,7 +104,7 @@ impl WorkflowPanel {
         let visible_count = rows.len() + usize::from(hidden.is_some());
         let mut lines = Vec::with_capacity(visible_count);
         for (index, run) in rows.into_iter().enumerate() {
-            let row_state = self.rail.row_state(&run.run_id, run.is_live());
+            let row_state = self.rail.row_state(&run.run_id);
             let row_style = Theme::activity_rail_row(row_state);
             let elapsed = format_elapsed_secs(run.elapsed_seconds);
             let mut trailing = match row_state {
