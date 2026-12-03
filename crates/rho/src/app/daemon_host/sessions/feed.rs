@@ -67,7 +67,6 @@ use crate::{
         pull_requests::unix_ms,
         session_events::{defer, Deferrables, FeedEvent, SavedTranscript, SavedTurn},
     },
-    session::catalog,
     tools::ui::SurfaceViewer,
 };
 
@@ -684,9 +683,9 @@ fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> 
     })
 }
 
-/// A user message of `content`, as a listing previews it
-/// ([`catalog::preview`]): its text, on one line and cut short; `None`
-/// when it has none, as an image alone.
+/// A user message of `content`, as a listing labels it
+/// ([`crate::title::label`]): its text, as plain text on one line and cut
+/// short; `None` when it has none, as an image alone.
 fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
     let text = content
         .iter()
@@ -696,7 +695,7 @@ fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    catalog::preview(&text)
+    crate::title::label(&text)
 }
 
 /// `event` as a client gets it whose events leave `deferral`'s tool output

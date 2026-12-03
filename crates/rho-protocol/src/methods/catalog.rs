@@ -181,8 +181,9 @@ pub struct SessionSummary {
     /// The session's title; absent until it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The session's first user message on one line, cut to 80 characters,
-    /// which an untitled session is labelled with.
+    /// The session's first user message as plain text on one line, its
+    /// Markdown left out and cut at a word to 80 characters, which an
+    /// untitled session is labelled with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_user_message: Option<String>,
     /// The session's last user message, cut like `first_user_message`.

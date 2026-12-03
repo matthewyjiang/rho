@@ -157,6 +157,7 @@ impl Sessions {
                     let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
                     if matches!(entered, Entered::Started(_)) {
                         self.claim_starter(session, key.as_ref());
+                        session.show_until_titled(&params.content);
                     }
                     Ok(entered)
                 })

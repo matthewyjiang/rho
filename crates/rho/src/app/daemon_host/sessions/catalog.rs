@@ -570,8 +570,9 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
         cwd,
         added_dirs,
         title,
-        first_user_message: first_user_message.as_deref().and_then(catalog::preview),
-        last_user_message: last_user_message.as_deref().and_then(catalog::preview),
+        // As plain text: an untitled session is labelled with its first.
+        first_user_message: first_user_message.as_deref().and_then(crate::title::label),
+        last_user_message: last_user_message.as_deref().and_then(crate::title::label),
         updated_at,
     };
     // `parent` on the wire, as `rho/session/new` names the session that
@@ -608,6 +609,28 @@ impl LoadedSession {
         self.jobs.set_title(&self.job, &title);
         self.feed
             .publish([wire::SessionEvent::TitleChanged { title }]);
+    }
+
+    /// Has the session's job show as `prompt`'s placeholder
+    /// ([`crate::title::placeholder`]) from the moment it queues, when it
+    /// is the session's first, until a title replaces it, as a subagent
+    /// run's job shows as its task; for good if none ever does. A session
+    /// with a title or a message names itself already.
+    pub(super) fn show_until_titled(&self, prompt: &[wire::ContentBlock]) {
+        if self.feed.name().is_some() {
+            return;
+        }
+        let text = prompt
+            .iter()
+            .filter_map(|block| match block {
+                wire::ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(placeholder) = crate::title::placeholder(&text) {
+            self.jobs.set_placeholder_title(&self.job, &placeholder);
+        }
     }
 }
 

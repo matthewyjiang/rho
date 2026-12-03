@@ -7,14 +7,14 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionNew},
+    methods::{JobList, SessionCancel, SessionConfigure, SessionList, SessionNew},
     AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
     PermissionMode, QueuePlace, SessionCancelParams, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup,
-    StartedSessionDefaults,
+    SessionEvent, SessionId, SessionListParams, SessionNewParams, SessionNewResponse,
+    SessionOptions, SessionSetup, StartedSessionDefaults,
 };
 
-use super::sessions::{answer, blue, settled_job, Follower, Sandbox};
+use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox};
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
 /// workspace.
@@ -124,9 +124,19 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
             position,
         })
     };
-    // A session opened with no agent named runs as the default agent.
-    let started =
-        || Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho));
+    // A session opened with no agent named runs as the default agent, and
+    // shows as its prompt from the moment it queues, cut at a word to 80
+    // characters.
+    let started = || {
+        Some(
+            ChildInfo::new(ChildRole::Started)
+                .running_as("default", AgentRuntime::Rho)
+                .titled(
+                    r#"{"id":"bash","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#
+                        .to_owned(),
+                ),
+        )
+    };
     assert_eq!(
         queued.map(|job| (job.parent, job.child, job.state, job.queue)),
         [
@@ -171,6 +181,54 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
             (JobState::Cancelled, None),
             (JobState::Queued, place(1)),
             [(JobState::Completed, None), (JobState::Completed, None)],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session a `sessions new` call starts shows in the job list as
+// the first line of its prompt, as plain text, until it is titled, and
+// keeps it when no title lands; the session list labels it with its first
+// message as plain text too. A miss lists the child untitled, so clients
+// fall back to the raw prompt, Markdown and all.
+// Owner: daemon session jobs, session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_session_shows_its_prompts_plain_first_line_until_titled() {
+    let sandbox = Sandbox::new();
+    // Its title model titles no first message holding
+    // `fixture-untitled-session`.
+    let client = sandbox.start_titling_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let prompt = "# Fix the **parser** in `lexer.rs`\n\nSee [the issue](https://example.com/1). \
+                  fixture-untitled-session";
+    let start = serde_json::json!({
+        "id": "start",
+        "name": "sessions",
+        "arguments": {"action": "new", "workspace": sandbox.workspace, "prompt": prompt},
+    });
+    sandbox.prompt_tool_call(&client, &parent, &start).await;
+    let parent_job = settled_job(&sandbox, &client, &parent).await.id;
+    let started = settled(&sandbox, &client, |job| {
+        job.parent.as_ref() == Some(&parent_job)
+            && job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started)
+    })
+    .await;
+    let session = started.session.clone().expect("a session job");
+    let listed = client
+        .request::<SessionList>(&SessionListParams::default())
+        .await
+        .unwrap()
+        .sessions
+        .into_iter()
+        .find(|summary| summary.session == session)
+        .and_then(|summary| summary.first_user_message);
+
+    assert_eq!(
+        (started.child.and_then(|child| child.title), listed),
+        (
+            Some("Fix the parser in lexer.rs".to_owned()),
+            Some("Fix the parser in lexer.rs See the issue. fixture-untitled-session".to_owned()),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -556,9 +614,14 @@ async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
     settled_job(&sandbox, &client, &child).await;
     sandbox.wait_unloaded(&child, /*times*/ 1).await;
 
+    // Untitled, as `fixed` titles nothing: shown as its first prompt.
     assert_eq!(
         job_of(&client, &child).await.child,
-        Some(ChildInfo::new(ChildRole::Started).running_as("explorer", AgentRuntime::Rho)),
+        Some(
+            ChildInfo::new(ChildRole::Started)
+                .running_as("explorer", AgentRuntime::Rho)
+                .titled("/agent:explorer summarize the notes".to_owned())
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

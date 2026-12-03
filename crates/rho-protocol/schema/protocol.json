@@ -1800,7 +1800,7 @@
           "$ref": "#/$defs/ChildRole"
         },
         "title": {
-          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first non-blank line of its task, which stays if the run is\nnever titled. A started session's is its title, as it was last\ntitled or renamed through the daemon. Kept once the child ends,\nunloads or the daemon restarts, unlike [`JobLive::title`]. Absent\nuntil a started session is titled, and for a run whose task is\nblank. A child an earlier daemon recorded has none: a started\nsession's until it reopens or the daemon renames it, a subagent's\nfor good.",
+          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first line of its task that has text, as plain text, which\nstays if the run is never titled. A started session's is its title,\nas it was last titled or renamed through the daemon; from its first\nprompt until then, the first line of that prompt the same way,\nwhich stays if it is never titled. Plain text means Markdown left\nout (heading markers, emphasis, code backticks, link syntax), on\none line, cut at a word to 80 characters with an ellipsis. Kept\nonce the child ends, unloads or the daemon restarts, unlike\n[`JobLive::title`]. Absent until a started session's first prompt,\nand for a child whose task or prompt has no text. A child an\nearlier daemon recorded has none: a started session's until it\nreopens or the daemon renames it, a subagent's for good.",
           "type": [
             "string",
             "null"
@@ -3882,7 +3882,7 @@
           "description": "What runs the session's turns, for a sidebar's runtime chip: rho's\nown loop, or an agent of another runtime. Absent from a daemon that\npredates it, whose sessions all run on rho's own loop."
         },
         "first_user_message": {
-          "description": "The session's first user message on one line, cut to 80 characters,\nwhich an untitled session is labelled with.",
+          "description": "The session's first user message as plain text on one line, its\nMarkdown left out and cut at a word to 80 characters, which an\nuntitled session is labelled with.",
           "type": [
             "string",
             "null"
@@ -16189,7 +16189,7 @@
           "type": "string"
         },
         "first_user_message": {
-          "description": "The session's first user message on one line, cut to 80 characters,\nwhich an untitled session is labelled with.",
+          "description": "The session's first user message as plain text on one line, its\nMarkdown left out and cut at a word to 80 characters, which an\nuntitled session is labelled with.",
           "type": [
             "string",
             "null"

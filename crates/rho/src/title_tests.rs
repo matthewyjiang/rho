@@ -1,7 +1,64 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::model::{ContentBlock, ImageContent};
 
-use super::{sanitize_title, session_input};
+use super::{label, placeholder, sanitize_title, session_input};
+
+// Covers: a session or run without a title shows as its prompt in plain
+// text, so a list row or title bar never shows raw Markdown (`# `, `**`,
+// backticks, link syntax), while `*` and `_` that mark nothing stay; on
+// one line, cut at a word within the title budget. A placeholder is the
+// first line with text, a label the whole message.
+// Owner: title placeholders
+#[test]
+fn a_prompt_shows_as_plain_text_until_titled() {
+    let long = format!("{} tail", "word ".repeat(20));
+    let long_word = "x".repeat(90);
+    for (input, as_placeholder, as_label) in [
+        (
+            "# rho-ui: a long questionnaire hides its Submit button when zoomed in\n\n\
+             **The user** zoomed in.",
+            Some("rho-ui: a long questionnaire hides its Submit button when zoomed in"),
+            Some("rho-ui: a long questionnaire hides its Submit button when zoomed in The user…"),
+        ),
+        (
+            "Fix __the__ *parser* in `lexer.rs`, see [issue 12](https://x.test/12)",
+            Some("Fix the parser in lexer.rs, see issue 12"),
+            Some("Fix the parser in lexer.rs, see issue 12"),
+        ),
+        (
+            "keep snake_case_names, 2 * 3 * 4, and Vec<String>",
+            Some("keep snake_case_names, 2 * 3 * 4, and Vec<String>"),
+            Some("keep snake_case_names, 2 * 3 * 4, and Vec<String>"),
+        ),
+        (
+            "\n  \n```\nlet x = 1;\n```",
+            Some("let x = 1;"),
+            Some("let x = 1;"),
+        ),
+        ("  spaced \t out  ", Some("spaced out"), Some("spaced out")),
+        (
+            long.as_str(),
+            Some(
+                "word word word word word word word word word word word word word word word word…",
+            ),
+            Some(
+                "word word word word word word word word word word word word word word word word…",
+            ),
+        ),
+        (
+            long_word.as_str(),
+            Some(&*format!("{}…", "x".repeat(79))),
+            Some(&*format!("{}…", "x".repeat(79))),
+        ),
+        ("## \n\n", None, None),
+    ] {
+        assert_eq!(
+            (placeholder(input).as_deref(), label(input).as_deref()),
+            (as_placeholder, as_label),
+            "input: {input:?}"
+        );
+    }
+}
 
 // Covers: title-model prose is rejected rather than displayed as a truncated title.
 // Owner: title sanitizer

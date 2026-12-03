@@ -5,7 +5,7 @@ use crate::{
         agent_concurrency::QueuePlace,
         agent_executor::{AgentExecutor, FrozenAgentLaunchRequest},
         headless_host::ChildSession,
-        subagent_pool::{child_events, task_label, ChildObserver, StartedSubagent},
+        subagent_pool::{child_events, ChildObserver, StartedSubagent},
     },
     subagent::RunState,
     workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue},
@@ -108,7 +108,7 @@ impl WorkflowAgentExecutor {
                 self.executor.cwd().to_path_buf(),
                 &handle,
                 followed,
-                task_label(prompt),
+                crate::title::placeholder(prompt),
             ));
         }
         if let Some(progress) = &request.progress {

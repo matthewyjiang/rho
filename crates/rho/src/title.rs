@@ -1,7 +1,9 @@
-//! The rules of generated titles, for sessions and delegated runs: what the
-//! title agent is told, what it is given, which model it runs on, and what
-//! counts as a title. `app::title_agent` runs it.
+//! The rules of titles, for sessions and delegated runs: what the title
+//! agent is told, what it is given, which model it runs on, and what counts
+//! as a title (`app::title_agent` runs it); and what a session or run shows
+//! as without one, a message as a plain-text [`label`].
 
+use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
@@ -147,6 +149,87 @@ pub(crate) fn sanitize_title(title: &str) -> Option<String> {
         return None;
     }
     Some(title)
+}
+
+/// What a session or delegated run shows as until it is titled, and for
+/// good if it never is: the first line of `prompt`, its first message or
+/// task, that has text, as a [`label`]. `None` when no line has any.
+pub(crate) fn placeholder(prompt: &str) -> Option<String> {
+    prompt.lines().find_map(label)
+}
+
+/// `text`, a message, as a list row or title bar shows it: plain text on
+/// one line, cut at a word to at most [`TITLE_MAX_CHARS`], a generated
+/// title's budget, with an ellipsis. Markdown is left out, keeping the
+/// text it marks up: heading markers, emphasis, code backticks, and link
+/// syntax, which keeps the link's text. HTML stays as written, since a
+/// prompt's `Vec<String>` parses as a tag. `None` when no text is left.
+pub(crate) fn label(text: &str) -> Option<String> {
+    let mut plain = String::new();
+    for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH) {
+        match event {
+            Event::Text(text)
+            | Event::Code(text)
+            | Event::Html(text)
+            | Event::InlineHtml(text)
+            | Event::InlineMath(text)
+            | Event::DisplayMath(text)
+            | Event::FootnoteReference(text) => plain.push_str(&text),
+            // Inline markup joins the text around it; anything else ends a
+            // line, a block, or a cell, which a space stands for.
+            Event::End(
+                TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript
+                | TagEnd::Link
+                | TagEnd::Image,
+            )
+            | Event::Start(_)
+            | Event::TaskListMarker(_) => {}
+            Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::BlockQuote(_)
+                | TagEnd::CodeBlock
+                | TagEnd::HtmlBlock
+                | TagEnd::List(_)
+                | TagEnd::Item
+                | TagEnd::FootnoteDefinition
+                | TagEnd::DefinitionList
+                | TagEnd::DefinitionListTitle
+                | TagEnd::DefinitionListDefinition
+                | TagEnd::Table
+                | TagEnd::TableHead
+                | TagEnd::TableRow
+                | TagEnd::TableCell
+                | TagEnd::MetadataBlock(_),
+            )
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule => plain.push(' '),
+        }
+    }
+    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= TITLE_MAX_CHARS {
+        return Some(line);
+    }
+    // Room for the ellipsis. The word the limit splits is left out, unless
+    // it is the only one.
+    let kept = line.chars().take(TITLE_MAX_CHARS - 1).collect::<String>();
+    let split_word = line
+        .chars()
+        .nth(TITLE_MAX_CHARS - 1)
+        .is_some_and(|next| next != ' ');
+    let kept = match kept.rsplit_once(' ') {
+        Some((words, _)) if split_word => words,
+        _ => kept.as_str(),
+    };
+    Some(format!("{}…", kept.trim_end()))
 }
 
 /// Short activity label shared by the activity rail and attach picker.

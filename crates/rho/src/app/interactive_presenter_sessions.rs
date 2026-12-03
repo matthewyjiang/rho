@@ -109,15 +109,15 @@ fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
-/// `text`'s first non-empty line, quoted and shortened to fit a header or
-/// fact, and whether that left any of `text` out.
+/// `text`'s first line with text, quoted, as plain text shortened to fit a
+/// header or fact (its [`crate::title::placeholder`], as the session it
+/// starts shows as until titled), and whether that shows any of `text`
+/// otherwise than as sent: left out, or its Markdown.
 fn quoted_first_line(text: &str) -> (String, bool) {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next().unwrap_or_default();
-    let shown = truncate(first, 72);
-    let whole = first.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cut = shown != whole || lines.next().is_some();
-    (format!("\"{shown}\""), cut)
+    let shown = crate::title::placeholder(text).unwrap_or_default();
+    let whole = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let changed = shown != whole;
+    (format!("\"{shown}\""), changed)
 }
 
 /// `count` and `noun`, plural unless `count` is 1.

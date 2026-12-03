@@ -284,18 +284,8 @@ pub(crate) struct StartedSubagent {
     /// run launched without the sender.
     pub(crate) events: Option<ChildEvents>,
     /// What the run shows as until it titles itself, from the moment it
-    /// queues: its task's [`task_label`].
+    /// queues: its task's [`crate::title::placeholder`].
     pub(crate) task: Option<String>,
-}
-
-/// What a run of `prompt` shows as until it titles itself: the prompt's
-/// first line that is not blank.
-pub(crate) fn task_label(prompt: &str) -> Option<String> {
-    prompt
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_owned)
 }
 
 /// The session a child run shows its events under, and what it holds.

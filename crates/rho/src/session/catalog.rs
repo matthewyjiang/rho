@@ -17,10 +17,6 @@ use super::{index, session_root, Session, SessionListing, SessionSummary, Sessio
 /// on a dev machine's store, so its default page is about 49 KB.
 pub(crate) const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 
-/// How many characters of a user message a listing shows: the `/resume`
-/// picker's preview length.
-const PREVIEW_CHARS: usize = 80;
-
 /// One page of the catalog, and the cursor of the next, if there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CatalogPage {
@@ -182,22 +178,6 @@ fn page(
         sessions: summaries,
         next_cursor,
     }
-}
-
-/// `message` on one line, cut to [`PREVIEW_CHARS`], or `None` when it has
-/// no text: how a listing shows a user message, and labels an untitled
-/// session with its first.
-pub(crate) fn preview(message: &str) -> Option<String> {
-    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.is_empty() {
-        return None;
-    }
-    if line.chars().count() <= PREVIEW_CHARS {
-        return Some(line);
-    }
-    let mut cut = line.chars().take(PREVIEW_CHARS - 1).collect::<String>();
-    cut.push('…');
-    Some(cut)
 }
 
 /// A session's place in list order: newest `updated_at` first, then id, then
