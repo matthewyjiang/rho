@@ -274,7 +274,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add attachments to SessionSteerParams and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,

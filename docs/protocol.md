@@ -308,9 +308,9 @@ A prompt's `content`, and a `user_message` event's, is a list of blocks, each wi
 
 A prompt with no blocks besides `context` gets `InvalidParams`, as does one with an image whose `data` is not base64, is over the limit, is not one of those formats, or is not the `mime_type` it declares; the error names the block by its position, from 0. A block of a type the daemon does not know reaches the model as a fenced placeholder. A `user_message` holds the message as saved, so a resource the prompt carried appears as its fenced `text` block, live and on replay.
 
-A steer's `attachments` are blocks its user message carries after its `text`: `image`, `resource`, and `resource_link`, each checked and shown to the model as a prompt's is. With attachments, `text` may be empty, and the message is the attachments alone. Any other block, or an image a prompt would be refused for, gets `InvalidParams`. A model without image input gets a note in place of each image, as it does a prompt's. The steer's `user_message` carries them, live and on replay, and `rho/session/unsteer` withdraws them with its text. Send `attachments` only to a daemon that names the feature `steer_attachments`: an earlier one ignores them and steers with the text alone.
+A steer's `attachments` are blocks its user message carries after its `text`: `image`, `resource`, and `resource_link`, each checked and shown to the model as a prompt's is. With attachments, `text` may be empty, and the message is the attachments alone. Any other block, or an image a prompt would be refused for, gets `InvalidParams`. A model without image input gets a note in place of each image, as it does a prompt's. The steer's `user_message` carries them, live and on replay, and `rho/session/unsteer` withdraws them with its text. Send `attachments` only to a daemon that names the feature `steer_attachments`: an earlier one ignores them and steers with the text alone, or refuses the steer with `InvalidParams`.
 
-`NEXT_MAJOR(rho-protocol): add attachments to SessionSteerParams and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.` `SessionSteerParams` cannot take a field in a minor release, so until then the schema publishes the steer's params as `SessionSteerQuery`, which carries `attachments` beside them. The wire is the same either way.
+`NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.` `SessionSteerParams` cannot take a field in a minor release, so until then the schema publishes the steer's params as `SessionSteerQuery`, which carries `attachments` beside them. The wire is the same either way.
 
 ### A session's setup
 
@@ -648,7 +648,7 @@ A session on another runtime than rho's keeps its conversation, tools, model and
 | `hooks` | `rho/session/hooks/reload`; rho's hooks running in the session at all. |
 | `context_reports` | `rho/session/inspect` and `rho/session/report`. |
 | `attachments` | A prompt with an `image` block, refused before its turn starts. |
-| `steer` | `rho/session/steer` and `rho/session/unsteer`. |
+| `steer` | `rho/session/steer` and `rho/session/unsteer`; a steer's `attachments` also need the daemon feature `steer_attachments`, and an image among them needs `attachments`. |
 | `switch_runtime` | A `model` change to a model of another runtime. No session has it: its runtime is fixed once it opens, so a client offers another runtime's models for a new session instead. |
 
 A session rho's loop runs has every capability but `switch_runtime`. A session on Claude Code or Antigravity has `switch_model`, `permission_mode`, and `attachments` (with model and permission changes applying from its next turn), and none of the rest. A client reads a `capability` it does not know as one it cannot offer.

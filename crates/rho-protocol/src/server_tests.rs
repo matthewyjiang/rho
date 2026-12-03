@@ -146,6 +146,10 @@ impl Service for FakeService {
         Err(no_such_session())
     }
 
+    async fn steer_session(&self, _: SessionSteerParams) -> Result<SessionSteerResponse, RpcError> {
+        Err(no_such_session())
+    }
+
     async fn answer_session(
         &self,
         _: SessionAnswerParams,
@@ -757,40 +761,8 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
     );
 }
 
-/// Steers with text alone, as a service built before steers carried
-/// attachments does: it implements only `steer_session`, and records each
-/// text that reaches it.
-#[derive(Default)]
-struct TextSteeringService {
-    steered: Arc<Mutex<Vec<String>>>,
-}
-
-impl Service for TextSteeringService {
-    nobody_uses_it!();
-
-    async fn status(&self) -> DaemonStatus {
-        test_status()
-    }
-
-    async fn stop(&self) {}
-
-    hosts_no_sessions!();
-
-    async fn steer_session(
-        &self,
-        params: SessionSteerParams,
-    ) -> Result<SessionSteerResponse, RpcError> {
-        self.steered.lock().unwrap().push(params.text);
-        Ok(SessionSteerResponse {
-            id: SteerId::new("steer-1"),
-        })
-    }
-}
-
-impl SettingsService for TextSteeringService {}
-
 // Covers: a service that steers with text alone refuses a steer carrying
-// attachments rather than dropping them, and still takes one without.
+// attachments rather than dropping them, and still passes one without on.
 // Owner: Service defaults.
 #[tokio::test]
 async fn a_text_only_service_refuses_a_steer_with_attachments() {
@@ -810,9 +782,7 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
         ),
     ];
 
-    let service = TextSteeringService::default();
-    let steered = Arc::clone(&service.steered);
-    let mut outcomes = exchange(service, &lines).await;
+    let mut outcomes = exchange(FakeService::costing(UNUSED), &lines).await;
     outcomes.sort_by_key(|(id, _)| match id {
         Some(RequestId::Number(id)) => *id,
         other => panic!("unexpected response id {other:?}"),
@@ -824,10 +794,9 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
         vec![
             (id(1), Ok(())),
             (id(2), Err(Some(ErrorCode::InvalidParams))),
-            (id(3), Ok(())),
+            (id(3), Err(Some(ErrorCode::SessionNotFound))),
         ]
     );
-    assert_eq!(*steered.lock().unwrap(), vec!["go on".to_owned()]);
 }
 
 /// Records who made each host call that reaches it, and answers

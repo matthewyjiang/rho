@@ -3584,7 +3584,7 @@
         },
         {
           "const": "steer_attachments",
-          "description": "It reads [`super::SessionSteerQuery`] for [`super::SESSION_STEER`]:\na steer's attachments join its text in the user message, or the\nsteer is refused as a prompt with them would be. An earlier daemon\nignores the field and steers with the text alone, so a client sends\nattachments only to a daemon that names this.",
+          "description": "It reads [`super::SessionSteerQuery`] for [`super::SESSION_STEER`]:\na steer's attachments join its text in the user message, or the\nsteer is refused as a prompt with them would be. An earlier daemon\nignores the field and steers with the text alone, or refuses the\nsteer with [`crate::ErrorCode::InvalidParams`], so a client sends\nattachments only to a daemon that names this.",
           "type": "string"
         },
         {
@@ -16107,10 +16107,10 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone; one that sends\nthis type asks with [`super::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add attachments to SessionSteerParams and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`]'s params as this type.",
+      "description": "What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone; one that sends\nthis type asks with [`super::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`]'s params as this type.",
       "properties": {
         "attachments": {
-          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`super::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone.",
+          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`super::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
           "items": {
             "$ref": "#/$defs/ContentBlock"
           },

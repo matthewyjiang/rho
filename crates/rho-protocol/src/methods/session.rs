@@ -570,7 +570,7 @@ pub struct SessionSteerParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add attachments to SessionSteerParams and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -590,7 +590,8 @@ pub struct SessionSteerQuery {
     /// gets a note in place of each image, as it does a prompt's. Send them
     /// only to a daemon that names
     /// [`super::DaemonFeature::SteerAttachments`]: an earlier one ignores
-    /// the field and steers with the text alone.
+    /// the field and steers with the text alone, or refuses the steer with
+    /// [`crate::ErrorCode::InvalidParams`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ContentBlock>,
 }
