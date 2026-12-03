@@ -456,9 +456,15 @@ fn output_blocks(status: &RunStatus) -> Vec<DetailBlock> {
 
 impl App {
     pub(super) fn execute_attach_command(&mut self) -> anyhow::Result<()> {
-        self.attach_run_filter = WorkspaceRunFilter::RunningOnly;
-        self.open_attach_picker();
+        self.open_attach_picker_on(WorkspaceRunFilter::RunningOnly);
         Ok(())
+    }
+
+    /// Opens `/attach` showing the rows `filter` keeps: the rail's finished
+    /// row shows the finished children too.
+    pub(super) fn open_attach_picker_on(&mut self, filter: WorkspaceRunFilter) {
+        self.attach_run_filter = filter;
+        self.open_attach_picker();
     }
 
     pub(super) fn toggle_attach_filter_if_requested(&mut self, key: KeyEvent) -> bool {

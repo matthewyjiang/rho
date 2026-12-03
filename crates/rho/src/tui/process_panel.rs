@@ -37,7 +37,7 @@ pub(super) struct ProcessPanel {
 impl Default for ProcessPanel {
     fn default() -> Self {
         Self {
-            rail: StackedRail::new(RailPointerPolicy::LiveOrFinished),
+            rail: StackedRail::new(RailPointerPolicy::OverflowDisplayOnly),
         }
     }
 }
@@ -131,8 +131,7 @@ impl ProcessPanel {
                 process,
                 activity::tree_connector(last),
                 width,
-                self.rail
-                    .row_state(&process.process_id, process.state.is_live()),
+                self.rail.row_state(&process.process_id),
             ));
         }
         if let Some(hidden) = hidden {

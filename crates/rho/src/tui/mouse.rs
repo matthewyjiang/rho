@@ -439,10 +439,8 @@ impl App {
                             );
                         }
                         SessionRailPointer::Agent(
-                            super::agent_rail::AgentRailTarget::OpenAttachPicker,
-                        ) => {
-                            let _ = self.execute_attach_command();
-                        }
+                            super::agent_rail::AgentRailTarget::OpenAttachPicker(filter),
+                        ) => self.open_attach_picker_on(filter),
                         SessionRailPointer::Process(target) => {
                             self.activate_process_row(&target);
                         }

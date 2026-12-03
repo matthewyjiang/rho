@@ -11,6 +11,7 @@ use rho_protocol::SessionId;
 
 use super::{
     activity,
+    attach_picker::WorkspaceRunFilter,
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
@@ -20,6 +21,8 @@ use crate::{
 };
 
 const OPEN_ATTACH_PICKER_ID: &str = "/attach";
+/// The id of the row the finished children fold into.
+const FINISHED_ID: &str = "/attach finished";
 
 /// One row of the agent rail: a subagent run, or a session the followed
 /// session started.
@@ -43,6 +46,75 @@ impl AgentRow {
             RailChild::Session { agent, .. } => agent.as_deref(),
         }
     }
+}
+
+/// One row the rail lists: a live child, or the children that finished,
+/// folded into one.
+#[derive(Clone, Debug, PartialEq)]
+enum RailEntry {
+    Child(AgentRow),
+    Finished(FinishedChildren),
+}
+
+impl RailItem for RailEntry {
+    fn id(&self) -> &str {
+        match self {
+            Self::Child(row) => &row.id,
+            Self::Finished(_) => FINISHED_ID,
+        }
+    }
+
+    fn is_live(&self) -> bool {
+        match self {
+            Self::Child(row) => row.state.is_live(),
+            Self::Finished(_) => false,
+        }
+    }
+
+    fn is_failure(&self) -> bool {
+        match self {
+            Self::Child(row) => row.state == RailState::Failed,
+            // It never competes for a slot: every other row is live.
+            Self::Finished(_) => false,
+        }
+    }
+
+    fn yields(&self) -> bool {
+        match self {
+            Self::Child(_) => false,
+            // Working children fill the rail first.
+            Self::Finished(_) => true,
+        }
+    }
+}
+
+/// The children that finished, which the rail folds into one row: how
+/// many, and how many of them failed or were stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FinishedChildren {
+    count: usize,
+    failed: usize,
+    stopped: usize,
+}
+
+impl FinishedChildren {
+    /// The fold of `rows`, the children no longer live, if any.
+    fn of(rows: &[AgentRow]) -> Option<Self> {
+        let with = |state| rows.iter().filter(|row| row.state == state).count();
+        (!rows.is_empty()).then(|| Self {
+            count: rows.len(),
+            failed: with(RailState::Failed),
+            stopped: with(RailState::Stopped),
+        })
+    }
+}
+
+/// How many agents the overflow row stands for: the live children of
+/// `entries` that `shown` leaves out, which its click lists. A finished
+/// row it hides gave way to them, and `/attach` lists those with Ctrl-R.
+fn hidden_live(entries: &[RailEntry], shown: &[&RailEntry]) -> usize {
+    let live = entries.iter().filter(|entry| entry.is_live()).count();
+    live - shown.iter().filter(|entry| entry.is_live()).count()
 }
 
 /// What a rail row is, which says what activating it opens.
@@ -145,11 +217,13 @@ pub(super) enum ChildTarget {
     Session(SessionId),
 }
 
-/// Pointer hit on the agent rail: attach a child, or open `/attach`.
+/// Pointer hit on the agent rail: attach a child, or open `/attach`, on
+/// the running children from the overflow row, on every one, the finished
+/// too, from the finished row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AgentRailTarget {
     Child(ChildTarget),
-    OpenAttachPicker,
+    OpenAttachPicker(WorkspaceRunFilter),
 }
 
 impl AgentRailTarget {
@@ -157,14 +231,15 @@ impl AgentRailTarget {
         match self {
             Self::Child(ChildTarget::Run(target)) => target.run_id.as_str(),
             Self::Child(ChildTarget::Session(session)) => session.as_str(),
-            Self::OpenAttachPicker => OPEN_ATTACH_PICKER_ID,
+            Self::OpenAttachPicker(WorkspaceRunFilter::RunningOnly) => OPEN_ATTACH_PICKER_ID,
+            Self::OpenAttachPicker(WorkspaceRunFilter::All) => FINISHED_ID,
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct AgentRail {
-    rail: StackedRail<AgentRow>,
+    rail: StackedRail<RailEntry>,
     /// The rows of the runs, then of the sessions, last shown.
     runs: Vec<AgentRow>,
     sessions: Vec<AgentRow>,
@@ -173,7 +248,7 @@ pub(super) struct AgentRail {
 impl Default for AgentRail {
     fn default() -> Self {
         Self {
-            rail: StackedRail::new(RailPointerPolicy::LiveAndOverflow {
+            rail: StackedRail::new(RailPointerPolicy::OverflowOpens {
                 overflow_id: OPEN_ATTACH_PICKER_ID,
             }),
             runs: Vec::new(),
@@ -226,9 +301,21 @@ impl AgentRail {
         self.show()
     }
 
+    /// Shows the live rows, then the finished ones folded into one, so a
+    /// child that ended never takes the place of one at work.
     fn show(&mut self) -> bool {
-        let rows = self.runs.iter().chain(&self.sessions).cloned().collect();
-        self.rail.ingest(rows)
+        let (live, finished): (Vec<_>, Vec<_>) = self
+            .runs
+            .iter()
+            .chain(&self.sessions)
+            .cloned()
+            .partition(|row| row.state.is_live());
+        let entries = live
+            .into_iter()
+            .map(RailEntry::Child)
+            .chain(FinishedChildren::of(&finished).map(RailEntry::Finished))
+            .collect();
+        self.rail.ingest(entries)
     }
 
     pub(super) fn count(&self) -> usize {
@@ -272,6 +359,11 @@ impl AgentRail {
     pub(super) fn candidates(&self) -> Vec<super::attach_picker::AttachCandidate> {
         self.rail
             .live_items()
+            .filter_map(|entry| match entry {
+                RailEntry::Child(agent) => Some(agent),
+                // Not live.
+                RailEntry::Finished(_) => None,
+            })
             .filter_map(|agent| match &agent.child {
                 RailChild::Run { agent_id, status } => {
                     Some(super::attach_picker::AttachCandidate {
@@ -294,20 +386,25 @@ impl AgentRail {
         row: u16,
     ) -> Option<AgentRailTarget> {
         match self.rail.hit_at(area, column, row)? {
-            RailHit::Overflow => Some(AgentRailTarget::OpenAttachPicker),
+            RailHit::Overflow => Some(AgentRailTarget::OpenAttachPicker(
+                WorkspaceRunFilter::RunningOnly,
+            )),
             RailHit::Item(row_id) => self
                 .rail
                 .items()
                 .iter()
-                .find(|agent| agent.id == row_id)
-                .map(|agent| {
-                    AgentRailTarget::Child(match &agent.child {
+                .find(|entry| entry.id() == row_id)
+                .map(|entry| match entry {
+                    RailEntry::Child(agent) => AgentRailTarget::Child(match &agent.child {
                         RailChild::Run { agent_id, .. } => ChildTarget::Run(SubagentAttachTarget {
                             run_id: agent.id.clone(),
                             agent_id: agent_id.clone(),
                         }),
                         RailChild::Session { session, .. } => ChildTarget::Session(session.clone()),
-                    })
+                    }),
+                    RailEntry::Finished(_) => {
+                        AgentRailTarget::OpenAttachPicker(WorkspaceRunFilter::All)
+                    }
                 }),
         }
     }
@@ -325,19 +422,29 @@ impl AgentRail {
 
         let (rows, hidden) = self.rail.visible(height);
         let visible_count = rows.len() + usize::from(hidden.is_some());
+        let hidden = hidden.map(|_| hidden_live(self.rail.items(), &rows));
         let mut lines = Vec::with_capacity(visible_count);
-        for (index, agent) in rows.into_iter().enumerate() {
-            let last = index + 1 == visible_count && !continues_below;
-            let (activity_text, activity_style) = agent_activity(agent);
-            lines.push(agent_line(
-                agent,
-                activity_text,
-                activity_style,
-                activity::tree_connector(last),
-                width,
-                self.rail.row_state(&agent.id, agent.state.is_live()),
-                action_hint,
-            ));
+        for (index, entry) in rows.into_iter().enumerate() {
+            let connector =
+                activity::tree_connector(index + 1 == visible_count && !continues_below);
+            let row_state = self.rail.row_state(entry.id());
+            lines.push(match entry {
+                RailEntry::Finished(finished) => {
+                    finished_line(*finished, connector, width, row_state, action_hint)
+                }
+                RailEntry::Child(agent) => {
+                    let (activity_text, activity_style) = agent_activity(agent);
+                    agent_line(
+                        agent,
+                        activity_text,
+                        activity_style,
+                        connector,
+                        width,
+                        row_state,
+                        action_hint,
+                    )
+                }
+            });
         }
         if let Some(hidden) = hidden {
             lines.push(overflow_line(
@@ -349,20 +456,6 @@ impl AgentRail {
             ));
         }
         lines
-    }
-}
-
-impl RailItem for AgentRow {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn is_live(&self) -> bool {
-        self.state.is_live()
-    }
-
-    fn is_failure(&self) -> bool {
-        self.state == RailState::Failed
     }
 }
 
@@ -405,6 +498,62 @@ fn overflow_line(
     row_state: activity::RailRowState,
     action_hint: &str,
 ) -> Line<'static> {
+    summary_line(
+        activity::overflow_label(hidden, "agent", "agents"),
+        ("/attach".into(), Theme::activity_rail_dim()),
+        connector,
+        width,
+        row_state,
+        action_hint,
+    )
+}
+
+/// The row the finished children fold into: how many, how many of them
+/// failed or were stopped, and that `/attach` lists them.
+fn finished_line(
+    finished: FinishedChildren,
+    connector: &'static str,
+    width: usize,
+    row_state: activity::RailRowState,
+    action_hint: &str,
+) -> Line<'static> {
+    let FinishedChildren {
+        count,
+        failed,
+        stopped,
+    } = finished;
+    let mut outcome = Vec::new();
+    if failed > 0 {
+        outcome.push(format!("✗ {failed} failed"));
+    }
+    if stopped > 0 {
+        outcome.push(format!("{stopped} stopped"));
+    }
+    let (label, style) = match failed {
+        0 if stopped == 0 => (format!("✓ {count} finished"), Theme::activity_rail_dim()),
+        0 => (format!("{count} finished"), Theme::activity_rail_dim()),
+        _ => (format!("{count} finished"), Theme::activity_rail_error()),
+    };
+    outcome.push("/attach".into());
+    summary_line(
+        label,
+        (outcome.join(" · "), style),
+        connector,
+        width,
+        row_state,
+        action_hint,
+    )
+}
+
+/// A row that stands for other children, which a click opens in `/attach`.
+fn summary_line(
+    label: String,
+    (activity, activity_style): (String, ratatui::style::Style),
+    connector: &'static str,
+    width: usize,
+    row_state: activity::RailRowState,
+    action_hint: &str,
+) -> Line<'static> {
     let trailing = match row_state {
         activity::RailRowState::Idle => String::new(),
         activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
@@ -414,12 +563,9 @@ fn overflow_line(
     let row_style = Theme::activity_rail_row(row_state);
     activity::RailRow {
         connector,
-        identity: vec![Span::styled(
-            activity::overflow_label(hidden, "agent", "agents"),
-            Theme::dim().patch(row_style),
-        )],
-        activity: "/attach".into(),
-        activity_style: Theme::activity_rail_dim(),
+        identity: vec![Span::styled(label, Theme::dim().patch(row_style))],
+        activity,
+        activity_style,
         trailing,
         trailing_style: Theme::activity_rail_dim(),
         row_style,

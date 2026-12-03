@@ -11,20 +11,16 @@ The rail shows at most two agent rows and two process rows. In a [daemon](/daemo
 | Row | Shows | Action |
 | --- | --- | --- |
 | Subagent | Role, generated title, current tool or action, elapsed | Click to attach. Hover shows `⏎ attach` and keeps the timer |
-| Started session | Agent (unless it's the default agent), title, what it's doing (`needs input` when it waits on a person, `✓ idle` once its turn ended), and how long its turn ran | Click to follow the session between turns, as `/jobs` attaches one. A draft in the composer refuses it, since following clears the composer. The row stays while the session's turn runs, and for 10 seconds after |
+| Started session | Agent (unless it's the default agent), title, what it's doing (`needs input` when it waits on a person), and how long its turn ran | Click to follow the session between turns, as `/jobs` attaches one. A draft in the composer refuses it, since following clears the composer. The row shows while the session's turn runs or it waits on you; once its turn ends, it folds into the finished row for 10 seconds |
+| Finished agents | `✓ 3 finished`; with `✗ 1 failed` or `1 stopped` when any failed or was stopped | Every subagent and started session that ended folds into this one row, after the live ones, so a finished child never takes a working one's place. Click to open `/attach` with finished runs and sessions between turns shown |
 | Process | Command, freshness, and elapsed. No process id | Click to peek captured output. Read-only, no stop. Hover shows `⏎ peek` |
-| Overflow | `2 more agents · /attach` or `1 more job` | Replaces the last row when more runs are live than fit |
+| Overflow | `2 more agents · /attach` or `1 more job` | Replaces the last row when more runs are live than fit. It counts the working agents it hides, which its `/attach` lists; a finished row it hides is listed there with Ctrl-R |
 
 A process peek replaces the session with that job's captured stdout and stderr. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll. `q` or Escape returns. There is no stop or kill from this view.
 
 Process freshness is `running` while output is recent, then `quiet 4m 12s` after 60 seconds of silence. Past five minutes of silence the elapsed column tints as a warning.
 
-Finished rows show a verdict until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it.
-
-| Kind | Verdicts |
-| --- | --- |
-| Agent | `✓ done`, `✗ error`, `✗ stopped` |
-| Process | `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ terminated`, `✗ failed to start` |
+Finished rows show until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it. A finished agent counts in the finished row, which says how many failed (`✗ N failed`) or were stopped (`N stopped`); while working agents fill the rail, it gives way to them. `/attach` shows each one's verdict (`✓ done`, `✗ error`, `✗ stopped`). A process row shows its own verdict: `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ terminated`, or `✗ failed to start`.
 
 ## Watch a subagent
 
