@@ -173,10 +173,17 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.input_ui.has_pending_attachments() {
+            self.notify_status("wait for document extraction to finish before submitting");
+            return Ok(());
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
-        if prompt.is_empty() && self.input_ui.shell_mode().is_none() {
+        if prompt.is_empty()
+            && self.input_ui.attachments().is_empty()
+            && self.input_ui.shell_mode().is_none()
+        {
             self.clear_submitted_input();
             return Ok(());
         }
@@ -204,7 +211,11 @@ impl App {
                     .await?;
             }
             Ok(None) => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments)?;
+                let media = self
+                    .input_ui
+                    .take_ready_media()
+                    .expect("pending attachments block submission");
+                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
             }
             Err(commands::CommandParseError::Unknown(name)) => {
                 self.clear_submitted_input();
@@ -222,6 +233,7 @@ impl App {
         prompt: String,
         display_prompt: String,
         paste_segments: Vec<PasteSegment>,
+        media: Vec<super::ChatMedia>,
     ) -> anyhow::Result<()> {
         self.reset_input_history_navigation();
         self.clear_submitted_input();
@@ -229,7 +241,7 @@ impl App {
             prompt,
             display_prompt,
             paste_segments,
-            media: Vec::new(),
+            media,
         });
         self.select_pending_recall_target();
         self.set_status(format!(
@@ -240,14 +252,22 @@ impl App {
     }
 
     pub(super) fn queue_prompt_after_turn(&mut self) -> anyhow::Result<()> {
+        if self.input_ui.has_pending_attachments() {
+            self.notify_status("wait for document extraction to finish before submitting");
+            return Ok(());
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
-        if prompt.is_empty() {
+        if prompt.is_empty() && self.input_ui.attachments().is_empty() {
             self.clear_submitted_input();
             return Ok(());
         }
-        self.queue_prompt(prompt, display_prompt, paste_segments, Vec::new())
+        let media = self
+            .input_ui
+            .take_ready_media()
+            .expect("pending attachments block submission");
+        self.queue_prompt(prompt, display_prompt, paste_segments, media)
     }
 
     pub(super) fn queue_prompt(

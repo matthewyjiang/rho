@@ -51,11 +51,9 @@ impl App {
         }
     }
 
+    /// Attaches the clipboard's image to the composer, during a turn too,
+    /// where Enter steers the turn with it.
     pub(super) fn paste_clipboard_image(&mut self) {
-        if self.is_ui_busy() {
-            self.notify_status("image paste is unavailable while a model turn is running");
-            return;
-        }
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             self.notify_status("image paste is only available in the message box");
             return;
@@ -68,9 +66,10 @@ impl App {
         }
     }
 
-    /// Starts background extraction when the paste is a path to a regular file.
+    /// Starts background extraction when the paste is a path to a regular
+    /// file, during a turn too.
     pub(super) fn start_pasted_media_path(&mut self, text: &str) -> bool {
-        if self.is_ui_busy() || !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return false;
         }
         let Some(path) = paste_text_as_file_path(text, &self.info.runtime.cwd) else {

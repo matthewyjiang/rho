@@ -286,6 +286,7 @@ impl App {
             }
             let frame_deadline =
                 self.next_running_frame_deadline(frame_scheduler.deferred_deadline());
+            let media_attach_pending = !self.media_attach_tasks.is_empty();
             tokio::select! {
                 biased;
                 event = self.terminal_session.as_mut().expect("terminal session initialized").next_event() => {
@@ -324,6 +325,11 @@ impl App {
                     if frame_scheduler.request_background_frame(Instant::now()) {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
+                }
+                // An attachment pasted during the turn, which a steer carries.
+                outcome = super::media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
+                    self.finish_media_attach(outcome);
+                    self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 _ = tokio::time::sleep_until(frame_deadline) => {
                     self.drain_stream_tick(terminal)?;
@@ -370,7 +376,13 @@ impl App {
             self.finish_steering_retraction(action, retraction);
         }
         while let Some(prompt) = self.pending.steering_prompts_mut().pop_front() {
-            match self.info.session.daemon.steer(prompt.prompt.clone()).await {
+            match self
+                .info
+                .session
+                .daemon
+                .steer(prompt.prompt.clone(), &prompt.media)
+                .await
+            {
                 Ok(id) => {
                     self.pending
                         .accepted_steering_mut()

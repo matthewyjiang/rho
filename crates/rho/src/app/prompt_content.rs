@@ -1,6 +1,6 @@
 //! A prompt's content blocks as the user input its turn runs: the one
 //! conversion behind the daemon's `rho/session/prompt` and ACP's
-//! `session/prompt` (#1670).
+//! `session/prompt` (#1670), and behind a steer's attachments.
 //!
 //! Text and images stay typed, once each image's bytes check out.
 //! Resources, resource links, and blocks rho cannot read become fenced
@@ -38,6 +38,10 @@ pub(crate) enum InvalidPrompt {
         declared: String,
         actual: &'static str,
     },
+    /// A steer attaches images, resources and resource links; its text goes
+    /// in its own field, and context only in a prompt.
+    #[error("content block {index}: a steer attaches only images, resources and resource links")]
+    NotAnAttachment { index: usize },
 }
 
 /// A prompt's content as its turn runs it: the person's message, and the
@@ -105,6 +109,31 @@ impl Prompt {
             context: PromptContext(context),
         })
     }
+}
+
+/// A steer's message: `text`, unless empty, then `attachments`, each
+/// checked and shown to the model as a prompt's block is. An error's
+/// `index` is the attachment's position, from 0. Without attachments, the
+/// message is `text` as sent.
+pub(crate) fn steer_input(
+    text: String,
+    attachments: &[ContentBlock],
+) -> Result<UserInput, InvalidPrompt> {
+    if attachments.is_empty() {
+        return Ok(UserInput::text(text));
+    }
+    let text = (!text.is_empty()).then(|| model::ContentBlock::Text(text));
+    let mut blocks = Vec::with_capacity(1 + attachments.len());
+    blocks.extend(text);
+    for (index, block) in attachments.iter().enumerate() {
+        match block {
+            ContentBlock::Image { .. }
+            | ContentBlock::Resource { .. }
+            | ContentBlock::ResourceLink { .. } => blocks.push(model_block(index, block)?),
+            _ => return Err(InvalidPrompt::NotAnAttachment { index }),
+        }
+    }
+    Ok(UserInput::content(blocks).expect("a steer with attachments has blocks"))
 }
 
 /// Block `index` of the person's message as the model gets it.

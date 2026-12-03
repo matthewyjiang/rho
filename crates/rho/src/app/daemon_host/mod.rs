@@ -176,6 +176,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
         DaemonFeature::SetupModels,
+        DaemonFeature::SteerAttachments,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SystemPrompts,
     ]);
@@ -532,11 +533,11 @@ impl Service for DaemonHost {
         self.sessions.cancel(params).await
     }
 
-    async fn steer_session(
+    async fn steer_session_query(
         &self,
-        params: SessionSteerParams,
+        query: rho_protocol::SessionSteerQuery,
     ) -> Result<SessionSteerResponse, RpcError> {
-        self.sessions.steer(params).await
+        self.sessions.steer(query).await
     }
 
     async fn unsteer_session(

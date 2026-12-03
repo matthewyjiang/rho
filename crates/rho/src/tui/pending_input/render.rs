@@ -6,6 +6,7 @@ use ratatui::{
 use super::*;
 use crate::tui::{
     idle_input::HeldOrigin,
+    message_history::render_user_entry,
     render::{display_width, truncate_one_line},
     theme::Theme,
 };
@@ -112,27 +113,32 @@ impl App {
                 } else {
                     "current run"
                 };
-                (
-                    "STEER",
-                    context,
-                    &entry.prompt.display_prompt,
-                    Theme::warning(),
-                )
+                ("STEER", context, &entry.prompt, Theme::warning())
             }
             PendingInputRef::LocalSteering(index) => (
                 "STEER",
                 "sending",
-                &self.pending.steering_prompts()[index].display_prompt,
+                &self.pending.steering_prompts()[index],
                 Theme::warning(),
             ),
             PendingInputRef::FollowUp(index) => (
                 "NEXT",
                 "after turn",
-                &self.pending.queued_prompts()[index].display_prompt,
+                &self.pending.queued_prompts()[index],
                 Theme::accent(),
             ),
         };
-        pending_item_line(width, marker, label, context, prompt, label_style, selected)
+        // A queued prompt shows its attachments as the composer labelled them.
+        let prompt = render_user_entry(&prompt.display_prompt, &prompt.media);
+        pending_item_line(
+            width,
+            marker,
+            label,
+            context,
+            &prompt,
+            label_style,
+            selected,
+        )
     }
 }
 

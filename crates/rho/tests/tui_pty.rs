@@ -484,6 +484,14 @@ fn applied_steering_appears_as_transcript_user_message() {
     assert_pass("steer_appears_in_transcript");
 }
 
+// Covers: an image and a file attached during a turn must reach the model with
+// the steer, not be dropped
+// Owner: interactive TUI
+#[test]
+fn steer_carries_attachments() {
+    assert_pass("steer_carries_attachments");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]

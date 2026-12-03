@@ -124,6 +124,9 @@ pub(crate) struct Link {
     applies_setup_models: bool,
     /// Whether that daemon follows a job list ([`DaemonFeature::JobChanges`]).
     follows_jobs: bool,
+    /// Whether that daemon takes attachments in a steer
+    /// ([`DaemonFeature::SteerAttachments`]).
+    steers_attachments: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -174,6 +177,7 @@ impl Daemon {
         let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
         let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         let follows_jobs = features.contains(&DaemonFeature::JobChanges);
+        let steers_attachments = features.contains(&DaemonFeature::SteerAttachments);
         let link = Arc::new(Link {
             client,
             daemon: hello.daemon,
@@ -182,6 +186,7 @@ impl Daemon {
             applies_system_prompts,
             applies_setup_models,
             follows_jobs,
+            steers_attachments,
             closed,
             fences,
         });
@@ -298,6 +303,12 @@ impl Link {
     /// earlier daemon answers it once, so its client polls.
     pub(crate) fn follows_jobs(&self) -> bool {
         self.follows_jobs
+    }
+
+    /// Whether the daemon takes attachments in a steer; an earlier one
+    /// ignores them and steers with the text alone.
+    pub(crate) fn steers_attachments(&self) -> bool {
+        self.steers_attachments
     }
 
     pub(crate) async fn request<M: Method>(
