@@ -255,6 +255,12 @@ pub enum DaemonFeature {
     /// replays whole, and answers [`super::SESSION_HISTORY`] with
     /// [`crate::ErrorCode::MethodNotFound`].
     ReplayWindows,
+    /// It leaves the large tool output a subscription or history page asks
+    /// it to out of the events ([`super::ToolOutputDeferral`]) and serves
+    /// [`super::SESSION_TOOL_OUTPUT`]. An earlier daemon ignores the field,
+    /// sends every item whole, and answers [`super::SESSION_TOOL_OUTPUT`]
+    /// with [`crate::ErrorCode::MethodNotFound`].
+    DeferredToolOutput,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -3563,6 +3563,11 @@
           "type": "string"
         },
         {
+          "const": "deferred_tool_output",
+          "description": "It leaves the large tool output a subscription or history page asks\nit to out of the events ([`super::ToolOutputDeferral`]) and serves\n[`super::SESSION_TOOL_OUTPUT`]. An earlier daemon ignores the field,\nsends every item whole, and answers [`super::SESSION_TOOL_OUTPUT`]\nwith [`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3726,6 +3731,48 @@
         }
       ],
       "description": "How a client offers a question's suggested answer."
+    },
+    "DeferredItem": {
+      "description": "What a [`ToolContent::Deferred`] carries in place of an item: what kind\nof item it was, its size, and the ref to fetch it by.",
+      "properties": {
+        "bytes": {
+          "description": "The item's size as JSON, as its event would have carried it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/ToolOutputRef",
+          "description": "Fetches the item with [`SESSION_TOOL_OUTPUT`]."
+        },
+        "kind": {
+          "$ref": "#/$defs/DeferredKind"
+        }
+      },
+      "required": [
+        "kind",
+        "bytes",
+        "item"
+      ],
+      "type": "object"
+    },
+    "DeferredKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "text",
+            "image",
+            "diff"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`ToolContent::Deferred`] item stands for."
     },
     "DeleteWork": {
       "description": "What [`SESSION_DELETE`] does with a session's work: its turn under way,\nwhichever client started it, and its background work, the processes,\nworkflow runs and subagents its turns started and the results of\nfinished work no turn took yet. The loaded sessions it owns, its forks\nand its subagents' sessions a person reopened, deleted with it, are\ntreated the same. The daemon reads it, so it has no `Unknown`.",
@@ -11004,7 +11051,7 @@
       ]
     },
     "ReplayWindow": {
-      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON, and at least the newest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
       "properties": {
         "max_bytes": {
           "format": "uint64",
@@ -12127,7 +12174,7 @@
       "type": "object"
     },
     "SessionAttachAnswer": {
-      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
+      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
       "properties": {
         "background": {
           "description": "The session's background work when the attachment began; a later\n[`super::SessionEvent::Background`] replaces it.",
@@ -12230,7 +12277,7 @@
       "type": "object"
     },
     "SessionAttachQuery": {
-      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
+      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -12253,6 +12300,17 @@
             }
           ],
           "description": "The last [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)\nthe stream sent this client (not one a [`SESSION_HISTORY`] page\ncarried), to resume after it when `params.after` cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`ReplayStart::AfterEntry`] ([`SessionAttachAnswer::start`]). An entry\nthe session's conversation no longer holds, as after a rewind,\nresets. A daemon that does not name\n[`super::DaemonFeature::EntryCursors`] ignores it."
+        },
+        "defer_tool_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolOutputDeferral"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Leaves large tool output out of the replay and the live events that\nfollow, for [`super::SESSION_TOOL_OUTPUT`] to fetch\n([`super::ToolOutputDeferral`]); absent, every item comes whole. It\nholds until the client attaches or observes the session again. A\ndaemon that does not name [`super::DaemonFeature::DeferredToolOutput`]\nignores it, as does a session an agent runtime ran."
         },
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
@@ -13843,6 +13901,17 @@
     "SessionHistoryParams": {
       "description": "Params of [`SESSION_HISTORY`].",
       "properties": {
+        "defer_tool_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolOutputDeferral"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`SessionAttachQuery::defer_tool_output`], for the page's events."
+        },
         "max_bytes": {
           "description": "How many bytes of events to send, counted as [`ReplayWindow`]\ncounts them: the newest whole entries through `through` that fit,\nand at least one. A page also stops before an entry that would take\nit past one message ([`crate::MAX_LINE_BYTES`]); an entry too large\nfor a message alone is sent as a [`SessionEvent::Notice`] that says\nso, so paging goes on past it.",
           "format": "uint64",
@@ -14903,7 +14972,7 @@
       "type": "object"
     },
     "SessionObserveQuery": {
-      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry` and `window` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
+      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -14926,6 +14995,17 @@
             }
           ],
           "description": "As [`SessionAttachQuery::after_entry`]."
+        },
+        "defer_tool_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolOutputDeferral"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`SessionAttachQuery::defer_tool_output`]."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -16096,6 +16176,42 @@
     },
     "SessionSurfaceActionResponse": {
       "description": "Result of [`SESSION_SURFACE_ACTION`]: the session has the action. A\n`ui` call waiting on the surface returns it; otherwise the model reads\nit at its turn's next boundary, in a turn the daemon starts for it when\nthe session is idle and was opened with `idle_wake: turn`, or with the\nnext prompt. A surface the session does not have, an `action` that is\nnot A2UI's message for that surface, and a component with no such\naction are [`crate::ErrorCode::InvalidParams`].",
+      "type": "object"
+    },
+    "SessionToolOutputParams": {
+      "description": "Params of [`SESSION_TOOL_OUTPUT`].",
+      "properties": {
+        "items": {
+          "description": "The items to read, by the refs the session's\n[`ToolContent::Deferred`] items carried, at least one. A ref asked\ntwice is answered twice. On a slow link, ask for one at a time: an\nanswer may take up to a message.",
+          "items": {
+            "$ref": "#/$defs/ToolOutputRef"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "items"
+      ],
+      "type": "object"
+    },
+    "SessionToolOutputResponse": {
+      "description": "Result of [`SESSION_TOOL_OUTPUT`].",
+      "properties": {
+        "items": {
+          "description": "The items asked for, in the order asked, as many as fit in one\nmessage ([`crate::MAX_LINE_BYTES`]) and at least one: a client asks\nagain for the rest. So only the first ref asked can be too large for\na message alone, which its [`super::DeferredItem::bytes`] shows\nbeforehand: that fails the call with\n[`crate::ErrorCode::InternalError`], unless a ref is gone, which\nfails it first. Skip it and ask for the rest.",
+          "items": {
+            "$ref": "#/$defs/ToolOutputItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
       "type": "object"
     },
     "SessionTreeParams": {
@@ -17604,6 +17720,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/DeferredItem",
+          "description": "An item the daemon left out, in its place, for a client to fetch\nby its ref with [`super::SESSION_TOOL_OUTPUT`]. Only a subscription\nor history page that asked with [`super::ToolOutputDeferral`] gets\none, so a client that does not know this variant never sees it.",
+          "properties": {
+            "type": {
+              "const": "deferred",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "type": {
@@ -17951,6 +18081,55 @@
         }
       ],
       "description": "What a tool does, so a client can pick an icon or a layout."
+    },
+    "ToolOutputDeferral": {
+      "description": "Which tool output a subscription or history page leaves for\n[`SESSION_TOOL_OUTPUT`]: each `text`, `image`, or `diff` item of a\nfinished tool call's content whose JSON takes at least `min_bytes` comes\nas a [`ToolContent::Deferred`] in its place, in any update that carries\nit; the daemon may send an item whole when its placeholder would be no\nsmaller. A call still running sends its content whole, since its next\nupdate may change it. Other items,\nwhich a client needs to draw the call, such as a [`ToolContent::Surface`]\nor a [`ToolContent::Terminal`], always come whole. A\n[`super::ReplayWindow`] or a page's `max_bytes`, and the comparison that\npicks a resume over a windowed reset, count each event as it is sent, a\ndeferred item at the size of its placeholder, so a window holds more of\nthe conversation.",
+      "properties": {
+        "min_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_bytes"
+      ],
+      "type": "object"
+    },
+    "ToolOutputGone": {
+      "description": "`data` of [`crate::ErrorCode::ToolOutputGone`]: the refs the call asked\nfor that the daemon no longer holds or does not know. It sent none of\nthe call's items.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ToolOutputRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ToolOutputItem": {
+      "description": "One item a [`SESSION_TOOL_OUTPUT`] answer carries: the item, whole, by\nthe ref it was asked for by.",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/ToolContent"
+        },
+        "item": {
+          "$ref": "#/$defs/ToolOutputRef"
+        }
+      },
+      "required": [
+        "item",
+        "content"
+      ],
+      "type": "object"
+    },
+    "ToolOutputRef": {
+      "description": "Names one deferred tool output item of a session's conversation\n([`super::DeferredItem::item`]) for [`super::SESSION_TOOL_OUTPUT`].\nOpaque: the daemon makes it. Equal refs name the same item, and an\nitem the session's saved conversation keeps has the same ref on\nevery replay, so a client keeps what it fetched across a reattach;\nrefs have no order.\n\nA ref to an item the saved conversation keeps stays good while the\nconversation holds its call, a ref a live event carried before the\ncall's turn saved included: across the daemon unloading and\nreloading the session, restarting, and an attach resuming after an\nentry. A ref to an item it does not keep, such as a `diff`'s whole\nfiles or an image of a call that failed, which only live events\nshow, stays good while the session's stream still buffers the event\nthat carried it.",
+      "type": "string"
     },
     "ToolSchemaOrigin": {
       "anyOf": [
@@ -18867,6 +19046,12 @@
       },
       "name": "TooManyHostStreams"
     },
+    "-32035": {
+      "data": {
+        "$ref": "#/$defs/ToolOutputGone"
+      },
+      "name": "ToolOutputGone"
+    },
     "-32009": {
       "data": {
         "$ref": "#/$defs/TurnOutcome"
@@ -19655,6 +19840,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionSurfaceActionResponse"
+      }
+    },
+    "rho/session/tool_output": {
+      "params": {
+        "$ref": "#/$defs/SessionToolOutputParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionToolOutputResponse"
       }
     },
     "rho/session/tree": {

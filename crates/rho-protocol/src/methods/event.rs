@@ -51,6 +51,25 @@ string_id! {
 }
 
 string_id! {
+    /// Names one deferred tool output item of a session's conversation
+    /// ([`super::DeferredItem::item`]) for [`super::SESSION_TOOL_OUTPUT`].
+    /// Opaque: the daemon makes it. Equal refs name the same item, and an
+    /// item the session's saved conversation keeps has the same ref on
+    /// every replay, so a client keeps what it fetched across a reattach;
+    /// refs have no order.
+    ///
+    /// A ref to an item the saved conversation keeps stays good while the
+    /// conversation holds its call, a ref a live event carried before the
+    /// call's turn saved included: across the daemon unloading and
+    /// reloading the session, restarting, and an attach resuming after an
+    /// entry. A ref to an item it does not keep, such as a `diff`'s whole
+    /// files or an image of a call that failed, which only live events
+    /// show, stays good while the session's stream still buffers the event
+    /// that carried it.
+    ToolOutputRef
+}
+
+string_id! {
     /// Identifies one context compaction; every [`SessionEvent::Compaction`]
     /// with the same id reports on it.
     CompactionId
@@ -581,6 +600,11 @@ pub enum ToolContent {
     /// session (a `list`, or a history `search`, `recall`, or anchored
     /// `read`), has none.
     Session(SessionRef),
+    /// An item the daemon left out, in its place, for a client to fetch
+    /// by its ref with [`super::SESSION_TOOL_OUTPUT`]. Only a subscription
+    /// or history page that asked with [`super::ToolOutputDeferral`] gets
+    /// one, so a client that does not know this variant never sees it.
+    Deferred(super::DeferredItem),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
