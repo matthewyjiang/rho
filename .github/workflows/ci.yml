@@ -1,9 +1,8 @@
 name: CI
 
-# PROBE ONLY - never merge. Times the Windows workspace test build under
-# linker and disk variants. Each variant first builds once (its own warm
-# dependency cache, like main's), then removes the 8 workspace crates and
-# times the rebuild, which is what a pull request with main's cache compiles.
+# PROBE ONLY - never merge. Paired timing on one runner: the workspace rebuild
+# a pull request does (main's dependency cache, 8 workspace crates rebuilt)
+# with link.exe on NTFS, then the same rebuild under the variant.
 on:
   pull_request:
 
@@ -17,33 +16,31 @@ concurrency:
 env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
+  WS: -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser -p rho-coding-agent -p rho-providers -p rho-agent-tools
+  BUILD: cargo nextest archive --workspace --all-targets --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
 
 jobs:
   windows-build:
-    name: probe ${{ matrix.variant }}
+    name: probe ${{ matrix.variant }} ${{ matrix.rep }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: base
-          - variant: lld
-            cargo-args: --config target.x86_64-pc-windows-msvc.linker=\"rust-lld.exe\"
-          - variant: devdrive
+        variant: [lld, devdrive]
+        rep: [1, 2]
     steps:
       - uses: actions/checkout@v7
-      - name: Dev Drive for CARGO_HOME and target
+      - name: CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
+      - name: Dev Drive
         if: matrix.variant == 'devdrive'
         uses: samypr100/setup-dev-drive@v4
         with:
           drive-size: 40GB
-          env-mapping: |
-            CARGO_HOME,{{ DEV_DRIVE }}\.cargo
-            CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo registry
-        if: matrix.variant == 'base' || matrix.variant == 'lld'
         uses: swatinem/rust-cache@v2
         with:
           shared-key: workspace-tests-windows-latest
@@ -52,23 +49,26 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Warm build
+      - name: Warm build (base, verbose)
+        shell: bash
+        run: $BUILD --cargo-verbose
+      - name: Timed base
+        shell: bash
+        run: cargo clean $WS && rm nextest-archive.tar.zst && echo "PROBE-START base" && $BUILD && echo "PROBE-END base"
+      - name: Variant environment
+        shell: bash
+        run: |
+          if [[ "${{ matrix.variant }}" == lld ]]; then
+            echo 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe' >> "$GITHUB_ENV"
+          else
+            echo "CARGO_TARGET_DIR=$DEV_DRIVE/target" >> "$GITHUB_ENV"
+          fi
+      - name: Warm build (variant)
+        shell: bash
+        run: rm nextest-archive.tar.zst && $BUILD
+      - name: Timed variant
         shell: bash
         run: >-
-          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
-          --archive-file nextest-archive.tar.zst ${{ matrix.cargo-args }}
-      - name: Remove the workspace crates
-        shell: bash
-        run: >-
-          cargo clean -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser
-          -p rho-coding-agent -p rho-providers -p rho-agent-tools && rm nextest-archive.tar.zst
-      - name: Timed build
-        shell: bash
-        run: >-
-          echo "PROBE-START $(date +%s.%N)" &&
-          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
-          --archive-file nextest-archive.tar.zst ${{ matrix.cargo-args }} &&
-          echo "PROBE-END $(date +%s.%N)"
-      - name: Check the rho binary runs
-        shell: bash
-        run: '"${CARGO_TARGET_DIR:-target}/debug/rho.exe" --version'
+          cargo clean $WS && rm nextest-archive.tar.zst && echo "PROBE-START ${{ matrix.variant }}"
+          && $BUILD && echo "PROBE-END ${{ matrix.variant }}"
+          && "${CARGO_TARGET_DIR:-target}/debug/rho.exe" --version
