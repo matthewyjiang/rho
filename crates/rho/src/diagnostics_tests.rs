@@ -5,12 +5,11 @@ use super::*;
 #[test]
 fn config_excludes_credentials_and_user_content() {
     let config = Config {
-        auth: "secret-auth-mode".into(),
         favorite_models: vec!["private/favorite".into()],
         prompt_templates: [("private".into(), "secret template".into())]
             .into_iter()
             .collect(),
-        ..Config::default()
+        ..Config::with_model("openai", "gpt-5.5", "secret-auth-mode")
     };
     let diagnostics = RuntimeDiagnostics::new(&config);
 

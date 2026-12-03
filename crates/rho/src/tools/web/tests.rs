@@ -91,11 +91,11 @@ fn rejects_github_urls_whose_segments_could_inject_git_arguments() {
 }
 
 fn search_config(provider: &str, model: &str, mode: WebSearchMode) -> Config {
-    let mut config = Config {
-        provider: provider.into(),
-        model: model.into(),
-        ..Config::default()
-    };
+    let mut config = Config::with_model(
+        provider,
+        model,
+        crate::config::provider_default_auth(provider),
+    );
     config.web_search.mode = mode;
     config.web_search.backend = SearchBackend::Exa;
     config.web_search.exa.connection = ExaSearchConnection::Mcp;

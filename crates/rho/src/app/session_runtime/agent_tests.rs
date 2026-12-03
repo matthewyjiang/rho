@@ -28,10 +28,8 @@ use crate::{
 
 fn launch_config() -> Config {
     Config {
-        provider: "test".into(),
-        model: "launch-model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "launch-model", "none")
     }
 }
 

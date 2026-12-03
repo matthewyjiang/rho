@@ -48,10 +48,8 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
 
     let executor = AgentExecutor::new(
         Config {
-            provider: "openai-codex".into(),
-            model: "gpt-parent-before".into(),
             permission_mode: crate::permission::PermissionMode::Plan,
-            ..Config::default()
+            ..Config::with_model("openai-codex", "gpt-parent-before", "codex")
         },
         PathBuf::new(),
         PathBuf::new(),

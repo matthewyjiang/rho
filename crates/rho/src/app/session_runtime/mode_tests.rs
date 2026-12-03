@@ -20,10 +20,8 @@ use crate::{
 async fn set_mode_auto_without_classifier_keeps_the_previous_mode() {
     let home = tempfile::tempdir().unwrap();
     let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "model", "none")
     };
     let mut runtime = idle_runtime(home.path(), &config).await;
 
@@ -50,10 +48,8 @@ async fn set_mode_auto_without_classifier_keeps_the_previous_mode() {
 async fn advisor_rebuild_keeps_the_session_mode_approvals() {
     let home = tempfile::tempdir().unwrap();
     let opening = Config {
-        provider: "test".into(),
-        model: "model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "model", "none")
     };
     let mut runtime = idle_runtime(home.path(), &opening).await;
     runtime.built.tools = AppToolSet::new(

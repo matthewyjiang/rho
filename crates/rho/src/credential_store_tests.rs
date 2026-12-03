@@ -118,12 +118,7 @@ auth = "api-key"
 fn configured_provider_rebuild_uses_selected_auth_mode() {
     let store = Arc::new(MemoryCredentialStore::default());
     save_openrouter_oauth_key(store.as_ref(), "oauth-secret").unwrap();
-    let config = Config {
-        provider: "openrouter".into(),
-        model: "openai/gpt-4o".into(),
-        auth: "openrouter-oauth".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("openrouter", "openai/gpt-4o", "openrouter-oauth");
 
     let provider = build_provider_from_config(&config, store).unwrap();
 

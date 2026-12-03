@@ -42,12 +42,9 @@ fn invocation() -> AgentInvocation {
 #[test]
 fn model_override_replaces_pins_without_widening_authority() {
     let host = Config {
-        provider: "openai-codex".into(),
-        model: "gpt-6.1-sol".into(),
-        auth: "codex".into(),
         permission_mode: PermissionMode::Plan,
         fast_mode: true,
-        ..Config::default()
+        ..Config::with_model("openai-codex", "gpt-6.1-sol", "codex")
     };
     let store = MemoryCredentialStore::default();
     save_provider_api_key(&store, "xai-api-key", "fixture-key").unwrap();
@@ -143,12 +140,7 @@ fn model_override_resolves_aliases_and_provider_auth() {
         },
     )
     .unwrap();
-    let mut host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let mut host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     host.model_aliases = crate::model_aliases::ModelAliases::from_entries(
         [
             ("review".into(), "openai-codex/gpt-6.1-sol".into()),

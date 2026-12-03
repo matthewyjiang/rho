@@ -208,7 +208,7 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
     struct Case<'a> {
         name: &'a str,
         cached: Option<(&'a str, &'a [&'a str])>,
-        configured: Option<(&'a str, &'a str)>,
+        configured: Option<(&'a str, &'a str, &'a str)>,
         args: &'a [&'a str],
         /// provider, model, auth
         expected: [&'a str; 3],
@@ -275,7 +275,7 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
         Case {
             name: "unqualified model keeps the configured provider",
             cached: None,
-            configured: Some(("openai-codex", "codex")),
+            configured: Some(("openai-codex", "gpt-5.5", "codex")),
             args: &["--model", "gpt-5.6-sol"],
             expected: ["openai-codex", "gpt-5.6-sol", "codex"],
             origin: AuthOrigin::Configured,
@@ -322,7 +322,7 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
         Case {
             name: "another provider fills in its auth for want of --auth",
             cached: None,
-            configured: Some(("openai", "api-key")),
+            configured: Some(("openai", "gpt-5.5", "api-key")),
             args: &["--provider", "xai"],
             expected: ["xai", "grok-4.7", "xai-api-key"],
             origin: AuthOrigin::Inferred,
@@ -339,9 +339,13 @@ fn cli_selection_overrides_resolve_provider_model_and_auth() {
     {
         let resolve = || {
             let mut cfg = Config::default();
-            if let Some((provider, auth)) = configured {
-                cfg.provider = provider.into();
-                cfg.choose_auth(auth);
+            if let Some((provider, model, auth)) = configured {
+                cfg.set_conversation_model(
+                    provider.into(),
+                    model.into(),
+                    auth.into(),
+                    AuthOrigin::Configured,
+                );
             }
             let cli = Cli::try_parse_from([&["rho"][..], args].concat()).unwrap();
             apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
@@ -531,10 +535,8 @@ fn authenticated_kimi_capabilities_normalize_stored_reasoning_without_disabling_
         )
         .unwrap();
         let mut config = Config {
-            provider: "kimi-code".into(),
-            model: "k3".into(),
             reasoning: rho_sdk::ReasoningLevel::Medium,
-            ..Config::default()
+            ..Config::with_model("kimi-code", "k3", "kimi-oauth")
         };
 
         assert!(normalize_persisted_reasoning(&mut config));
@@ -564,10 +566,8 @@ fn explicit_kimi_reasoning_is_preserved_without_authenticated_capabilities() {
         )
         .unwrap();
         let mut config = Config {
-            provider: "kimi-code".into(),
-            model: "k3".into(),
             reasoning: rho_sdk::ReasoningLevel::Low,
-            ..Config::default()
+            ..Config::with_model("kimi-code", "k3", "kimi-oauth")
         };
 
         assert!(!normalize_reasoning(
@@ -604,10 +604,8 @@ fn explicit_known_unsupported_reasoning_is_rejected() {
         )
         .unwrap();
         let mut config = Config {
-            provider: "kimi-code".into(),
-            model: "k3".into(),
             reasoning: rho_sdk::ReasoningLevel::Medium,
-            ..Config::default()
+            ..Config::with_model("kimi-code", "k3", "kimi-oauth")
         };
 
         let error = normalize_reasoning(
@@ -641,10 +639,8 @@ fn not_configurable_models_retain_persisted_preference_and_reject_explicit_contr
         )
         .unwrap();
         let mut config = Config {
-            provider: "kimi-code".into(),
-            model: "fixed".into(),
             reasoning: rho_sdk::ReasoningLevel::High,
-            ..Config::default()
+            ..Config::with_model("kimi-code", "fixed", "kimi-oauth")
         };
 
         assert!(!normalize_persisted_reasoning(&mut config));
@@ -664,21 +660,9 @@ fn not_configurable_models_retain_persisted_preference_and_reject_explicit_contr
 #[test]
 fn only_capability_backed_providers_prepare_capabilities_during_startup() {
     let refresh = super::ProviderRefreshStatus::NotAttempted;
-    let xai = Config {
-        provider: "xai".into(),
-        model: "unseen-model".into(),
-        ..Config::default()
-    };
-    let kimi = Config {
-        provider: "kimi-code".into(),
-        model: "unseen-model".into(),
-        ..Config::default()
-    };
-    let anthropic = Config {
-        provider: "anthropic".into(),
-        model: "unseen-model".into(),
-        ..Config::default()
-    };
+    let xai = Config::with_model("xai", "unseen-model", "xai-api-key");
+    let kimi = Config::with_model("kimi-code", "unseen-model", "kimi-oauth");
+    let anthropic = Config::with_model("anthropic", "unseen-model", "anthropic-api-key");
 
     assert!(!super::needs_startup_capability_refresh(&xai, &refresh));
     assert!(super::needs_startup_capability_refresh(&kimi, &refresh));
@@ -729,12 +713,7 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
         .set_secret("provider:keyedhost:api-key", "sk-test")
         .unwrap();
     let keyless = MemoryCredentialStore::default();
-    let mut base = Config {
-        provider: "openai-codex".into(),
-        model: "gpt-5.5".into(),
-        auth: "codex".into(),
-        ..Config::default()
-    };
+    let mut base = Config::with_model("openai-codex", "gpt-5.5", "codex");
     base.providers
         .set_endpoint("keyedhost", "http://127.0.0.1:9/v1")
         .unwrap();
@@ -762,12 +741,13 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
 
         // A keyed auth already configured for the host survives a reselection
         // even with no stored secret; it must not drop to `none`.
-        let configured = Config {
-            provider: "keyedhost".into(),
-            model: "vendor/model-a".into(),
-            auth: "keyedhost-api-key".into(),
-            ..base.clone()
-        };
+        let mut configured = base.clone();
+        configured.set_conversation_model(
+            "keyedhost".into(),
+            "vendor/model-a".into(),
+            "keyedhost-api-key".into(),
+            AuthOrigin::Inferred,
+        );
         for args in [
             &["--model", "keyedhost/vendor/model-a"][..],
             &["--provider", "keyedhost", "--model", "vendor/model-a"],
@@ -793,11 +773,7 @@ fn cli_provider_switches_between_openai_and_codex_siblings() {
             ("openai-codex", "codex", "openai", "api-key"),
             ("openai", "api-key", "openai-codex", "codex"),
         ] {
-            let mut cfg = Config {
-                provider: from.into(),
-                auth: from_auth.into(),
-                ..Config::default()
-            };
+            let mut cfg = Config::with_model(from, "gpt-5.5", from_auth);
             let cli = Cli::try_parse_from(["rho", "--provider", to]).unwrap();
 
             apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap();
@@ -822,12 +798,7 @@ fn cli_selection_prefers_stored_key_over_configured_auth_without_credentials() {
         .set_secret(rho_providers::provider::XAI_API_KEY_ACCOUNT, "xai-test")
         .unwrap();
     for args in [&["--model", "xai/grok-4.7"][..], &["--provider", "xai"]] {
-        let mut cfg = Config {
-            provider: "xai".into(),
-            model: "grok-4.7".into(),
-            auth: "xai-oauth".into(),
-            ..Config::default()
-        };
+        let mut cfg = Config::with_model("xai", "grok-4.7", "xai-oauth");
         let cli = Cli::try_parse_from([&["rho"][..], args].concat()).unwrap();
 
         apply_overrides(&mut cfg, &cli, &store).unwrap();
@@ -877,12 +848,7 @@ async fn cli_custom_host_refresh_uses_stored_key_for_configured_keyless_host() {
     set_provider_models_cache_dir_for_tests(Some(cache_dir.clone()));
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
     let _restore = RestoreCustomProviders;
-    let mut cfg = Config {
-        provider: "keyedhost".into(),
-        model: "vendor/model-a".into(),
-        auth: "none".into(),
-        ..Config::default()
-    };
+    let mut cfg = Config::with_model("keyedhost", "vendor/model-a", "none");
     cfg.providers.set_endpoint("keyedhost", &api_base).unwrap();
     cfg.providers.activate().unwrap();
     let store = MemoryCredentialStore::default();

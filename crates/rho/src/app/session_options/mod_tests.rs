@@ -11,12 +11,7 @@ fn fast_mode_of(provider: &str, model: &str, auth: &str) -> Option<wire::FastMod
         model: model.into(),
         auth: auth.into(),
     };
-    let config = Config {
-        provider: current.provider.clone(),
-        model: current.model.clone(),
-        auth: current.auth.clone(),
-        ..Config::default()
-    };
+    let config = Config::with_model(provider, model, auth);
     build(
         &current,
         &config,

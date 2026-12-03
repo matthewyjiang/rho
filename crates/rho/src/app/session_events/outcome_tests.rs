@@ -11,15 +11,11 @@ use rho_sdk::{
 use serde_json::json;
 
 use super::{diagnostic_notice, finished, turn_error, withheld_diagnostic};
-use crate::config::Config;
+use crate::config::{AuthOrigin, Config};
 
 /// A session config whose model runs on `provider` with `auth`.
 fn model(provider: &str, auth: &str) -> Config {
-    Config {
-        provider: provider.into(),
-        auth: auth.into(),
-        ..Config::default()
-    }
+    Config::with_model(provider, "model", auth)
 }
 
 /// The outcome of a scripted run whose one model step is `response`,
@@ -163,12 +159,14 @@ fn a_provider_failure_names_no_host_another_summarizer_may_own() {
             "xai: provider failed: provider request failed to connect",
         ),
     ] {
-        let session = Config {
-            provider: "xai".into(),
-            auth: "xai-oauth".into(),
-            ..Config::parse_settings(&format!("[internal_agents.compaction]\n{summarizer}"))
-                .unwrap()
-        };
+        let mut session =
+            Config::parse_settings(&format!("[internal_agents.compaction]\n{summarizer}")).unwrap();
+        session.set_conversation_model(
+            "xai".into(),
+            "grok-4.5".into(),
+            "xai-oauth".into(),
+            AuthOrigin::Inferred,
+        );
         assert_eq!(
             turn_error(&error, &session).message,
             expected,

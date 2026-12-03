@@ -43,12 +43,11 @@ pub(crate) fn unsupported_action_error(action: &str) -> String {
 
 #[cfg(test)]
 pub fn test_diagnostics(provider: &str, model: &str) -> RuntimeDiagnostics {
-    let config = Config {
-        provider: provider.into(),
-        model: model.into(),
-        ..Config::default()
-    };
-    RuntimeDiagnostics::new(&config)
+    RuntimeDiagnostics::new(&Config::with_model(
+        provider,
+        model,
+        crate::config::provider_default_auth(provider),
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

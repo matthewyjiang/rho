@@ -19,12 +19,7 @@ use crate::{
 #[tokio::test]
 async fn a_reopened_session_restores_its_saved_settings() {
     let root = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        auth: "api-key".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "api-key");
     let mut saved = idle_runtime(root.path(), &config).await;
     saved
         .built
