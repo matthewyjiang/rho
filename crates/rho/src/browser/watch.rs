@@ -7,14 +7,15 @@
 //! its client unwatches or leaves, when the tab closes, or when the browser
 //! goes away.
 
-use super::VIEWPORT;
+use super::wire_viewport;
 use rho_browser::cdp::TargetId;
 use rho_browser::manager::Context;
 use rho_browser::screencast::{Fit, Frame, FrameAck, Screencast};
+use rho_browser::tab::Viewport;
 use rho_browser::CdpError;
 use rho_protocol::{
-    browser_frames, BrowserFrameParams, BrowserFrameSender, BrowserFrames, BrowserViewport,
-    BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, FrameRefused,
+    browser_frames, BrowserFrameParams, BrowserFrameSender, BrowserFrames, BrowserWatchId,
+    BrowserWatchParams, BrowserWatchResponse, FrameRefused,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -38,12 +39,13 @@ pub(crate) struct Watches {
 
 impl Watches {
     /// Starts watching tab `target` of `context`, its frames scaled to
-    /// `fit`.
+    /// `fit`, which renders at `viewport` as the watch starts.
     pub(crate) async fn start(
         &self,
         context: Context,
         target: &TargetId,
         fit: Fit,
+        viewport: Viewport,
     ) -> Result<(BrowserWatchResponse, BrowserFrames), CdpError> {
         let screencast =
             Screencast::start(context.connection(), target, fit, FRAME_QUALITY).await?;
@@ -59,8 +61,10 @@ impl Watches {
             _context: context,
         };
         tokio::spawn(watch.run(Arc::clone(&self.acks)));
-        let viewport = BrowserViewport::new(VIEWPORT.width, VIEWPORT.height);
-        Ok((BrowserWatchResponse::new(id, viewport), frames))
+        Ok((
+            BrowserWatchResponse::new(id, wire_viewport(viewport)),
+            frames,
+        ))
     }
 
     /// Records that `watch`'s client drew frame `seq` and those before it,
@@ -142,6 +146,10 @@ impl Watch {
                         frame.height,
                         frame.at,
                     );
+                    let params = match frame.viewport {
+                        Some(shown) => params.with_viewport(wire_viewport(shown)),
+                        None => params,
+                    };
                     match self.sender.send(params) {
                         Ok(()) => {}
                         // Unreachable while the pacer holds frames to the

@@ -367,6 +367,11 @@ impl EventKind for ScreencastFrame {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreencastFrameMetadata {
+    /// The viewport the frame shows, in CSS pixels: the size the tab
+    /// rendered at when it drew the frame, which lags a resize by a frame
+    /// or so.
+    pub device_width: Option<f64>,
+    pub device_height: Option<f64>,
     /// When the frame was drawn, in seconds since the Unix epoch.
     pub timestamp: Option<f64>,
 }

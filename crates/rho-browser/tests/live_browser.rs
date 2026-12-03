@@ -6,6 +6,7 @@ use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseE
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
+use rho_browser::screencast::{Fit, Screencast};
 use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
 use rho_browser::{guard, proxy, Browser, LaunchOptions};
 use std::collections::BTreeSet;
@@ -475,6 +476,81 @@ async fn proxied(
         .await
         .expect("the browser should start");
     (browser, proxy, destinations)
+}
+
+// Covers: a resized tab lays its page out at the new size, and its
+// screencast's frames say which viewport each shows: the old one until the
+// tab draws at the new size, then the new one, at that size. A watcher
+// maps a person's clicks through the frame's viewport, so a wrong one
+// sends them to the wrong place.
+// Owner: tab and screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_resized_tab_lays_out_and_draws_at_its_new_size() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let animated = "data:text/html,<style>@keyframes s{to{transform:rotate(1turn)}}\
+        div{width:300px;height:300px;background:linear-gradient(red,blue);\
+        animation:s 1s linear infinite}</style><div></div>";
+    within(tab.load(animated, Duration::from_secs(10)))
+        .await
+        .unwrap();
+    let fit = Fit {
+        max_width: 2000,
+        max_height: 2000,
+    };
+    let mut screencast = within(Screencast::start(
+        browser.connection(),
+        tab.page().target_id(),
+        fit,
+        60,
+    ))
+    .await
+    .unwrap();
+    let before = within(screencast.next()).await.unwrap();
+    within(screencast.ack(before.ack)).await.unwrap();
+    let panel = Viewport {
+        width: 400,
+        height: 700,
+    };
+
+    within(tab.resize(panel)).await.unwrap();
+    let after = within(async {
+        loop {
+            let frame = screencast.next().await.expect("the tab should draw");
+            screencast.ack(frame.ack).await.unwrap();
+            if frame.viewport == Some(panel) {
+                return frame;
+            }
+        }
+    })
+    .await;
+    let laid_out = within(tab.page().call(&Evaluate {
+        expression: "[innerWidth, innerHeight]".to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: false,
+        timeout: None,
+    }))
+    .await
+    .unwrap()
+    .result
+    .value;
+    screencast.stop().await;
+    within(browser.close()).await.unwrap();
+
+    assert_eq!(
+        (before.viewport, (after.width, after.height), laid_out),
+        (
+            Some(Viewport {
+                width: 640,
+                height: 400
+            }),
+            (400, 700),
+            Some(serde_json::json!([400, 700]))
+        )
+    );
 }
 
 async fn blank_tab(browser: &Browser) -> Tab {

@@ -109,6 +109,10 @@ impl PersonTabs for SessionTabs {
         Box::pin(self.release())
     }
 
+    fn fit(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.fit_running())
+    }
+
     fn follow(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let browser = self.browser();

@@ -1,5 +1,5 @@
-//! One tab: opened at a fixed viewport, it loads pages and waits until each
-//! is ready to read.
+//! One tab: opened at a viewport it keeps until resized, it loads pages and
+//! waits until each is ready to read.
 //!
 //! A page is ready at its `load` event or once its network is almost idle
 //! (no more than two requests open for 500 ms), whichever comes first, so a
@@ -142,13 +142,7 @@ impl Tab {
         page.call(&page::Enable {}).await?;
         page.call(&SetLifecycleEventsEnabled { enabled: true })
             .await?;
-        page.call(&SetDeviceMetricsOverride {
-            width: viewport.width,
-            height: viewport.height,
-            device_scale_factor: 1.0,
-            mobile: false,
-        })
-        .await?;
+        render_at(&page, viewport).await?;
         let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
         let dialogs = Arc::default();
         answer_dialogs(page.clone(), Arc::clone(&dialogs));
@@ -158,6 +152,12 @@ impl Tab {
             frame,
             dialogs,
         })
+    }
+
+    /// Renders the tab at `viewport` from now on: the page lays itself out
+    /// again, as for a window resized to it.
+    pub async fn resize(&self, viewport: Viewport) -> Result<(), CdpError> {
+        render_at(&self.page, viewport).await
     }
 
     /// The tab's session, for calls this type does not wrap.
@@ -299,6 +299,21 @@ impl Tab {
             .await
             .map(|_| ())
     }
+}
+
+/// Renders `page` at `viewport`, whatever its window's size, one CSS pixel
+/// to a device pixel. A higher scale factor would not sharpen a watch's
+/// frames: a screencast at 2 and 3 drew JPEGs the same size as at 1
+/// (chrome-headless-shell 158).
+async fn render_at(page: &PageSession, viewport: Viewport) -> Result<(), CdpError> {
+    page.call(&SetDeviceMetricsOverride {
+        width: viewport.width,
+        height: viewport.height,
+        device_scale_factor: 1.0,
+        mobile: false,
+    })
+    .await
+    .map(drop)
 }
 
 /// What an input, such as a click or a key, did to its tab's page.

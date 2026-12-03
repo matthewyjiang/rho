@@ -136,6 +136,11 @@ you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.
 
+While you drive, the tabs render at the size of the view you watch them in,
+when your client reports it, from 320 by 256 up to 4096 by 4096 CSS pixels,
+and follow it as you resize it. Once you hand the browser back they return to the agent's 1280 by 800,
+which the panel shows scaled to fit.
+
 Each session may have 10 tabs open. A tab a page opens past that is closed,
 and the reply says so. A load gives up after 30 seconds and
 stops loading, so the tab shows what had loaded by then. Any other call to

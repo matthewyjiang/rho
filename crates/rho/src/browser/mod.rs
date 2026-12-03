@@ -39,3 +39,9 @@ pub(crate) const VIEWPORT: rho_browser::tab::Viewport = rho_browser::tab::Viewpo
     width: 1280,
     height: 800,
 };
+
+/// `viewport` as the protocol carries it.
+#[cfg(feature = "browser")]
+pub(crate) fn wire_viewport(viewport: rho_browser::tab::Viewport) -> rho_protocol::BrowserViewport {
+    rho_protocol::BrowserViewport::new(viewport.width, viewport.height)
+}

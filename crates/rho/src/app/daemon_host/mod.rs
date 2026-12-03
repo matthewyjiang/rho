@@ -900,6 +900,14 @@ impl Service for DaemonHost {
     }
 
     #[cfg(feature = "browser")]
+    async fn browser_viewport(
+        &self,
+        params: rho_protocol::BrowserViewportParams,
+    ) -> Result<rho_protocol::BrowserViewportResponse, RpcError> {
+        self.sessions.browser_viewport(params).await
+    }
+
+    #[cfg(feature = "browser")]
     async fn close_browser(
         &self,
         params: rho_protocol::BrowserCloseParams,

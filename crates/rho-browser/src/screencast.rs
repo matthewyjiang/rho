@@ -8,9 +8,12 @@
 //! and one that does sends as fast as frames are acked, up to its frame
 //! rate.
 
-use crate::cdp::page::{ImageFormat, ScreencastFrame, ScreencastFrameAck, StartScreencast};
+use crate::cdp::page::{
+    ImageFormat, ScreencastFrame, ScreencastFrameAck, ScreencastFrameMetadata, StartScreencast,
+};
 use crate::cdp::target::DetachFromTarget;
 use crate::cdp::TargetId;
+use crate::tab::Viewport;
 use crate::{CdpError, Connection, EventStream, PageSession};
 use base64::Engine;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,6 +44,8 @@ pub struct Frame {
     pub height: u32,
     /// When the browser drew it, in Unix milliseconds.
     pub at: u64,
+    /// The viewport it shows, in CSS pixels, when the browser said.
+    pub viewport: Option<Viewport>,
     /// What acks it.
     pub ack: FrameAck,
 }
@@ -109,6 +114,7 @@ impl Screencast {
                     .map_or(0, |since| since.as_millis() as u64),
             };
             return Some(Frame {
+                viewport: shown_viewport(&frame.metadata),
                 data: frame.data,
                 width,
                 height,
@@ -136,6 +142,16 @@ impl Screencast {
             })
             .await;
     }
+}
+
+/// The viewport a frame shows, as its metadata states it: the size the tab
+/// rendered at when it drew the frame, not the one it was last resized to.
+fn shown_viewport(metadata: &ScreencastFrameMetadata) -> Option<Viewport> {
+    let css = |pixels: f64| (pixels.is_finite() && pixels >= 1.0).then(|| pixels.round() as u32);
+    Some(Viewport {
+        width: css(metadata.device_width?)?,
+        height: css(metadata.device_height?)?,
+    })
 }
 
 /// The width and height a base64 JPEG states in its start-of-frame
