@@ -57,7 +57,7 @@ pub(super) struct DriverOutcome {
 }
 
 impl DriverOutcome {
-    fn stopped(renderer: &EventRenderer, session_id: Option<String>) -> Self {
+    pub(super) fn stopped(renderer: &EventRenderer, session_id: Option<String>) -> Self {
         Self {
             classification: TurnClassification::Stopped,
             session_id,
@@ -74,8 +74,8 @@ pub(super) fn render(renderer: &mut EventRenderer, sink: &mut StatusSink, event:
 }
 
 /// Generic over the responder's protocol marker: the connection's catch-all
-/// hands over a v1 responder, a session's dispatch a raw one.
-fn answer_extension<P: AcpAgentPolicy, Marker: Protocol>(
+/// hands over a v1 or v2 responder, a v1 session's dispatch a raw one.
+pub(super) fn answer_extension<P: AcpAgentPolicy, Marker: Protocol>(
     policy: &Mutex<P>,
     request: UntypedMessage,
     responder: Responder<serde_json::Value, Marker>,
@@ -115,7 +115,9 @@ pub(super) struct DriverContext<'a> {
     /// Background results the first prompt carries, as a content block
     /// ahead of `prompt`, delivered once it is sent
     /// ([`crate::cli_runtime::CliSessionOverrides::prompt_results`]).
-    pub(super) prompt_results: Option<ParentMessage>,
+    /// Taken by the prompt that carries them, so an agent process that
+    /// never prompted leaves them for the next.
+    pub(super) prompt_results: &'a mut Option<ParentMessage>,
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
@@ -123,7 +125,7 @@ pub(super) struct DriverContext<'a> {
 /// ([`agent_tools`]).
 pub(super) async fn run<P: AcpAgentPolicy>(
     transport: impl ConnectTo<Client> + 'static,
-    policy: P,
+    policy: Arc<Mutex<P>>,
     context: DriverContext<'_>,
     tools: Option<Arc<dyn AgentTools>>,
 ) -> Result<DriverOutcome, String> {
@@ -148,14 +150,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let mcp = served.clone();
     // Reborrow so a post-connection cancel outcome can still render.
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
-    let policy = Arc::new(Mutex::new(policy));
     let extension_policy = Arc::clone(&policy);
     let extension_tx = events_tx.clone();
     let outcome = Client.v1()
         .name("rho")
         .on_receive_request(async move |request: UntypedMessage, responder, cx| {
             if request.method == agent_tools::MCP_MESSAGE {
-                agent_tools::answer(mcp.as_ref(), request, responder, &cx)?;
+                agent_tools::answer(mcp.as_ref(), request, responder, &cx.into_raw())?;
                 return Ok(Handled::Yes);
             }
             // Static handlers run BEFORE ActiveSession's dynamic handler.
@@ -355,6 +356,7 @@ async fn turns<P: AcpAgentPolicy>(
     } = context;
     let session_id = session.session_id().to_string();
     sink.mark_running();
+    let prompt_results = prompt_results.take();
     match &prompt_results {
         // A block of their own, ahead of the prompt, so the agent reads
         // where they end and the person's text begins.

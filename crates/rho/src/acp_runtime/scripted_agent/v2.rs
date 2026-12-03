@@ -1,0 +1,265 @@
+//! The scripted agent's ACP v2 dialect ([`super::Script::v2`]): an agent
+//! that speaks v2 only, as claude-agent-acp 0.114.0 does to a client that
+//! asks for v2. Its session's mode is a select config option, and a turn is
+//! the updates it plays between the prompt's acknowledgement and an `idle`
+//! state.
+
+use super::{fake_error, record_request, Record, Signal};
+use agent_client_protocol::{
+    schema::ProtocolVersion,
+    v2::{schema as v2, ConnectionTo, Responder},
+    Agent, Client, ConnectTo, Error,
+};
+use rho_tools::cancellation::RunCancellation;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::mpsc;
+
+/// The session every v2 setup answers with.
+pub(crate) const SESSION: &str = "scripted-session";
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct V2Script {
+    /// The options `session/new` and `session/resume` offer, as the
+    /// session's current options; `session/set_config_option` moves a
+    /// select to the asked value unless `sticky_config` names it.
+    #[serde(default)]
+    pub(crate) config_options: Vec<v2::SessionConfigOption>,
+    /// Options `session/set_config_option` answers for without moving
+    /// them, as an agent that keeps a value it was asked to change.
+    #[serde(default)]
+    pub(crate) sticky_config: Vec<String>,
+    /// Advertise `session.mcp.acp`.
+    #[serde(default)]
+    pub(crate) mcp_over_acp: bool,
+    /// Each prompt plays the next turn, after acknowledging the prompt.
+    pub(crate) turns: Vec<Vec<V2Step>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub(crate) enum V2Step {
+    /// An update of the session `session`, the root's when unset.
+    Update {
+        #[serde(default)]
+        session: Option<String>,
+        update: Box<v2::SessionUpdate>,
+    },
+    /// The root session's `running` state.
+    Running,
+    /// The root session's `idle` state, which ends the turn's play.
+    Idle {
+        #[serde(default)]
+        stop_reason: Option<v2::StopReason>,
+    },
+    /// Signal readiness, await `session/cancel`, then report `idle` with
+    /// `cancelled`.
+    Hang,
+    /// Ask permission, to allow or reject once, for what `title` names,
+    /// recording the answer.
+    Permission { title: String },
+}
+
+pub(super) async fn run(
+    script: V2Script,
+    record: Arc<Mutex<Record>>,
+    signals: mpsc::UnboundedSender<Signal>,
+    transport: impl ConnectTo<Agent> + 'static,
+) -> Result<(), Error> {
+    let options = Arc::new(Mutex::new(script.config_options));
+    let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
+    let cancelled = RunCancellation::new();
+    let sticky = script.sticky_config;
+    let mcp_over_acp = script.mcp_over_acp;
+    let (initialize_record, new_record, resume_record, config_record, prompt_record) = (
+        Arc::clone(&record),
+        Arc::clone(&record),
+        Arc::clone(&record),
+        Arc::clone(&record),
+        Arc::clone(&record),
+    );
+    let (new_options, resume_options, config_options) = (
+        Arc::clone(&options),
+        Arc::clone(&options),
+        Arc::clone(&options),
+    );
+    let (prompt_signals, prompt_cancelled) = (signals.clone(), cancelled.clone());
+    Agent
+        .v2()
+        .name("rho-scripted-agent")
+        .on_receive_request(
+            async move |request: v2::InitializeRequest, responder, _cx| {
+                record_request(&initialize_record, "initialize", &request);
+                let session =
+                    v2::SessionCapabilities::new()
+                        .mcp(mcp_over_acp.then(|| {
+                            v2::McpCapabilities::new().acp(v2::McpAcpCapabilities::new())
+                        }));
+                responder.respond(
+                    v2::InitializeResponse::new(
+                        ProtocolVersion::V2,
+                        v2::Implementation::new("rho-scripted-agent", "0"),
+                    )
+                    .capabilities(v2::AgentCapabilities::new().session(session)),
+                )
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::NewSessionRequest, responder, _cx| {
+                record_request(&new_record, "session/new", &request);
+                let options = new_options.lock().expect("script options").clone();
+                responder.respond(v2::NewSessionResponse::new(SESSION).config_options(options))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::ResumeSessionRequest, responder, cx| {
+                record_request(&resume_record, "session/resume", &request);
+                // A resume sends the session's state before it answers.
+                cx.send_notification(idle(None))?;
+                let options = resume_options.lock().expect("script options").clone();
+                responder.respond(v2::ResumeSessionResponse::new().config_options(options))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::SetSessionConfigOptionRequest, responder, _cx| {
+                record_request(&config_record, "session/set_config_option", &request);
+                let mut options = config_options.lock().expect("script options");
+                if !sticky.contains(&request.config_id.to_string()) {
+                    set_option(&mut options, &request)?;
+                }
+                responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::PromptRequest, responder, cx| {
+                record_request(&prompt_record, "session/prompt", &request);
+                let _ = prompt_signals.send(Signal::Prompt);
+                let steps = turns
+                    .lock()
+                    .expect("script turns")
+                    .pop_front()
+                    .ok_or_else(|| fake_error("unexpected prompt"))?;
+                let controls = (
+                    Arc::clone(&prompt_record),
+                    prompt_signals.clone(),
+                    prompt_cancelled.clone(),
+                );
+                cx.clone()
+                    .spawn(async move { play_turn(cx, responder, steps, controls).await })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_notification(
+            async move |notification: v2::CancelSessionNotification, _cx| {
+                record_request(&record, "session/cancel", &notification);
+                let _ = signals.send(Signal::Cancel);
+                cancelled.cancel();
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .connect_with(transport, async move |cx: ConnectionTo<Client>| {
+            cx.incoming_closed().await;
+            Ok(())
+        })
+        .await
+}
+
+/// Moves the select `request` names to the value it asks for.
+fn set_option(
+    options: &mut [v2::SessionConfigOption],
+    request: &v2::SetSessionConfigOptionRequest,
+) -> Result<(), Error> {
+    let v2::SessionConfigOptionValue::Id { value } = &request.value else {
+        return Err(fake_error("the script sets select options only"));
+    };
+    let select = options
+        .iter_mut()
+        .find(|option| option.config_id == request.config_id)
+        .and_then(|option| match &mut option.kind {
+            v2::SessionConfigKind::Select(select) => Some(select),
+            _ => None,
+        })
+        .ok_or_else(|| fake_error("no such select option"))?;
+    select.current_value = value.clone();
+    Ok(())
+}
+
+fn update(session: &str, update: v2::SessionUpdate) -> v2::UpdateSessionNotification {
+    v2::UpdateSessionNotification::new(session.to_owned(), update)
+}
+
+fn idle(stop_reason: Option<v2::StopReason>) -> v2::UpdateSessionNotification {
+    update(
+        SESSION,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new().stop_reason(stop_reason),
+        )),
+    )
+}
+
+async fn play_turn(
+    cx: ConnectionTo<Client>,
+    responder: Responder<v2::PromptResponse>,
+    steps: Vec<V2Step>,
+    (record, signals, cancelled): (
+        Arc<Mutex<Record>>,
+        mpsc::UnboundedSender<Signal>,
+        RunCancellation,
+    ),
+) -> Result<(), Error> {
+    // The prompt is taken before its turn plays, as v2 acknowledges it.
+    responder.respond(v2::PromptResponse::new("scripted-message"))?;
+    for step in steps {
+        match step {
+            V2Step::Update {
+                session,
+                update: body,
+            } => cx.send_notification(update(session.as_deref().unwrap_or(SESSION), *body))?,
+            V2Step::Running => cx.send_notification(update(
+                SESSION,
+                v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(
+                    v2::RunningStateUpdate::new(),
+                )),
+            ))?,
+            V2Step::Idle { stop_reason } => return cx.send_notification(idle(stop_reason)),
+            V2Step::Hang => {
+                let _ = signals.send(Signal::Waiting);
+                cancelled.cancelled().await;
+                return cx.send_notification(idle(Some(v2::StopReason::Cancelled)));
+            }
+            V2Step::Permission { title } => {
+                let answer = cx
+                    .send_request(v2::RequestPermissionRequest::new(
+                        SESSION.to_owned(),
+                        title,
+                        vec![
+                            v2::PermissionOption::new(
+                                "allow",
+                                "Allow",
+                                v2::PermissionOptionKind::AllowOnce,
+                            ),
+                            v2::PermissionOption::new(
+                                "reject",
+                                "Reject",
+                                v2::PermissionOptionKind::RejectOnce,
+                            ),
+                        ],
+                    ))
+                    .block_task()
+                    .await?;
+                record.lock().expect("script record").push_reply(
+                    serde_json::json!({"method": "session/request_permission", "result": answer}),
+                );
+            }
+        }
+    }
+    Err(fake_error("script turn has no idle step"))
+}
