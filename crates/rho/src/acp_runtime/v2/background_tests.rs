@@ -83,17 +83,12 @@ fn the_budget_names_what_still_ran() {
     background.observe(&state(true, &["toolu_1"]));
     assert_eq!(
         background.expired(start + BACKGROUND_BUDGET),
-        Expired::Budget {
-            still: vec![
-                "a turn the agent started on its own".to_owned(),
-                "command toolu_1".to_owned()
-            ]
-        }
+        Some("acp: background work budget of 10 min after the prompted turn is spent; stopping the agent with still running: a turn the agent started on its own, command toolu_1".to_owned())
     );
 
     let mut owed = Background::default();
     owed.observe(&state(true, &["toolu_1"]));
     owed.observe(&state(false, &[]));
     let deadline = owed.idle(start).unwrap();
-    assert_eq!(owed.expired(deadline), Expired::NoFollowUp);
+    assert_eq!(owed.expired(deadline), None);
 }

@@ -28,7 +28,7 @@
 
 use super::{
     ask_bridge::{self, AgentAsk},
-    background::{Background, Expired, BACKGROUND_BUDGET},
+    background::Background,
     setup,
     tool_calls::ToolCalls,
     updates,
@@ -50,7 +50,7 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    CliPrompt,
+    BackgroundWork, CliPrompt,
 };
 use agent_client_protocol::{
     v2::{schema as v2, ActiveSession},
@@ -76,11 +76,6 @@ enum Steer {
 }
 
 impl Steer {
-    /// No message is with the agent or waiting on it.
-    fn is_ready_or_off(&self) -> bool {
-        matches!(self, Self::Ready | Self::Off)
-    }
-
     fn take_refused(&mut self) -> Option<ParentMessage> {
         match std::mem::replace(self, Self::Ready) {
             Self::Refused(text) => Some(text),
@@ -123,6 +118,7 @@ pub(super) struct Turns<'a> {
     /// Who answers what the agent asks a person; `None` when nobody
     /// attends the run.
     pub(super) person: Option<&'a Person>,
+    pub(super) background_work: BackgroundWork,
 }
 
 /// The channels the connection's handlers feed a session's turns.
@@ -147,6 +143,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt_results,
         served,
         person,
+        background_work,
     } = context;
     let Incoming {
         updates,
@@ -175,9 +172,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     // Foreground work started since the last prompt was sent.
     let mut working = false;
     let mut background = Background::default();
-    // The prompted work is done: the run keeps the agent for its background
-    // work ([`Background`]).
-    let mut keeping = false;
+    // The last turn's reply while a turn the agent started on its own runs:
+    // the run's answer if that turn does not end well.
+    let mut kept_reply: Option<String> = None;
     let mut steer = if inbox.is_some() {
         Steer::Ready
     } else {
@@ -201,34 +198,35 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 steer.drop_undelivered(renderer, sink);
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
-            _ = async { match background.deadline() { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } }, if keeping && !cancelled_by_us => {
-                if let Expired::Budget { still } = background.expired(tokio::time::Instant::now()) {
-                    render(renderer, sink, AgentEvent::Notice(format!(
-                        "acp: background work budget of {} min after the prompted turn is spent; stopping the agent with still running: {}",
-                        BACKGROUND_BUDGET.as_secs() / 60,
-                        still.join(", "),
-                    )));
+            _ = async { match background.deadline() { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } }, if background.keeping() && !cancelled_by_us => {
+                if let Some(notice) = background.expired(tokio::time::Instant::now()) {
+                    render(renderer, sink, AgentEvent::Notice(notice));
                 }
                 match finish(inbox, &mut steer, renderer, sink) {
+                    // A message that came meanwhile goes as the next turn.
+                    Some(text) if !working => {
+                        next_turn(session, updates, sink, renderer, &mut background, text)?;
+                        awaiting = true;
+                    }
+                    // Only the budget expires while the agent works: it is
+                    // stopped mid-turn, and the message goes nowhere.
                     Some(text) => {
-                        next_turn(session, updates, sink, renderer, text)?;
-                        (awaiting, keeping) = (true, false);
-                        background.prompted();
-                    },
-                    None => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
+                        render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
+                        return Ok(kept(kept_reply, renderer, session_id));
+                    }
+                    None => return Ok(kept(kept_reply, renderer, session_id)),
                 }
             }
-            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steer, Steer::Ready) && (working || keeping) && !awaiting && !cancelled_by_us => match text {
+            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steer, Steer::Ready) && (working || background.keeping()) && !awaiting && !cancelled_by_us => match text {
                 // While the agent works on its own, it is steered as in any turn.
                 Some(text) if working => {
                     updates.prompt(session, vec![text.framed().into()])?;
                     steer = Steer::InFlight { text, late: false };
                 }
                 Some(text) => {
-                        next_turn(session, updates, sink, renderer, text)?;
-                        (awaiting, keeping) = (true, false);
-                        background.prompted();
-                    },
+                    next_turn(session, updates, sink, renderer, &mut background, text)?;
+                    awaiting = true;
+                }
                 None => steer = Steer::Off,
             },
             Some(ask) = asks_rx.recv() => {
@@ -287,24 +285,23 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 let idle = match notification.update {
                     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(_) | v2::StateUpdate::RequiresAction(_)) => {
                         // A turn the agent started on its own follows the last.
-                        if keeping && !working {
+                        if background.keeping() && !working {
                             sink.turn_replied(renderer.result_text());
+                            kept_reply = Some(renderer.result_text().to_owned());
                         }
                         working = true;
                         continue;
                     }
                     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)) if working => idle,
                     // Its background work changed while the run waits on it.
-                    v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(_)) if keeping => {
-                        if background.idle(tokio::time::Instant::now()).is_none() {
-                            match finish(inbox, &mut steer, renderer, sink) {
-                                Some(text) => {
-                        next_turn(session, updates, sink, renderer, text)?;
-                        (awaiting, keeping) = (true, false);
-                        background.prompted();
-                    },
-                                None => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
+                    v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(_)) if background.keeping() && !awaiting => {
+                        match after_idle(background_work, &mut background, inbox, &mut steer, renderer, sink) {
+                            AfterIdle::Keep => {}
+                            AfterIdle::Next(text) => {
+                                next_turn(session, updates, sink, renderer, &mut background, text)?;
+                                awaiting = true;
                             }
+                            AfterIdle::End => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
                         }
                         continue;
                     }
@@ -326,31 +323,42 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                 render(renderer, sink, AgentEvent::TurnEnded(end.reason));
                 working = false;
+                // A turn the agent started on its own that did not end well
+                // ends what the run kept it for, on the reply before it.
+                if let (Some(reply), false) = (&kept_reply, end.classification == TurnClassification::Success || cancelled_by_us) {
+                    render(renderer, sink, AgentEvent::Notice(format!("acp: a turn the agent started on its own ended {:?}; the run keeps the reply before it", end.classification)));
+                    let reply = reply.clone();
+                    steer.drop_undelivered(renderer, sink);
+                    if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
+                    return Ok(kept(Some(reply), renderer, session_id));
+                }
+                kept_reply = None;
                 if end.classification == TurnClassification::Success {
-                    // A steer still unanswered starts the next turn.
-                    if let Steer::InFlight { late, .. } = &mut steer {
-                        *late = true;
+                    // A prompt still unanswered starts the next turn, as one
+                    // the agent holds while a turn it started on its own runs.
+                    if awaiting {
                         sink.turn_replied(renderer.result_text());
                         continue;
                     }
-                    if let Some(text) = steer.take_refused() {
-                        next_turn(session, updates, sink, renderer, text)?;
-                        (awaiting, keeping) = (true, false);
+                    // A steer still unanswered starts the next turn: the
+                    // run prompted the agent again.
+                    if let Steer::InFlight { late, .. } = &mut steer {
+                        *late = true;
+                        sink.turn_replied(renderer.result_text());
                         background.prompted();
+                        continue;
                     }
-                    // Its background work may still report: the agent's
-                    // turns go on, and a parent message takes the inbox's arm.
-                    else if steer.is_ready_or_off() && background.idle(tokio::time::Instant::now()).is_some() {
-                        keeping = true;
-                    } else {
-                        match finish(inbox, &mut steer, renderer, sink) {
-                            Some(text) => {
-                        next_turn(session, updates, sink, renderer, text)?;
-                        (awaiting, keeping) = (true, false);
-                        background.prompted();
-                    },
-                            None => return Ok(DriverOutcome::ended(end.classification, renderer, session_id)),
+                    let next = match steer.take_refused() {
+                        Some(text) => AfterIdle::Next(text),
+                        None => after_idle(background_work, &mut background, inbox, &mut steer, renderer, sink),
+                    };
+                    match next {
+                        AfterIdle::Keep => {}
+                        AfterIdle::Next(text) => {
+                            next_turn(session, updates, sink, renderer, &mut background, text)?;
+                            awaiting = true;
                         }
+                        AfterIdle::End => return Ok(DriverOutcome::ended(end.classification, renderer, session_id)),
                     }
                     continue;
                 }
@@ -362,21 +370,60 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             Some(event) = events_rx.recv() => render(renderer, sink, event),
             _ = session.connection().incoming_closed() => {
                 steer.drop_undelivered(renderer, sink);
+                // What the run kept the agent for is lost, not its answer.
+                if background.keeping() && !awaiting {
+                    render(renderer, sink, AgentEvent::Notice("acp: the agent closed the connection while the run waited on its background work".into()));
+                    return Ok(kept(kept_reply, renderer, session_id));
+                }
                 return Err(error("acp: connection closed before the turn ended"));
             }
         }
     }
 }
 
-/// Sends `text` as the next turn. The reply of the turn that ended is the
-/// host's too; the run's answer will be the last turn's.
+/// What the run does at an idle with nothing of its own outstanding.
+enum AfterIdle {
+    /// Keep the agent: its background work may still report.
+    Keep,
+    /// Send the parent's message as the next turn.
+    Next(ParentMessage),
+    /// The run ends.
+    End,
+}
+
+fn after_idle(
+    background_work: BackgroundWork,
+    background: &mut Background,
+    inbox: &mut Option<ParentMessageInbox>,
+    steer: &mut Steer,
+    renderer: &mut EventRenderer,
+    sink: &mut StatusSink,
+) -> AfterIdle {
+    let keep = match background_work {
+        BackgroundWork::Await => background.idle(tokio::time::Instant::now()).is_some(),
+        BackgroundWork::Leave => false,
+    };
+    if keep {
+        return AfterIdle::Keep;
+    }
+    match finish(inbox, steer, renderer, sink) {
+        Some(text) => AfterIdle::Next(text),
+        None => AfterIdle::End,
+    }
+}
+
+/// Sends `text` as the next turn, which ends what the run kept the agent
+/// for. The reply of the turn that ended is the host's too; the run's
+/// answer will be the last turn's.
 fn next_turn(
     session: &ActiveSession<Agent>,
     updates: &Updates,
     sink: &mut StatusSink,
     renderer: &EventRenderer,
+    background: &mut Background,
     text: ParentMessage,
 ) -> Result<(), Error> {
+    background.prompted();
     sink.turn_replied(renderer.result_text());
     updates.prompt(session, vec![text.framed().into()])?;
     connection::delivered(sink, text, Delivered::NextTurn);
@@ -403,4 +450,14 @@ fn finish(
         inbox.seal();
     }
     None
+}
+
+/// The run's outcome once it stops keeping the agent: the reply before a
+/// turn the agent started on its own that is cut short, else the last.
+fn kept(kept_reply: Option<String>, renderer: &EventRenderer, session_id: String) -> DriverOutcome {
+    let mut outcome = DriverOutcome::ended(TurnClassification::Success, renderer, session_id);
+    if let Some(reply) = kept_reply {
+        outcome.result_text = reply;
+    }
+    outcome
 }

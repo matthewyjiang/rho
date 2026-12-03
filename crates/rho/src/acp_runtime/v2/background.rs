@@ -33,11 +33,13 @@ pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(600);
 /// 40 times the largest gap measured (0.75 s), for a slow first output.
 pub(super) const FOLLOW_UP_WAIT: Duration = Duration::from_secs(30);
 
-/// The root session's background work, as its states report it.
+/// The root session's background work, as its states report it. The run
+/// keeps the agent from the first idle at which work may still report
+/// ([`Self::idle`]) until it prompts the agent again ([`Self::prompted`]).
 #[derive(Default)]
 pub(super) struct Background {
-    /// The latest list, each item described.
-    listed: Vec<String>,
+    /// The latest list.
+    listed: Vec<Item>,
     /// The session's latest state is foreground work.
     running: bool,
     /// An item ended since the last turn started: the agent may start a
@@ -47,13 +49,25 @@ pub(super) struct Background {
     follow_up: Option<Instant>,
 }
 
-/// Why the run stops keeping the agent.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Expired {
-    /// No turn came to report the work that ended.
-    NoFollowUp,
-    /// The work outlived [`BACKGROUND_BUDGET`]; what still ran.
-    Budget { still: Vec<String> },
+/// One piece of listed work, by the entity the agent names it by. Its
+/// `_meta` is left out: an update that changes it is the same work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Item {
+    Command(String),
+    ToolCall(String),
+    Subagent(String),
+    Other(String),
+}
+
+impl std::fmt::Display for Item {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Command(id) => write!(f, "command {id}"),
+            Self::ToolCall(id) => write!(f, "tool call {id}"),
+            Self::Subagent(id) => write!(f, "subagent {id}"),
+            Self::Other(kind) => write!(f, "{kind} work"),
+        }
+    }
 }
 
 impl Background {
@@ -70,11 +84,11 @@ impl Background {
         }
         self.running = running;
         // An agent that reports no list is not known to run anything.
-        let listed: Vec<String> = state
+        let listed: Vec<Item> = state
             .background()
             .unwrap_or_default()
             .iter()
-            .map(describe)
+            .map(item)
             .collect();
         if self.listed.iter().any(|item| !listed.contains(item)) {
             self.owed = true;
@@ -97,6 +111,11 @@ impl Background {
         self.deadline()
     }
 
+    /// The run keeps the agent for work that may still report.
+    pub(super) fn keeping(&self) -> bool {
+        self.budget.is_some()
+    }
+
     /// When the run stops keeping the agent, unless the agent goes on.
     pub(super) fn deadline(&self) -> Option<Instant> {
         match (self.budget, self.follow_up) {
@@ -105,17 +124,28 @@ impl Background {
         }
     }
 
-    /// Why the run stops at `now`, its [`Self::deadline`].
-    pub(super) fn expired(&self, now: Instant) -> Expired {
-        if self.budget.is_some_and(|budget| now >= budget) {
-            let turn = self
-                .running
-                .then(|| "a turn the agent started on its own".to_owned());
-            return Expired::Budget {
-                still: turn.into_iter().chain(self.listed.clone()).collect(),
-            };
+    /// The notice that the run stops at `now`, its [`Self::deadline`],
+    /// because the budget is spent, naming what still ran; `None` when it
+    /// stops because no turn came to report the work that ended.
+    pub(super) fn expired(&self, now: Instant) -> Option<String> {
+        if self.budget.is_none_or(|budget| now < budget) {
+            return None;
         }
-        Expired::NoFollowUp
+        let turn = self
+            .running
+            .then(|| "a turn the agent started on its own".to_owned());
+        let still: Vec<String> = turn
+            .into_iter()
+            .chain(self.listed.iter().map(Item::to_string))
+            .collect();
+        let still = match still.is_empty() {
+            true => "the report of work that ended".to_owned(),
+            false => still.join(", "),
+        };
+        Some(format!(
+            "acp: background work budget of {} min after the prompted turn is spent; stopping the agent with still running: {still}",
+            BACKGROUND_BUDGET.as_secs() / 60,
+        ))
     }
 
     /// The run prompted the agent: what it waited on starts over.
@@ -125,13 +155,13 @@ impl Background {
     }
 }
 
-fn describe(work: &v2::BackgroundWork) -> String {
+fn item(work: &v2::BackgroundWork) -> Item {
     match work {
-        v2::BackgroundWork::Terminal(terminal) => format!("command {}", terminal.terminal_id),
-        v2::BackgroundWork::ToolCall(call) => format!("tool call {}", call.tool_call_id),
-        v2::BackgroundWork::Subagent(subagent) => format!("subagent {}", subagent.session_id),
-        v2::BackgroundWork::Other(other) => format!("{} work", other.kind),
-        _ => "background work".to_owned(),
+        v2::BackgroundWork::Terminal(terminal) => Item::Command(terminal.terminal_id.to_string()),
+        v2::BackgroundWork::ToolCall(call) => Item::ToolCall(call.tool_call_id.to_string()),
+        v2::BackgroundWork::Subagent(subagent) => Item::Subagent(subagent.session_id.to_string()),
+        v2::BackgroundWork::Other(other) => Item::Other(other.kind.clone()),
+        _ => Item::Other("background".to_owned()),
     }
 }
 

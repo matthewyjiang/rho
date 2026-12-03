@@ -16,7 +16,7 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    CliPrompt,
+    BackgroundWork, CliPrompt,
 };
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
@@ -131,6 +131,8 @@ pub(super) struct DriverContext<'a> {
     /// Taken by the prompt that carries them, so an agent process that
     /// never prompted leaves them for the next.
     pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    /// What the run does with work the agent leaves running (v2 only).
+    pub(super) background_work: BackgroundWork,
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
@@ -152,6 +154,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        background_work,
     } = context;
     let attendance = Attendance::of(person);
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -241,7 +244,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
@@ -447,7 +450,7 @@ async fn turns<P: AcpAgentPolicy>(
                         render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
                     }
                     if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
-                    return Ok(DriverOutcome { classification, session_id: Some(session_id), result_text: renderer.result_text().to_owned(), turns: renderer.turns() });
+                    return Ok(DriverOutcome::ended(classification, renderer, session_id));
                 }
                 _ => return Err(error("acp: unhandled session message")),
             },
