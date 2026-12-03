@@ -482,6 +482,7 @@ auth = "xai-oauth"
             Some(SessionEvent::StartedSessionDefaults(
                 StartedSessionDefaults {
                     permission_mode: Some(PermissionMode::Auto),
+                    runtime: None,
                     model: Some(configured),
                 }
             )),

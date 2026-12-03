@@ -59,6 +59,7 @@ fn every_session_event_round_trips_through_its_wire_form() {
         (
             SessionEvent::StartedSessionDefaults(StartedSessionDefaults {
                 permission_mode: Some(PermissionMode::Auto),
+                runtime: None,
                 model: Some(ModelRef {
                     provider: "openai".into(),
                     model: "gpt-5".into(),
@@ -68,6 +69,21 @@ fn every_session_event_round_trips_through_its_wire_form() {
                 "type": "started_session_defaults",
                 "permission_mode": "auto",
                 "model": {"provider": "openai", "model": "gpt-5"},
+            }),
+        ),
+        (
+            SessionEvent::StartedSessionDefaults(StartedSessionDefaults {
+                permission_mode: None,
+                runtime: Some(crate::methods::AgentRuntime::ClaudeCli),
+                model: Some(ModelRef {
+                    provider: "claude-code".into(),
+                    model: "opus".into(),
+                }),
+            }),
+            json!({
+                "type": "started_session_defaults",
+                "runtime": "claude-cli",
+                "model": {"provider": "claude-code", "model": "opus"},
             }),
         ),
         (

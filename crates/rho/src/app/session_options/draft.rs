@@ -125,7 +125,8 @@ impl Setting {
             | wire::SessionChange::RewindWorkspace { .. }
             // The started sessions' settings, not this session's.
             | wire::SessionChange::StartedSessionPermissionMode { .. }
-            | wire::SessionChange::StartedSessionModel { .. } => None,
+            | wire::SessionChange::StartedSessionModel { .. }
+            | wire::SessionChange::StartedSessionRuntime { .. } => None,
             // `SessionChange` is non-exhaustive; nothing else is a setting.
             _ => None,
         }

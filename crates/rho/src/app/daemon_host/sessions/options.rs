@@ -133,6 +133,7 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
         StartedSessions::Unreadable(_) => {
             return wire::StartedSessionDefaults {
                 permission_mode: Some(wire::PermissionMode::Unknown),
+                runtime: None,
                 model: None,
             }
         }
@@ -142,6 +143,7 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
             StartedMode::Known(mode) => (*mode).into(),
             StartedMode::Unknown(_) => wire::PermissionMode::Unknown,
         }),
+        runtime: None,
         model: model
             .as_ref()
             .map(|StartedModel { provider, model }| wire::ModelRef {

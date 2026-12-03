@@ -175,7 +175,8 @@ pub enum SessionCapability {
     /// Start rho's subagents and sessions, and choose what the sessions it
     /// starts open with ([`super::SessionChange::AgentCatalog`],
     /// [`super::SessionChange::StartedSessionPermissionMode`],
-    /// [`super::SessionChange::StartedSessionModel`]).
+    /// [`super::SessionChange::StartedSessionModel`],
+    /// [`super::SessionChange::StartedSessionRuntime`]).
     Delegation,
     /// Reload its MCP servers ([`super::SESSION_MCP_RELOAD`]).
     McpReload,

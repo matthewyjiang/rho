@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::SessionEvent;
+use crate::methods::{AgentRuntime, SessionEvent};
 
 // Covers: every change's wire form (the `kind` tag and snake_case names)
 // round-trips, which ACP's set_mode/set_config_option and the TUI's
@@ -79,6 +79,27 @@ fn every_session_change_round_trips_through_its_wire_form() {
         (
             SessionChange::StartedSessionModel { model: None },
             json!({"kind": "started_session_model"}),
+        ),
+        (
+            SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::ClaudeCli,
+                model: Some(ModelRef {
+                    provider: "claude-code".into(),
+                    model: "opus".into(),
+                }),
+            },
+            json!({
+                "kind": "started_session_runtime",
+                "runtime": "claude-cli",
+                "model": {"provider": "claude-code", "model": "opus"},
+            }),
+        ),
+        (
+            SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::Antigravity,
+                model: None,
+            },
+            json!({"kind": "started_session_runtime", "runtime": "antigravity"}),
         ),
     ];
     for (change, wire) in cases {

@@ -371,6 +371,7 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
     let invalid = Err(wire::ErrorCode::InvalidParams.code());
     let chosen = |permission_mode, model| wire::StartedSessionDefaults {
         permission_mode,
+        runtime: None,
         model,
     };
     let plan = Some(wire::PermissionMode::Plan);
