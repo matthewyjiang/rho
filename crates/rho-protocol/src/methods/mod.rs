@@ -95,6 +95,7 @@
 //! | [`BROWSER_NAVIGATE`] | [`BrowserNavigateParams`] | [`BrowserNavigateResponse`] |
 //! | [`BROWSER_TAB`] | [`BrowserTabParams`] | [`BrowserTabResponse`] |
 //! | [`BROWSER_CONTROL`] | [`BrowserControlParams`] | [`BrowserControlResponse`] |
+//! | [`BROWSER_VIEWPORT`] | [`BrowserViewportParams`] | [`BrowserViewportResponse`] |
 //! | [`BROWSER_CLOSE`] | [`BrowserCloseParams`] | [`BrowserCloseResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
@@ -504,6 +505,7 @@ protocol! {
         BrowserNavigate = BROWSER_NAVIGATE: BrowserNavigateParams => BrowserNavigateResponse,
         BrowserTabMethod = BROWSER_TAB: BrowserTabParams => BrowserTabResponse,
         BrowserControl = BROWSER_CONTROL: BrowserControlParams => BrowserControlResponse,
+        BrowserViewportMethod = BROWSER_VIEWPORT: BrowserViewportParams => BrowserViewportResponse,
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
     }
     notifications {

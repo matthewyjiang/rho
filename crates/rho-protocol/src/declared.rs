@@ -148,6 +148,7 @@ const NEEDS_ANSWER: &[&str] = &[
     BROWSER_INPUT,
     BROWSER_NAVIGATE,
     BROWSER_TAB,
+    BROWSER_VIEWPORT,
     // A put can point a provider profile's `base_url` somewhere new while
     // its saved key stays, and the next session sends the key there.
     CONFIG_TABLE_SET,

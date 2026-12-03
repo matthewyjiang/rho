@@ -465,6 +465,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (BROWSER_INPUT, None, CAPABILITY_REQUIRED),
                 (BROWSER_NAVIGATE, None, CAPABILITY_REQUIRED),
                 (BROWSER_TAB, None, CAPABILITY_REQUIRED),
+                (BROWSER_VIEWPORT, None, CAPABILITY_REQUIRED),
                 (
                     BROWSER_WATCH,
                     Some(watch_params()),

@@ -167,8 +167,8 @@ error_codes! {
         /// try again.
         ModelRequired = -32053,
         /// The agent drives the session's browser, so a person's input
-        /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
-        /// the browser over first with `rho/browser/control`.
+        /// (`rho/browser/input`, `navigate`, `tab` or `viewport`) was
+        /// refused. Take the browser over first with `rho/browser/control`.
         NotDriver = -32032,
         /// No model request is taking input.
         NotSteerable = -32005,
