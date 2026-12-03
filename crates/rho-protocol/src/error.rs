@@ -145,6 +145,10 @@ error_codes! {
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.
         HandshakeRequired = -32000,
+        /// A host call's work on the daemon's machine failed, as making a
+        /// folder the daemon may not write: `message` says why, for people.
+        /// Nothing was changed beyond what the message says.
+        HostCallFailed = -32077,
         /// The session has no open input request with that id: another
         /// client answered it first, or the turn withdrew it, as when the
         /// turn was cancelled (#1660).

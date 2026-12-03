@@ -12,7 +12,7 @@ use std::{fmt, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{CompactionCounts, MessageId, SessionId};
+use super::{is_zero, CompactionCounts, MessageId, SessionId};
 
 /// List a loaded session's conversation tree, between its turns, and the
 /// workspace checkpoint of each turn. An unloaded session is
@@ -577,8 +577,4 @@ pub enum RewoundConversation {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
-}
-
-fn is_zero(count: &u32) -> bool {
-    *count == 0
 }

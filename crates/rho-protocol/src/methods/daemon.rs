@@ -239,6 +239,10 @@ pub enum DaemonFeature {
     /// name it answers [`super::HOST_INFO`] with
     /// [`crate::ErrorCode::MethodNotFound`] and opens no stream.
     Host,
+    /// It serves the `rho/fs/*` host calls, such as [`super::FS_READ`]. A
+    /// daemon that does not name it answers them with
+    /// [`crate::ErrorCode::MethodNotFound`].
+    HostFs,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

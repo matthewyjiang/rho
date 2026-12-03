@@ -26,7 +26,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SessionId;
+use super::{is_zero, SessionId};
 
 /// Watch one of a session's tabs: the response names the watch and the
 /// viewport frames are drawn at, then [`BROWSER_FRAME`] notifications
@@ -609,10 +609,6 @@ impl BrowserModifiers {
 
 fn is_false(value: &bool) -> bool {
     !value
-}
-
-fn is_zero(value: &u32) -> bool {
-    *value == 0
 }
 
 /// Result of [`BROWSER_INPUT`].

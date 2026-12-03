@@ -109,6 +109,7 @@ mod server_calls;
 mod server_codec;
 mod server_connection;
 mod server_host;
+mod server_host_fs;
 mod server_outbox;
 mod server_read;
 mod server_route;
@@ -140,6 +141,7 @@ pub use server::Service;
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_host::{Caller, HostService};
+pub use server_host_fs::FsService;
 pub use server_settings::SettingsService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,

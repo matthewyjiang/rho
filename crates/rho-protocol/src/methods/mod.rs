@@ -133,6 +133,8 @@ mod config;
 mod config_table;
 mod daemon;
 mod event;
+mod fs;
+mod git_head;
 mod grant;
 mod hooks_config;
 mod hooks_file;
@@ -176,6 +178,8 @@ pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
 pub use event::*;
+pub use fs::*;
+pub use git_head::*;
 pub use grant::*;
 pub use hooks_config::*;
 pub use hooks_file::*;
@@ -515,6 +519,12 @@ protocol! {
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
         HostStreamClose = HOST_STREAM_CLOSE: HostStreamCloseParams => HostStreamCloseResponse,
+        FsLook = FS_LOOK: FsLookParams => FsLookResponse,
+        FsFiles = FS_FILES: FsFilesParams => FsFilesResponse,
+        FsReadMethod = FS_READ: FsReadParams => FsRead,
+        FsIsFile = FS_IS_FILE: FsIsFileParams => FsIsFileResponse,
+        FsMakeFolder = FS_MAKE_FOLDER: FsMakeFolderParams => FsMakeFolderResponse,
+        FsRemoveEmptyFolder = FS_REMOVE_EMPTY_FOLDER: FsRemoveEmptyFolderParams => FsRemoveEmptyFolderResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.
@@ -528,4 +538,10 @@ protocol! {
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
     }
+}
+
+/// Whether a count is zero, for `skip_serializing_if` on a count that
+/// defaults to it.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
