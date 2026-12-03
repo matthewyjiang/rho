@@ -8,27 +8,33 @@
 //! snapshot a session sends as it sets up, ends nothing. Updates of other
 //! sessions, such as the agent's own subagents, are not followed here.
 //!
+//! The agent's answers to prompts are read in order with its updates
+//! ([`Inbound`]), so a turn knows which `idle` came before an answer.
+//!
 //! A parent message that arrives while the turn works is steered into it
 //! as another `session/prompt`: the agent inserts a prompt into the turn it
 //! is busy with, answers once it did, and ends both with the turn's one
 //! `idle` (claude-agent-acp 0.114.0, recorded in the attended wire check).
 //! A steer the agent took only after that `idle` starts a turn of its own,
-//! so an `idle` while a prompt is unanswered ends only the turn before it.
-//! A steer the agent refuses goes as the next turn.
+//! so an `idle` while a prompt is unanswered ends only the turn before it,
+//! and the steer counts as the next turn however its answer and the new
+//! turn's `running` are ordered. A steer the agent refuses goes as the next
+//! turn.
 
 use super::{
-    asks::{self, AgentAsk},
+    ask_bridge::{self, AgentAsk},
     setup,
     tool_calls::ToolCalls,
     updates,
     updates::TurnEnd,
-    v1_options, Updates,
+    v1_options, Inbound, Updates,
 };
 use crate::acp_runtime::{
     agent_tools::Served,
-    asks::Asker,
+    asks::{settle, Asker},
     connection,
-    driver::{mark_rejected, render, Deciders, DriverOutcome, CANCEL_DRAIN_BUDGET},
+    deciders::Deciders,
+    driver::{render, DriverOutcome, CANCEL_DRAIN_BUDGET},
     handshake::error,
     person::Person,
     policy::AcpAgentPolicy,
@@ -41,20 +47,53 @@ use crate::cli_runtime::{
     CliPrompt,
 };
 use agent_client_protocol::{
-    v1::schema as v1,
     v2::{schema as v2, ActiveSession},
     Agent, Error,
 };
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_tools::cancellation::RunCancellation;
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Mutex};
+use std::{collections::HashSet, sync::Mutex};
 use tokio::sync::mpsc;
 
-/// The agent's answer to a prompt: that it took it, or why not.
-type Ack = Pin<Box<dyn Future<Output = Result<v2::PromptResponse, Error>> + Send>>;
+/// Steering for one session: at most one parent message is with the agent
+/// or waiting on it, so messages keep their order.
+enum Steer {
+    /// No inbox, or it closed.
+    Off,
+    /// Ready for the next parent message.
+    Ready,
+    /// Sent into the turn as a `session/prompt`, until the agent answers
+    /// it. `late` once the turn it was sent into ended.
+    InFlight { text: ParentMessage, late: bool },
+    /// The agent refused it; it goes as the next turn.
+    Refused(ParentMessage),
+}
 
-fn send(session: &ActiveSession<Agent>, prompt: Vec<v2::ContentBlock>) -> Ack {
-    Box::pin(session.send_prompt_blocks(prompt).block_task())
+impl Steer {
+    fn take_refused(&mut self) -> Option<ParentMessage> {
+        match std::mem::replace(self, Self::Ready) {
+            Self::Refused(text) => Some(text),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+
+    /// Tells the parent of the message the agent has not taken, which no
+    /// turn will carry now the run ends.
+    fn drop_undelivered(&mut self, renderer: &mut EventRenderer, sink: &mut StatusSink) {
+        match std::mem::replace(self, Self::Off) {
+            Self::InFlight { text, .. } | Self::Refused(text) => {
+                render(
+                    renderer,
+                    sink,
+                    AgentEvent::Notice(text.undelivered_notice().into()),
+                );
+            }
+            Self::Off | Self::Ready => {}
+        }
+    }
 }
 
 /// What a v2 session's turns read and write: the parts of a
@@ -103,7 +142,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         asks: asks_rx,
         events: events_rx,
     } = incoming;
-    let deciders = Deciders { policy, served };
+    let deciders = Deciders::new(policy, served);
     let mut tool_calls = ToolCalls::default();
     // Ids only, for the session lifetime, as on v1.
     let mut rejected = HashSet::new();
@@ -114,17 +153,21 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     updates.prompting();
     let prompt_results = prompt_results.take();
     let first = connection::v2_blocks(connection::first_prompt(prompt, prompt_results.as_ref()));
-    let mut ack = Some(send(session, first));
+    updates.prompt(session, first)?;
     connection::prompt_sent(sink, prompt_results, &session_id);
+    // A turn's own prompt is unanswered. At most one prompt is: a steer
+    // goes only once the turn's prompt was answered, and the next turn's
+    // only once no steer is in flight.
+    let mut awaiting = true;
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
     // Foreground work started since the last prompt was sent.
     let mut working = false;
-    // A parent message steered into the turn, until the agent takes it.
-    let mut steer: Option<(ParentMessage, Ack)> = None;
-    // A steer the agent refused, which goes as the next turn.
-    let mut refused: Option<ParentMessage> = None;
-    let mut steering = inbox.is_some();
+    let mut steer = if inbox.is_some() {
+        Steer::Ready
+    } else {
+        Steer::Off
+    };
     loop {
         tokio::select! {
             biased;
@@ -140,51 +183,61 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 if working {
                     render(renderer, sink, AgentEvent::Notice("acp: session/cancel did not end the turn within shutdown grace budget 200 ms; terminating agent".into()));
                 }
+                steer.drop_undelivered(renderer, sink);
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
-            took = async { match ack.as_mut() { Some(ack) => ack.await, None => std::future::pending().await } } => {
-                ack = None;
-                match took {
-                    Ok(_) => {}
-                    // A cancel can drop a prompt the agent had not taken yet.
-                    Err(_) if cancelled_by_us => return Ok(DriverOutcome::stopped(renderer, Some(session_id))),
-                    Err(refused) => return Err(error(format!("acp: session/prompt: {refused}"))),
-                }
-            }
-            took = async { match steer.as_mut() { Some((_, ack)) => ack.await, None => std::future::pending().await } } => {
-                let (text, _) = steer.take().expect("a steer in flight");
-                match took {
-                    // Taken after the turn it was sent into ended, it
-                    // started a turn of its own.
-                    Ok(_) if working => connection::delivered(sink, text, Delivered::Steered),
-                    Ok(_) => connection::delivered(sink, text, Delivered::NextTurn),
-                    Err(_) if cancelled_by_us => render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into())),
-                    Err(source) => {
-                        render(renderer, sink, AgentEvent::Notice(format!("acp: the agent refused a steering session/prompt: {source}; sending the message as the next turn")));
-                        // The turn it was sent into already ended, waiting
-                        // for it: it goes now.
-                        if working {
-                            refused = Some(text);
-                        } else {
-                            ack = Some(send(session, vec![text.framed().into()]));
-                            connection::delivered(sink, text, Delivered::NextTurn);
-                        }
-                    }
-                }
-            }
-            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if steering && working && ack.is_none() && steer.is_none() && refused.is_none() && !cancelled_by_us => match text {
+            text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steer, Steer::Ready) && working && !awaiting && !cancelled_by_us => match text {
                 Some(text) => {
-                    let ack = send(session, vec![text.framed().into()]);
-                    steer = Some((text, ack));
+                    updates.prompt(session, vec![text.framed().into()])?;
+                    steer = Steer::InFlight { text, late: false };
                 }
-                None => steering = false,
+                None => steer = Steer::Off,
             },
             Some(ask) = asks_rx.recv() => {
                 let asker = Asker { person, cancellation, cancelled_by_us };
-                pending_asks.extend(asks::answer(ask, &deciders, asker, &mut rejected)?);
+                pending_asks.extend(ask_bridge::answer(ask, &deciders, asker, &mut rejected)?);
             }
-            Some(settled) = pending_asks.next() => crate::acp_runtime::asks::settle(settled, policy, &mut rejected)?,
-            Some(notification) = updates.next() => {
+            Some(settled) = pending_asks.next() => settle(settled, policy, &mut rejected)?,
+            Some(inbound) = updates.next() => {
+                let notification = match inbound {
+                    Inbound::Update(notification) => *notification,
+                    Inbound::Took(took) => {
+                        if let Steer::InFlight { .. } = steer {
+                            let Steer::InFlight { text, late } = std::mem::replace(&mut steer, Steer::Ready) else { unreachable!() };
+                            match took {
+                                Ok(_) if !late => connection::delivered(sink, text, Delivered::Steered),
+                                // Taken after the turn it was sent into
+                                // ended, it started a turn of its own.
+                                Ok(_) => connection::delivered(sink, text, Delivered::NextTurn),
+                                Err(_) if cancelled_by_us => render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into())),
+                                Err(source) => {
+                                    render(renderer, sink, AgentEvent::Notice(format!("acp: the agent refused a steering session/prompt: {source}; sending the message as the next turn")));
+                                    if !late {
+                                        steer = Steer::Refused(text);
+                                    } else {
+                                        // The turn it was sent into ended
+                                        // waiting for it: it goes now.
+                                        updates.prompt(session, vec![text.framed().into()])?;
+                                        awaiting = true;
+                                        connection::delivered(sink, text, Delivered::NextTurn);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        awaiting = false;
+                        match took {
+                            Ok(_) => {}
+                            // A cancel can drop a prompt the agent had not taken yet.
+                            Err(_) if cancelled_by_us => {
+                                steer.drop_undelivered(renderer, sink);
+                                return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
+                            }
+                            Err(refused) => return Err(error(format!("acp: session/prompt: {refused}"))),
+                        }
+                        continue;
+                    }
+                };
                 if notification.session_id.to_string() != session_id {
                     continue;
                 }
@@ -201,16 +254,10 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         setup::check_mode(&v1_options(&update.config_options), required.as_ref())?;
                         continue;
                     }
-                    v2::SessionUpdate::ToolCallUpdate(call) => {
-                        let mut update = tool_calls.v1(&call);
-                        mark_rejected(&mut update, &rejected);
-                        show(update, &deciders, renderer, sink);
-                        continue;
-                    }
                     update => {
-                        match updates::rendered(&update) {
+                        match updates::rendered(&update, &mut tool_calls) {
                             None => {}
-                            Some(Ok(update)) => show(update, &deciders, renderer, sink),
+                            Some(Ok(update)) => deciders.show(update, &rejected, renderer, sink),
                             Some(Err(source)) => render(renderer, sink, AgentEvent::Notice(source.to_string())),
                         }
                         continue;
@@ -222,24 +269,24 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 working = false;
                 if end.classification == TurnClassification::Success {
                     // A steer still unanswered starts the next turn.
-                    if steer.is_some() {
+                    if let Steer::InFlight { late, .. } = &mut steer {
+                        *late = true;
                         sink.turn_replied(renderer.result_text());
                         continue;
                     }
                     // Atomic with sends: a racing message either becomes the
                     // next turn or is rejected.
-                    if let Some(text) = refused.take().or_else(|| inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close)) {
+                    if let Some(text) = steer.take_refused().or_else(|| inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close)) {
                         // The run's answer is the last turn's reply; the host keeps this one too.
                         sink.turn_replied(renderer.result_text());
-                        ack = Some(send(session, vec![text.framed().into()]));
+                        updates.prompt(session, vec![text.framed().into()])?;
+                        awaiting = true;
                         connection::delivered(sink, text, Delivered::NextTurn);
                         continue;
                     }
                 }
                 // It was waiting for a turn that will not come.
-                for text in refused.take().into_iter().chain(steer.take().map(|(text, _)| text)) {
-                    render(renderer, sink, AgentEvent::Notice(text.undelivered_notice().into()));
-                }
+                steer.drop_undelivered(renderer, sink);
                 if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
                 return Ok(DriverOutcome {
                     classification: end.classification,
@@ -249,33 +296,10 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 });
             }
             Some(event) = events_rx.recv() => render(renderer, sink, event),
-            _ = session.connection().incoming_closed() => return Err(error("acp: connection closed before the turn ended")),
+            _ = session.connection().incoming_closed() => {
+                steer.drop_undelivered(renderer, sink);
+                return Err(error("acp: connection closed before the turn ended"));
+            }
         }
     }
-}
-
-/// Renders `update`, a v2 update in v1 form, with the status its policy
-/// reads off it, such as a rate limit in a usage update's `_meta`. The run's
-/// tools hear it first; a call of one of them draws its own card, so the
-/// agent's is held back, as on v1.
-fn show<P: AcpAgentPolicy>(
-    update: v1::SessionUpdate,
-    deciders: &Deciders<'_, P>,
-    renderer: &mut EventRenderer,
-    sink: &mut StatusSink,
-) {
-    let status = deciders
-        .policy
-        .lock()
-        .expect("ACP policy")
-        .status_effects(&update);
-    for effect in status {
-        sink.apply_effect(effect);
-    }
-    let served = deciders.hear(&update);
-    let event = match update {
-        v1::SessionUpdate::ToolCall(call) if served => AgentEvent::ServedToolCall(Box::new(call)),
-        update => AgentEvent::from(update),
-    };
-    render(renderer, sink, event);
 }

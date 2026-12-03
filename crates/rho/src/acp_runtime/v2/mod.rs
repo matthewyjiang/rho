@@ -13,11 +13,11 @@
 //!   ([`turns`]).
 //!
 //! What the client renders is in [`updates`] and [`tool_calls`]; what the
-//! agent asks is decided as on v1 ([`asks`]).
+//! agent asks is decided as on v1 ([`ask_bridge`]).
 //!
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
-mod asks;
+mod ask_bridge;
 mod options;
 mod setup;
 mod tool_calls;
@@ -37,7 +37,7 @@ use agent_client_protocol::{
     v2::{schema as v2, ConnectionTo, SessionSetup},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
 };
-use asks::AgentAsk;
+use ask_bridge::AgentAsk;
 use options::v1_options;
 use serde::{de::DeserializeOwned, Serialize};
 use setup::Initialized;
@@ -54,11 +54,22 @@ pub(super) enum Driven {
     AgentSpeaksV1,
 }
 
-/// The session updates the agent sent, in order, less those the session's
+/// What the agent sent a session, in the order it sent it: its updates, and
+/// its answers to the turns' prompts. One stream, so a turn reads an answer
+/// after the updates that came before it, such as the `idle` that ended a
+/// turn before the agent took a prompt steered into it.
+enum Inbound {
+    Update(Box<v2::UpdateSessionNotification>),
+    /// The answer to a `session/prompt`: that the agent took it, or why not.
+    Took(Result<v2::PromptResponse, Error>),
+}
+
+/// What the agent sent, in order ([`Inbound`]), less what the session's
 /// setup already read past.
 struct Updates {
-    rx: mpsc::UnboundedReceiver<v2::UpdateSessionNotification>,
-    queued: VecDeque<v2::UpdateSessionNotification>,
+    tx: mpsc::UnboundedSender<Inbound>,
+    rx: mpsc::UnboundedReceiver<Inbound>,
+    queued: VecDeque<Inbound>,
 }
 
 impl Updates {
@@ -67,12 +78,13 @@ impl Updates {
     /// and the latest list wins, so it is dropped; the rest waits for the
     /// turn.
     fn answered(&mut self) {
-        while let Ok(notification) = self.rx.try_recv() {
+        while let Ok(inbound) = self.rx.try_recv() {
             if !matches!(
-                notification.update,
-                v2::SessionUpdate::ConfigOptionUpdate(_)
+                &inbound,
+                Inbound::Update(notification)
+                    if matches!(notification.update, v2::SessionUpdate::ConfigOptionUpdate(_))
             ) {
-                self.queued.push_back(notification);
+                self.queued.push_back(inbound);
             }
         }
     }
@@ -81,17 +93,39 @@ impl Updates {
     /// so far is of work before that prompt, so it is dropped. A config
     /// update since the last setup answer is newer than it, and is kept.
     fn prompting(&mut self) {
-        while let Ok(notification) = self.rx.try_recv() {
-            self.queued.push_back(notification);
+        while let Ok(inbound) = self.rx.try_recv() {
+            self.queued.push_back(inbound);
         }
-        self.queued.retain(|notification| {
-            !matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
+        self.queued.retain(|inbound| {
+            !matches!(
+                inbound,
+                Inbound::Update(notification)
+                    if matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
+            )
         });
     }
 
-    async fn next(&mut self) -> Option<v2::UpdateSessionNotification> {
+    /// Sends `prompt` on `session`; its answer arrives in order, as
+    /// [`Inbound::Took`].
+    fn prompt(
+        &self,
+        session: &agent_client_protocol::v2::ActiveSession<Agent>,
+        prompt: Vec<v2::ContentBlock>,
+    ) -> Result<(), Error> {
+        let tx = self.tx.clone();
+        // Called as the dispatch loop reads the answer, before what follows it.
+        session
+            .send_prompt_blocks(prompt)
+            .on_receiving_result(async move |took| {
+                let _ = tx.send(Inbound::Took(took));
+                Ok(())
+            })
+    }
+
+    async fn next(&mut self) -> Option<Inbound> {
         match self.queued.pop_front() {
-            Some(notification) => Some(notification),
+            Some(inbound) => Some(inbound),
+            // Never `None`: `self` holds a sender.
             None => self.rx.recv().await,
         }
     }
@@ -133,6 +167,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let forms_tx = asks_tx.clone();
     let (updates_tx, updates_rx) = mpsc::unbounded_channel();
     let mut updates = Updates {
+        tx: updates_tx.clone(),
         rx: updates_rx,
         queued: VecDeque::new(),
     };
@@ -149,15 +184,15 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         .name("rho")
         .on_receive_notification(
             async move |notification: v2::UpdateSessionNotification, _cx| {
-                let _ = updates_tx.send(notification);
+                let _ = updates_tx.send(Inbound::Update(Box::new(notification)));
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_request(
             async move |request: v2::RequestPermissionRequest, responder, _cx| {
-                // Asked outside a turn, nobody decides it: dropped, the
-                // request fails.
+                // Asked during setup, it waits for the first turn; asked
+                // after the last, it is dropped and the request fails.
                 let _ = asks_tx.send(AgentAsk::Permission(request, responder));
                 Ok(())
             },

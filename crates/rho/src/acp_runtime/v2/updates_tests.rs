@@ -51,3 +51,32 @@ fn v2_stop_reasons_classify_the_turn() {
         assert_eq!((end.classification, end.reason), expected, "{stop:?}");
     }
 }
+
+// Covers: a v2 checklist plan renders as v1's `plan`, which the attach view
+// draws, its removal clears it, and a markdown plan, which v1 cannot draw,
+// is not rendered. Wire shapes as claude-agent-acp 0.114.0 sends them.
+// Owner: v2 update rendering.
+#[test]
+fn v2_plans_render_as_v1_plans() {
+    let entry = serde_json::json!({"content": "Write a.txt", "priority": "medium", "status": "in_progress"});
+    let cases = [
+        (
+            serde_json::json!({"sessionUpdate": "plan_update", "plan": {"type": "items", "planId": "plan", "entries": [entry]}}),
+            Some(serde_json::json!({"sessionUpdate": "plan", "entries": [entry]})),
+        ),
+        (
+            serde_json::json!({"sessionUpdate": "plan_removed", "planId": "plan"}),
+            Some(serde_json::json!({"sessionUpdate": "plan", "entries": []})),
+        ),
+        (
+            serde_json::json!({"sessionUpdate": "plan_update", "plan": {"type": "markdown", "planId": "plan", "content": "# Steps"}}),
+            None,
+        ),
+    ];
+    for (wire, expected) in cases {
+        let update: v2::SessionUpdate = serde_json::from_value(wire.clone()).unwrap();
+        let rendered = rendered(&update, &mut ToolCalls::default())
+            .map(|update| serde_json::to_value(update.unwrap()).unwrap());
+        assert_eq!(rendered, expected, "{wire}");
+    }
+}

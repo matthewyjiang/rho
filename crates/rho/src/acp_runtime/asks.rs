@@ -16,6 +16,7 @@ use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
 
 use super::{
+    deciders::Deciders,
     elicitation::AgentForm,
     permission::{choose_option, is_allowed, Asking, PermissionDecision},
     person::{Person, PersonAnswer, PersonAsk},
@@ -133,17 +134,17 @@ impl<'a> Attended<'a> {
     }
 }
 
-/// The agent's permission ask `request`, which its policy decided as
-/// `decision`: put to the person when it asks them and one attends, else
-/// answered now, failing closed. A tool call it may not run is noted in
-/// `rejected`.
-pub(super) fn permission<'a>(
+/// The agent's permission ask `request`, decided by `deciders`: put to the
+/// person when they say to ask and one attends, else answered now, failing
+/// closed. A tool call it may not run is noted in `rejected`.
+pub(super) fn permission<'a, P: AcpAgentPolicy>(
     request: RequestPermissionRequest,
     reply: Reply<RequestPermissionResponse>,
-    decision: PermissionDecision,
+    deciders: &Deciders<'_, P>,
     asker: Asker<'a>,
     rejected: &mut HashSet<ToolCallId>,
 ) -> Result<Option<PendingAsk<'a>>, Error> {
+    let decision = deciders.decide(&request);
     let outcome = match (decision, asker.attended()) {
         _ if asker.cancelled_by_us => RequestPermissionOutcome::Cancelled,
         (PermissionDecision::AskPerson(asking), Some(attended)) => {

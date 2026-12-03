@@ -44,6 +44,11 @@ pub(crate) struct V2Script {
     /// Refuse a steering prompt, as an agent that takes none mid-turn.
     #[serde(default)]
     pub(crate) refuse_steers: bool,
+    /// Hold a steering prompt until the turn ends, then play it as the next
+    /// turn, as claude-agent-acp 0.114.0 does while an input request is
+    /// open: `running` goes out before the prompt's answer.
+    #[serde(default)]
+    pub(crate) hold_steers: bool,
 }
 
 /// A turn's steering: whether a turn plays, so a prompt steers it, and the
@@ -53,6 +58,9 @@ struct Steering {
     playing: std::sync::atomic::AtomicBool,
     steered: tokio::sync::Notify,
     refuse: bool,
+    hold: bool,
+    /// A held steering prompt, answered as its turn starts.
+    held: Mutex<Option<Responder<v2::PromptResponse>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -118,6 +126,7 @@ pub(super) async fn run(
     let image_prompts = script.image_prompts;
     let steering = Arc::new(Steering {
         refuse: script.refuse_steers,
+        hold: script.hold_steers,
         ..Steering::default()
     });
     let (initialize_record, new_record, resume_record, config_record, prompt_record) = (
@@ -201,19 +210,20 @@ pub(super) async fn run(
                     if steering.refuse {
                         return responder.respond_with_error(fake_error("no steering here"));
                     }
+                    if steering.hold {
+                        *steering.held.lock().expect("held steer") = Some(responder);
+                        return Ok(());
+                    }
                     return responder.respond(v2::PromptResponse::new("steered-message"));
                 }
                 let _ = prompt_signals.send(Signal::Prompt);
-                let steps = turns
-                    .lock()
-                    .expect("script turns")
-                    .pop_front()
-                    .ok_or_else(|| fake_error("unexpected prompt"))?;
+                let steps = next_turn(&turns)?;
                 let controls = (
                     Arc::clone(&prompt_record),
                     prompt_signals.clone(),
                     prompt_cancelled.clone(),
                     Arc::clone(&steering),
+                    Arc::clone(&turns),
                 );
                 cx.clone()
                     .spawn(async move { play_turn(cx, responder, steps, controls).await })
@@ -276,15 +286,33 @@ fn idle(stop_reason: Option<v2::StopReason>) -> v2::UpdateSessionNotification {
     )
 }
 
+type Turns = Arc<Mutex<VecDeque<Vec<V2Step>>>>;
+
+fn next_turn(turns: &Turns) -> Result<Vec<V2Step>, Error> {
+    turns
+        .lock()
+        .expect("script turns")
+        .pop_front()
+        .ok_or_else(|| fake_error("unexpected prompt"))
+}
+
+fn running() -> v2::UpdateSessionNotification {
+    update(
+        SESSION,
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(v2::RunningStateUpdate::new())),
+    )
+}
+
 async fn play_turn(
     cx: ConnectionTo<Client>,
     responder: Responder<v2::PromptResponse>,
     steps: Vec<V2Step>,
-    (record, signals, cancelled, steering): (
+    (record, signals, cancelled, steering, turns): (
         Arc<Mutex<Record>>,
         mpsc::UnboundedSender<Signal>,
         RunCancellation,
         Arc<Steering>,
+        Turns,
     ),
 ) -> Result<(), Error> {
     // The prompt is taken before its turn plays, as v2 acknowledges it.
@@ -292,23 +320,29 @@ async fn play_turn(
     steering
         .playing
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    for step in steps {
+    let mut steps = VecDeque::from(steps);
+    while let Some(step) = steps.pop_front() {
         match step {
             V2Step::Update {
                 session,
                 update: body,
             } => cx.send_notification(update(session.as_deref().unwrap_or(SESSION), *body))?,
-            V2Step::Running => cx.send_notification(update(
-                SESSION,
-                v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(
-                    v2::RunningStateUpdate::new(),
-                )),
-            ))?,
+            V2Step::Running => cx.send_notification(running())?,
             V2Step::Idle { stop_reason } => {
                 steering
                     .playing
                     .store(false, std::sync::atomic::Ordering::SeqCst);
-                return cx.send_notification(idle(stop_reason));
+                cx.send_notification(idle(stop_reason))?;
+                let held = steering.held.lock().expect("held steer").take();
+                let Some(held) = held else {
+                    return Ok(());
+                };
+                cx.send_notification(running())?;
+                held.respond(v2::PromptResponse::new("held-message"))?;
+                steering
+                    .playing
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                steps = VecDeque::from(next_turn(&turns)?);
             }
             V2Step::AwaitSteer => {
                 let _ = signals.send(Signal::Waiting);

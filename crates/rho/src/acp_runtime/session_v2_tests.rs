@@ -508,7 +508,10 @@ fn course_correction(how: NotificationDelivery, detail: &str) -> AttachmentEvent
 // Covers: on v2 a parent message that arrives while the turn works is
 // steered into it as another `session/prompt`, and the turn's one `idle`
 // ends both (as claude-agent-acp 0.114.0 does); a steer the agent refuses
-// goes as the next turn instead. Neither is lost.
+// goes as the next turn instead; and one the agent holds until the turn
+// ends, then starts a turn with (`running` before its answer, as the
+// adapter does while an input request is open), counts as the next turn.
+// None is lost.
 // Owner: ACP v2 turn scheduling. The fake signals readiness rather than sleeping.
 #[tokio::test]
 async fn v2_steers_a_mid_turn_message_by_prompt() {
@@ -521,9 +524,10 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
             idle(),
         ]
     };
+    // How the agent treats a steer: (refuses it, holds it).
     let cases = [
         (
-            false,
+            (false, false),
             vec![steered_turn()],
             (1, 2),
             course_correction(
@@ -532,17 +536,25 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
             ),
         ),
         (
-            true,
+            (true, false),
             vec![steered_turn(), vec![V2Step::Running, text(" next"), idle()]],
             // The refused steer, then the same message as the next turn.
             (2, 3),
             course_correction(NotificationDelivery::Queued, "sent as the next agent turn"),
         ),
+        (
+            (false, true),
+            // The fake reports the held prompt's `running` itself.
+            vec![steered_turn(), vec![text(" next"), idle()]],
+            (2, 2),
+            course_correction(NotificationDelivery::Queued, "sent as the next agent turn"),
+        ),
     ];
-    for (refuse_steers, turns, expected_turns, delivery) in cases {
+    for ((refuse_steers, hold_steers), turns, expected_turns, delivery) in cases {
         let dir = tempfile::tempdir().unwrap();
         let mut script = v2_script(vec![], turns);
-        script.v2.as_mut().unwrap().refuse_steers = refuse_steers;
+        let v2 = script.v2.as_mut().unwrap();
+        (v2.refuse_steers, v2.hold_steers) = (refuse_steers, hold_steers);
         let record = steer_mid_turn(dir.path(), script).await;
         let prompts: Vec<_> = record
             .lock()
@@ -560,7 +572,7 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
                 parent_cards(events)
             ),
             (RunState::Ok, expected_turns, vec![delivery]),
-            "refuse_steers: {refuse_steers}"
+            "refuse_steers: {refuse_steers}, hold_steers: {hold_steers}"
         );
         assert_eq!(
             prompts.last(),

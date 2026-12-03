@@ -16,7 +16,7 @@
 use super::{bridge, tool_calls};
 use crate::acp_runtime::{
     asks::{self, Asker, PendingAsk},
-    driver::Deciders,
+    deciders::Deciders,
     policy::AcpAgentPolicy,
 };
 use agent_client_protocol::{
@@ -52,13 +52,12 @@ pub(super) fn answer<'a, P: AcpAgentPolicy>(
                 responder.respond(v2::RequestPermissionResponse::new(cancelled()))?;
                 return Ok(None);
             };
-            let decision = deciders.decide(&request);
             let reply = Box::new(move |response: v1::RequestPermissionResponse| {
                 responder.respond(v2::RequestPermissionResponse::new(v2_outcome(
                     response.outcome,
                 )))
             });
-            asks::permission(request, reply, decision, asker, rejected)
+            asks::permission(request, reply, deciders, asker, rejected)
         }
         AgentAsk::Form(request, responder) => {
             let request = match bridge::<_, v1::CreateElicitationRequest>(&request) {
@@ -115,5 +114,5 @@ fn cancelled() -> v2::RequestPermissionOutcome {
 }
 
 #[cfg(test)]
-#[path = "asks_tests.rs"]
+#[path = "ask_bridge_tests.rs"]
 mod tests;

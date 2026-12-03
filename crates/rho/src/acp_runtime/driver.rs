@@ -4,10 +4,10 @@ use super::{
     agent_tools::{self, AgentTools, Served},
     asks::{self, Asker, PendingAsk},
     connection,
+    deciders::Deciders,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
-    permission::PermissionDecision,
     person::{Attendance, Person},
-    policy::{AcpAgentPolicy, AgentToolCallRef},
+    policy::AcpAgentPolicy,
     steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
@@ -16,7 +16,6 @@ use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
-    stream_effect::StreamEffect,
     CliPrompt,
 };
 use agent_client_protocol::util::MatchDispatch;
@@ -24,7 +23,7 @@ use agent_client_protocol::{
     v1::schema::{
         CancelNotification, CreateElicitationRequest, NewSessionRequest, NewSessionResponse,
         RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionNotification,
-        SessionUpdate, ToolCallContent, ToolCallId, ToolCallStatus,
+        SessionUpdate, ToolCallId,
     },
     v1::{ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
@@ -383,7 +382,7 @@ async fn turns<P: AcpAgentPolicy>(
                     // message is read.
                     while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                     let asking = Asker { person, cancellation, cancelled_by_us };
-                    asks.extend(dispatch_update(dispatch.into_raw(), Deciders { policy, served }, renderer, sink, &mut tracking, asking, events_tx).await?);
+                    asks.extend(dispatch_update(dispatch.into_raw(), &Deciders::new(policy, served), renderer, sink, &mut tracking, asking, events_tx).await?);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
                             let request = steering::request(session.session_id(), &text.framed())?;
@@ -454,9 +453,7 @@ fn settle_steer(
 ) -> Steering {
     match reply.as_ref().map(steering::delivery) {
         Ok(steering::Delivery::Injected) => {
-            for event in text.settle(Delivered::Steered) {
-                sink.apply_effect(StreamEffect::Attachment(event));
-            }
+            connection::delivered(sink, text, Delivered::Steered);
             Steering::Idle
         }
         Ok(steering::Delivery::NextTurn) => Steering::Held(text),
@@ -507,105 +504,33 @@ fn is_turn_content(update: &SessionUpdate) -> bool {
     }
 }
 
-/// Who decides the agent's permission asks: the tools' owner, as each call
-/// runs, for a tool the run serves; the policy for the rest.
-pub(super) struct Deciders<'p, P> {
-    pub(super) policy: &'p Mutex<P>,
-    pub(super) served: Option<&'p Served>,
-}
-
-impl<P: AcpAgentPolicy> Deciders<'_, P> {
-    /// The tool the run serves that the agent's tool call `call` runs, if
-    /// it runs one.
-    fn served_tool<'c>(&self, call: AgentToolCallRef<'c>) -> Option<&'c str> {
-        // The tools are asked outside the policy's lock.
-        let named = self.policy.lock().expect("ACP policy").agent_tool(call);
-        named.filter(|name| self.served.is_some_and(|served| served.serves(name)))
-    }
-
-    /// Tells the run's server of `update` (see [`Served::heard`]), and
-    /// whether it announces a call of a tool the run serves.
-    pub(super) fn hear(&self, update: &SessionUpdate) -> bool {
-        let tool = match update {
-            SessionUpdate::ToolCall(call) => self.served_tool(call.into()),
-            _ => None,
-        };
-        if let Some(served) = self.served {
-            served.heard(update, tool);
-        }
-        tool.is_some()
-    }
-
-    pub(super) fn decide(&self, request: &RequestPermissionRequest) -> PermissionDecision {
-        if self.served_tool((&request.tool_call).into()).is_some() {
-            return PermissionDecision::AllowOnce;
-        }
-        self.policy
-            .lock()
-            .expect("ACP policy")
-            .decide_permission(request)
-    }
-}
-
-/// A tool call the run rejected stays failed: a later snapshot that reports
-/// it completed must not turn its card successful.
-pub(super) fn mark_rejected(update: &mut SessionUpdate, rejected: &HashSet<ToolCallId>) {
-    if let SessionUpdate::ToolCallUpdate(call) = update {
-        if call.fields.status == Some(ToolCallStatus::Completed)
-            && rejected.contains(&call.tool_call_id)
-        {
-            call.fields.status = Some(ToolCallStatus::Failed);
-            call.fields.content = Some(vec![ToolCallContent::from(
-                "rejected by Rho permission policy",
-            )]);
-        }
-    }
-}
-
 /// Handles one session message, and returns what it asked the person,
 /// which the turn waits on alongside its updates.
 async fn dispatch_update<'a, P: AcpAgentPolicy>(
     dispatch: Dispatch,
-    deciders: Deciders<'_, P>,
+    deciders: &Deciders<'_, P>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
     tracking: &mut UpdateTracking,
     asker: Asker<'a>,
     events: &mpsc::UnboundedSender<AgentEvent>,
 ) -> Result<Option<PendingAsk<'a>>, Error> {
-    let Deciders { policy, .. } = deciders;
+    let policy = deciders.policy();
     // At most one request per message; the closures below share it.
     let pending = Mutex::new(None);
     MatchDispatch::new(dispatch)
         .if_notification(async |notification: SessionNotification| {
-            let (mut update, required_mode, status) = {
-                let policy = policy.lock().expect("ACP policy");
-                let status = policy.status_effects(&notification.update);
-                (notification.update, policy.session_mode(), status)
-            };
-            for effect in status {
-                sink.apply_effect(effect);
-            }
-            handshake::check_mode_update(&update, required_mode.as_ref())?;
-            tracking.turn_live |= is_turn_content(&update);
-            mark_rejected(&mut update, &tracking.rejected);
-            let served = deciders.hear(&update);
-            let event = match update {
-                // A served call draws its own card.
-                SessionUpdate::ToolCall(call) if served => {
-                    AgentEvent::ServedToolCall(Box::new(call))
-                }
-                update => AgentEvent::from(update),
-            };
-            render(renderer, sink, event);
+            let required_mode = policy.lock().expect("ACP policy").session_mode();
+            handshake::check_mode_update(&notification.update, required_mode.as_ref())?;
+            tracking.turn_live |= is_turn_content(&notification.update);
+            deciders.show(notification.update, &tracking.rejected, renderer, sink);
             Ok(())
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let decision = deciders.decide(&request);
             let reply = Box::new(move |response| responder.respond(response));
             *pending.lock().expect("pending ask") =
-                asks::permission(request, reply, decision, asker, &mut tracking.rejected)?;
+                asks::permission(request, reply, deciders, asker, &mut tracking.rejected)?;
             Ok(())
         })
         .await
