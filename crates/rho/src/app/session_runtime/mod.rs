@@ -154,11 +154,9 @@ pub(crate) struct CurrentModel {
 }
 
 impl CurrentModel {
-    /// Whether this names a model: a session not opened yet on a machine
-    /// with no conversation model set up names none, as
-    /// [`crate::config::Config::conversation_model`] reads it.
+    /// Whether this names a model; see [`crate::config::names_a_model`].
     pub(crate) fn names_a_model(&self) -> bool {
-        !self.provider.is_empty() && !self.model.is_empty()
+        crate::config::names_a_model(&self.provider, &self.model)
     }
 }
 

@@ -24,6 +24,13 @@ pub(crate) struct ConversationModel<'a> {
     pub(crate) auth: &'a str,
 }
 
+/// Whether `provider` and `model` name a model: both are set. The one
+/// test of it, for the conversation model and for a model a session not
+/// opened yet runs on, which names none while nobody chose one.
+pub(crate) fn names_a_model(provider: &str, model: &str) -> bool {
+    !provider.is_empty() && !model.is_empty()
+}
+
 /// A session needed the conversation model, and nobody has chosen one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
@@ -34,7 +41,7 @@ pub(crate) struct ModelRequired;
 impl Config {
     /// The conversation model, or `None` while nobody has chosen one.
     pub(crate) fn conversation_model(&self) -> Option<ConversationModel<'_>> {
-        (!self.provider.is_empty() && !self.model.is_empty()).then_some(ConversationModel {
+        names_a_model(&self.provider, &self.model).then_some(ConversationModel {
             provider: &self.provider,
             model: &self.model,
             auth: &self.auth,
