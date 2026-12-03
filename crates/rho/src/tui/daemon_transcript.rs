@@ -12,6 +12,7 @@ use super::{
     daemon_events::{DaemonView, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     program_status::ProgramStatus,
+    rewind_actions::Moved,
     settings_screen::SettingsUpdate,
     App, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
@@ -209,11 +210,13 @@ impl App {
                 }
                 DaemonView::ConfigureFinished => self.finish_daemon_option_request(),
                 DaemonView::RewindMoved(checkpoint) => {
-                    self.preview_rewind_again(
-                        checkpoint.as_str(),
-                        "the conversation moved on since the rewind preview",
-                    );
+                    self.preview_rewind_again(checkpoint, Moved::Conversation);
                 }
+                DaemonView::RewindPreview {
+                    checkpoint,
+                    asked,
+                    answer,
+                } => self.show_rewind_preview(checkpoint, asked, answer),
                 DaemonView::Turn(state) => self.show_daemon_turn(state).await,
                 DaemonView::SteerApplied(id) => {
                     // The user row that follows shows it.

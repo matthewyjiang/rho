@@ -166,6 +166,21 @@ impl DaemonSession {
             .rewind(checkpoint, tip)
     }
 
+    /// Queue a preview of the rewind of `checkpoint`, behind the changes
+    /// queued before it, so it plans against what they saved; it arrives
+    /// as `DaemonView::RewindPreview`.
+    pub(in crate::tui) fn preview_rewind(
+        &self,
+        checkpoint: rho_protocol::TreeNodeId,
+        asked: crate::tui::rewind_actions::PreviewAsked,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .preview_rewind(checkpoint, asked)
+    }
+
     /// Queue a change without waiting for the active turn to release it.
     /// Before the session opened, the draft takes it. A setting the daemon
     /// takes counts as chosen, so `/new` carries it on.

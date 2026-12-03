@@ -9,7 +9,10 @@
 //!
 //! Configure can wait for an active turn (including an approval) to end. Its
 //! response must never own the TUI event loop. Prompts share the queue so a
-//! later prompt cannot overtake a configuration change. A prompt carries an
+//! later prompt cannot overtake a configuration change, and so do rewind
+//! previews, so one plans against what the changes sent before it saved,
+//! such as a `!` command's context: a preview that overtook it would name a
+//! tip the rewind is then refused for. A prompt carries an
 //! idempotency key, so one a stopping daemon refused goes again on the
 //! restarted daemon without running twice (#1777). Cancel and answers
 //! deliberately bypass this queue, since they may unblock that change. MCP
@@ -34,13 +37,14 @@ use std::{
 use rho_protocol::{
     methods::{
         ConfigSet, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
+        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
     },
     ClientEnvironment, ClientError, ConfigSetParams, ConfigWriter, ContentBlock, ErrorCode,
     HooksReloadOutcome, IdempotencyKey, ProcessOutputParams, PromptAuthor, SessionChange,
     SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
     SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
-    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindResponse, TreeNodeId,
+    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
+    SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -51,6 +55,7 @@ use self::{
 use super::{
     daemon_events::{DaemonView, ReportRefusal},
     daemon_options::change_failure,
+    rewind_actions::PreviewAsked,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -67,6 +72,12 @@ enum Request {
     Rewind {
         checkpoint: TreeNodeId,
         tip: TreeNodeId,
+    },
+    /// `rho/session/rewind/preview` of `checkpoint`, asked for as `asked`
+    /// says.
+    RewindPreview {
+        checkpoint: TreeNodeId,
+        asked: PreviewAsked,
     },
     Prompt {
         content: Vec<ContentBlock>,
@@ -522,6 +533,25 @@ impl DaemonRequests {
                             let _ = views.send(view);
                         }
                     }
+                    Request::RewindPreview { checkpoint, asked } => {
+                        let answer = on_attachment(&mut target, |link, session| {
+                            let params =
+                                SessionRewindPreviewParams::new(session, checkpoint.clone());
+                            async move { link.request::<SessionRewindPreview>(&params).await }
+                        })
+                        .await;
+                        let answer = match answer {
+                            Some((_, answer)) => {
+                                answer.map(Box::new).map_err(|error| error.to_string())
+                            }
+                            None => Err(LOST.to_owned()),
+                        };
+                        let _ = views.send(DaemonView::RewindPreview {
+                            checkpoint,
+                            asked,
+                            answer,
+                        });
+                    }
                     // One key for every send of this prompt: a stopping
                     // daemon may refuse a prompt its turn already saved,
                     // and the restarted daemon then answers with that turn
@@ -658,6 +688,18 @@ impl DaemonRequests {
     pub(super) fn rewind(&self, checkpoint: TreeNodeId, tip: TreeNodeId) -> anyhow::Result<()> {
         self.sender
             .send(Request::Rewind { checkpoint, tip })
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Queues a preview of the rewind of `checkpoint`, behind the changes
+    /// queued before it; its answer arrives as [`DaemonView::RewindPreview`].
+    pub(super) fn preview_rewind(
+        &self,
+        checkpoint: TreeNodeId,
+        asked: PreviewAsked,
+    ) -> anyhow::Result<()> {
+        self.sender
+            .send(Request::RewindPreview { checkpoint, asked })
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

@@ -177,6 +177,13 @@ pub(super) enum DaemonView {
     /// The daemon refused this TUI's rewind of the checkpoint because the
     /// conversation moved on since its preview: it previews again.
     RewindMoved(rho_protocol::TreeNodeId),
+    /// The daemon's preview of the rewind of `checkpoint`, asked for as
+    /// `asked` says, or why it could not preview it.
+    RewindPreview {
+        checkpoint: rho_protocol::TreeNodeId,
+        asked: super::rewind_actions::PreviewAsked,
+        answer: Result<Box<rho_protocol::SessionRewindPreviewResponse>, String>,
+    },
     /// Whether a turn runs, as the job's state says.
     Turn(TurnState),
     /// The steer the TUI sent with this id applied: the user row that
