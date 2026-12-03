@@ -8,16 +8,17 @@
 //! - `session/prompt` only acknowledges the prompt. The turn ends with the
 //!   session's `idle` state after the foreground work it started.
 //! - Updates and the agent's requests arrive through the connection's
-//!   handlers, not from the session handle.
+//!   handlers, not from the session handle; the turn takes them from there.
+//! - A parent message steers the running turn as another `session/prompt`
+//!   ([`turns`]).
 //!
-//! What the client renders is in [`updates`]. It answers no permission ask
-//! and no question on v2: an ask is declined, and it advertises no
-//! elicitation.
+//! What the client renders is in [`updates`] and [`tool_calls`]; what the
+//! agent asks is decided as on v1 ([`asks`]).
 //!
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
+mod asks;
 mod options;
-mod permissions;
 mod setup;
 mod tool_calls;
 mod turns;
@@ -26,16 +27,17 @@ mod updates;
 use super::{
     agent_tools::{self, AgentTools, Served},
     connection,
-    driver::{answer_extension, Deciders, DriverContext, DriverOutcome},
+    driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
+    person::Attendance,
     policy::AcpAgentPolicy,
 };
-use crate::cli_runtime::agent_event::AgentEvent;
 use agent_client_protocol::{
     v1::schema as v1,
     v2::{schema as v2, ConnectionTo, SessionSetup},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
 };
+use asks::AgentAsk;
 use options::v1_options;
 use serde::{de::DeserializeOwned, Serialize};
 use setup::Initialized;
@@ -123,10 +125,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         inbox,
         renderer,
         sink,
-        person: _,
+        person,
         prompt_results,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
+    let forms_tx = asks_tx.clone();
     let (updates_tx, updates_rx) = mpsc::unbounded_channel();
     let mut updates = Updates {
         rx: updates_rx,
@@ -140,8 +144,6 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let extension_policy = Arc::clone(&policy);
     let extension_tx = events_tx.clone();
-    let declined_tx = events_tx.clone();
-    let (asks_policy, asks_served) = (Arc::clone(&policy), served.clone());
     let outcome = Client
         .v2()
         .name("rho")
@@ -154,15 +156,17 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         )
         .on_receive_request(
             async move |request: v2::RequestPermissionRequest, responder, _cx| {
-                let deciders = Deciders { policy: &asks_policy, served: asks_served.as_deref() };
-                let outcome = permissions::answer(&request, &deciders);
-                if matches!(outcome, v2::RequestPermissionOutcome::Cancelled(_)) {
-                    let _ = declined_tx.send(AgentEvent::Notice(format!(
-                        "acp: declined the agent's permission ask `{}`: rho answers none on ACP v2 but those for its own tools",
-                        request.title
-                    )));
-                }
-                responder.respond(v2::RequestPermissionResponse::new(outcome))
+                // Asked outside a turn, nobody decides it: dropped, the
+                // request fails.
+                let _ = asks_tx.send(AgentAsk::Permission(request, responder));
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::CreateElicitationRequest, responder, _cx| {
+                let _ = forms_tx.send(AgentAsk::Form(request, responder));
+                Ok(())
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -182,7 +186,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let initialized = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                initialized = setup::initialize(&cx) => initialized?,
+                initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
             let (mcp_over_acp, image) = match initialized {
                 Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
@@ -248,8 +252,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served };
-            turns::run(&session, &policy, context, &mut updates, &mut events_rx)
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person };
+            let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
+            turns::run(&session, &policy, context, incoming)
                 .await
                 .map(Driven::Ran)
         })

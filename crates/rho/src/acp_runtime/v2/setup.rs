@@ -12,6 +12,7 @@
 use super::{bridge, v1_options, Updates};
 use crate::acp_runtime::{
     handshake::{self, bounded, error, needs_setting, select_state},
+    person::Attendance,
     policy::{AcpAgentPolicy, SessionConfigChoice},
 };
 use agent_client_protocol::{
@@ -31,19 +32,30 @@ pub(super) enum Initialized {
 }
 
 /// The `initialize` Rho sends as a v2 client: it names Rho, as the v1 one
-/// does, and claims no client capability. Rho answers no question over v2,
-/// so it advertises no elicitation.
-pub(super) fn initialize_request() -> v2::InitializeRequest {
+/// does. Only a run a person attends advertises forms, which claude-agent-acp
+/// needs to offer AskUserQuestion at all: nobody else answers a question.
+pub(super) fn initialize_request(attendance: Attendance) -> v2::InitializeRequest {
+    let capabilities = match attendance {
+        Attendance::Attended => v2::ClientCapabilities::new().elicitation(
+            v2::ElicitationCapabilities::new().form(v2::ElicitationFormCapabilities::new()),
+        ),
+        Attendance::Unattended => v2::ClientCapabilities::new(),
+    };
     v2::InitializeRequest::new(
         ProtocolVersion::V2,
         v2::Implementation::new("rho", env!("CARGO_PKG_VERSION")).title("Rho"),
     )
+    .capabilities(capabilities)
 }
 
-pub(super) async fn initialize(cx: &ConnectionTo<Agent>) -> Result<Initialized, Error> {
+pub(super) async fn initialize(
+    cx: &ConnectionTo<Agent>,
+    attendance: Attendance,
+) -> Result<Initialized, Error> {
     let outcome = bounded(
         "initialize",
-        cx.send_initialize(initialize_request()).block_task(),
+        cx.send_initialize(initialize_request(attendance))
+            .block_task(),
     )
     .await?;
     match outcome {

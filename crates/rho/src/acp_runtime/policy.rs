@@ -145,13 +145,6 @@ pub(crate) enum AcpProtocol {
     /// The draft v2 (`unstable_protocol_v2`): the prompt response only
     /// acknowledges the prompt, the turn ends with the session's `idle`
     /// state, and the session mode is the config option of category `mode`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no runtime asks for v2 before its client answers permission asks and questions"
-        )
-    )]
     V2,
 }
 

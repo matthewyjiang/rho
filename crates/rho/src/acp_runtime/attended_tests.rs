@@ -5,7 +5,8 @@
 use super::{
     permission::{Asking, PermissionDecision},
     person::{Heard, Person, PersonAnswer, PersonAsk},
-    scripted_agent::{Record, Script, ScriptedAgent, Step},
+    policy::AcpProtocol,
+    scripted_agent::{Record, Script, ScriptedAgent, Step, V2Script, V2Step},
     session::run_on_channel,
     test_support::*,
     AcpSessionRequest,
@@ -16,6 +17,7 @@ use agent_client_protocol::{
         ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind, SessionUpdate,
         StopReason, ToolCall, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
     },
+    v2::schema as v2,
     Channel,
 };
 use pretty_assertions::assert_eq;
@@ -321,5 +323,121 @@ fn script_of(turn: Vec<Step>) -> Script {
     Script {
         turns: vec![turn],
         ..Script::default()
+    }
+}
+
+/// A v2 turn in which the agent asks to run its Write, as claude-agent-acp
+/// 0.114.0 does in default mode, then asks a form.
+fn v2_asking_script() -> Script {
+    let write = v2::ToolCallUpdate::new("toolu_1")
+        .name("Write".to_owned())
+        .title("Write a.txt".to_owned())
+        .kind(v2::ToolKind::Edit);
+    let form = json!({
+        "mode": "form",
+        "sessionId": "scripted-session",
+        "toolCallId": "toolu_2",
+        "message": "Which color?",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "question_0": {
+                    "type": "string",
+                    "title": "Color",
+                    "oneOf": [{"const": "Red", "title": "Red"}, {"const": "Blue", "title": "Blue"}]
+                },
+                "question_0_custom": {"type": "string", "title": "Other"}
+            }
+        }
+    });
+    Script {
+        v2: Some(V2Script {
+            turns: vec![vec![
+                V2Step::Running,
+                V2Step::Update {
+                    session: None,
+                    update: Box::new(v2::SessionUpdate::ToolCallUpdate(write.clone())),
+                },
+                V2Step::Permission {
+                    title: "Write a.txt".into(),
+                    call: Some(Box::new(write)),
+                },
+                V2Step::Form {
+                    request: Box::new(serde_json::from_value(form).unwrap()),
+                },
+                V2Step::Idle { stop_reason: None },
+            ]],
+            ..V2Script::default()
+        }),
+        ..Script::default()
+    }
+}
+
+// Covers: on ACP v2 as on v1, a run a person attends advertises forms and
+// puts the agent's tool ask and form to the person, answering as they do;
+// a run nobody attends advertises none, rejects what its policy leaves to
+// a person, and cancels a form the agent sends anyway.
+// Owner: ACP v2 client (asks put to a person).
+#[tokio::test]
+async fn a_v2_run_puts_asks_to_the_person_who_attends_it() {
+    let allowed = json!({"method": "session/request_permission", "result": {
+        "outcome": {"outcome": "selected", "optionId": "allow"}
+    }});
+    let rejected = json!({"method": "session/request_permission", "result": {
+        "outcome": {"outcome": "selected", "optionId": "reject"}
+    }});
+    let cases = [
+        (
+            true,
+            json!({"form": {}}),
+            vec![
+                ("tool".to_owned(), "Write a.txt".to_owned()),
+                ("form".to_owned(), "question_0,question_0_custom".to_owned()),
+            ],
+            vec![
+                allowed,
+                json!({"method": "elicitation/create", "result": {
+                    "action": "accept", "content": {"question_0": "Blue"}
+                }}),
+            ],
+        ),
+        (
+            false,
+            Value::Null,
+            vec![],
+            vec![
+                rejected,
+                json!({"method": "elicitation/create", "result": {"action": "cancel"}}),
+            ],
+        ),
+    ];
+    for (attended, forms, expected_heard, replies) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (person, heard) = approving_person();
+        let mut request = request(dir.path(), None);
+        request.overrides.person = attended.then_some(person);
+        let mut policy = TestPolicy::new(dir.path());
+        policy.protocol = AcpProtocol::V2;
+        policy.decision = PermissionDecision::AskPerson(Asking::Tool);
+
+        let record = exercise(request, policy, v2_asking_script()).await;
+        let (status, _) = read_artifacts(dir.path());
+        let advertised = record
+            .requests
+            .iter()
+            .find(|request| request["method"] == "initialize")
+            .map(|request| request["params"]["capabilities"]["elicitation"].clone())
+            .unwrap_or_default();
+
+        assert_eq!(
+            (
+                status.state,
+                advertised,
+                heard.lock().unwrap().clone(),
+                record.replies
+            ),
+            (RunState::Ok, forms, expected_heard, replies),
+            "attended: {attended}"
+        );
     }
 }

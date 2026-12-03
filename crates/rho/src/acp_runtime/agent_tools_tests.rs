@@ -259,8 +259,9 @@ async fn a_run_serves_its_tools_over_the_connection() {
 
 // Covers: on ACP v2 too, the run approves the agent's permission ask for a
 // call of a tool it serves although the policy rejects every ask it
-// decides, while it still declines any other ask; the call reaches the
-// tools under the agent's tool call, whose own card waits while it runs.
+// decides, while the policy's rejection answers any other ask; the call
+// reaches the tools under the agent's tool call, whose own card waits while
+// it runs.
 // Owner: ACP v2 client (MCP-over-ACP server).
 #[tokio::test]
 async fn a_v2_run_allows_and_serves_its_own_tools() {
@@ -287,7 +288,9 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
                     },
                     V2Step::Permission {
                         title: "Edit a.txt".into(),
-                        call: None,
+                        call: Some(Box::new(
+                            v2::ToolCallUpdate::new("edit-1").name("Edit".to_owned()),
+                        )),
                     },
                     V2Step::Mcp {
                         envelope: envelope(
@@ -296,6 +299,12 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
                             Some("$session"),
                             Some("call-1"),
                         ),
+                    },
+                    V2Step::Update {
+                        session: None,
+                        update: Box::new(v2::SessionUpdate::AgentMessageChunk(
+                            v2::ContentChunk::new("working".to_owned().into(), "message"),
+                        )),
                     },
                     V2Step::Update {
                         session: None,
@@ -322,7 +331,7 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
         permissions,
         vec![
             json!({"outcome": "selected", "optionId": "allow"}),
-            json!({"outcome": "cancelled"}),
+            json!({"outcome": "selected", "optionId": "reject"}),
         ]
     );
     assert_eq!(
@@ -341,17 +350,16 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
         }}})]
     );
     // The agent's card for the served call is held while it runs, so the
-    // run's notice of the declined ask, made after the call started, comes
-    // first.
+    // text the agent sent after the call started comes first.
     let order: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            AttachmentEvent::Notice(_) => Some("declined ask"),
+            AttachmentEvent::AssistantTextDelta(_) => Some("text"),
             AttachmentEvent::ToolStarted { .. } => Some("call card"),
             _ => None,
         })
         .collect();
-    assert_eq!(order, vec!["declined ask", "call card"]);
+    assert_eq!(order, vec!["text", "call card"]);
 }
 
 // Covers: the run answers only its own server and session. A request for

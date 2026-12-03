@@ -38,8 +38,21 @@ pub(crate) struct V2Script {
     /// Advertise `session.prompt.image`.
     #[serde(default)]
     pub(crate) image_prompts: bool,
-    /// Each prompt plays the next turn, after acknowledging the prompt.
+    /// Each prompt plays the next turn, after acknowledging the prompt. A
+    /// prompt while a turn plays steers it instead ([`V2Step::AwaitSteer`]).
     pub(crate) turns: Vec<Vec<V2Step>>,
+    /// Refuse a steering prompt, as an agent that takes none mid-turn.
+    #[serde(default)]
+    pub(crate) refuse_steers: bool,
+}
+
+/// A turn's steering: whether a turn plays, so a prompt steers it, and the
+/// steer a [`V2Step::AwaitSteer`] waits for.
+#[derive(Default)]
+struct Steering {
+    playing: std::sync::atomic::AtomicBool,
+    steered: tokio::sync::Notify,
+    refuse: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -69,6 +82,12 @@ pub(crate) enum V2Step {
         #[serde(default)]
         call: Option<Box<v2::ToolCallUpdate>>,
     },
+    /// Signal readiness, then await a steering prompt, taken or refused.
+    AwaitSteer,
+    /// Ask the form `request` (`elicitation/create`), recording the answer.
+    Form {
+        request: Box<v2::CreateElicitationRequest>,
+    },
     /// Send `mcp/message` with `envelope`, its placeholders filled as the
     /// v1 dialect's [`super::Step::Mcp`], recording the reply.
     Mcp { envelope: serde_json::Value },
@@ -97,6 +116,10 @@ pub(super) async fn run(
     let sticky = script.sticky_config;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
+    let steering = Arc::new(Steering {
+        refuse: script.refuse_steers,
+        ..Steering::default()
+    });
     let (initialize_record, new_record, resume_record, config_record, prompt_record) = (
         Arc::clone(&record),
         Arc::clone(&record),
@@ -172,6 +195,14 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::PromptRequest, responder, cx| {
                 record_request(&prompt_record, "session/prompt", &request);
+                if steering.playing.load(std::sync::atomic::Ordering::SeqCst) {
+                    // The turn plays on either way.
+                    steering.steered.notify_one();
+                    if steering.refuse {
+                        return responder.respond_with_error(fake_error("no steering here"));
+                    }
+                    return responder.respond(v2::PromptResponse::new("steered-message"));
+                }
                 let _ = prompt_signals.send(Signal::Prompt);
                 let steps = turns
                     .lock()
@@ -182,6 +213,7 @@ pub(super) async fn run(
                     Arc::clone(&prompt_record),
                     prompt_signals.clone(),
                     prompt_cancelled.clone(),
+                    Arc::clone(&steering),
                 );
                 cx.clone()
                     .spawn(async move { play_turn(cx, responder, steps, controls).await })
@@ -248,14 +280,18 @@ async fn play_turn(
     cx: ConnectionTo<Client>,
     responder: Responder<v2::PromptResponse>,
     steps: Vec<V2Step>,
-    (record, signals, cancelled): (
+    (record, signals, cancelled, steering): (
         Arc<Mutex<Record>>,
         mpsc::UnboundedSender<Signal>,
         RunCancellation,
+        Arc<Steering>,
     ),
 ) -> Result<(), Error> {
     // The prompt is taken before its turn plays, as v2 acknowledges it.
     responder.respond(v2::PromptResponse::new("scripted-message"))?;
+    steering
+        .playing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     for step in steps {
         match step {
             V2Step::Update {
@@ -268,7 +304,16 @@ async fn play_turn(
                     v2::RunningStateUpdate::new(),
                 )),
             ))?,
-            V2Step::Idle { stop_reason } => return cx.send_notification(idle(stop_reason)),
+            V2Step::Idle { stop_reason } => {
+                steering
+                    .playing
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                return cx.send_notification(idle(stop_reason));
+            }
+            V2Step::AwaitSteer => {
+                let _ = signals.send(Signal::Waiting);
+                steering.steered.notified().await;
+            }
             V2Step::Hang => {
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
@@ -304,6 +349,12 @@ async fn play_turn(
                     .await?;
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
+                );
+            }
+            V2Step::Form { request } => {
+                let answer = cx.send_request(*request).block_task().await?;
+                record.lock().expect("script record").push_reply(
+                    serde_json::json!({"method": "elicitation/create", "result": answer}),
                 );
             }
             V2Step::Mcp { envelope } => {
