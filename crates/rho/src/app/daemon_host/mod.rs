@@ -49,6 +49,7 @@ mod job_feed;
 mod jobs;
 mod logins;
 mod machine;
+mod machine_fs;
 mod mcp_probe;
 mod mcp_secrets;
 mod models;
@@ -167,15 +168,16 @@ pub(super) struct DaemonHost {
 /// feature.
 fn features() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
-        DaemonFeature::PromptRetries,
-        DaemonFeature::SystemPrompts,
-        DaemonFeature::StoppingNotice,
-        DaemonFeature::JobChanges,
-        DaemonFeature::SetupModels,
-        DaemonFeature::Host,
-        DaemonFeature::EntryCursors,
-        DaemonFeature::ReplayWindows,
         DaemonFeature::DeferredToolOutput,
+        DaemonFeature::EntryCursors,
+        DaemonFeature::Host,
+        DaemonFeature::HostFs,
+        DaemonFeature::JobChanges,
+        DaemonFeature::PromptRetries,
+        DaemonFeature::ReplayWindows,
+        DaemonFeature::SetupModels,
+        DaemonFeature::StoppingNotice,
+        DaemonFeature::SystemPrompts,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);

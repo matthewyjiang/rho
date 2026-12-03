@@ -49,10 +49,47 @@ pub(crate) fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
     }
 }
 
+/// `path` as a plain share path, `\\server\share\dir`, when it is the
+/// verbatim one, `\\?\UNC\server\share\dir`, and means the same without the
+/// prefix, by the rules of [`without_verbatim_prefix`]; else `path`.
+///
+/// [`canonicalize`] keeps a share's path verbatim, as the sessions rho saved
+/// under it are named, so this is only for paths that travel to a client
+/// that compares them with its own canonical paths, which have no prefix.
+pub(crate) fn without_verbatim_unc(path: PathBuf) -> PathBuf {
+    let Some(rest) = path
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
+    else {
+        return path;
+    };
+    let mut parts = rest.split('\\');
+    // `\\.\` and `\\?\` start device and verbatim paths, not a server's.
+    let names_server_and_share = parts
+        .next()
+        .is_some_and(|server| !matches!(server, "" | "." | "?"))
+        && parts.next().is_some_and(|share| !share.is_empty());
+    let names: Vec<&str> = parts.collect();
+    // Only the last may be empty: the share's own root, `\\server\share\`.
+    let parses_as_written = !rest.contains('/')
+        && names.iter().enumerate().all(|(index, name)| match *name {
+            "" => index + 1 == names.len(),
+            "." | ".." => false,
+            name => is_plain_windows_name(OsStr::new(name)),
+        });
+    let plain = format!(r"\\{rest}");
+    if names_server_and_share && parses_as_written && plain.encode_utf16().count() < MAX_PLAIN_PATH
+    {
+        PathBuf::from(plain)
+    } else {
+        path
+    }
+}
+
 /// Whether Windows takes `name` as written in a plain path: it is no DOS
 /// device name, with or without an extension, and ends in neither a dot nor
 /// a space.
-fn is_plain_windows_name(name: &OsStr) -> bool {
+pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         // Not Unicode, so none of the ASCII names below.
         return true;
@@ -549,6 +586,39 @@ mod tests {
         let written: Vec<PathBuf> = cases
             .iter()
             .map(|(path, _)| without_verbatim_prefix(PathBuf::from(path)))
+            .collect();
+        let expected: Vec<PathBuf> = cases.iter().map(|(_, plain)| plain.into()).collect();
+        assert_eq!(written, expected);
+    }
+
+    // Covers: a verbatim share path loses its prefix only where the plain
+    // path names the same file: not for a device name, a name Windows would
+    // trim, a `/` it would read as a separator, or a path over MAX_PATH; and
+    // other paths are left as they are. Written as strings, so it runs on
+    // every platform.
+    // Owner: path resolution
+    #[test]
+    fn a_verbatim_share_path_is_written_plainly_when_it_means_the_same() {
+        let long = format!(r"\\?\UNC\server\share\{}", "long".repeat(70));
+        let cases = [
+            (r"\\?\UNC\server\share\dir", r"\\server\share\dir"),
+            (r"\\?\UNC\server\share", r"\\server\share"),
+            (r"\\?\UNC\server\share\", r"\\server\share\"),
+            (
+                r"\\?\UNC\server\share\dir\NUL",
+                r"\\?\UNC\server\share\dir\NUL",
+            ),
+            (r"\\?\UNC\server\share\name.", r"\\?\UNC\server\share\name."),
+            (r"\\?\UNC\server\share\a/b", r"\\?\UNC\server\share\a/b"),
+            (r"\\?\UNC\server", r"\\?\UNC\server"),
+            (r"\\?\UNC\.\pipe\x", r"\\?\UNC\.\pipe\x"),
+            (r"\\?\C:\dir", r"\\?\C:\dir"),
+            ("/home/rho", "/home/rho"),
+            (long.as_str(), long.as_str()),
+        ];
+        let written: Vec<PathBuf> = cases
+            .iter()
+            .map(|(path, _)| without_verbatim_unc(PathBuf::from(path)))
             .collect();
         let expected: Vec<PathBuf> = cases.iter().map(|(_, plain)| plain.into()).collect();
         assert_eq!(written, expected);

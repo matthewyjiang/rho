@@ -44,7 +44,7 @@ use crate::{
 // index for the sessions not loaded, which reconciles the index at most once
 // when any is missing (its cost grows with the saved store, not with this
 // limit); `git` twice for each session found, 8 at a time, at the 3 to 4 ms a
-// command measured for `checkout::GIT_DEADLINE`, about 1 s by arithmetic;
+// command measured for `crate::git::GIT_DEADLINE`, about 1 s by arithmetic;
 // and for the poller, 10 summary queries a host every 5 minutes
 // (`gh_query::SUMMARIES_PER_QUERY`), which it logs. A tripwire: more is
 // refused with this limit and the asked count. The protocol publishes it as

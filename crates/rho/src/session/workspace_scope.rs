@@ -21,22 +21,19 @@ impl Workspace {
     }
 
     /// Resolve Git administrative paths without running project configuration,
-    /// hooks or subprocesses. A non-Git directory is its own local scope.
+    /// hooks or subprocesses. A non-Git directory is its own local scope. A
+    /// `.git` file naming no Git directory there is passed over for the
+    /// checkout above it. `rho/fs/look` names a folder's project from this
+    /// too, so it groups folders as sessions are grouped.
     pub(crate) fn resolve(cwd: &Path) -> Self {
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
         for ancestor in cwd.ancestors() {
-            let dot_git = ancestor.join(".git");
-            let git_dir = if dot_git.is_dir() {
-                dot_git
-            } else if let Ok(contents) = std::fs::read_to_string(&dot_git) {
-                let Some(path) = contents.trim().strip_prefix("gitdir: ") else {
-                    continue;
-                };
-                ancestor.join(path)
-            } else {
+            let Some(git_dir) = crate::git::git_dir_at(ancestor) else {
                 continue;
             };
-            let common = std::fs::read_to_string(git_dir.join("commondir"))
+            // A linked worktree's Git directory names the one its
+            // repository's worktrees share, relative to itself.
+            let common = crate::git::read_small(&git_dir.join("commondir"))
                 .map(|relative| git_dir.join(relative.trim()))
                 .unwrap_or(git_dir);
             if let Ok(repo) = common.canonicalize() {
