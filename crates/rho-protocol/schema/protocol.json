@@ -3588,6 +3588,11 @@
           "type": "string"
         },
         {
+          "const": "started_session_runtimes",
+          "description": "It takes [`super::SessionChange::StartedSessionRuntime`] and reports\n[`super::StartedSessionDefaults::runtime`]. An earlier daemon refuses\nthe change as [`crate::ErrorCode::InvalidParams`] and starts every\nsession a `new` names no runtime for on rho's own loop.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -12551,7 +12556,7 @@
         },
         {
           "const": "delegation",
-          "description": "Start rho's subagents and sessions, and choose what the sessions it\nstarts open with ([`super::SessionChange::AgentCatalog`],\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`]).",
+          "description": "Start rho's subagents and sessions, and choose what the sessions it\nstarts open with ([`super::SessionChange::AgentCatalog`],\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`]).",
           "type": "string"
         },
         {
@@ -12741,7 +12746,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nSent while the session's turn runs, it waits for that turn's end, as\n[`Self::StartedSessionPermissionMode`] does.",
+          "description": "Open the sessions this session starts through session control on\n`model`, one of [`ModelOptions::available`], as\n[`Self::StartedSessionPermissionMode`] sets their mode, and carried\ndown and kept as that one is; absent, they take the config's. A\nmodel the `new` call names itself still wins for that session, and\na session whose agent names its own model, preferred or required,\nruns that one, and does not need `model` to resolve. Each\nstarted session runs `model` on an auth that has credentials, as a\n[`Self::Model`] with no `auth` picks; one it no longer resolves to\nfails the `new`. While the session keeps a saved choice this daemon\ncannot read, it is [`crate::ErrorCode::InvalidParams`]: a\n[`Self::StartedSessionPermissionMode`] replaces that choice first.\nSent while the session's turn runs, it waits for that turn's end, as\n[`Self::StartedSessionPermissionMode`] does. They run on rho's own\nloop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.",
           "properties": {
             "kind": {
               "const": "started_session_model",
@@ -12760,6 +12765,33 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent, and on `model`, one of the models\n[`super::RUNTIME_LIST`] lists for it: for rho's own loop one of\n[`ModelOptions::available`], for a [`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`], and waiting for the turn under way.\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nor `agent` it names decides the runtime, and a chosen model of\nanother runtime then does not apply; a `model` it names, which is\nrho's, replaces the chosen model and runtime. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
+          "properties": {
+            "kind": {
+              "const": "started_session_runtime",
+              "type": "string"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtime": {
+              "$ref": "#/$defs/AgentRuntime"
+            }
+          },
+          "required": [
+            "kind",
+            "runtime"
           ],
           "type": "object"
         },
@@ -13712,7 +13744,7 @@
         },
         {
           "$ref": "#/$defs/StartedSessionDefaults",
-          "description": "What a person chose, with\n[`super::SessionChange::StartedSessionPermissionMode`] and\n[`super::SessionChange::StartedSessionModel`], for the sessions this\nsession starts through session control (the `sessions` tool's `new`):\nthe permission mode and the model they open with, as a flat object\nbeside `type`. An absent part was not chosen, and such a session takes\nthe config's. Every reset replay sends it right after [`Self::Agent`],\nand every change to the choice sends it again.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report the started sessions' permission mode and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.\n\n`SessionOptions` is not `#[non_exhaustive]`, so a field is a major\nchange; until then a reset replay carries the choice as this event.",
+          "description": "What a person chose, with\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`] and\n[`super::SessionChange::StartedSessionRuntime`], for the sessions this\nsession starts through session control (the `sessions` tool's `new`):\nthe permission mode, runtime and model they open with, as a flat object\nbeside `type`. An absent part was not chosen, and such a session takes\nthe config's mode, rho's own loop, and the runtime's default model. Every reset replay sends it right after [`Self::Agent`],\nand every change to the choice sends it again.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.\n\n`SessionOptions` is not `#[non_exhaustive]`, so a field is a major\nchange; until then a reset replay carries the choice as this event.",
           "properties": {
             "type": {
               "const": "started_session_defaults",
@@ -14953,7 +14985,7 @@
               "type": "null"
             }
           ],
-          "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode and on the model a\nperson chose for the sessions the nearest session a person or\nsession control opened starts: `parent` itself, or the session whose\nturn runs the subagent or workflow node writing it\n([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`])."
+          "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode, and on the\nruntime and model, a person chose for the sessions the nearest\nsession a person or session control opened starts: `parent` itself,\nor the session whose turn runs the subagent or workflow node writing\nit ([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`])."
         },
         "runtime": {
           "anyOf": [
@@ -16782,7 +16814,7 @@
       "type": "object"
     },
     "StartedSessionDefaults": {
-      "description": "What a person chose for the sessions a session starts through session\ncontrol ([`SessionChange::StartedSessionPermissionMode`] and\n[`SessionChange::StartedSessionModel`]): the permission mode and the\nmodel they open with. A part left `None` is not chosen, and those\nsessions take the config's. [`super::SessionEvent::StartedSessionDefaults`]\ncarries it.",
+      "description": "What a person chose for the sessions a session starts through session\ncontrol ([`SessionChange::StartedSessionPermissionMode`],\n[`SessionChange::StartedSessionModel`] and\n[`SessionChange::StartedSessionRuntime`]): the permission mode, runtime\nand model they open with. A part left `None` is not chosen: those\nsessions take the config's mode, run on rho's own loop, and open on the\nruntime's default model. [`super::SessionEvent::StartedSessionDefaults`]\ncarries it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark StartedSessionDefaults #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `runtime`,\nadded in a minor as `SessionCommand::audience` was, breaks Rust clients\nthat build it with a struct literal or destructure it without `..`; the\nwire only gained an optional field.",
       "properties": {
         "model": {
           "anyOf": [
@@ -16792,7 +16824,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "One of `runtime`'s models; absent for its own default, which for\nrho's loop is the config's model."
         },
         "permission_mode": {
           "anyOf": [
@@ -16803,7 +16836,18 @@
               "type": "null"
             }
           ],
-          "description": "`Unknown` for a mode a newer rho saved, or a saved choice this daemon\ncannot read, under which it refuses to open a session. A client that\nsees it should offer to set the mode again, which replaces the saved\nchoice. While the choice does not read, `model` is absent even when\nthe saved choice names one, which the daemon keeps as saved."
+          "description": "`Unknown` for a mode a newer rho saved, or a saved choice this daemon\ncannot read, under which it refuses to open a session. A client that\nsees it should offer to set the mode again, which replaces the saved\nchoice. While the choice does not read, `runtime` and `model` are\nabsent even when the saved choice names them, which the daemon keeps\nas saved."
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runtime they run on, as its built-in agent; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
         }
       },
       "type": "object"

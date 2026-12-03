@@ -449,7 +449,9 @@ impl Change {
                 })
                 .map_err(|error| invalid(format!("{error:#}"))),
             // A change of a later protocol minor fails to decode before it
-            // gets here; the arm keeps the match open to new variants.
+            // gets here, and one this daemon does not apply yet, such as
+            // `StartedSessionRuntime`, is refused here; the arm keeps the
+            // match open to new variants.
             _ => Err(invalid("unknown change")),
         }
     }
@@ -655,8 +657,10 @@ pub(super) async fn set_up_new_session(
     if chosen == wire::StartedSessionDefaults::default() && asked.is_none() {
         return Ok(());
     }
+    // No daemon sets a runtime for the sessions a session starts yet.
     let wire::StartedSessionDefaults {
         permission_mode,
+        runtime: _,
         model,
     } = chosen;
     // A part the starting session chose fails the open naming that choice;

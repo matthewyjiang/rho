@@ -283,6 +283,11 @@ pub enum DaemonFeature {
     /// steer with [`crate::ErrorCode::InvalidParams`], so a client sends
     /// attachments only to a daemon that names this.
     SteerAttachments,
+    /// It takes [`super::SessionChange::StartedSessionRuntime`] and reports
+    /// [`super::StartedSessionDefaults::runtime`]. An earlier daemon refuses
+    /// the change as [`crate::ErrorCode::InvalidParams`] and starts every
+    /// session a `new` names no runtime for on rho's own loop.
+    StartedSessionRuntimes,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

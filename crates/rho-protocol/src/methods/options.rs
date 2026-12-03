@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{PermissionMode, SessionId};
+use super::{AgentRuntime, PermissionMode, SessionId};
 
 /// Make one change to a loaded session between its turns: a change sent
 /// during a turn, waiting for input included, waits for the turn to end,
@@ -119,8 +119,50 @@ pub enum SessionChange {
     /// cannot read, it is [`crate::ErrorCode::InvalidParams`]: a
     /// [`Self::StartedSessionPermissionMode`] replaces that choice first.
     /// Sent while the session's turn runs, it waits for that turn's end, as
-    /// [`Self::StartedSessionPermissionMode`] does.
+    /// [`Self::StartedSessionPermissionMode`] does. They run on rho's own
+    /// loop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.
     StartedSessionModel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<ModelRef>,
+    },
+    /// Open the sessions this session starts through session control on
+    /// `runtime`, as its built-in agent, and on `model`, one of the models
+    /// [`super::RUNTIME_LIST`] lists for it: for rho's own loop one of
+    /// [`ModelOptions::available`], for a [`super::RuntimeModels::Static`]
+    /// or [`super::RuntimeModels::LastSeen`] list one that list carries,
+    /// though the runtime may take others, and for an
+    /// [`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on
+    /// the runtime's own default, which for rho's loop is the config's
+    /// model. One change sets both, so no change leaves the runtime of one
+    /// choice with the model of another, and it is otherwise as
+    /// [`Self::StartedSessionModel`], which `runtime` `rho` is the same as:
+    /// carried down and kept with the session, reported as
+    /// [`StartedSessionDefaults`], and waiting for the turn under way.
+    /// `Unknown`, a model whose provider is not the runtime's, or one the
+    /// runtime does not list, is [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// The `new` call's own choices still win for its session: a `runtime`
+    /// or `agent` it names decides the runtime, and a chosen model of
+    /// another runtime then does not apply; a `model` it names, which is
+    /// rho's, replaces the chosen model and runtime. A chosen runtime the
+    /// client starting a session cannot run it on
+    /// ([`super::RuntimeInfo::unavailable`]) fails that `new` with
+    /// [`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than
+    /// open it on rho's loop. A daemon that does not name
+    /// [`super::DaemonFeature::StartedSessionRuntimes`] refuses the change
+    /// as [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.
+    ///
+    /// A shipped variant cannot take a field in a minor, and a daemon that
+    /// predates the field would ignore it and take the model alone, on rho's
+    /// loop, where a new change fails to decode. Until then send this
+    /// change, and [`Self::StartedSessionModel`] to a daemon that predates
+    /// it.
+    StartedSessionRuntime {
+        runtime: AgentRuntime,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<ModelRef>,
     },
@@ -233,20 +275,41 @@ pub struct ModelRef {
 }
 
 /// What a person chose for the sessions a session starts through session
-/// control ([`SessionChange::StartedSessionPermissionMode`] and
-/// [`SessionChange::StartedSessionModel`]): the permission mode and the
-/// model they open with. A part left `None` is not chosen, and those
-/// sessions take the config's. [`super::SessionEvent::StartedSessionDefaults`]
+/// control ([`SessionChange::StartedSessionPermissionMode`],
+/// [`SessionChange::StartedSessionModel`] and
+/// [`SessionChange::StartedSessionRuntime`]): the permission mode, runtime
+/// and model they open with. A part left `None` is not chosen: those
+/// sessions take the config's mode, run on rho's own loop, and open on the
+/// runtime's default model. [`super::SessionEvent::StartedSessionDefaults`]
 /// carries it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): mark StartedSessionDefaults #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.
+///
+/// Its fields are public and it is not `#[non_exhaustive]`, so `runtime`,
+/// added in a minor as `SessionCommand::audience` was, breaks Rust clients
+/// that build it with a struct literal or destructure it without `..`; the
+/// wire only gained an optional field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StartedSessionDefaults {
     /// `Unknown` for a mode a newer rho saved, or a saved choice this daemon
     /// cannot read, under which it refuses to open a session. A client that
     /// sees it should offer to set the mode again, which replaces the saved
-    /// choice. While the choice does not read, `model` is absent even when
-    /// the saved choice names one, which the daemon keeps as saved.
+    /// choice. While the choice does not read, `runtime` and `model` are
+    /// absent even when the saved choice names them, which the daemon keeps
+    /// as saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
+    /// The runtime they run on, as its built-in agent; absent for rho's own
+    /// loop, which the daemon never reports as `rho`, as from a daemon that
+    /// does not name [`super::DaemonFeature::StartedSessionRuntimes`]. A
+    /// client reads `rho` as absent, and shows `Unknown`, a runtime a newer
+    /// daemon knows, as chosen but not one it can offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<AgentRuntime>,
+    /// One of `runtime`'s models; absent for its own default, which for
+    /// rho's loop is the config's model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
 }

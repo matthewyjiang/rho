@@ -78,6 +78,7 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
         lead.id.clone(),
         wire::StartedSessionDefaults {
             permission_mode: Some(wire::PermissionMode::Plan),
+            runtime: None,
             model: None,
         },
     );
