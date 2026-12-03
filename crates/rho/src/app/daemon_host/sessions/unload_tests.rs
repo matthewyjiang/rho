@@ -9,6 +9,7 @@ use crate::{
             jobs::{JobRecord, JobRegistry, JobStore},
             sessions::{
                 engine::Engine,
+                feed::ResumeFrom,
                 pull_request_wake::watch_for_tests,
                 test_sessions::{load, Load},
                 LoadedSession, Sessions,
@@ -51,9 +52,9 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let busy = load(&sessions, &root, Load::Busy).await;
     let followed = load(&sessions, &root, Load::Saved).await;
-    let _follower = followed.feed.attach(None);
+    let _follower = followed.feed.attach(ResumeFrom::default());
     let followed_unsaved = load(&sessions, &root, Load::Unsaved).await;
-    let _unsaved_follower = followed_unsaved.feed.attach(None);
+    let _unsaved_follower = followed_unsaved.feed.attach(ResumeFrom::default());
     let used = load(&sessions, &root, Load::Saved).await;
     let unsaved = load(&sessions, &root, Load::Unsaved).await;
     let idle = load(&sessions, &root, Load::Saved).await;

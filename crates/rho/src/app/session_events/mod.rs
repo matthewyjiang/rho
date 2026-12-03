@@ -57,12 +57,13 @@ mod tools;
 pub(crate) use external::{external_options, runtime_model, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
-pub(crate) use replay::{row_locations, row_user_message_id, SavedTranscript, SavedTurn};
+pub(crate) use replay::{row_locations, row_user_message_id, Boundary, SavedTranscript, SavedTurn};
 pub(crate) use tools::{Link, LinkSources};
 
 /// A wire event, with what a client is sent beside it
 /// ([`rho_protocol::SessionEventEnvelope`]): when it happened, in unix
-/// milliseconds, and the typed notification of a card that shows one. A
+/// milliseconds, the typed notification of a card that shows one, and the
+/// saved entry the events before it show the conversation through. A
 /// replayed event carries when its row was saved; the daemon's feed times a
 /// live one as it sends it.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +71,7 @@ pub(crate) struct FeedEvent {
     pub(crate) event: WireEvent,
     pub(crate) at: Option<u64>,
     pub(crate) notification: Option<Box<NotificationInfo>>,
+    pub(crate) after_entry: Option<rho_protocol::EntryId>,
 }
 
 impl From<WireEvent> for FeedEvent {
@@ -78,6 +80,7 @@ impl From<WireEvent> for FeedEvent {
             event,
             at: None,
             notification: None,
+            after_entry: None,
         }
     }
 }
@@ -88,6 +91,7 @@ impl FeedEvent {
         let mut sent = rho_protocol::StreamEvent::new(seq, self.event);
         sent.at = self.at;
         sent.notification = self.notification;
+        sent.after_entry = self.after_entry;
         sent
     }
 
@@ -381,6 +385,7 @@ fn card(row: &DisplayRow) -> FeedEvent {
         },
         at: None,
         notification,
+        after_entry: None,
     }
 }
 

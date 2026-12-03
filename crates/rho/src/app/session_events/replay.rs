@@ -16,7 +16,11 @@ use rho_sdk::{
     tool::ToolMetadata,
 };
 
-use self::finished::{FinishedCalls, JoinedEvents};
+pub(crate) use self::entries::Boundary;
+use self::{
+    entries::TurnEntries,
+    finished::{FinishedCalls, JoinedEvents},
+};
 use super::{
     card,
     message_ids::{keyed_message_id, KeyedPart},
@@ -87,6 +91,8 @@ pub(crate) struct SavedTurn {
     rendered: usize,
     /// How many events a client is sent.
     sent: usize,
+    /// Where its events pass each saved row.
+    entries: TurnEntries,
 }
 
 /// A call replay opened: its wire id, and what its tool reported at start.
@@ -142,31 +148,18 @@ impl SavedTurn {
         // `FinishedCalls`, without holding the events.
         let processes = calls.tools.processes().cloned();
         let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
-        let mut unencodable = Vec::new();
-        let mut rendered = 0;
-        let mut finished_calls = FinishedCalls::default();
-        let mut ready = VecDeque::new();
-        let mut sent = 0;
-        let mut check = |events: Vec<FeedEvent>| {
-            for event in events {
-                if event.encoded_len().is_none() {
-                    unencodable.push(rendered);
-                } else {
-                    finished_calls.push(event, &mut ready);
-                }
-                rendered += 1;
-            }
-            sent += ready.len();
-            ready.clear();
-        };
+        let mut count = Count::default();
+        let mut entries = TurnEntries::default();
         for row in rows {
             replay.row(row, &mut calls);
-            check(replay.take_events());
+            count.take(replay.take_events());
+            entries.row(row.origin.as_ref(), count.settled_at());
         }
         replay.finish(&plan);
-        check(replay.take_events());
-        finished_calls.finish(&mut ready);
-        sent += ready.len();
+        count.take(replay.take_events());
+        count.finished_calls.finish(&mut count.ready);
+        count.sent += count.ready.len();
+        entries.end(count.sent);
         Self {
             rows: rows.to_vec(),
             workspace: workspace.to_owned(),
@@ -174,10 +167,45 @@ impl SavedTurn {
             calls: calls.opened,
             processes,
             plan,
-            rendered,
-            sent,
-            unencodable,
+            rendered: count.rendered,
+            sent: count.sent,
+            unencodable: count.unencodable,
+            entries,
         }
+    }
+}
+
+/// What capture counts as it renders a turn, without holding its events.
+#[derive(Default)]
+struct Count {
+    /// Where the events JSON cannot hold are among those rendered.
+    unencodable: Vec<usize>,
+    rendered: usize,
+    /// How many events a client is sent so far.
+    sent: usize,
+    finished_calls: FinishedCalls,
+    ready: VecDeque<FeedEvent>,
+}
+
+impl Count {
+    /// Counts `events`, just rendered, as `FinishedCalls` sends them.
+    fn take(&mut self, events: Vec<FeedEvent>) {
+        for event in events {
+            if event.encoded_len().is_none() {
+                self.unencodable.push(self.rendered);
+            } else {
+                self.finished_calls.push(event, &mut self.ready);
+            }
+            self.rendered += 1;
+        }
+        self.sent += self.ready.len();
+        self.ready.clear();
+    }
+
+    /// How many events are sent so far, when no call open is held for its
+    /// result, so those events show every row rendered so far.
+    fn settled_at(&self) -> Option<usize> {
+        self.finished_calls.is_settled().then_some(self.sent)
     }
 }
 
@@ -260,15 +288,24 @@ pub(crate) struct SavedTranscript {
     turns: Vec<Arc<SavedTurn>>,
     /// How many events a replay sends.
     sent: usize,
+    /// Where a replay's events pass each saved entry, counted from its
+    /// first event, ascending.
+    boundaries: Vec<Boundary>,
 }
 
 impl SavedTranscript {
     pub(crate) fn push(&mut self, turn: SavedTurn) {
+        let offset = self.sent;
+        self.boundaries
+            .extend(turn.entries.boundaries().iter().map(|boundary| Boundary {
+                index: offset + boundary.index,
+                entry: boundary.entry.clone(),
+            }));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
 
-    /// The events that replay the last turn pushed, as [`Self::events`]
+    /// The events that replay the last turn pushed, as [`Self::events_from`]
     /// does.
     pub(crate) fn last_turn_events(
         &self,
@@ -276,17 +313,15 @@ impl SavedTranscript {
         self.turns.last().cloned().into_iter().flat_map(turn_events)
     }
 
-    /// How many events [`Self::events`] yields.
+    /// How many events the transcript's replay sends.
     pub(crate) fn len(&self) -> usize {
         self.sent
     }
 
-    /// The wire events that replay every turn, in order, the same each
-    /// time, each with when its row was saved if the session file says.
-    /// They render a row at a time as the replay is taken, so a reset never
-    /// holds a long session's events at once.
+    /// Every turn's events, [`Self::events_from`] the first.
+    #[cfg(test)]
     pub(crate) fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.turns.clone().into_iter().flat_map(turn_events)
+        self.events_from(0)
     }
 }
 
@@ -905,6 +940,8 @@ impl MessageIds {
     }
 }
 
+#[path = "replay_entries.rs"]
+mod entries;
 #[path = "replay_finished.rs"]
 mod finished;
 

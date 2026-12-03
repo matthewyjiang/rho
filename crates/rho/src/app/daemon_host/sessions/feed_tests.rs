@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
-use super::{Feed, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
+use super::{Feed, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
 use crate::{
     app::{
         session_events::{LiveEvents, SavedTurn},
@@ -71,7 +71,9 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// before the lazily rendered events, and that a reset starts with those
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
-    let (replay, events) = feed.state().replay_from(after.as_ref());
+    let super::Replayed { from, events } =
+        feed.state().replay_from(after.as_ref(), /*entry*/ None);
+    let (replay, _) = from.wire();
     let len = events.len;
     let mut events: Vec<_> = events
         .events
@@ -179,6 +181,161 @@ fn attach_resumes_a_buffered_cursor_and_resets_anything_else() {
     ] {
         assert_eq!(replay(&feed, after), expected, "{name}");
     }
+}
+
+/// An event of a replay: its seq, the event, and the entry it is stamped
+/// with.
+type Stamped = (u64, wire::SessionEvent, Option<wire::EntryId>);
+
+/// What an attach from `after`, or failing that from saved entry `entry`,
+/// replays: its kind, the entry a tail resumed after, and its events.
+fn replay_from_entry(
+    feed: &Feed,
+    after: Option<Cursor>,
+    entry: Option<&str>,
+) -> (Replay, Option<wire::EntryId>, Vec<Stamped>) {
+    let entry = entry.map(wire::EntryId::new);
+    let replayed = feed.state().replay_from(after.as_ref(), entry.as_ref());
+    let len = replayed.events.len;
+    let events: Vec<_> = replayed
+        .events
+        .events
+        .map(|event| (event.seq.0, event.event, event.after_entry))
+        .collect();
+    assert_eq!(len, events.len(), "the reported replay length");
+    let (replay, resumed_after) = replayed.from.wire();
+    (replay, resumed_after, events)
+}
+
+fn entry(id: &str) -> Option<wire::EntryId> {
+    Some(wire::EntryId::new(id))
+}
+
+// Covers: once a client's seq cursor no longer resumes, as after an unload
+// or a restart, the saved entry its stream last stamped resumes it with the
+// transcript after that entry, numbered as a reset is, its first event
+// stamped with the entry; a buffered cursor still wins, and an entry the
+// transcript does not hold resets. Every replay stamps each saved entry on
+// the event after it, the transcript's last one included, so the client
+// always holds the stamp it cuts at.
+// Owner: daemon session feed
+#[test]
+fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
+    let feed = idle_feed();
+    feed.end_turn(saved(&["one", "two"]));
+    feed.publish(notices(&["between"]));
+    feed.end_turn(saved(&["three"]));
+    feed.publish(notices(&["live"]));
+    let state = |seq| {
+        [
+            (0, agent(AGENT), None),
+            (
+                seq,
+                wire::SessionEvent::StartedSessionDefaults(Default::default()),
+                None,
+            ),
+        ]
+    };
+    let stale = Some(Cursor {
+        stream: rho_protocol::StreamId::new("an unloaded stream"),
+        seq: Seq(9),
+    });
+    let reset = (
+        Replay::Reset,
+        None,
+        [
+            state(0).to_vec(),
+            vec![
+                (0, shown("one"), None),
+                (0, shown("two"), entry("one/0")),
+                (1, shown("three"), entry("two/0")),
+                (2, notice("live"), entry("three/0")),
+            ],
+        ]
+        .concat(),
+    );
+    for (name, after, from, expected) in [
+        ("no entry", stale.clone(), None, reset.clone()),
+        (
+            "an entry no row has",
+            stale.clone(),
+            Some("gone/0"),
+            reset.clone(),
+        ),
+        (
+            "an entry before the last save",
+            stale.clone(),
+            Some("two/0"),
+            (
+                Replay::Tail,
+                entry("two/0"),
+                [
+                    state(0).to_vec(),
+                    vec![
+                        (1, shown("three"), entry("two/0")),
+                        (2, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "the transcript's last entry",
+            stale.clone(),
+            Some("three/0"),
+            (
+                Replay::Tail,
+                entry("three/0"),
+                [
+                    state(1).to_vec(),
+                    vec![(2, notice("live"), entry("three/0"))],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "a buffered cursor",
+            cursor(&feed, 1),
+            Some("one/0"),
+            (
+                Replay::Tail,
+                None,
+                vec![(2, notice("live"), entry("three/0"))],
+            ),
+        ),
+    ] {
+        assert_eq!(replay_from_entry(&feed, after, from), expected, "{name}");
+    }
+}
+
+// Covers: the first live event after a save carries its entry, even when
+// a turn starting on a settled session says `active` first. A client that
+// kept no stamp from the save would resume from an older entry.
+// Owner: daemon session feed
+#[test]
+fn the_first_live_event_after_a_save_carries_its_entry() {
+    let activity = |state| wire::SessionEvent::Activity { state };
+    let running = wire::SessionEvent::State {
+        state: wire::JobState::Running,
+        turn: Some(wire::TurnId::new("t1")),
+    };
+    let feed = idle_feed();
+    feed.update_activity(|| false);
+    feed.end_turn(saved(&["one"]));
+    feed.publish([running.clone()]);
+
+    assert_eq!(
+        replay_from_entry(&feed, cursor(&feed, 1), None),
+        (
+            Replay::Tail,
+            None,
+            vec![
+                (2, activity(wire::SessionActivity::Active), entry("one/0")),
+                (3, running, None),
+                (3, activity(wire::SessionActivity::Active), None),
+            ]
+        )
+    );
 }
 
 // Covers: every event a client is sent says when it happened: a live one
@@ -305,7 +462,7 @@ fn a_restart_replays_the_moved_conversation_to_every_cursor() {
     feed.publish(notices(&["live"]));
     feed.end_turn(saved(&["first saved", "second saved"]));
     let before = cursor(&feed, 1);
-    let _attached = feed.attach(before.as_ref());
+    let _attached = feed.attach(ResumeFrom::cursor(before.as_ref()));
 
     feed.restart(Some(saved(&["first saved"])), || {
         notices(&["told with the move"])
@@ -329,7 +486,7 @@ fn a_restart_replays_the_moved_conversation_to_every_cursor() {
 #[test]
 fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
     let feed = idle_feed();
-    let idle = feed.attach(None);
+    let idle = feed.attach(ResumeFrom::default());
     assert_eq!((idle.job, idle.turn), (wire::JobState::Idle, None));
     let turn = wire::TurnId::new("t1");
     feed.publish([wire::SessionEvent::State {
@@ -337,7 +494,7 @@ fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
         turn: Some(turn.clone()),
     }]);
     feed.publish(notices(&["a reply"]));
-    let running = feed.attach(None);
+    let running = feed.attach(ResumeFrom::default());
     assert_eq!(
         (running.job, running.turn),
         (wire::JobState::Running, Some(turn))
@@ -357,11 +514,17 @@ fn an_attach_reports_the_saved_title_until_a_title_change() {
         options(wire::PermissionMode::Bypass),
         AGENT.into(),
     );
-    assert_eq!(feed.attach(None).title, Some("Saved title".into()));
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).title,
+        Some("Saved title".into())
+    );
     feed.publish([wire::SessionEvent::TitleChanged {
         title: "New title".into(),
     }]);
-    assert_eq!(feed.attach(None).title, Some("New title".into()));
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).title,
+        Some("New title".into())
+    );
 }
 
 // Covers: an attach reports the input requests open as they stand after
@@ -421,7 +584,10 @@ fn an_attach_reports_open_requests_as_they_stand() {
         queued: false,
         ..timeout
     });
-    assert_eq!(feed.attach(None).inputs, vec![held, started]);
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).inputs,
+        vec![held, started]
+    );
 }
 
 // Covers: clients hear of an options change once, and an attach reports the
@@ -439,7 +605,7 @@ fn options_reach_clients_only_when_they_change() {
     };
     assert_eq!(replay(&feed, None), (Replay::Reset, vec![(1, changed)]));
     assert_eq!(
-        feed.attach(None).options,
+        feed.attach(ResumeFrom::default()).options,
         options(wire::PermissionMode::Plan)
     );
 }

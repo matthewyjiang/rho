@@ -100,7 +100,7 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         /*auths*/ &[],
     );
 
-    let attached = reopened.attach(/*after*/ None);
+    let attached = reopened.attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default());
     let replayed = reopened
         .reset_replay_for_tests()
         .into_iter()

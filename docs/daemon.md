@@ -180,7 +180,7 @@ The daemon keeps each session's links, watches, and undelivered news in `<rho ho
 
 ### Unloading idle sessions
 
-After a session sits idle for 60 seconds, the daemon unloads it. It stops the session's MCP servers and releases the session file, so another program, such as a foreground `rho run`, can open it. The next prompt or attach reopens it within moments.
+After a session sits idle for 60 seconds, the daemon unloads it. It stops the session's MCP servers and releases the session file, so another program, such as a foreground `rho run`, can open it. The next prompt or attach reopens it within moments. A reopened session has a new event stream, so a client's cursor from before no longer resumes it; a client that sends the last saved entry its stream marked resumes from there instead of replaying the whole conversation ([resuming from a saved entry](/protocol#resuming-from-a-saved-entry)).
 
 A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session.
 

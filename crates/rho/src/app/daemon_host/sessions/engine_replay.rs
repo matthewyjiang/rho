@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachResponse, Subscription,
+    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachAnswer, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -50,7 +50,7 @@ pub(super) async fn read(
     engine: SessionEngine,
     after: Option<&Cursor>,
     run: Option<&JobRecord>,
-) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
     let (artifacts, permission_mode) = match engine {
         SessionEngine::Acp {
             artifacts,
@@ -81,7 +81,10 @@ pub(super) async fn read(
     });
     let feed = replay(&status, &events, permission_mode, ended);
     feed.close(DetachReason::NotLoaded);
-    Ok(attach_response(workspace, feed.attach(after)))
+    Ok(attach_response(
+        workspace,
+        feed.attach(super::ResumeFrom::cursor(after)),
+    ))
 }
 
 /// The status of the run whose artifacts are in `directory`, and the events
