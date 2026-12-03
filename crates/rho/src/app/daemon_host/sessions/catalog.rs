@@ -615,21 +615,23 @@ impl LoadedSession {
     /// ([`crate::title::placeholder`]) from the moment it queues, when it
     /// is the session's first, until a title replaces it, as a subagent
     /// run's job shows as its task; for good if none ever does. A session
-    /// with a title or a message names itself already.
+    /// with a title or a message names itself already; one with neither
+    /// can show as no more than an earlier prompt that saved no message,
+    /// as one cancelled while it queued, which this one replaces. A rename
+    /// or a title names the feed as it names the job. A prompt that opens
+    /// with a slash command, which the session may run, or rewrite as
+    /// `/agent:` does, before it saves a message, shows as none: the
+    /// session is named by the message it saves instead.
     pub(super) fn show_until_titled(&self, prompt: &[wire::ContentBlock]) {
         if self.feed.name().is_some() {
             return;
         }
-        let text = prompt
-            .iter()
-            .filter_map(|block| match block {
-                wire::ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = super::feed::message_text(prompt);
+        if text.trim_start().starts_with('/') {
+            return;
+        }
         if let Some(placeholder) = crate::title::placeholder(&text) {
-            self.jobs.set_placeholder_title(&self.job, &placeholder);
+            self.jobs.set_title(&self.job, &placeholder);
         }
     }
 }

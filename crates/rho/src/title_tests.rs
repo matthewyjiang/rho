@@ -5,9 +5,11 @@ use super::{label, placeholder, sanitize_title, session_input};
 
 // Covers: a session or run without a title shows as its prompt in plain
 // text, so a list row or title bar never shows raw Markdown (`# `, `**`,
-// backticks, link syntax), while `*` and `_` that mark nothing stay; on
-// one line, cut at a word within the title budget. A placeholder is the
-// first line with text, a label the whole message.
+// backticks, link syntax) or control characters, while code, and `*` and
+// `_` that mark nothing a person meant (`__init__.py`), stay as written;
+// on one line, cut at a word within the title budget, or where the limit
+// falls in a URL or the like. A placeholder is the first line with text,
+// as the Markdown around it reads it; a label the whole message.
 // Owner: title placeholders
 #[test]
 fn a_prompt_shows_as_plain_text_until_titled() {
@@ -36,6 +38,31 @@ fn a_prompt_shows_as_plain_text_until_titled() {
             Some("let x = 1;"),
         ),
         ("  spaced \t out  ", Some("spaced out"), Some("spaced out")),
+        (
+            "Fix the parser\nin lexer.rs",
+            Some("Fix the parser"),
+            Some("Fix the parser in lexer.rs"),
+        ),
+        ("```sh\n# build\n```", Some("# build"), Some("# build")),
+        (
+            "See https://github.com/acme/widgets/pull/12345#discussion_r1234567890-and-more-of-it",
+            Some(
+                "See https://github.com/acme/widgets/pull/12345#discussion_r1234567890-and-more-…",
+            ),
+            Some(
+                "See https://github.com/acme/widgets/pull/12345#discussion_r1234567890-and-more-…",
+            ),
+        ),
+        (
+            "Fix __init__.py and crates/*/Cargo.toml, not **this**",
+            Some("Fix __init__.py and crates/*/Cargo.toml, not this"),
+            Some("Fix __init__.py and crates/*/Cargo.toml, not this"),
+        ),
+        (
+            "Fix \u{1b}]0;owned\u{7} the build",
+            Some("Fix ]0;owned the build"),
+            Some("Fix ]0;owned the build"),
+        ),
         (
             long.as_str(),
             Some(

@@ -614,14 +614,9 @@ async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
     settled_job(&sandbox, &client, &child).await;
     sandbox.wait_unloaded(&child, /*times*/ 1).await;
 
-    // Untitled, as `fixed` titles nothing: shown as its first prompt.
     assert_eq!(
         job_of(&client, &child).await.child,
-        Some(
-            ChildInfo::new(ChildRole::Started)
-                .running_as("explorer", AgentRuntime::Rho)
-                .titled("/agent:explorer summarize the notes".to_owned())
-        ),
+        Some(ChildInfo::new(ChildRole::Started).running_as("explorer", AgentRuntime::Rho)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

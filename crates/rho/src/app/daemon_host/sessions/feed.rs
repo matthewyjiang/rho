@@ -687,15 +687,19 @@ fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> 
 /// ([`crate::title::label`]): its text, as plain text on one line and cut
 /// short; `None` when it has none, as an image alone.
 fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
-    let text = content
+    crate::title::label(&message_text(content))
+}
+
+/// The text of a user message of `content`: its text blocks, a line apart.
+pub(super) fn message_text(content: &[wire::ContentBlock]) -> String {
+    content
         .iter()
         .filter_map(|block| match block {
             wire::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    crate::title::label(&text)
+        .join("\n")
 }
 
 /// `event` as a client gets it whose events leave `deferral`'s tool output

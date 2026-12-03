@@ -416,18 +416,6 @@ impl JobRegistry {
         }
     }
 
-    /// Records that job `id` shows as `title` until it is titled, unless
-    /// it shows as one already. Not a transition, as [`Self::set_title`].
-    pub(in crate::app::daemon_host) fn set_placeholder_title(&self, id: &JobId, title: &str) {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id).filter(|record| record.title.is_none()) else {
-            return;
-        };
-        record.title = Some(title.to_owned());
-        persist(&self.store, record);
-        self.changed.notify_waiters();
-    }
-
     /// Records that the daemon's cleanup removed job `id`'s worktree with
     /// `commit` checked out, or, with `None`, that it is on disk again.
     /// Not a transition: `updated_at` keeps when the job was last used.

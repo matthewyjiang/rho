@@ -68,7 +68,8 @@ pub(crate) struct SubagentLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) session: Option<String>,
     /// What the run showed as when the call finished: its title, or until
-    /// it had one its task's first non-blank line; `None` for a blank task.
+    /// it had one its task's placeholder (`title::placeholder`); `None` for
+    /// a task with no text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) title: Option<String>,
 }
