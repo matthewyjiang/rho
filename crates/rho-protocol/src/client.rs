@@ -57,13 +57,14 @@ pub enum DaemonNotification {
     /// A session event, without its time and notification. Yielded unless
     /// the [`Notifications`] opted into [`Self::SessionEventEnvelope`].
     SessionEvent(SessionEventParams),
-    /// A session event with its time and the typed notification of a card
-    /// ([`SessionEventEnvelope`]), yielded in place of [`Self::SessionEvent`]
-    /// once [`Notifications::with_session_event_envelopes`] opts in.
+    /// A session event with its time, the typed notification of a card and
+    /// its saved entry ([`SessionEventEnvelope`]), yielded in place of
+    /// [`Self::SessionEvent`] once
+    /// [`Notifications::with_session_event_envelopes`] opts in.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): yield the event's time and notification in DaemonNotification::SessionEvent, and remove DaemonNotification::SessionEventEnvelope and Notifications::with_session_event_envelopes.
+    /// NEXT_MAJOR(rho-protocol): yield the event's time, notification and after_entry in DaemonNotification::SessionEvent, and remove DaemonNotification::SessionEventEnvelope and Notifications::with_session_event_envelopes.
     ///
     /// [`Self::SessionEvent`] holds [`SessionEventParams`], which has only
     /// public fields, so it cannot carry them in a minor.

@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{
 
 use crate::{
     display::NotificationInfo,
-    methods::{DetachReason, Seq, SessionEvent},
+    methods::{DetachReason, EntryId, Seq, SessionEvent},
 };
 
 /// Opens a subscription that first sends `replay`, the events a client
@@ -84,16 +84,20 @@ pub struct StreamEvent {
     pub at: Option<u64>,
     /// What the event, a card, is about, when it shows a notification.
     pub notification: Option<Box<NotificationInfo>>,
+    /// The saved entry the events before it show the conversation through
+    /// ([`crate::SessionEventEnvelope::after_entry`]).
+    pub after_entry: Option<EntryId>,
 }
 
 impl StreamEvent {
-    /// `event` at `seq`, with no time or notification.
+    /// `event` at `seq`, with no time, notification or entry.
     pub fn new(seq: Seq, event: SessionEvent) -> Self {
         Self {
             seq,
             event,
             at: None,
             notification: None,
+            after_entry: None,
         }
     }
 }

@@ -34,16 +34,16 @@ def defs(document: dict) -> dict:
 
 
 def add_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachParams"]["properties"]["follow"] = {"type": ["boolean", "null"]}
+    defs(document)["SessionAttachQuery"]["properties"]["follow"] = {"type": ["boolean", "null"]}
 
 
 def add_required_field(document: dict) -> None:
     add_optional_field(document)
-    defs(document)["SessionAttachParams"]["required"].append("follow")
+    defs(document)["SessionAttachQuery"]["required"].append("follow")
 
 
 def require_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachParams"]["required"].append("after")
+    defs(document)["SessionAttachQuery"]["required"].append("after")
 
 
 def retype_tuple_position(document: dict) -> None:
@@ -271,7 +271,7 @@ class CompatibilityTests(unittest.TestCase):
             (
                 "a closed tagged enum",
                 close_event,
-                "notification rho/session/event params.event: the check does not model "
+                "method rho/session/history result.events[].event: the check does not model "
                 "additionalProperties, anyOf together",
             ),
             (
@@ -299,7 +299,7 @@ class CompatibilityTests(unittest.TestCase):
             (
                 "an open tagged enum's catch-all tag narrowed",
                 narrow_other_tag,
-                'notification rho/session/event params.event <type="tool_call">.content[]: its '
+                'method rho/session/history result.events[].event <type="tool_call">.content[]: its '
                 "x-rho-other variant must be any string or any tagged object, under anyOf",
             ),
             (

@@ -3553,6 +3553,16 @@
           "type": "string"
         },
         {
+          "const": "entry_cursors",
+          "description": "It marks where a session's saved conversation stands in its stream\n([`super::SessionEventEnvelope::after_entry`]) and resumes an attach\nor observe from such an entry\n([`super::SessionAttachQuery::after_entry`]). An earlier daemon\nstamps no event and ignores the field.",
+          "type": "string"
+        },
+        {
+          "const": "replay_windows",
+          "description": "It bounds a reset to the newest saved entries\n([`super::SessionAttachQuery::window`]) and serves\n[`super::SESSION_HISTORY`]. An earlier daemon ignores the field,\nreplays whole, and answers [`super::SESSION_HISTORY`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3959,6 +3969,10 @@
         "engine"
       ],
       "type": "object"
+    },
+    "EntryId": {
+      "description": "One saved entry of a session's conversation, as\n[`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)\nnames it. Opaque, and the same on every load of the session, so a client\nkeeps it across unloads and daemon restarts. Entries have an order, the\nconversation's, but their ids do not show it: compare none.",
+      "type": "string"
     },
     "EnvironmentOverride": {
       "description": "The `data` of a [`crate::ErrorCode::EnvironmentOverride`] error.",
@@ -4743,6 +4757,49 @@
         "protocol",
         "client",
         "role"
+      ],
+      "type": "object"
+    },
+    "HistoryEvent": {
+      "description": "One event of a [`SESSION_HISTORY`] page: what a\n[`super::SessionEventEnvelope`] carries of a replayed event, without the\nsession, which the request named, or a seq, which saved entries have\nnone of.",
+      "properties": {
+        "after_entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`super::SessionEventEnvelope::after_entry`]."
+        },
+        "at": {
+          "description": "As [`super::SessionEventEnvelope::at`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event": {
+          "$ref": "#/$defs/SessionEvent"
+        },
+        "notification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotificationInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`super::SessionEventEnvelope::notification`]."
+        }
+      },
+      "required": [
+        "event"
       ],
       "type": "object"
     },
@@ -10936,7 +10993,7 @@
       "oneOf": [
         {
           "const": "tail",
-          "description": "The events after the client's cursor follow.",
+          "description": "The events after the client's cursor follow, or, when the answer\nnames [`super::SessionAttachAnswer::resumed_after`], those after\nthat entry ([`super::SessionAttachAnswer::start`]).",
           "type": "string"
         },
         {
@@ -10945,6 +11002,20 @@
           "type": "string"
         }
       ]
+    },
+    "ReplayWindow": {
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON, and at least the newest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "properties": {
+        "max_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_bytes"
+      ],
+      "type": "object"
     },
     "Resolution": {
       "anyOf": [
@@ -12055,40 +12126,8 @@
       "description": "Result of [`SESSION_ANSWER`]: the answer won, and the daemon handed it\nto the turn. An answer that lost, to another client's or to the turn\nwithdrawing the request, is [`crate::ErrorCode::InputNotOpen`]. A turn\nthat stops waiting at the same moment, because it was cancelled or the\ntool that asked gave up, ignores an answer that won.",
       "type": "object"
     },
-    "SessionAttachParams": {
-      "description": "Params of [`SESSION_ATTACH`].",
-      "properties": {
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Cursor"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The last event this client has, to resume after it. Absent, from\nanother stream, or older than the daemon keeps: [`Replay::Reset`]."
-        },
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment",
-          "description": "The environment the session opens with if this attach reopens it\n(#1661): its processes run with it until a prompt brings another.\nA session the daemon has loaded keeps its own."
-        },
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "setup": {
-          "$ref": "#/$defs/SessionSetup",
-          "description": "The client's choices for the session if this attach reopens it. A\nsession the daemon has loaded keeps its own, and one a prompt\nreopened has none."
-        }
-      },
-      "required": [
-        "session",
-        "environment"
-      ],
-      "type": "object"
-    },
-    "SessionAttachResponse": {
-      "description": "Result of [`SESSION_ATTACH`] and [`SESSION_OBSERVE`]. The session's\nevents then arrive as [`SESSION_EVENT`] notifications, never before this\nresponse. Attaching or observing again on the same connection replaces\nthe earlier attachment.",
+    "SessionAttachAnswer": {
+      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
       "properties": {
         "background": {
           "description": "The session's background work when the attachment began; a later\n[`super::SessionEvent::Background`] replaces it.",
@@ -12096,6 +12135,17 @@
             "$ref": "#/$defs/BackgroundWork"
           },
           "type": "array"
+        },
+        "earlier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set on a [`super::Replay::Reset`] a [`ReplayWindow`] bounded, when it\nleft older saved entries out: those up to and including this one,\nwhich [`SESSION_HISTORY`] pages back through from `through: earlier`.\nAbsent on every tail, and on a reset that starts at the session's\nbeginning."
         },
         "inputs": {
           "description": "The input requests open when the attachment began, oldest first:\nwhat a client may answer even when the replay no longer holds the\nevents that opened them (#1660). The replay may repeat some; an\ninput request's id names it.",
@@ -12116,6 +12166,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "resumed_after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set on a [`super::Replay::Tail`] that resumes from the query's\n`after_entry`, not from its seq cursor; absent on every other answer.\nRead both fields through [`Self::start`]."
         },
         "state": {
           "$ref": "#/$defs/JobState",
@@ -12165,6 +12226,60 @@
         "state",
         "inputs",
         "options"
+      ],
+      "type": "object"
+    },
+    "SessionAttachQuery": {
+      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last event this client has, to resume after it. Absent, from\nanother stream, or older than the daemon keeps: [`Replay::Reset`],\nunless the query's entry resumes it\n([`super::SessionAttachQuery::after_entry`])."
+        },
+        "after_entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)\nthe stream sent this client (not one a [`SESSION_HISTORY`] page\ncarried), to resume after it when `params.after` cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`ReplayStart::AfterEntry`] ([`SessionAttachAnswer::start`]). An entry\nthe session's conversation no longer holds, as after a rewind,\nresets. A daemon that does not name\n[`super::DaemonFeature::EntryCursors`] ignores it."
+        },
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The environment the session opens with if this attach reopens it\n(#1661): its processes run with it until a prompt brings another.\nA session the daemon has loaded keeps its own."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "setup": {
+          "$ref": "#/$defs/SessionSetup",
+          "description": "The client's choices for the session if this attach reopens it. A\nsession the daemon has loaded keeps its own, and one a prompt\nreopened has none."
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bounds a reset to the newest entries ([`ReplayWindow`]). A resume\nfrom `after_entry` whose entries would not fit resets this way\ninstead. Absent, a reset replays the whole conversation. A daemon\nthat does not name [`super::DaemonFeature::ReplayWindows`] ignores\nit."
+        }
+      },
+      "required": [
+        "session",
+        "environment"
       ],
       "type": "object"
     },
@@ -13611,8 +13726,19 @@
       "description": "One thing that happened in a session."
     },
     "SessionEventEnvelope": {
-      "description": "What a [`SESSION_EVENT`] notification carries: [`SessionEventParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionEventParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.\n\n`SessionEventParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_EVENT`] with this type, and [`crate::Notifications`]\nyields [`SessionEventParams`] unless a client opts into this type with\n[`crate::Notifications::with_session_event_envelopes`].",
+      "description": "What a [`SESSION_EVENT`] notification carries: [`SessionEventParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionEventParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.\n\n`SessionEventParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_EVENT`] with this type, and [`crate::Notifications`]\nyields [`SessionEventParams`] unless a client opts into this type with\n[`crate::Notifications::with_session_event_envelopes`].",
       "properties": {
+        "after_entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the events before this one show the session's saved\nconversation up to and including this entry, and nothing saved after\nit: on the event after each saved entry a replay sends, on the first\nevent of a replay that starts after an entry, and on the first live\nevent after the daemon saved, which it does before it sends a turn's\n[`SessionEvent::TurnEnded`]. A client keeps the last one the stream\nsent as a cursor that outlasts the stream\n([`super::SessionAttachQuery::after_entry`]). Only a daemon that names\n[`super::DaemonFeature::EntryCursors`] sends it."
+        },
         "at": {
           "description": "When the event happened, in unix milliseconds. A replay sends the\ntime the event first had: a buffered event's own, and a saved row's\nas the session file keeps it, to the second, which the rows one step\nsaved share. Absent when the daemon does not know it, as for the\nstate a reset replays ahead of the transcript.",
           "format": "uint64",
@@ -13638,7 +13764,7 @@
         },
         "seq": {
           "$ref": "#/$defs/Seq",
-          "description": "Rises by one per live event. A reset's transcript events carry 0,\nexcept the last, which carries the seq the turn in progress began\nafter. So the highest seq a client has seen since its attach\nresponse, once above 0, is always a cursor it can resume from: one\nthat detaches partway through a transcript resets again."
+          "description": "Rises by one per live event. A reset's transcript events carry 0,\nexcept the last, which carries the seq the turn in progress began\nafter; a tail resumed from an entry numbers its replay the same\nway. So the highest seq a client has seen since its attach\nresponse, once above 0, is always a cursor it can resume from: one\nthat detaches partway through a transcript resets again."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -13711,6 +13837,57 @@
         "depth",
         "access",
         "workspaces"
+      ],
+      "type": "object"
+    },
+    "SessionHistoryParams": {
+      "description": "Params of [`SESSION_HISTORY`].",
+      "properties": {
+        "max_bytes": {
+          "description": "How many bytes of events to send, counted as [`ReplayWindow`]\ncounts them: the newest whole entries through `through` that fit,\nand at least one. A page also stops before an entry that would take\nit past one message ([`crate::MAX_LINE_BYTES`]); an entry too large\nfor a message alone is sent as a [`SessionEvent::Notice`] that says\nso, so paging goes on past it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "through": {
+          "$ref": "#/$defs/EntryId",
+          "description": "The newest entry to send: an answer's [`SessionAttachAnswer::earlier`]\nor [`SessionHistoryResponse::earlier`]."
+        }
+      },
+      "required": [
+        "session",
+        "through",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "SessionHistoryResponse": {
+      "description": "Result of [`SESSION_HISTORY`].",
+      "properties": {
+        "earlier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest entry the page left out, to send as the next page's\n`through`; absent once the page reaches the session's beginning."
+        },
+        "events": {
+          "description": "The page's events, oldest first, as a reset replays the saved\nconversation: the entries' own events, none of the state a reset\nadds around them, such as [`SessionEvent::Agent`] or\n[`SessionEvent::Usage`]. The first carries the entry before the page\nas its `after_entry`, when there is one; each stamp holds counting\nthe pages before it. A client keeps none of them as its cursor.",
+          "items": {
+            "$ref": "#/$defs/HistoryEvent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "events"
       ],
       "type": "object"
     },
@@ -14725,8 +14902,8 @@
       ],
       "type": "object"
     },
-    "SessionObserveParams": {
-      "description": "Params of [`SESSION_OBSERVE`]. A session the daemon has loaded is\nattached as [`SESSION_ATTACH`] attaches it. A saved session it has not\nloaded stays unloaded: the daemon replays it as its file keeps it, with\nhow its last turn ended, then detaches the client as\n[`DetachReason::NotLoaded`]. Observing starts nothing of the session, no\nMCP server, OpenAPI source, or hook, and so carries no environment or\nsetup. With no MCP server connected, such a replay titles the session's\nMCP tool calls by their names alone.\n\nA session a subagent run under way is writing is followed through the\nrun's stream, once the run has opened the session; until then the\nobserve is refused as `SessionBusy`. The stream's one turn is the run,\nand the client is detached as [`DetachReason::NotLoaded`] after the run\nends.",
+    "SessionObserveQuery": {
+      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry` and `window` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry and window to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
       "properties": {
         "after": {
           "anyOf": [
@@ -14737,10 +14914,32 @@
               "type": "null"
             }
           ],
-          "description": "The last event this client has, to resume after it, as for\n[`SESSION_ATTACH`]. A session observed unloaded always resets."
+          "description": "The last event this client has, to resume after it, as for\n[`SESSION_ATTACH`]. A session observed unloaded resets, unless the\nquery's entry resumes it ([`super::SessionObserveQuery::after_entry`])."
+        },
+        "after_entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`SessionAttachQuery::after_entry`]."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`SessionAttachQuery::window`]."
         }
       },
       "required": [
@@ -19156,10 +19355,10 @@
     },
     "rho/session/attach": {
       "params": {
-        "$ref": "#/$defs/SessionAttachParams"
+        "$ref": "#/$defs/SessionAttachQuery"
       },
       "result": {
-        "$ref": "#/$defs/SessionAttachResponse"
+        "$ref": "#/$defs/SessionAttachAnswer"
       }
     },
     "rho/session/background/hold": {
@@ -19224,6 +19423,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionForkResponse"
+      }
+    },
+    "rho/session/history": {
+      "params": {
+        "$ref": "#/$defs/SessionHistoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionHistoryResponse"
       }
     },
     "rho/session/hold": {
@@ -19324,10 +19531,10 @@
     },
     "rho/session/observe": {
       "params": {
-        "$ref": "#/$defs/SessionObserveParams"
+        "$ref": "#/$defs/SessionObserveQuery"
       },
       "result": {
-        "$ref": "#/$defs/SessionAttachResponse"
+        "$ref": "#/$defs/SessionAttachAnswer"
       }
     },
     "rho/session/owned": {

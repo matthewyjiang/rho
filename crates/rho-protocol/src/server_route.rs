@@ -115,15 +115,17 @@ impl Connection {
                 declared.permit(method)?;
                 match method {
                     SESSION_ATTACH => {
-                        let params = decode_params::<SessionAttach>(params)?;
-                        declared.permit_setup(&params.setup)?;
+                        let query = decode_params::<SessionAttachQueried>(params)?;
+                        declared.permit_setup(&query.params.setup)?;
                         Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
-                            Box::new(params),
+                            Box::new(query),
                         ))))
                     }
-                    SESSION_OBSERVE => decode_params::<SessionObserve>(params).map(|params| {
-                        Route::Stream(StreamRequest::Attach(AttachRequest::Observe(params)))
-                    }),
+                    SESSION_OBSERVE => {
+                        decode_params::<SessionObserveQueried>(params).map(|query| {
+                            Route::Stream(StreamRequest::Attach(AttachRequest::Observe(query)))
+                        })
+                    }
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
                     AUTH_LOGIN => decode_params::<AuthLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
