@@ -12,14 +12,31 @@ pub(crate) const MAX_STDERR_BYTES: usize = 8 * 1024;
 
 const READ_CHUNK_BYTES: usize = 8 * 1024;
 
-/// The last [`MAX_STDERR_BYTES`] of a child's stderr.
-#[derive(Debug, Default)]
+/// The last [`MAX_STDERR_BYTES`] of a child's stderr, or the last `limit`
+/// bytes of other output ([`Self::with_limit`]).
+#[derive(Debug)]
 pub(crate) struct StderrTail {
     bytes: Vec<u8>,
     elided: bool,
+    limit: usize,
+}
+
+impl Default for StderrTail {
+    fn default() -> Self {
+        Self::with_limit(MAX_STDERR_BYTES)
+    }
 }
 
 impl StderrTail {
+    /// A tail that keeps the last `limit` bytes pushed.
+    pub(crate) fn with_limit(limit: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            elided: false,
+            limit,
+        }
+    }
+
     /// Read `stderr` to EOF, keeping only the tail. `None` (stderr redirected
     /// elsewhere) yields an empty tail. A read error is not worth failing a run
     /// over: the tail collected so far still explains what happened.
@@ -42,10 +59,10 @@ impl StderrTail {
 
     pub(crate) fn push(&mut self, chunk: &[u8]) {
         self.bytes.extend_from_slice(chunk);
-        if self.bytes.len() <= MAX_STDERR_BYTES {
+        if self.bytes.len() <= self.limit {
             return;
         }
-        let cut = ceil_utf8_boundary(&self.bytes, self.bytes.len() - MAX_STDERR_BYTES);
+        let cut = ceil_utf8_boundary(&self.bytes, self.bytes.len() - self.limit);
         self.bytes.drain(..cut);
         self.elided = true;
     }

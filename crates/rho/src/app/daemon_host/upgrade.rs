@@ -15,8 +15,13 @@
 //! A newer client whose daemon's executable was not replaced, as when an
 //! installer put the new version at another path, cannot upgrade it; the
 //! daemon logs that once per client version.
+//!
+//! An update a person's frontend ran on the daemon's machine
+//! (`machine_update.rs`) holds the watch until it is settled, then says how
+//! the daemon moves onto the rho it installed ([`Follow`]).
 
 use std::{
+    future::Future,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -24,6 +29,7 @@ use std::{
 use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
+use super::{machine_update::Follow, DaemonHost};
 use crate::daemon::{Executable, FileIdentity, ProbeError};
 
 /// How often the daemon checks whether its executable was replaced and,
@@ -35,7 +41,7 @@ use crate::daemon::{Executable, FileIdentity, ProbeError};
 // idle daemon runs a replaced binary, and how long an upgrade waits after
 // the last job ends. docs/protocol.md states it, for how late a restart may
 // notice a replaced executable (`rho/daemon/stopping`).
-pub(super) const UPGRADE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const UPGRADE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the daemon knows of its upgrade.
 #[derive(Default)]
@@ -148,7 +154,139 @@ impl Upgrades {
     }
 }
 
+impl DaemonHost {
+    /// Restarts the daemon once `executable` was replaced and nothing would
+    /// be cut short, checking every [`UPGRADE_CHECK_INTERVAL`], or moves it
+    /// onto the rho an update on its machine installed, as that update
+    /// said; ends once the daemon stops. While an update runs or waits to
+    /// be settled, it does neither.
+    pub(in crate::app) async fn upgrade_when_replaced(&self, executable: &Executable) {
+        let mut checks = tokio::time::interval(UPGRADE_CHECK_INTERVAL);
+        checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut watch = Watch::default();
+        loop {
+            tokio::select! {
+                () = self.upgrades.next_check(&mut checks) => {}
+                () = self.shutdown.requested() => return,
+            }
+            let mut watching = Watching {
+                host: self,
+                executable,
+                watch: &mut watch,
+            };
+            match at_check(&mut watching).await {
+                None => {}
+                Some((Begin::Restart, follow)) => {
+                    tracing::info!(?follow, "upgrading in place");
+                    self.begin_restart();
+                    return;
+                }
+                Some((Begin::Replace, follow)) => {
+                    tracing::info!(
+                        ?follow,
+                        "stopping for the rho an update installed at another path"
+                    );
+                    self.begin_replace();
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Claims the daemon idle for an upgrade, unless anything would be cut
+    /// short; once claimed, the restart follows at once. Closing the job
+    /// registry is the claim: no turn starts after it. It closes only if no
+    /// job went in progress since the daemon was found idle, before the
+    /// other checks, so a turn that began and ended meanwhile cannot leave
+    /// work those checks missed. Background work and subagents both start in
+    /// a turn; only a login or a settings change sent between the checks and
+    /// the close escapes them, and the restart then ends it as a stop would.
+    fn claim_idle(&self) -> bool {
+        let Some(idle) = self.jobs.idle() else {
+            return false;
+        };
+        super::work_outside_jobs(&self.logins, &self.sessions) == 0
+            && self.jobs.close_if_still(idle)
+    }
+}
+
+/// How the daemon moves onto a new rho.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Begin {
+    /// Re-executes the rho at its path.
+    Restart,
+    /// Stops, so the next client starts the rho at another path.
+    Replace,
+}
+
+/// What a check asks of the daemon; tests give a stand-in.
+trait Watched {
+    /// What updates on the daemon's machine leave the watch to do
+    /// ([`super::machine_update::Updates::follow`]).
+    fn follow(&self) -> Follow;
+    /// Whether the daemon's executable was replaced by a rho, probed, it
+    /// can restart onto.
+    fn replaced(&mut self) -> impl Future<Output = bool> + Send;
+    /// Commits the daemon to the move `follow` asks, claiming it idle
+    /// ([`DaemonHost::claim_idle`]) first when `once_idle`; false, and no
+    /// commitment, when an update started or settled since the check saw
+    /// `follow`, or the daemon is not idle
+    /// ([`super::machine_update::Updates::commit`]). Once it committed, the
+    /// move must follow.
+    fn commit(&mut self, follow: Follow, once_idle: bool) -> bool;
+}
+
+/// What the watch begins at a check, and the [`Follow`] it began it for:
+/// nothing while an update holds it; otherwise an upgrade onto a replaced
+/// executable once idle, or the move a settled update asked for. A restart
+/// runs the file at the daemon's path, so it begins only once the watch
+/// probed a rho there, also for an update that asked for one now: until
+/// then the check waits, as one without an update would. A probe can take
+/// [`crate::daemon::Executable::probe`]'s time, during which an update may
+/// start or settle, so the commitment looks at updates again.
+async fn at_check(watched: &mut impl Watched) -> Option<(Begin, Follow)> {
+    let follow = watched.follow();
+    let (begin, once_idle) = match follow {
+        Follow::Held => return None,
+        Follow::Watch => (Begin::Restart, true),
+        Follow::RestartNow => (Begin::Restart, false),
+        Follow::Replace { once_idle } => (Begin::Replace, once_idle),
+    };
+    if begin == Begin::Restart && !watched.replaced().await {
+        return None;
+    }
+    watched.commit(follow, once_idle).then_some((begin, follow))
+}
+
+/// The daemon at a check, watching `executable`.
+struct Watching<'a> {
+    host: &'a DaemonHost,
+    executable: &'a Executable,
+    watch: &'a mut Watch,
+}
+
+impl Watched for Watching<'_> {
+    fn follow(&self) -> Follow {
+        self.host.machine.updates().follow()
+    }
+
+    async fn replaced(&mut self) -> bool {
+        self.host.upgrades.check(self.executable, self.watch).await == Check::Upgrade
+    }
+
+    fn commit(&mut self, follow: Follow, once_idle: bool) -> bool {
+        let host = self.host;
+        host.machine
+            .updates()
+            .commit(follow, || !once_idle || host.claim_idle())
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Each value is replaced whole, so a panic cannot leave one half-set.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+#[path = "upgrade_tests.rs"]
+mod tests;

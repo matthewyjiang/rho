@@ -172,6 +172,39 @@ async fn a_write_waits_for_room_that_reads_give_back() {
     assert_eq!(writing.await.unwrap(), Ok(()));
 }
 
+// Covers: try_write never waits: it hands over bytes that fit the room
+// the stream has left, refuses whole bytes that do not fit, taking none of
+// the room, so a smaller write and the reads go on, gets that room back
+// from a read, and says closed once the client closed the stream.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn try_write_hands_over_all_or_nothing_without_waiting() {
+    let streams = HostStreams::default();
+    let mut writer = streams.open().unwrap();
+    let stream = writer.id().clone();
+
+    let filled = writer.try_write(vec![1; BUFFER_BYTES - 1]);
+    let too_much = writer.try_write(vec![2; 2]);
+    let last = writer.try_write(vec![3]);
+    let full = writer.try_write(vec![4]);
+    let (bytes, _) = answered(streams.read(read(&stream, 0, 10)).await.unwrap());
+    let after_read = writer.try_write(vec![5; 10]);
+    streams.close(&stream);
+    let closed = writer.try_write(vec![6]);
+
+    assert_eq!(
+        (filled, too_much, last, full),
+        (
+            Ok(()),
+            Err(TryWriteError::Full),
+            Ok(()),
+            Err(TryWriteError::Full)
+        )
+    );
+    assert_eq!(bytes, vec![1; 10]);
+    assert_eq!((after_read, closed), (Ok(()), Err(TryWriteError::Closed)));
+}
+
 // Covers: a read dropped while it waits, as a service's own timeout
 // drops one, hands the stream back, so the next read gets its bytes rather
 // than being refused as a second read.

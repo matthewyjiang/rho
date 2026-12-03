@@ -59,7 +59,7 @@ async fn host_info_gives_the_login_shells_environment_once_read() {
         "echo 'Welcome!'\nexport FROM_PROFILE=yes\nexport SPANS='one\ntwo'\nexport STARTED_IN=\"$(pwd)\"",
     );
     let shell = login.shell.clone();
-    let machine = Machine::with_login(Path::new("/home/me/.rho"), Some(login));
+    let machine = Machine::with_login(Path::new("/home/me/.rho"), Some(login), Daemon::idle());
 
     let first = machine
         .host_info(caller(), HostInfoParams::default())
@@ -99,7 +99,11 @@ async fn host_info_gives_the_login_shells_environment_once_read() {
 async fn a_failing_login_shell_gives_what_it_starts_from_and_is_asked_again() {
     let dir = tempfile::tempdir().unwrap();
     let login = fake_login(dir.path(), "exit 3");
-    let machine = Machine::with_login(Path::new("/home/me/.rho"), Some(login.clone()));
+    let machine = Machine::with_login(
+        Path::new("/home/me/.rho"),
+        Some(login.clone()),
+        Daemon::idle(),
+    );
 
     let info = machine
         .host_info(caller(), HostInfoParams::default())

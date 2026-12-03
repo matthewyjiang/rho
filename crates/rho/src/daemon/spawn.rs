@@ -127,7 +127,7 @@ impl DaemonSpawner for ProcessSpawner {
     /// [`RunFrom::Copy`] off the async runtime, so a copy that fails stops
     /// no older daemon.
     fn check<'a>(&'a self, paths: &'a DaemonPaths) -> SpawnFuture<'a> {
-        let (executable, dir) = (self.executable.clone(), paths.state_dir.join("bin"));
+        let (executable, dir) = (self.executable.clone(), paths.copies_dir());
         Box::pin(async move {
             let program = match self.run_from {
                 RunFrom::Installed => executable,

@@ -15,7 +15,8 @@
 //! re-executes the daemon in place on `rho/daemon/restart` and once a
 //! replaced executable finds it idle (`upgrade.rs`, #1713), and the daemon
 //! it re-executes continues the session turns that restart interrupted
-//! (`sessions/restart_resume.rs`).
+//! (`sessions/restart_resume.rs`). It updates rho on its machine for a
+//! person's frontend, then moves onto it (`machine_update.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -37,7 +38,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::pull_requests::unix_ms,
-    daemon::{DaemonLock, Ending, Executable, Shutdown},
+    daemon::{DaemonLock, Ending, Shutdown},
 };
 
 mod auth;
@@ -54,6 +55,7 @@ mod machine_fs;
 mod machine_git;
 #[cfg(test)]
 mod machine_test_support;
+mod machine_update;
 mod mcp_probe;
 mod mcp_secrets;
 mod models;
@@ -72,10 +74,10 @@ mod wire;
 use job_feed::JobFeed;
 use jobs::{JobRegistry, JobStore};
 use logins::Logins;
+use machine_update::Daemon;
 use sessions::{Pass, Prune, Sessions};
 pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
-use upgrade::UPGRADE_CHECK_INTERVAL;
-use upgrade::{Check, Upgrades, Watch};
+use upgrade::Upgrades;
 
 /// How often the daemon prunes session worktrees, after the pass it runs
 /// at start.
@@ -154,7 +156,9 @@ pub(super) struct DaemonHost {
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
     hooks_store: hooks_store::HooksStore,
-    upgrades: Upgrades,
+    /// Shared with the machine's updates, which answer from a replacement
+    /// the watch already probed.
+    upgrades: Arc<Upgrades>,
     /// Connections whose handshake the daemon accepted and that have not
     /// left: the clients a restart would disconnect.
     clients: AtomicU64,
@@ -172,6 +176,7 @@ pub(super) struct DaemonHost {
 /// feature.
 fn features() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
+        DaemonFeature::DaemonUpdate,
         DaemonFeature::DeferredToolOutput,
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,
@@ -214,22 +219,40 @@ impl DaemonHost {
         let forge = Arc::new(crate::app::pull_requests::GhCli::default());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);
+        let logins = Arc::new(Logins::new());
+        let upgrades = Arc::new(Upgrades::default());
+        let daemon = Daemon {
+            // What an update that moves once idle waits for.
+            in_progress: {
+                let (jobs, logins, sessions) = (
+                    Arc::clone(&jobs),
+                    Arc::clone(&logins),
+                    Arc::clone(&sessions),
+                );
+                Arc::new(move || in_progress(&jobs, &logins, &sessions))
+            },
+            replaced: {
+                let upgrades = Arc::clone(&upgrades);
+                Arc::new(move || upgrades.pending())
+            },
+            shutdown: shutdown.clone(),
+        };
         Self {
             socket,
             started_at,
             started: Instant::now(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             sessions,
-            logins: Arc::new(Logins::new()),
+            logins,
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
             hooks_store: hooks_store::HooksStore::new(rho_home),
-            upgrades: Upgrades::default(),
+            upgrades,
             clients: AtomicU64::new(0),
             shutdown,
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
-            machine: machine::Machine::new(rho_home),
+            machine: machine::Machine::new(rho_home, daemon),
         }
     }
 
@@ -269,31 +292,9 @@ impl DaemonHost {
         });
     }
 
-    /// Claims the daemon idle for an upgrade, unless anything would be cut
-    /// short; once claimed, the restart follows at once. Closing the job
-    /// registry is the claim: no turn starts after it. It closes only if no
-    /// job went in progress since the daemon was found idle, before the
-    /// other checks, so a turn that began and ended meanwhile cannot leave
-    /// work those checks missed. Background work and subagents both start in
-    /// a turn; only a login or a settings change sent between the checks and
-    /// the close escapes them, and the restart then ends it as a stop would.
-    fn claim_idle(&self) -> bool {
-        let Some(idle) = self.jobs.idle() else {
-            return false;
-        };
-        self.work_outside_jobs() == 0 && self.jobs.close_if_still(idle)
-    }
-
-    /// What a restart would cut short besides jobs in progress: logins
-    /// under way and sessions with work of their own. An upgrade waits for
-    /// it, and a newer client is told of it, so both count it here.
-    fn work_outside_jobs(&self) -> usize {
-        self.logins.under_way() + self.sessions.upgrade_blockers()
-    }
-
     /// Everything a restart would cut short, which an upgrade waits for.
     fn in_progress(&self) -> u64 {
-        u64::try_from(self.jobs.in_progress() + self.work_outside_jobs()).unwrap_or(u64::MAX)
+        in_progress(&self.jobs, &self.logins, &self.sessions)
     }
 
     /// What a restart would cost now: what an upgrade waits for, which
@@ -309,28 +310,6 @@ impl DaemonHost {
     /// Whether the daemon's stop, or restart, has begun.
     pub(super) fn stopping(&self) -> bool {
         self.shutdown.is_requested()
-    }
-
-    /// Restarts the daemon once `executable` was replaced and nothing would
-    /// be cut short, checking every [`UPGRADE_CHECK_INTERVAL`]; ends once
-    /// the daemon stops.
-    pub(super) async fn upgrade_when_replaced(&self, executable: &Executable) {
-        let mut checks = tokio::time::interval(UPGRADE_CHECK_INTERVAL);
-        checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut watch = Watch::default();
-        loop {
-            tokio::select! {
-                () = self.upgrades.next_check(&mut checks) => {}
-                () = self.shutdown.requested() => return,
-            }
-            if self.upgrades.check(executable, &mut watch).await == Check::Upgrade
-                && self.claim_idle()
-            {
-                tracing::info!("upgrading in place");
-                self.begin_restart();
-                return;
-            }
-        }
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
@@ -378,6 +357,19 @@ impl DaemonHost {
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
         self.sessions.stop(stop_requested).await
     }
+}
+
+/// What a restart would cut short besides jobs in progress: logins under
+/// way and sessions with work of their own. An upgrade waits for it, and a
+/// newer client is told of it, so both count it here.
+fn work_outside_jobs(logins: &Logins, sessions: &Sessions) -> usize {
+    logins.under_way() + sessions.upgrade_blockers()
+}
+
+/// Everything a restart would cut short, which an upgrade, and an update
+/// that restarts once idle, wait for.
+fn in_progress(jobs: &JobRegistry, logins: &Logins, sessions: &Sessions) -> u64 {
+    u64::try_from(jobs.in_progress() + work_outside_jobs(logins, sessions)).unwrap_or(u64::MAX)
 }
 
 impl Service for DaemonHost {

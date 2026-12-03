@@ -10,7 +10,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use tokio::sync::{mpsc, watch, Notify, Semaphore};
+use tokio::sync::{mpsc, watch, Notify, Semaphore, TryAcquireError};
 
 use crate::methods::{
     HostStreamEnd, HostStreamId, HostStreamLimit, HostStreamReadParams, HostStreamReadResponse,
@@ -332,6 +332,19 @@ pub struct HostStreamWriter {
 #[error("the client closed the host stream")]
 pub struct HostStreamClosed;
 
+/// Why [`HostStreamWriter::try_write`] handed over nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TryWriteError {
+    /// The stream has no room for all of the bytes: it holds as much as it
+    /// may that no read took.
+    #[error("the host stream holds as much as it may unread")]
+    Full,
+    /// The client closed the stream, or left.
+    #[error("the client closed the host stream")]
+    Closed,
+}
+
 impl HostStreamWriter {
     /// The stream, as the call that opened it names it in its answer.
     pub fn id(&self) -> &HostStreamId {
@@ -359,6 +372,39 @@ impl HostStreamWriter {
                 .map_err(|_| HostStreamClosed)?;
         }
         Ok(())
+    }
+
+    /// Hands the reads `bytes` without waiting, all of them or none: for a
+    /// writer that must not be held up by a client that stops reading, and
+    /// drops what finds no room instead.
+    ///
+    /// # Errors
+    ///
+    /// [`TryWriteError::Full`] when the stream has no room for all of
+    /// `bytes` now, which then takes none of its room;
+    /// [`TryWriteError::Closed`] once the client closed the stream or left.
+    pub fn try_write(&mut self, bytes: Vec<u8>) -> Result<(), TryWriteError> {
+        if self.pieces.is_closed() {
+            return Err(TryWriteError::Closed);
+        }
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        // More than the stream ever holds never fits, which keeps each
+        // piece to `BUFFER_BYTES`.
+        let permits = u32::try_from(bytes.len())
+            .ok()
+            .filter(|_| bytes.len() <= BUFFER_BYTES)
+            .ok_or(TryWriteError::Full)?;
+        match self.room.try_acquire_many(permits) {
+            // The read that takes these bytes gives the room back.
+            Ok(room) => room.forget(),
+            Err(TryAcquireError::NoPermits) => return Err(TryWriteError::Full),
+            Err(TryAcquireError::Closed) => unreachable!("the stream's room is never closed"),
+        }
+        self.pieces
+            .send(Piece::Bytes(bytes))
+            .map_err(|_| TryWriteError::Closed)
     }
 
     /// Ends the stream: it carried everything.
