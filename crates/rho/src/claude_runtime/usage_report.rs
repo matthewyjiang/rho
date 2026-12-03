@@ -16,7 +16,8 @@ use crate::cli_runtime::stream_effect::RateLimitInfo;
 /// `usage_report.rate_limits`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReportedLimits {
-    /// Null when the server's body carried no rows.
+    /// Empty when the server reports no meters; null when its body carried
+    /// no rows at all (a server that predates them).
     #[serde(default)]
     limits: Option<Vec<ReportedLimit>>,
     #[serde(default)]
@@ -65,18 +66,19 @@ struct ReportedExtraUsage {
 
 impl ReportedLimits {
     /// Rows as rate-limit windows keyed like stream observations, plus extra
-    /// usage when it is on and has a limit.
-    pub(crate) fn windows(self) -> Vec<RateLimitInfo> {
+    /// usage when it is on and has a limit. `None` when the server sent no
+    /// rows at all, which says nothing about the cached windows; an empty
+    /// row list means the plan has no meters now.
+    pub(crate) fn windows(self) -> Option<Vec<RateLimitInfo>> {
         let mut windows: Vec<RateLimitInfo> = self
-            .limits
-            .unwrap_or_default()
+            .limits?
             .into_iter()
             .map(ReportedLimit::window)
             .collect();
         if let Some(extra) = self.extra_usage.and_then(ReportedExtraUsage::window) {
             windows.push(extra);
         }
-        windows
+        Some(windows)
     }
 }
 

@@ -61,7 +61,7 @@ pub(crate) enum UsageProbeError {
     NotLocal(String),
     #[error("claude code: /usage output was not readable: {0}")]
     Unparseable(String),
-    #[error("claude code: Claude could not fetch usage")]
+    #[error("claude code: Claude could not fetch usage rows")]
     NoReport,
     #[error("claude code: auth preflight failed: {0}")]
     Auth(#[from] ClaudeAuthError),
@@ -179,7 +179,10 @@ fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> 
         return Err(UsageProbeError::Run(result));
     }
     let mut state = RateLimitState::default();
-    for info in limits.ok_or(UsageProbeError::NoReport)?.windows() {
+    let windows = limits
+        .and_then(ReportedLimits::windows)
+        .ok_or(UsageProbeError::NoReport)?;
+    for info in windows {
         state.merge_window(rate_limit::RateLimitObservation::capture(info));
     }
     Ok(state)

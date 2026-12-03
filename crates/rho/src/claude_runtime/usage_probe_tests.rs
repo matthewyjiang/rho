@@ -95,6 +95,24 @@ fn print_output_classification() {
             Err("NoReport"),
         ),
         (
+            "server sent no rows",
+            stream(
+                json!({"limits": null, "extra_usage": null}),
+                Some("usage"),
+                false,
+            ),
+            Err("NoReport"),
+        ),
+        (
+            "plan has no meters",
+            stream(
+                json!({"limits": [], "extra_usage": null}),
+                Some("usage"),
+                false,
+            ),
+            Ok(Vec::new()),
+        ),
+        (
             "model answered instead",
             stream(rate_limits(), None, false),
             Err("NotLocal"),
