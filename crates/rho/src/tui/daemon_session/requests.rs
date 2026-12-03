@@ -172,7 +172,7 @@ impl DaemonSession {
     pub(in crate::tui) fn preview_rewind(
         &self,
         checkpoint: rho_protocol::TreeNodeId,
-        asked: crate::tui::rewind_actions::PreviewAsked,
+        asked: crate::tui::daemon_events::PreviewAsked,
     ) -> anyhow::Result<()> {
         self.ensure_followed()?;
         self.requests

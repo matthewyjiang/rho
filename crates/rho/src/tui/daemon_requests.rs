@@ -9,10 +9,10 @@
 //!
 //! Configure can wait for an active turn (including an approval) to end. Its
 //! response must never own the TUI event loop. Prompts share the queue so a
-//! later prompt cannot overtake a configuration change, and so do rewind
-//! previews, so one plans against what the changes sent before it saved,
-//! such as a `!` command's context: a preview that overtook it would name a
-//! tip the rewind is then refused for. A prompt carries an
+//! later prompt cannot overtake a configuration change. Rewind previews
+//! share it too, so a preview sees the rows changes queued before it saved,
+//! such as a `!` command's context: one that overtook them would name a tip
+//! the rewind is then refused for. A prompt carries an
 //! idempotency key, so one a stopping daemon refused goes again on the
 //! restarted daemon without running twice (#1777). Cancel and answers
 //! deliberately bypass this queue, since they may unblock that change. MCP
@@ -53,9 +53,8 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
-    daemon_events::{DaemonView, ReportRefusal},
+    daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
     daemon_options::change_failure,
-    rewind_actions::PreviewAsked,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -540,8 +539,12 @@ impl DaemonRequests {
                             async move { link.request::<SessionRewindPreview>(&params).await }
                         })
                         .await;
+                        // Fenced as a rewind is, so a turn's end read before
+                        // the answer reaches the App first, and does not
+                        // close the confirmation it opens.
                         let answer = match answer {
-                            Some((_, answer)) => {
+                            Some((link, answer)) => {
+                                link.fence().await;
                                 answer.map(Box::new).map_err(|error| error.to_string())
                             }
                             None => Err(LOST.to_owned()),

@@ -1,21 +1,20 @@
 use std::{collections::HashMap, path::Path};
 
 use anyhow::Context as _;
-use rho_protocol::{
-    RewindAction, RewindConversation, SessionRewindPreviewResponse, TreeNodeId, UntrackedEffectKind,
-};
+use rho_protocol::{RewindConversation, SessionRewindPreviewResponse, TreeNodeId};
 
 use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
-    app::workspace_rewind::uncaptured_line,
+    app::workspace_rewind::{action_label, uncaptured_line, untracked_label},
     commands::CommandInvocation,
     session::{tree::SessionTree, workspace_checkpoint::WorkspaceCheckpointStore},
 };
 
 use super::{
-    picker::OverlayChrome, App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem,
-    PickerLayout, UiPicker,
+    daemon_events::{Moved, PreviewAsked},
+    picker::OverlayChrome,
+    App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 
 /// What a rewind confirmation's one row holds as its value: the checkpoint,
@@ -42,26 +41,6 @@ impl RewindConfirmation {
             tip: TreeNodeId::new(tip),
         })
     }
-}
-
-/// Why the TUI asked the daemon for a rewind preview, which decides what
-/// its answer tells the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tui) enum PreviewAsked {
-    /// The person picked the checkpoint, from `/rewind`'s list or by id.
-    Picked,
-    /// The confirmation on screen went stale, as `Moved` says.
-    Again(Moved),
-}
-
-/// What made a rewind confirmation on screen stale.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tui) enum Moved {
-    /// A turn ended while it was open.
-    Session,
-    /// The daemon refused its rewind: the conversation moved on since its
-    /// preview.
-    Conversation,
 }
 
 impl Moved {
@@ -95,14 +74,16 @@ impl App {
         }
     }
 
-    /// Whether a preview of `checkpoint` may open its confirmation: over
-    /// that checkpoint's confirmation or an empty composer, never over a
-    /// draft, where the next Enter would confirm a rewind unseen, nor over
-    /// another picker.
-    fn can_show_rewind_preview(&self, checkpoint: &TreeNodeId) -> bool {
-        match self.open_rewind_confirmation() {
-            Some(open) => open.checkpoint == *checkpoint,
-            None => {
+    /// Whether a preview of `checkpoint`, asked for as `asked` says, may
+    /// open its confirmation: over an empty composer, or a rewind
+    /// confirmation it replaces, any for a checkpoint just picked, else only
+    /// that checkpoint's; never over a draft, where the next Enter would
+    /// confirm a rewind unseen, nor over another picker.
+    fn can_show_rewind_preview(&self, checkpoint: &TreeNodeId, asked: PreviewAsked) -> bool {
+        match (self.open_rewind_confirmation(), asked) {
+            (Some(_), PreviewAsked::Picked) => true,
+            (Some(open), PreviewAsked::Again(_)) => open.checkpoint == *checkpoint,
+            (None, _) => {
                 matches!(self.input_ui.composer(), ComposerMode::Input)
                     && self.input_ui.text().is_empty()
                     && self.input_ui.attachments().is_empty()
@@ -117,7 +98,7 @@ impl App {
     /// `/rewind` again.
     pub(super) fn preview_rewind_again(&mut self, checkpoint: TreeNodeId, moved: Moved) {
         let why = moved.why();
-        if !self.can_show_rewind_preview(&checkpoint) {
+        if !self.can_show_rewind_preview(&checkpoint, PreviewAsked::Again(moved)) {
             self.set_status(format!("{why}; run /rewind again"));
             return;
         }
@@ -293,6 +274,8 @@ impl App {
                 return;
             }
             (Err(error), PreviewAsked::Again(moved)) => {
+                // Asking again closed it, but an answer to an earlier ask
+                // may have opened it since.
                 if self
                     .open_rewind_confirmation()
                     .is_some_and(|open| open.checkpoint == checkpoint)
@@ -306,10 +289,11 @@ impl App {
                 return;
             }
         };
-        if !self.can_show_rewind_preview(&checkpoint) {
+        if !self.can_show_rewind_preview(&checkpoint, asked) {
             self.set_status(match asked {
                 PreviewAsked::Picked => {
-                    "the rewind preview arrived over a draft; run /rewind again".into()
+                    "the rewind preview arrived while the composer was in use; run /rewind again"
+                        .into()
                 }
                 PreviewAsked::Again(moved) => format!("{}; run /rewind again", moved.why()),
             });
@@ -426,24 +410,6 @@ fn rewind_preview_text(
     lines.join("\n")
 }
 
-/// How the preview names what the rewind does to a file.
-fn action_label(action: RewindAction) -> &'static str {
-    match action {
-        RewindAction::Restore => "modify",
-        RewindAction::Recreate => "create",
-        RewindAction::Delete => "delete",
-        RewindAction::Conflict => "conflict",
-        RewindAction::Unsupported => "unsupported",
-        RewindAction::Unchanged => "skip",
-        _ => "unknown",
-    }
-}
-
-/// How the preview names an effect the rewind does not undo.
-fn untracked_label(kind: UntrackedEffectKind) -> &'static str {
-    match kind {
-        UntrackedEffectKind::Shell => "shell",
-        UntrackedEffectKind::Tool => "tool",
-        _ => "other",
-    }
-}
+#[cfg(test)]
+#[path = "rewind_actions_tests.rs"]
+mod tests;

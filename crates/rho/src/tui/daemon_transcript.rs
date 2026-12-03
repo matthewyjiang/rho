@@ -9,10 +9,9 @@ use std::time::Instant;
 use super::{
     activity::ActivityPhase,
     compaction_display::CompactionUiOutcome,
-    daemon_events::{DaemonView, Rest, TurnState},
+    daemon_events::{DaemonView, Moved, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     program_status::ProgramStatus,
-    rewind_actions::Moved,
     settings_screen::SettingsUpdate,
     App, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
