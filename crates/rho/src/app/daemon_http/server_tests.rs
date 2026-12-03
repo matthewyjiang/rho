@@ -2,7 +2,10 @@ use std::{
     collections::BTreeMap,
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -17,6 +20,7 @@ use rho_protocol::{
     SessionNewResponse, SessionOptions, SettingsService, StatusParams, StoreSelectedBy, StreamId,
     Subscription, PROTOCOL_VERSION,
 };
+use rho_providers::credentials::CredentialError;
 use tokio::{
     io::DuplexStream,
     net::TcpListener,
@@ -575,6 +579,98 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
         .await
         .unwrap();
     harness.stop().await;
+}
+
+/// Admits the upgrade's read with `admitting` and answers every later read
+/// with `after`. The set never says it changed, so only a check made
+/// without waiting for a change can read `after`.
+struct CheckedOnceLoader {
+    admitting: DaemonTokenSet,
+    after: Result<DaemonTokenSet, CredentialError>,
+    admitted: AtomicBool,
+}
+
+impl TokenLoader for CheckedOnceLoader {
+    fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
+        let answer = if !self.admitted.swap(true, Ordering::SeqCst) {
+            Ok(self.admitting.clone())
+        } else {
+            self.after.clone().map_err(anyhow::Error::new)
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn changed(&self) -> BoxFuture<()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+// Covers: the server checks an open WebSocket's token as soon as it opens,
+// not only once the set changes, and fails closed: a token revoked while
+// its WebSocket opened closes it with `Policy`, and a set the check cannot
+// read closes it with `Error`.
+// Owner: daemon_http::server token re-check.
+#[tokio::test]
+async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket() {
+    let mut admitting = DaemonTokenSet::default();
+    let secret = admitting.rotate("checked").unwrap();
+    let cases = [
+        (
+            "revoked while it opened",
+            Ok(DaemonTokenSet::default()),
+            CloseCode::Policy,
+        ),
+        (
+            "keyring locked",
+            Err(CredentialError::StoreUnavailable(
+                "the keyring is locked".to_owned(),
+            )),
+            CloseCode::Error,
+        ),
+    ];
+    for (case, after, expected) in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let state = ServerState::new(
+            vec![AllowedHost::parse("127.0.0.1").unwrap()],
+            Vec::new(),
+            ClientEnvironment::default(),
+            InMemoryConnector {
+                service: Arc::new(FakeDaemon::new()),
+            },
+            CheckedOnceLoader {
+                admitting: admitting.clone(),
+                after,
+                admitted: AtomicBool::new(false),
+            },
+        );
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            accept_until(&listener, &state, async {
+                let _ = stopped.await;
+            })
+            .await
+        });
+
+        let (mut ws, _) = connect_async(authorized_request(addr, &secret))
+            .await
+            .unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(WsMessage::Close(frame))) => break frame,
+                    Some(Ok(_)) => continue,
+                    other => panic!("{case}: expected a Close frame, got {other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{case}: the WebSocket stayed open"));
+        assert_eq!(closed.map(|frame| frame.code), Some(expected), "{case}");
+
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+    }
 }
 
 // Covers: non-Rust clients sending binary WebSocket frames are closed cleanly

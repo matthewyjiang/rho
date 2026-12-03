@@ -16,12 +16,15 @@ use tokio::{
     net::TcpListener,
 };
 use tokio_tungstenite::{
-    tungstenite::{handshake::derive_accept_key, protocol::Role},
+    tungstenite::{
+        handshake::derive_accept_key,
+        protocol::{frame::coding::CloseCode, CloseFrame, Role},
+    },
     WebSocketStream,
 };
 
 use super::{
-    bridge::{relay_websocket, websocket_config},
+    bridge::{close_frame, relay_websocket, websocket_config},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
@@ -73,8 +76,8 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
 }
 
 /// How the HTTP server loads the active bearer token set: on each upgrade,
-/// and again for each open WebSocket whenever the set may have changed, so
-/// a revoked or rotated token's WebSockets close.
+/// once more when its WebSocket starts relaying, and again whenever the set
+/// may have changed, so a revoked or rotated token's WebSockets close.
 pub(super) trait TokenLoader: Send + Sync + 'static {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>>;
 
@@ -107,31 +110,31 @@ impl TokenLoader for StoreTokenLoader {
     }
 }
 
-/// Resolves once `presented` no longer authenticates: its token was revoked
-/// or rotated. A set that cannot be read keeps the WebSocket open until a
-/// later read says otherwise, which it logs once; new upgrades are refused
-/// meanwhile.
-async fn until_revoked(tokens: &impl TokenLoader, presented: &str) {
-    let mut unreadable = false;
+/// Resolves with the close for a WebSocket whose bearer secret `presented`
+/// no longer authenticates. It checks as soon as the relay starts, so a
+/// token revoked while its WebSocket opened is cut off then, and again
+/// whenever the set may have changed. `token_name` names the token in logs.
+///
+/// A set that cannot be read closes the WebSocket too: a new connection
+/// could not authenticate without it, so an open one must not outlive it.
+async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
     loop {
-        tokens.changed().await;
         match tokens.load().await {
             Ok(set) if set.authenticate(presented).is_some() => {}
-            Ok(_) => return,
+            Ok(_) => {
+                return close_frame(CloseCode::Policy, "the bearer token was revoked".to_owned())
+            }
             Err(error) => {
-                if !unreadable {
-                    eprintln!(
-                        "rho daemon serve: could not read the daemon HTTP tokens, so a revoked token's open WebSockets stay open until they can be read: {error:#}"
-                    );
-                }
-                unreadable = true;
-                continue;
+                eprintln!(
+                    "rho daemon serve: closing the WebSocket of daemon token {token_name:?}: could not read the daemon HTTP tokens to check it: {error:#}"
+                );
+                return close_frame(
+                    CloseCode::Error,
+                    "the server could not read its bearer tokens".to_owned(),
+                );
             }
         }
-        if unreadable {
-            eprintln!("rho daemon serve: the daemon HTTP tokens can be read again");
-            unreadable = false;
-        }
+        tokens.changed().await;
     }
 }
 
@@ -399,8 +402,8 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
                     Some(websocket_config()),
                 )
                 .await;
-                let revoked = until_revoked(&state.tokens, &presented);
-                relay_websocket(ws, daemon_stream, &state.host_env, draining, revoked).await;
+                let cut_off = until_cut_off(&state.tokens, &presented, &token_name);
+                relay_websocket(ws, daemon_stream, &state.host_env, draining, cut_off).await;
                 tracing::debug!(token = %token_name, "daemon WebSocket client disconnected");
             }
             Err(error) => {

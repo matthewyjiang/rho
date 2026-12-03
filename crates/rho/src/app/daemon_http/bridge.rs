@@ -103,17 +103,18 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 }
 
 /// Relays one authenticated WebSocket connection to `daemon` until either
-/// side closes, `draining` resolves, or `revoked` does. Draining stops
+/// side closes, `draining` resolves, or `cut_off` does. Draining stops
 /// reading the client, delivers every answer the daemon still sends for
 /// requests it already read, then closes with `Away` so the client
-/// reconnects. Revoking the connection's token stops relaying at once and
-/// closes with `Policy`: the client may no longer hear anything.
+/// reconnects. `cut_off` resolves with a close, as when the connection's
+/// token was revoked: relaying stops at once and the client gets that
+/// close.
 pub(super) async fn relay_websocket<S, D>(
     ws: WebSocketStream<S>,
     daemon: D,
     host_env: &Map<String, Value>,
     draining: impl Future<Output = ()>,
-    revoked: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
     D: AsyncRead + AsyncWrite + Unpin,
@@ -125,7 +126,7 @@ pub(super) async fn relay_websocket<S, D>(
         let outbound = daemon_to_client(daemon_read, frames.clone());
         tokio::pin!(outbound);
         let first = tokio::select! {
-            ended = client_to_daemon(ws_stream, daemon_write, host_env, draining, revoked) => First::Client(ended),
+            ended = client_to_daemon(ws_stream, daemon_write, host_env, draining, cut_off) => First::Client(ended),
             close = &mut outbound => First::Daemon(close),
         };
         let close = match first {
@@ -155,7 +156,8 @@ enum First {
 enum Inbound {
     /// The client closed or vanished; nothing more can reach it.
     ClientGone,
-    /// The client broke the wire contract; close at once with this frame.
+    /// Close at once with this frame: the client broke the wire contract, or
+    /// the connection was cut off, as when its token was revoked.
     Refused(CloseFrame),
     /// The server is draining; deliver the daemon's remaining answers first.
     Draining,
@@ -191,30 +193,25 @@ async fn write_frames<S>(
 
 /// Forwards client text frames to the daemon, one NDJSON line each, until
 /// the client stops, breaks the wire contract, `draining` resolves, or
-/// `revoked` does. Shuts the daemon write half on the way out, so the daemon
+/// `cut_off` does. Shuts the daemon write half on the way out, so the daemon
 /// answers what it already read and then closes its side.
 async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
     host_env: &Map<String, Value>,
     draining: impl Future<Output = ()>,
-    revoked: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
 ) -> Inbound
 where
     S: AsyncRead + AsyncWrite + Unpin,
     W: AsyncWrite + Unpin,
 {
     tokio::pin!(draining);
-    tokio::pin!(revoked);
+    tokio::pin!(cut_off);
     let ended = loop {
         let next = tokio::select! {
             biased;
-            () = &mut revoked => {
-                break Inbound::Refused(close_frame(
-                    CloseCode::Policy,
-                    "the bearer token was revoked".to_owned(),
-                ));
-            }
+            close = &mut cut_off => break Inbound::Refused(close),
             () = &mut draining => break Inbound::Draining,
             next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
         };
@@ -298,7 +295,7 @@ where
     }
 }
 
-fn close_frame(code: CloseCode, reason: String) -> CloseFrame {
+pub(super) fn close_frame(code: CloseCode, reason: String) -> CloseFrame {
     CloseFrame {
         code,
         reason: reason.into(),
