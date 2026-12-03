@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, ffi::OsStr, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{Git, GitSource, InstallSource, SshCommand, BATCH_SSH_COMMAND};
+use super::{Git, GitSource, InstallSource};
+use crate::git::SshCommand;
 use crate::plugins::state::GitRecord;
 
 fn git(url: &str, git_ref: Option<&str>, subdir: Option<&str>) -> InstallSource {
@@ -222,7 +223,7 @@ fn a_git_that_may_not_prompt_has_nothing_to_prompt_with() {
         (None, (BTreeMap::new(), Vec::new())),
         (
             Some(SshCommand::Default),
-            forbidding(Some(BATCH_SSH_COMMAND)),
+            forbidding(Some("ssh -o BatchMode=yes")),
         ),
         (Some(SshCommand::UserConfigured), forbidding(None)),
     ];

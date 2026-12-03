@@ -10,23 +10,25 @@
 
 use std::{
     ffi::OsStr,
-    future::Future,
+    fs::Metadata,
     io,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use rho_protocol::{
     methods::{
         FsFilesParams, FsFilesResponse, FsIsFileParams, FsIsFileResponse, FsLookParams,
         FsLookResponse, FsMakeFolderParams, FsMakeFolderResponse, FsRead, FsReadParams,
-        FsRemoveEmptyFolderParams, FsRemoveEmptyFolderResponse, GitHead, HostPath, HostStreamId,
-        FS_FILES, FS_IS_FILE, FS_LOOK, FS_MAKE_FOLDER, FS_READ, FS_REMOVE_EMPTY_FOLDER,
+        FsRemoveEmptyFolderParams, FsRemoveEmptyFolderResponse, GitHead, HostPath, FS_FILES,
+        FS_IS_FILE, FS_LOOK, FS_MAKE_FOLDER, FS_READ, FS_REMOVE_EMPTY_FOLDER,
     },
-    Caller, ErrorCode, FsService, HostStreamWriter, RpcError,
+    Caller, ErrorCode, FsService, RpcError,
 };
 
-pub(super) use super::machine::{blocking, failed};
-use super::machine::{host_path, log_call, log_call_counted, Machine};
+use super::machine::{
+    blocking, failed, host_path, log_call, log_call_counted, spawn_stream, Machine,
+};
 use crate::{
     paths::{is_plain_windows_name, without_verbatim_prefix, without_verbatim_unc},
     session::Workspace,
@@ -121,21 +123,6 @@ impl FsService for Machine {
     }
 }
 
-/// Opens a host stream for `caller` and starts `write` writing it, for an
-/// answer that names the stream.
-fn spawn_stream<F>(
-    caller: &Caller,
-    write: impl FnOnce(HostStreamWriter) -> F,
-) -> Result<HostStreamId, RpcError>
-where
-    F: Future<Output = ()> + Send + 'static,
-{
-    let writer = caller.open_stream()?;
-    let stream = writer.id().clone();
-    tokio::spawn(write(writer));
-    Ok(stream)
-}
-
 fn not_a_folder(folder: &HostPath) -> RpcError {
     failed(format!("{folder} isn't a folder."))
 }
@@ -143,8 +130,28 @@ fn not_a_folder(folder: &HostPath) -> RpcError {
 /// `path` resolved, through any symlinks, as the calls answer it: with no
 /// Windows verbatim prefix, a share's included, as a client canonicalizes
 /// its own paths to compare them with these.
-fn canonical(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn canonical(path: &Path) -> io::Result<PathBuf> {
     crate::paths::canonicalize(path).map(without_verbatim_unc)
+}
+
+/// Makes `folder` with its parents, answering it with its symlinks
+/// resolved: the folder `make_folder` makes in, and a clone's.
+pub(super) fn make_root(folder: &Path) -> Result<PathBuf, RpcError> {
+    std::fs::create_dir_all(folder)
+        .map_err(|error| failed(format!("Couldn't make {}: {error}", folder.display())))?;
+    canonical(folder)
+        .map_err(|error| failed(format!("Couldn't open {}: {error}", folder.display())))
+}
+
+/// When `metadata`'s file last changed, in nanoseconds since the Unix
+/// epoch: the stamp `rho/fs/read` answers and `rho/git/repos` gives an
+/// icon, so a client compares the two.
+pub(super) fn modified_ns(metadata: &Metadata) -> Option<u64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|since| u64::try_from(since.as_nanos()).ok())
 }
 
 /// The project of the folder `real`, which is resolved: the main checkout

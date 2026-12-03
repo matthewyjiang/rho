@@ -5,15 +5,16 @@
 
 use std::{
     ffi::OsString,
+    future::Future,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 
 use rho_protocol::{
-    methods::{DAEMON_RESTART, HOST_INFO},
-    Caller, ClientEnvironment, ErrorCode, FsService, HostInfo, HostInfoParams, HostPath,
-    HostService, RpcError,
+    methods::{HostStreamId, DAEMON_RESTART, HOST_INFO},
+    Caller, ClientEnvironment, ErrorCode, FsService, GitService, HostInfo, HostInfoParams,
+    HostPath, HostService, HostStreamWriter, RpcError,
 };
 use tokio::sync::OnceCell;
 
@@ -177,6 +178,11 @@ impl HostService for Machine {
     fn fs(&self) -> &impl FsService {
         self
     }
+
+    /// Answered in `machine_git/`.
+    fn git(&self) -> &impl GitService {
+        self
+    }
 }
 
 /// Logs a host call: which, who made it, and the `paths` it names, if
@@ -237,6 +243,34 @@ pub(super) fn failed(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::HostCallFailed, message)
 }
 
+/// Opens a host stream for `caller` and starts `write` writing it, for an
+/// answer that names the stream.
+pub(super) fn spawn_stream<F>(
+    caller: &Caller,
+    write: impl FnOnce(HostStreamWriter) -> F,
+) -> Result<HostStreamId, RpcError>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let writer = caller.open_stream()?;
+    let stream = writer.id().clone();
+    tokio::spawn(write(writer));
+    Ok(stream)
+}
+
+/// Kills the process group `leader` leads, with all it started in it: for
+/// a child started in a group or session of its own, by the id it had
+/// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
+#[cfg(unix)]
+pub(super) fn kill_group(leader: Option<u32>) {
+    if let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) {
+        // SAFETY: killpg takes no pointers. The group is the child's: no
+        // process takes its id while the group has members, and once it
+        // has none, killpg finds nothing to kill.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+}
+
 /// `path` as a host call spells it, if it is UTF-8.
 pub(super) fn host_path(path: &Path) -> Result<HostPath, RpcError> {
     path.to_str().map(HostPath::new).ok_or_else(|| {
@@ -295,11 +329,7 @@ async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, She
     let output = match tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output()).await {
         Ok(output) => output.map_err(|error| ShellFailed::Failed(error.to_string()))?,
         Err(_) => {
-            if let Some(group) = group.and_then(|group| libc::pid_t::try_from(group).ok()) {
-                // SAFETY: killpg takes no pointers; the group is the
-                // shell's, which it led until now.
-                unsafe { libc::killpg(group, libc::SIGKILL) };
-            }
+            kill_group(group);
             return Err(ShellFailed::Hung);
         }
     };

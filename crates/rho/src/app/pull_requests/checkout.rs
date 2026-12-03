@@ -13,7 +13,7 @@ use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
 use super::model::{BranchId, RepoId, GITHUB};
-use crate::git::GIT_DEADLINE;
+use crate::git::output_within;
 
 /// The most workspaces [`resolve_each`] asks `git` about at once.
 ///
@@ -96,10 +96,11 @@ pub(super) async fn origin(workspace: &Path) -> Option<RepoId> {
     RepoId::from_url(std::str::from_utf8(&output.stdout).ok()?)
 }
 
-/// `git -C workspace args`, within [`GIT_DEADLINE`]; `None` when it could
-/// not start or did not finish in time. Past the deadline the daemon logs
-/// a warning naming the command and the deadline, and the workspace reads
-/// as no repository, or as one with no origin.
+/// `git -C workspace args`, run with the daemon's own environment within
+/// [`crate::git::GIT_DEADLINE`] ([`output_within`]); `None` when it could
+/// not start or did not finish in time. Past the deadline a warning names
+/// the command and the deadline, and the workspace reads as no repository,
+/// or as one with no origin.
 async fn git(workspace: &Path, args: &[&str]) -> Option<Output> {
     let mut command = Command::new("git");
     for name in crate::git::LOCATION_ENV {
@@ -111,18 +112,7 @@ async fn git(workspace: &Path, args: &[&str]) -> Option<Output> {
         .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    match tokio::time::timeout(GIT_DEADLINE, command.output()).await {
-        Ok(output) => output.ok(),
-        Err(_) => {
-            tracing::warn!(
-                workspace = %workspace.display(),
-                ?args,
-                deadline_secs = GIT_DEADLINE.as_secs(),
-                "git did not answer in time; reading the workspace's checkout without it"
-            );
-            None
-        }
-    }
+    output_within(&mut command, workspace).await.ok()
 }
 
 /// `output`'s stdout, trimmed.

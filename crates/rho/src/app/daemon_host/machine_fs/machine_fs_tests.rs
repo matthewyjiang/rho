@@ -1,103 +1,13 @@
-use std::{num::NonZeroU32, process::Command};
+use std::process::Command;
 
 use base64::Engine as _;
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    methods::{
-        FsGitCheckout, FsListing, FsReadContent, FsResolved, FsSubfolder, HostStreamEnd,
-        HostStreamReadParams,
-    },
-    ClientInfo, ConnectionId,
+use rho_protocol::methods::{
+    FsGitCheckout, FsListing, FsReadContent, FsResolved, FsSubfolder, HostStreamEnd,
 };
 
 use super::*;
-
-fn caller() -> Caller {
-    Caller::new(
-        ConnectionId::new(1),
-        ClientInfo {
-            name: "test".to_owned(),
-            version: "0".to_owned(),
-        },
-    )
-}
-
-fn machine() -> Machine {
-    Machine::without_login(Path::new("/nonexistent/.rho"))
-}
-
-fn host(path: &Path) -> HostPath {
-    HostPath::new(path.to_str().unwrap())
-}
-
-/// `path` resolved, as the calls answer it.
-fn real(path: &Path) -> HostPath {
-    host(&canonical(path).unwrap())
-}
-
-/// Runs git in `dir`, as a user with a name and no signing.
-fn git(dir: &Path, args: &[&str]) {
-    let status = git_command(dir, args).status().unwrap();
-    assert!(status.success(), "git {args:?} failed in {}", dir.display());
-}
-
-/// git in `dir` with `args`, as [`git`] runs it.
-fn git_command(dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    command
-        .args([
-            "-c",
-            "user.name=rho",
-            "-c",
-            "user.email=rho@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir);
-    command
-}
-
-/// A repository at `dir` on branch `main`, committing `files` (path,
-/// contents).
-fn repository(dir: &Path, files: &[(&str, &str)]) {
-    std::fs::create_dir_all(dir).unwrap();
-    git(dir, &["init", "-q"]);
-    git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    for (path, contents) in files {
-        let path = dir.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-    git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-q", "-m", "files"]);
-}
-
-/// Everything `stream` carries, and how it ended.
-async fn read_out(caller: &Caller, stream: HostStreamId) -> (Vec<u8>, HostStreamEnd) {
-    let mut bytes = Vec::new();
-    loop {
-        let read = caller
-            .read_stream(HostStreamReadParams::new(
-                stream.clone(),
-                bytes.len() as u64,
-                NonZeroU32::new(1 << 20).unwrap(),
-            ))
-            .await
-            .unwrap();
-        bytes.extend(
-            base64::engine::general_purpose::STANDARD
-                .decode(read.data)
-                .unwrap(),
-        );
-        if let Some(end) = read.end {
-            return (bytes, end);
-        }
-    }
-}
+use crate::app::daemon_host::machine_test_support::*;
 
 /// The NUL-ended paths of a `files` stream, sorted.
 fn sorted_paths(bytes: &[u8]) -> Vec<String> {

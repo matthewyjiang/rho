@@ -1,13 +1,20 @@
-//! What rho's own `git` commands share, and the reading of a checkout's
-//! `.git` files without running git.
+//! What rho's own `git` commands share: how they run (`process`), how a
+//! git nobody watches is kept from prompting (`prompts`), and the reading
+//! of a checkout's `.git` files without running git (`pointers`).
 
 use std::{path::Path, process::Stdio, time::Duration};
 
 use rho_protocol::ClientEnvironment;
 
 mod pointers;
+mod process;
+mod prompts;
 
 pub(crate) use pointers::{git_dir_at, open_regular, read_small};
+pub(crate) use process::{
+    did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES,
+};
+pub(crate) use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
 
 /// Inherited variables that would point `git` at another repository than
 /// the one a command names, as when rho runs inside a git hook. Commands
@@ -22,9 +29,10 @@ pub(crate) const LOCATION_ENV: &[&str] = &[
     "GIT_NAMESPACE",
 ];
 
-/// How long one `git` command that reads local files may take, such as
-/// a session's checkout (`pull_requests::checkout`) or what `rho/fs/files`
-/// asks before it streams.
+/// How long one `git` command that reads local files may take
+/// ([`output_within`]), such as a session's checkout
+/// (`pull_requests::checkout`), what `rho/fs/files` asks before it streams,
+/// or what `rho/git/*` reads of a repository.
 //
 // `symbolic-ref` and `remote get-url origin` took 3 to 4 ms on 2026-11-23
 // in rho's own worktree. `ls-files -z --deleted`, which stats every tracked
