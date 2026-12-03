@@ -123,13 +123,7 @@ const PERCENT: IntegerSpec = IntegerSpec {
 
 static MODEL: Setting<Config, ConversationModelSetting> = Setting {
     key: rho_protocol::methods::CONVERSATION_MODEL,
-    meta: meta(
-        "models",
-        None,
-        "Conversation model",
-        "Model used for conversation turns.",
-        Apply::NextSession,
-    ),
+    meta: meta("models", None, "Conversation model", "", Apply::NextSession),
     spec: RHO_ONLY,
     // Unset, with no default, until someone chooses one.
     get: |config| {
@@ -168,13 +162,7 @@ static MODEL: Setting<Config, ConversationModelSetting> = Setting {
 
 static REASONING: Setting<Config, ReasoningLevel> = Setting {
     key: "model.reasoning",
-    meta: meta(
-        "models",
-        None,
-        "Reasoning",
-        "How much the conversation model reasons on each turn.",
-        Apply::NextSession,
-    ),
+    meta: meta("models", None, "Reasoning", "", Apply::NextSession),
     spec: (),
     get: |config| config.reasoning,
     set: |config, level| config.reasoning = level,
@@ -202,7 +190,7 @@ static PERMISSION_MODE: Setting<Config, PermissionMode> = Setting {
         "agent",
         Some("Permissions"),
         "Permission mode",
-        "Which tool calls run freely, which ask, and which are denied.",
+        "",
         Apply::NextSession,
     ),
     spec: (),
@@ -234,7 +222,7 @@ static PERMISSION_CLASSIFIER_REASONING: Setting<Config, Option<ReasoningLevel>> 
         "agent",
         Some("Permissions"),
         "Permission classifier reasoning",
-        "How much the permission classifier model reasons; unset keeps the agent's default.",
+        "Unset uses the agent's default.",
         Apply::NextSession,
     ),
     spec: (),
@@ -266,7 +254,7 @@ static ADVISOR_MODEL: Setting<Config, Option<ModelSetting>> = Setting {
         "agent",
         Some("Advisor"),
         "Advisor model",
-        "Model the advisor tool asks.",
+        "",
         Apply::NextTurn,
     ),
     spec: RHO_OR_CLAUDE_CLI,
@@ -281,7 +269,7 @@ static ADVISOR_REASONING: Setting<Config, Option<ReasoningLevel>> = Setting {
         "agent",
         Some("Advisor"),
         "Advisor reasoning",
-        "How much the advisor model reasons; unset keeps the agent's default.",
+        "Unset uses the agent's default.",
         Apply::NextTurn,
     ),
     spec: (),
@@ -530,7 +518,7 @@ static WEB_SEARCH_BACKEND: Setting<Config, SearchBackend> = Setting {
         "tools",
         Some("Web search"),
         "Search backend",
-        "Service that answers searches Rho runs itself.",
+        "",
         Apply::NextSession,
     ),
     spec: (),
@@ -684,7 +672,7 @@ static CREDENTIAL_STORE: Setting<Config, Option<CredentialStoreBackend>> = Setti
             "providers",
             None,
             "Credential store",
-            "Where provider credentials live. Unset uses the OS keyring.",
+            "Unset uses the OS keyring.",
             Apply::Restart,
         ))),
         "rho/auth/choose_store",

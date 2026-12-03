@@ -15375,7 +15375,7 @@
           "description": "Absent for an optional setting that is unset by default, such as a\ntimeout that is off until set, or, from rho 3.10,\n[`CONVERSATION_MODEL`]."
         },
         "help": {
-          "description": "What the setting does, without when it applies: [`Self::applies`]\nsays that.",
+          "description": "What the setting does, without when it applies: [`Self::applies`]\nsays that. Empty when the label is self-explanatory.",
           "type": "string"
         },
         "key": {
