@@ -1,10 +1,15 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::MAX_LINE_BYTES;
 use serde_json::{json, Map, Value};
 
-use super::{prepare_daemon_line, TooLarge, ENVIRONMENT_METHODS};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::Instant,
+};
+
+use super::{prepare_daemon_line, relay_websocket, TooLarge, ENVIRONMENT_METHODS, IDLE_TIMEOUT};
 
 fn sample_host_env() -> Map<String, Value> {
     Map::from_iter([
@@ -120,4 +125,79 @@ fn environment_methods_are_the_methods_whose_params_carry_an_environment() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(carrying, BTreeSet::from(ENVIRONMENT_METHODS));
+}
+
+/// `line` as one client text frame, which must be masked; a zero mask
+/// leaves the payload as is.
+fn masked_text_frame(line: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(line.len()).ok().filter(|length| *length < 126);
+    let mut frame = vec![0x81, 0x80 | length.expect("a one-byte length"), 0, 0, 0, 0];
+    frame.extend_from_slice(line);
+    frame
+}
+
+// Covers: a client is alive while any of its bytes arrive, so one frame
+// trickling in slower than IDLE_TIMEOUT (a large message on a slow uplink)
+// reaches the daemon whole, and a client that then sends nothing is dropped
+// IDLE_TIMEOUT after its last byte.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
+    let (mut client, socket) = tokio::io::duplex(64 * 1024);
+    let (mut daemon, daemon_side) = tokio::io::duplex(64 * 1024);
+    let relay = tokio::spawn(async move {
+        let (draining, cut_off) = (std::future::pending(), std::future::pending());
+        relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+    });
+    let line = br#"{"jsonrpc":"2.0","id":1,"method":"rho/daemon/status"}"#;
+
+    for (at, byte) in masked_text_frame(line).into_iter().enumerate() {
+        if at > 0 {
+            tokio::time::sleep(IDLE_TIMEOUT * 3 / 4).await;
+        }
+        client.write_all(&[byte]).await.unwrap();
+    }
+    let mut forwarded = vec![0; line.len() + 1];
+    daemon.read_exact(&mut forwarded).await.unwrap();
+    assert_eq!(forwarded, [&line[..], b"\n"].concat());
+
+    let quiet = Instant::now();
+    let mut after = Vec::new();
+    daemon.read_to_end(&mut after).await.unwrap();
+    assert_eq!(after, b"");
+    assert_eq!(quiet.elapsed(), IDLE_TIMEOUT);
+    relay.await.unwrap();
+}
+
+// Covers: a client that sends nothing but takes what the bridge sends it,
+// slower than one frame per IDLE_TIMEOUT (a large message on a slow
+// downlink), stays connected to the daemon.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn a_client_lives_while_it_takes_a_large_message_slowly() {
+    let (mut client, socket) = tokio::io::duplex(4 * 1024);
+    let (mut daemon, daemon_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (draining, cut_off) = (std::future::pending(), std::future::pending());
+        relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+    });
+    let message = format!(r#"{{"pad":"{}"}}"#, "x".repeat(64 * 1024));
+    daemon.write_all(message.as_bytes()).await.unwrap();
+    daemon.write_all(b"\n").await.unwrap();
+
+    let mut taken = 0;
+    while taken < message.len() {
+        tokio::time::sleep(IDLE_TIMEOUT * 3 / 4).await;
+        let mut chunk = [0; 4 * 1024];
+        taken += client.read(&mut chunk).await.unwrap();
+    }
+
+    // Still connected, though taking it took far longer than IDLE_TIMEOUT:
+    // the daemon's side is open, with nothing to read.
+    let mut byte = [0; 1];
+    let read = tokio::time::timeout(Duration::from_secs(1), daemon.read(&mut byte)).await;
+    assert!(
+        read.is_err(),
+        "the bridge closed the daemon connection: {read:?}"
+    );
 }
