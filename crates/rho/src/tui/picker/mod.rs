@@ -382,7 +382,7 @@ impl UiPicker {
         theme => SelectTheme,
         edit_agent => EditAgent,
         workflow => Workflow,
-        attach_subagent => AttachSubagent,
+        attach_agent => AttachAgent,
         view_diff => ViewDiff,
         dismiss => Dismiss,
     }
@@ -392,7 +392,7 @@ impl UiPicker {
         is_mcp_inventory => ViewMcpServers,
         is_edit_agent => EditAgent,
         is_view_agent => ViewAgent,
-        is_attach_subagent => AttachSubagent,
+        is_attach_agent => AttachAgent,
         is_conversation_model => SelectModel,
         is_internal_agent_model => SelectInternalAgentModel,
         is_manage_sessions => ManageSessions,
@@ -516,6 +516,22 @@ impl UiPicker {
         };
         self.selected = selected;
         self.on_selection_changed();
+    }
+
+    /// Restore `cursor`, keeping the row valued `value` selected while it
+    /// still matches, as rows come and go above it.
+    pub(super) fn restore_cursor_on(&mut self, cursor: &super::PickerCursor, value: Option<&str>) {
+        self.restore_cursor(cursor);
+        let kept = value.and_then(|value| {
+            self.matching_indices()
+                .iter()
+                .copied()
+                .find(|&index| self.items[index].value == value)
+        });
+        if let Some(index) = kept {
+            self.selected = index;
+            self.on_selection_changed();
+        }
     }
 
     pub(super) fn select_by_offset(&mut self, delta: isize) {

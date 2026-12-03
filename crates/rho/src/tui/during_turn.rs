@@ -9,6 +9,7 @@ use std::time::Instant;
 use crate::tui::DefaultTerminal;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use super::session_attach::AttachPhase;
 use super::{
     activity::LoadingSpinner,
     command_palette::CommandPaletteKeyOutcome,
@@ -99,7 +100,7 @@ impl App {
             return Ok(());
         }
         if self.handle_panel_overlay_key(key, terminal) {
-            self.refuse_jobs_view_attach();
+            self.attach_from_jobs_view(AttachPhase::DuringTurn).await;
             return Ok(());
         }
         if self.handle_side_chat_key(key, terminal) {

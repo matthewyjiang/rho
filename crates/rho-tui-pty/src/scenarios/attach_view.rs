@@ -58,7 +58,7 @@ fn parent_message_card(harness: &mut PtyHarness) -> anyhow::Result<()> {
     harness.wait_for_text("parent message queued", STREAM)?;
     wait_for_worker_row(harness)?;
     harness.submit_text("/attach")?;
-    harness.wait_for_text("attach subagent", STREAM)?;
+    harness.wait_for_text("attach agent", STREAM)?;
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("q back", STREAM)?;
     harness.wait_for_text("Inspect incoming parent messages in attach", STREAM)?;
@@ -75,7 +75,7 @@ fn parent_message_card(harness: &mut PtyHarness) -> anyhow::Result<()> {
     harness.wait_for_text("parent correction released", STREAM)?;
     for _ in 0..2 {
         harness.submit_text("/attach")?;
-        harness.wait_for_text("attach subagent", STREAM)?;
+        harness.wait_for_text("attach agent", STREAM)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("q back", STREAM)?;
         harness.wait_for_text("Keep the correction visible.", STREAM)?;
@@ -128,7 +128,7 @@ const ATTACH_VIEW_FROM_COMMAND_STEPS: &[Step] = &[
     Step::Phase("enter_attach_view"),
     Step::SubmitText("/attach"),
     Step::WaitText {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
@@ -174,7 +174,7 @@ const ATTACH_VIEW_CYCLE_STEPS: &[Step] = &[
     Step::Phase("attach_and_cycle"),
     Step::SubmitText("/attach"),
     Step::WaitText {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
@@ -213,7 +213,7 @@ const ATTACH_VIEW_PARENT_APPROVAL_STEPS: &[Step] = &[
     },
     Step::SubmitText("/attach"),
     Step::WaitText {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
@@ -257,7 +257,7 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
     Step::Custom(wait_for_worker_row),
     Step::SubmitText("/attach"),
     Step::WaitText {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),

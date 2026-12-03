@@ -1,6 +1,7 @@
 use crate::tui::DefaultTerminal;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::session_attach::AttachPhase;
 use super::{
     command_actions::CommandSubmission,
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
@@ -90,7 +91,8 @@ impl App {
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);
-                self.attach_from_jobs_view(terminal).await;
+                self.attach_from_jobs_view(AttachPhase::Idle { terminal })
+                    .await;
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),

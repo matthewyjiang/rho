@@ -1,11 +1,29 @@
 //! What the TUI reads off a daemon job wherever it lists one, `/jobs` and
-//! the agent rail: its title, whether it waits on a person, and the agent
-//! a child job runs as.
+//! the agent rail: its title, whether it waits on a person, the agent a
+//! child job runs as, and the run a subagent's job follows.
 
-use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, JobKind, JobState, JobSummary};
+use rho_protocol::{
+    AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobState, JobSummary,
+};
 
-use super::session_picker::short_session_id;
+use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
 use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
+
+/// The run `job` follows when a parent delegated it, to open read-only in
+/// place. Only a delegated subagent keeps a run of its own: a workflow
+/// node's job names its node, and a started session is followed instead.
+pub(super) fn delegated_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
+    let child = job.child.as_ref()?;
+    match child.role {
+        ChildRole::Delegated => Some(SubagentAttachTarget {
+            run_id: job.run.clone()?,
+            agent_id: child.agent.clone().unwrap_or_else(|| "agent".into()),
+        }),
+        ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Unknown => None,
+        // `ChildRole` is non-exhaustive.
+        _ => None,
+    }
+}
 
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
@@ -81,3 +99,7 @@ impl ChildAgent {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_job_tests.rs"]
+mod tests;

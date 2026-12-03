@@ -30,18 +30,17 @@ use rho_protocol::{
 };
 
 use super::{
+    agent_rail::{ChildTarget, SubagentAttachTarget},
     approval::ApprovalPrompt,
-    daemon_job::{needs_input, ChildAgent},
-    daemon_launch::{DaemonLaunch, DaemonTarget},
+    daemon_job::{delegated_run, needs_input, ChildAgent},
+    daemon_launch::DaemonLaunch,
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     render::truncate_one_line,
+    session_attach::AttachPhase,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::{
-    app::daemon_client::{Daemon, DaemonError},
-    session::{Session, SessionTarget},
-};
+use crate::app::daemon_client::{Daemon, DaemonError};
 
 mod rows;
 
@@ -76,10 +75,6 @@ enum Mode {
     },
 }
 
-/// What closing the view asks of the TUI: to follow this session.
-#[derive(Debug)]
-pub(super) struct Attach(SessionId);
-
 /// The `/jobs` overlay.
 pub(super) struct JobsView {
     daemon: Arc<Daemon>,
@@ -107,7 +102,10 @@ pub(super) struct JobsView {
     /// The session whose turn the last key, `c`, asked to cancel, which a
     /// second `c` confirms.
     cancel_armed: Option<SessionId>,
-    attach: Option<Attach>,
+    /// The child closing the view attaches: a session to follow, or a
+    /// subagent's run to open read-only in place, as `rho attach` follows a
+    /// run without taking it over.
+    attach: Option<ChildTarget>,
     panel: PanelState,
 }
 
@@ -283,8 +281,15 @@ impl JobsView {
         });
     }
 
+    /// The subagent run the selected job follows, which attaching opens
+    /// read-only, as the agent rail and `/attach` do.
+    fn selected_run(&self) -> Option<SubagentAttachTarget> {
+        self.selected_job().and_then(delegated_run)
+    }
+
     /// The session a message, a cancel, or an attach for the selected job
     /// goes to: the job's own, or for a run, the session that started it.
+    /// Enter opens a delegated run itself (see `selected_run`).
     fn session_of_selected(&self) -> Option<&SessionId> {
         let jobs = self.jobs.as_ref()?;
         let mut job = self.selected_job()?;
@@ -541,15 +546,18 @@ impl JobsView {
                 self.answer(InputAnswer::Deny { reason: None });
             }
             (KeyModifiers::NONE, KeyCode::Enter) => {
-                match self.session_of_selected() {
+                match (self.selected_run(), self.session_of_selected()) {
+                    (Some(run), _) => self.attach = Some(ChildTarget::Run(run)),
                     // Already followed: closing the view shows it.
-                    Some(session) if self.followed.as_ref() == Some(session) => {}
-                    Some(session) => self.attach = Some(Attach(session.clone())),
-                    None if self.selected.is_some() => {
+                    (None, Some(session)) if self.followed.as_ref() == Some(session) => {}
+                    (None, Some(session)) => {
+                        self.attach = Some(ChildTarget::Session(session.clone()));
+                    }
+                    (None, None) if self.selected.is_some() => {
                         self.say("could not attach job: no session of the daemon's started it");
                         return PanelKeyOutcome::Handled;
                     }
-                    None => {}
+                    (None, None) => {}
                 }
                 // The shared keys close the view, which then attaches.
                 return PanelKeyOutcome::Unhandled;
@@ -859,69 +867,10 @@ impl App {
         }
     }
 
-    /// Follows the session a closed `/jobs` asked to attach to. Only
-    /// between turns: a session switch leaves the turn under way behind.
-    pub(super) async fn attach_from_jobs_view(&mut self, terminal: &mut DefaultTerminal) {
-        if let Some(Attach(session)) = self.jobs_view_attach.take() {
-            self.attach_session(session, terminal).await;
-        }
-    }
-
-    /// Follows `session`, between turns, saying why when it cannot. A draft
-    /// in the composer refuses it, since following a session clears the
-    /// composer: a click attaches with one, where `/jobs` took its place.
-    pub(super) async fn attach_session(
-        &mut self,
-        session: SessionId,
-        terminal: &mut DefaultTerminal,
-    ) {
-        if !self.input_ui.text().is_empty() || !self.input_ui.attachments().is_empty() {
-            self.set_status("could not attach session: send or clear the draft first");
-            return;
-        }
-        // A saved session attaches as `/resume` does, with its checks, but
-        // from any workspace. One the daemon has open and has not saved
-        // yet, as a session just started, has no file to find: it is
-        // followed by its id.
-        let attached = match Session::workspace_of(session.as_str()) {
-            Ok(Some(workspace)) => {
-                let target = SessionTarget::new(session.as_str(), workspace);
-                self.resume_daemon_target(target, terminal).await
-            }
-            Ok(None) => self.follow_unsaved_session(session, terminal).await,
-            // The store could not say, so no check below would hold.
-            Err(error) => Err(error),
-        };
-        if let Err(error) = attached {
-            self.set_status(format!("could not attach session: {error:#}"));
-        }
-    }
-
-    /// Follows `session`, which the daemon has loaded and has not saved. A
-    /// launch that named an agent follows only that agent's sessions, and
-    /// an unsaved session's agent is recorded nowhere this TUI reads, so
-    /// such a launch refuses it until it saves.
-    async fn follow_unsaved_session(
-        &mut self,
-        session: SessionId,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.info.session.resume_launch.definition.is_none(),
-            "the session has saved nothing yet, so its agent cannot be checked against --agent; \
-             attach once its first turn saves"
-        );
-        let short = super::session_picker::short_session_id(session.as_str());
-        self.switch_daemon_session(DaemonTarget::Resume(session), terminal)
-            .await?;
-        self.set_status(format!("attached session {short}"));
-        Ok(())
-    }
-
-    /// Drops what a `/jobs` closed during a turn asked for, saying why.
-    pub(super) fn refuse_jobs_view_attach(&mut self) {
-        if self.jobs_view_attach.take().is_some() {
-            self.set_status("could not attach session: a model turn is running here");
+    /// Attaches the child a closed `/jobs` asked for, in `phase`.
+    pub(super) async fn attach_from_jobs_view(&mut self, phase: AttachPhase<'_>) {
+        if let Some(child) = self.jobs_view_attach.take() {
+            self.attach_child(child, phase).await;
         }
     }
 }

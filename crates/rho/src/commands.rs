@@ -267,7 +267,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Attach,
         name: "attach",
         usage: "/attach",
-        description: "attach to a subagent run",
+        description: "attach to a subagent run or a session this one started",
         argument_choices: &[],
     },
     CommandSpec::alias("btw", "/btw [prompt]", "alias for /side", CommandId::Side),

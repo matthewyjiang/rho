@@ -7,6 +7,7 @@
 
 use crate::tui::DefaultTerminal;
 
+use super::session_attach::AttachPhase;
 use super::{
     app_state::PointerAction, command_actions::CommandSubmission, commands, App, ComposerMode,
     TurnPrompt,
@@ -45,8 +46,9 @@ impl App {
                 }
             }
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
-            PointerAction::AttachSession(session) => {
-                self.attach_session(session, terminal).await;
+            PointerAction::AttachChild(child) => {
+                self.attach_child(child, AttachPhase::Idle { terminal })
+                    .await;
             }
         }
         Ok(())
@@ -75,9 +77,8 @@ impl App {
             }
             // The daemon queues the change behind the turn.
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
-            // A session switch would leave the turn under way behind.
-            PointerAction::AttachSession(_) => {
-                self.set_status("could not attach session: a model turn is running here");
+            PointerAction::AttachChild(child) => {
+                self.attach_child(child, AttachPhase::DuringTurn).await;
             }
         }
         Ok(())

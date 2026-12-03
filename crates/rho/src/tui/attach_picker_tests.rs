@@ -1,17 +1,19 @@
 use pretty_assertions::assert_eq;
 
 use super::{
-    candidate_agent_id, candidate_detail, candidate_item, merge_live_candidates, output_blocks,
-    picker, retire_departed_live_runs, visible_candidates, AttachCandidate, WorkspaceRunFilter,
+    candidate_detail, candidate_item, merge_live_candidates, output_blocks, picker,
+    retire_departed_live_runs, run_target, visible_candidates, AttachCandidate, WorkspaceRunFilter,
     LATEST_EXCERPT_ROWS,
 };
 use crate::{
     subagent::{RunState, RunStatus},
     tui::{
+        agent_rail::{RailState, StartedSession, SubagentAttachTarget},
         picker::{DetailBlock, DetailField, DetailTone, ExcerptAnchor},
         PickerBadge, PickerBadgeTone,
     },
 };
+use rho_protocol::SessionId;
 
 fn candidate(run_id: &str, state: RunState) -> AttachCandidate {
     AttachCandidate {
@@ -255,11 +257,80 @@ fn running_only_hides_terminal_runs() {
     assert_eq!(all_ids, ["aaaaaa", "bbbbbb", "cccccc"]);
 }
 
+// Covers: the sessions the followed session started list after its runs,
+// under the agent each runs as (`session` for the default agent), by title
+// and with what the rail says it is doing, valued by session id; running
+// only keeps those whose turn is under way or that wait on a person.
+// Owner: attach picker
+#[test]
+fn started_sessions_list_under_their_agent_by_state() {
+    let started = |id: &str, agent: Option<&str>, state| StartedSession {
+        session: SessionId::new(id),
+        agent: agent.map(str::to_owned),
+        title: format!("{id} title"),
+        state,
+        elapsed: None,
+    };
+    let sessions = [
+        started("s-working", None, RailState::Working),
+        started("s-asking", Some("worker"), RailState::NeedsInput),
+        started("s-idle", Some("worker"), RailState::Idle),
+    ];
+    let runs = [candidate("aaaaaa", RunState::Running)];
+    #[derive(Debug, PartialEq)]
+    struct Row {
+        section: Option<String>,
+        title: String,
+        value: String,
+        tone: Option<PickerBadgeTone>,
+    }
+    let rows = |filter| {
+        picker(&runs, &sessions, filter)
+            .items
+            .into_iter()
+            .map(|item| Row {
+                section: item.section,
+                title: item.label,
+                value: item.value,
+                tone: item.badge.map(|badge| badge.tone),
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |section: &str, value: &str, title: &str, tone| Row {
+        section: Some(section.to_owned()),
+        title: title.to_owned(),
+        value: value.to_owned(),
+        tone: Some(tone),
+    };
+    let all = || {
+        vec![
+            row("worker", "aaaaaa", "aaaaaa", PickerBadgeTone::Internal),
+            row(
+                "session",
+                "s-working",
+                "s-working title",
+                PickerBadgeTone::Internal,
+            ),
+            row(
+                "worker",
+                "s-asking",
+                "s-asking title",
+                PickerBadgeTone::Warning,
+            ),
+            row("worker", "s-idle", "s-idle title", PickerBadgeTone::Healthy),
+        ]
+    };
+    let mut running = all();
+    running.pop();
+    assert_eq!(rows(WorkspaceRunFilter::RunningOnly), running);
+    assert_eq!(rows(WorkspaceRunFilter::All), all());
+}
+
 // Covers: an empty inventory must still build an attach overlay.
 // Owner: attach picker
 #[test]
 fn empty_inventory_still_builds_a_picker() {
-    let empty = picker(&[], WorkspaceRunFilter::RunningOnly);
+    let empty = picker(&[], &[], WorkspaceRunFilter::RunningOnly);
     assert!(empty.items.is_empty());
     assert_eq!(empty.selected_item().map(|item| item.value.as_str()), None);
 }
@@ -305,8 +376,14 @@ fn finished_run_agent_id_comes_from_candidates() {
     let mut finished = candidate("aaaaaa", RunState::Ok);
     finished.agent_id = "explorer".into();
 
-    assert_eq!(candidate_agent_id(&[finished], "aaaaaa"), Some("explorer"));
-    assert_eq!(candidate_agent_id(&[], "aaaaaa"), None);
+    assert_eq!(
+        run_target(&[finished], "aaaaaa"),
+        Some(SubagentAttachTarget {
+            run_id: "aaaaaa".into(),
+            agent_id: "explorer".into(),
+        })
+    );
+    assert_eq!(run_target(&[], "aaaaaa"), None);
 }
 
 // Covers: a run that leaves the live panel while /attach is open must show its

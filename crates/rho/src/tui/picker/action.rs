@@ -29,7 +29,7 @@ pub(in crate::tui) enum PickerAction {
     SelectTheme,
     EditAgent,
     Workflow,
-    AttachSubagent,
+    AttachAgent,
     /// Read-only `/diff` viewer. Distinct from `Dismiss` so selection changes
     /// can load the highlighted file's patch.
     ViewDiff,
@@ -95,7 +95,7 @@ impl PickerAction {
             | PickerAction::Config
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => PickerFilterMode::Regex,
         }
@@ -125,7 +125,7 @@ impl PickerAction {
             | PickerAction::ConfirmRewindCheckpoint
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent => "select",
+            | PickerAction::AttachAgent => "select",
         }
     }
 
@@ -159,7 +159,7 @@ impl PickerAction {
             PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
             | PickerAction::CopyOutput
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::Config
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
@@ -211,7 +211,7 @@ impl PickerAction {
             | PickerAction::Config
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => None,
         }
