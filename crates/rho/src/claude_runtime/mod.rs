@@ -36,6 +36,6 @@ pub(crate) mod rate_limit;
 pub(crate) mod rate_limit_display;
 pub(crate) mod session;
 pub(crate) mod tools;
-pub(crate) mod usage_parse;
 pub(crate) mod usage_probe;
+mod usage_report;
 pub(crate) mod window_kind;

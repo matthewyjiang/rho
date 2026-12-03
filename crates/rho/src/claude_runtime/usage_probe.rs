@@ -2,9 +2,10 @@
 //!
 //! Claude owns the subscription token. Rho never reads credential files; it
 //! runs the Claude CLI bundled in `claude-agent-acp` (`--cli`) as
-//! `-p /usage --output-format json`, which answers the local command without
-//! a model turn, and parses the panel text in `result`. The call took 0.9 to
-//! 1.1 s (adapter 0.114.0, Agent SDK 0.3.333, four runs).
+//! `-p /usage --output-format stream-json --verbose`, which answers the local
+//! command without a model turn, and reads the structured report beside the
+//! panel text ([`super::usage_report`]). The call took 0.9 to 1.1 s
+//! (adapter 0.114.0, Agent SDK 0.3.333, four runs).
 
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use thiserror::Error;
 
 use super::auth::{self, ClaudeAuthError};
 use super::rate_limit::{self, RateLimitState};
-use super::{executable, usage_parse::parse_usage_text};
+use super::{executable, usage_report::ReportedLimits};
 use crate::{
     cli_runtime::run_bounded_probe, session_environment::Ambient, usage_limits::UsageFailure,
 };
@@ -33,7 +34,9 @@ const PRINT_ARGS: &[&str] = &[
     "-p",
     "/usage",
     "--output-format",
-    "json",
+    "stream-json",
+    // stream-json in print mode requires it.
+    "--verbose",
     "--setting-sources",
     "",
     "--strict-mcp-config",
@@ -58,18 +61,22 @@ pub(crate) enum UsageProbeError {
     NotLocal(String),
     #[error("claude code: /usage output was not readable: {0}")]
     Unparseable(String),
+    #[error("claude code: Claude could not fetch usage")]
+    NoReport,
     #[error("claude code: auth preflight failed: {0}")]
     Auth(#[from] ClaudeAuthError),
 }
 
 impl UsageProbeError {
-    /// Print mode never says a read was throttled (see [`parse_print_output`]),
-    /// so every error is a plain failure.
+    /// The report says only that the usage fetch failed, not why, so every
+    /// error is a plain failure.
     pub(crate) fn failure(&self) -> UsageFailure {
         match self {
-            Self::Run(_) | Self::NotLocal(_) | Self::Unparseable(_) | Self::Auth(_) => {
-                UsageFailure::Other
-            }
+            Self::Run(_)
+            | Self::NotLocal(_)
+            | Self::Unparseable(_)
+            | Self::NoReport
+            | Self::Auth(_) => UsageFailure::Other,
         }
     }
 }
@@ -102,7 +109,7 @@ pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> 
             output.stderr_lossy_trimmed()
         )));
     }
-    let mut state = parse_print_output(&output.stdout, rate_limit::now_unix())?;
+    let mut state = parse_print_output(&output.stdout)?;
     // Capture stamps parse time per window. Restamp the read instant so
     // `/limits` age is one moment, and so this read sorts ahead of
     // observations from before it.
@@ -110,33 +117,72 @@ pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> 
     Ok(UsageProbeOutcome::Ready(persist_probe_state(state)))
 }
 
+/// One stream-json line. Only the two that carry the read matter.
 #[derive(Deserialize)]
-struct PrintResult {
-    #[serde(default)]
-    is_error: bool,
-    #[serde(default)]
-    local_command: Option<String>,
-    #[serde(default)]
-    result: String,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum PrintLine {
+    Assistant {
+        #[serde(default)]
+        usage_report: Option<UsageReport>,
+    },
+    Result {
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default)]
+        local_command: Option<String>,
+        #[serde(default)]
+        result: String,
+    },
+    #[serde(other)]
+    Other,
 }
 
-/// Print-mode JSON → windows. Rejects a model answer, a failed command, and
-/// text without a used percent.
-///
-/// Known gap: when the usage endpoint fails or throttles, Claude (2.1.333)
-/// prints its last fetched numbers in the same format as fresh ones, so such
-/// a read counts as live. Without any numbers it prints only the plan line,
-/// which reads as [`UsageProbeError::Unparseable`].
-fn parse_print_output(stdout: &[u8], now_unix: i64) -> Result<RateLimitState, UsageProbeError> {
-    let print: PrintResult = serde_json::from_slice(stdout)
-        .map_err(|error| UsageProbeError::Unparseable(error.to_string()))?;
-    if print.local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
-        return Err(UsageProbeError::NotLocal(print.result));
+#[derive(Deserialize)]
+struct UsageReport {
+    /// Null while Claude cannot fetch usage.
+    #[serde(default)]
+    rate_limits: Option<ReportedLimits>,
+}
+
+/// stream-json lines → windows. Rejects a model answer, a failed command,
+/// and a read without the server's rows.
+fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> {
+    let mut limits = None;
+    let mut finished = None;
+    for line in stdout.split(|byte| *byte == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice(line)
+            .map_err(|error| UsageProbeError::Unparseable(error.to_string()))?
+        {
+            PrintLine::Assistant { usage_report } => {
+                if let Some(rate_limits) = usage_report.and_then(|report| report.rate_limits) {
+                    limits = Some(rate_limits);
+                }
+            }
+            PrintLine::Result {
+                is_error,
+                local_command,
+                result,
+            } => finished = Some((is_error, local_command, result)),
+            PrintLine::Other => {}
+        }
     }
-    if print.is_error {
-        return Err(UsageProbeError::Run(print.result));
+    let Some((is_error, local_command, result)) = finished else {
+        return Err(UsageProbeError::Unparseable("no result line".into()));
+    };
+    if local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
+        return Err(UsageProbeError::NotLocal(result));
     }
-    parse_usage_text(&print.result, now_unix).ok_or(UsageProbeError::Unparseable(print.result))
+    if is_error {
+        return Err(UsageProbeError::Run(result));
+    }
+    let mut state = RateLimitState::default();
+    for info in limits.ok_or(UsageProbeError::NoReport)?.windows() {
+        state.merge_window(rate_limit::RateLimitObservation::capture(info));
+    }
+    Ok(state)
 }
 
 /// Merge into the disk cache; a cache failure still returns the read.
