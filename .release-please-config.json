@@ -53,8 +53,7 @@
       "component": "rho-a2ui",
       "changelog-path": "CHANGELOG.md",
       "draft": true,
-      "bump-minor-pre-major": true,
-      "release-as": "0.1.0"
+      "bump-minor-pre-major": true
     },
     "crates/rho-browser": {
       "release-type": "rust",
@@ -62,8 +61,7 @@
       "component": "rho-browser",
       "changelog-path": "CHANGELOG.md",
       "draft": true,
-      "bump-minor-pre-major": true,
-      "release-as": "0.1.0"
+      "bump-minor-pre-major": true
     }
   },
   "plugins": ["cargo-workspace"]
