@@ -1,6 +1,6 @@
 [package]
 name = "rho-browser"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Rho's browser engine driver: chrome-headless-shell over the Chrome DevTools Protocol pipe"
