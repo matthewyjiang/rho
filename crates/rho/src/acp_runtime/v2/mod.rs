@@ -19,6 +19,7 @@
 
 mod ask_bridge;
 mod background;
+mod inbound;
 mod options;
 mod setup;
 mod tool_calls;
@@ -39,13 +40,11 @@ use agent_client_protocol::{
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
 };
 use ask_bridge::AgentAsk;
+use inbound::{Inbound, Updates};
 use options::v1_options;
 use serde::{de::DeserializeOwned, Serialize};
 use setup::Initialized;
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 /// What one connection to a run's agent came to.
@@ -53,128 +52,6 @@ pub(super) enum Driven {
     Ran(DriverOutcome),
     /// The agent answered v1 to a v2 `initialize`; nothing else was sent.
     AgentSpeaksV1,
-}
-
-/// What the agent sent a session, in the order it sent it: its updates, and
-/// its answers to the turns' prompts. One stream, so a turn reads an answer
-/// after the updates that came before it, such as the `idle` that ended a
-/// turn before the agent took a prompt steered into it.
-enum Inbound {
-    Update(Box<v2::UpdateSessionNotification>),
-    /// The answer to a `session/prompt`: that the agent took it, or why not.
-    Took(Result<v2::PromptResponse, Error>),
-    /// The answer to the setup's `session/set_config_option`.
-    Configured(Result<v2::SetSessionConfigOptionResponse, Error>),
-}
-
-/// What the agent sent, in order ([`Inbound`]), less what the session's
-/// setup already read past.
-struct Updates {
-    tx: mpsc::UnboundedSender<Inbound>,
-    rx: mpsc::UnboundedReceiver<Inbound>,
-    queued: VecDeque<Inbound>,
-}
-
-impl Updates {
-    /// Takes what arrived so far, in order: the options the latest config
-    /// update among it carries, which replace the setup's (a session has no
-    /// updates before the answer that names it, so all are newer); the rest
-    /// waits for the turn.
-    fn settled(&mut self) -> Option<Vec<v2::SessionConfigOption>> {
-        let mut latest = None;
-        while let Ok(inbound) = self.rx.try_recv() {
-            match inbound {
-                Inbound::Update(notification) => match notification.update {
-                    v2::SessionUpdate::ConfigOptionUpdate(update) => {
-                        latest = Some(update.config_options);
-                    }
-                    _ => self.queued.push_back(Inbound::Update(notification)),
-                },
-                other => self.queued.push_back(other),
-            }
-        }
-        latest
-    }
-
-    /// Sets `value` on the option `id`; the answer arrives in order, as
-    /// [`Inbound::Configured`], for [`Self::configured`].
-    fn set_config_option(
-        &self,
-        session: &agent_client_protocol::v2::ActiveSession<Agent>,
-        id: String,
-        value: v2::SessionConfigOptionValue,
-    ) -> Result<(), Error> {
-        let tx = self.tx.clone();
-        // Called as the dispatch loop reads the answer, before what follows it.
-        session
-            .set_config_option(id, value)
-            .on_receiving_result(async move |answer| {
-                let _ = tx.send(Inbound::Configured(answer));
-                Ok(())
-            })
-    }
-
-    /// Reads up to the answer to the option just set: its options, which
-    /// replace a config update before it (a duplicate of the change may
-    /// come first); the rest waits for the turn, and what follows the answer
-    /// is read later ([`Self::settled`]).
-    async fn configured(&mut self) -> Result<Vec<v2::SessionConfigOption>, Error> {
-        loop {
-            match self.rx.recv().await {
-                Some(Inbound::Configured(answer)) => {
-                    return answer.map(|answer| answer.config_options)
-                }
-                Some(Inbound::Update(notification))
-                    if matches!(
-                        notification.update,
-                        v2::SessionUpdate::ConfigOptionUpdate(_)
-                    ) => {}
-                Some(other) => self.queued.push_back(other),
-                None => return Err(error("acp: the connection's updates ended")),
-            }
-        }
-    }
-
-    /// Called before the first prompt goes out: a state the session reported
-    /// so far is of work before that prompt, so it is dropped. A config
-    /// update since the last setup answer is newer than it, and is kept.
-    fn prompting(&mut self) {
-        while let Ok(inbound) = self.rx.try_recv() {
-            self.queued.push_back(inbound);
-        }
-        self.queued.retain(|inbound| {
-            !matches!(
-                inbound,
-                Inbound::Update(notification)
-                    if matches!(notification.update, v2::SessionUpdate::StateUpdate(_))
-            )
-        });
-    }
-
-    /// Sends `prompt` on `session`; its answer arrives in order, as
-    /// [`Inbound::Took`].
-    fn prompt(
-        &self,
-        session: &agent_client_protocol::v2::ActiveSession<Agent>,
-        prompt: Vec<v2::ContentBlock>,
-    ) -> Result<(), Error> {
-        let tx = self.tx.clone();
-        // Called as the dispatch loop reads the answer, before what follows it.
-        session
-            .send_prompt_blocks(prompt)
-            .on_receiving_result(async move |took| {
-                let _ = tx.send(Inbound::Took(took));
-                Ok(())
-            })
-    }
-
-    async fn next(&mut self) -> Option<Inbound> {
-        match self.queued.pop_front() {
-            Some(inbound) => Some(inbound),
-            // Never `None`: `self` holds a sender.
-            None => self.rx.recv().await,
-        }
-    }
 }
 
 /// Converts between the v1 and v2 forms of a type whose wire shape v2 kept.
@@ -212,12 +89,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
     let forms_tx = asks_tx.clone();
-    let (updates_tx, updates_rx) = mpsc::unbounded_channel();
-    let mut updates = Updates {
-        tx: updates_tx.clone(),
-        rx: updates_rx,
-        queued: VecDeque::new(),
-    };
+    let (mut updates, updates_tx) = Updates::new();
     // The guard ends the server's calls however the run ends.
     let (served, _ends_calls) = tools
         .map(|tools| Served::new(tools, events_tx.clone()))
@@ -296,9 +168,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                        setup = bounded("session/new", cx.build_session_from(request).start_session().block_task()) => setup?,
+                        setup = bounded("session/new", updates.ask(cx.build_session_from(request).start_session())) => setup?,
                     };
-                    let offered = updates.settled().unwrap_or(response.config_options);
+                    let offered = updates
+                        .latest_options(&session.session_id().to_string())
+                        .unwrap_or(response.config_options);
                     policy
                         .lock()
                         .expect("ACP policy")
@@ -314,13 +188,16 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         biased;
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         setup = bounded("session/resume", async {
-                            Ok(cx.resume_session_from(request).start_session().block_task().await)
+                            Ok(updates.ask(cx.resume_session_from(request).start_session()).await)
                         }) => match setup? {
                             Ok(setup) => setup,
                             Err(refused) => return Err(connection::resume_refused(sink, refused)),
                         },
                     };
-                    (session, updates.settled().unwrap_or(response.config_options))
+                    let offered = updates
+                        .latest_options(&session.session_id().to_string())
+                        .unwrap_or(response.config_options);
+                    (session, offered)
                 }
             };
             if let Some(served) = served {

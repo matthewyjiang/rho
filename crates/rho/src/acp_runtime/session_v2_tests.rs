@@ -204,6 +204,14 @@ async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
     );
 }
 
+/// Whether a run's agent is prompted before the run fails.
+enum Prompted {
+    Never,
+    Always,
+    /// It depends on when the agent's message arrives.
+    Either,
+}
+
 // Covers: the v2 mode fence fails closed. A session without a mode option,
 // one that does not offer the policy's mode, an agent that keeps another
 // mode when asked, one that moves it right after answering, and one that
@@ -223,13 +231,13 @@ async fn v2_mode_fence_fails_closed() {
     )]));
     let mut moves_after_set = v2_script(vec![mode("bypassPermissions")], vec![vec![idle()]]);
     moves_after_set.v2.as_mut().unwrap().mode_after_set = Some("bypassPermissions".into());
-    // (script, step, detail, prompted: `None` when it depends on timing)
+    // (script, step, detail, whether the agent was prompted)
     let cases = [
         (
             v2_script(vec![select("model", "opus", &["opus"])], vec![]),
             "required mode `default`",
             "category `mode`",
-            Some(false),
+            Prompted::Never,
         ),
         (
             v2_script(
@@ -239,19 +247,19 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "session/set_config_option `mode`",
             "value `default` is not advertised",
-            Some(false),
+            Prompted::Never,
         ),
         (
             sticky(vec![mode("bypassPermissions")], vec![]),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            Some(false),
+            Prompted::Never,
         ),
         (
             moves_after_set,
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            None,
+            Prompted::Either,
         ),
         (
             v2_script(
@@ -268,16 +276,19 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            Some(true),
+            Prompted::Always,
         ),
     ];
     for (script, step, detail, prompted) in cases {
         let dir = tempfile::tempdir().unwrap();
         let (record, agent) =
             exercise_agent(dir.path(), policy(dir.path(), Some("default")), script).await;
-        // An agent that writes after its answer may find the run gone.
-        if prompted.is_some() {
-            agent.unwrap();
+        match (&prompted, agent) {
+            (_, Ok(())) => {}
+            // A fake that writes after its answer may find the run gone.
+            (Prompted::Either, Err(closed))
+                if format!("{closed:?}").contains("receiver is gone") => {}
+            (_, Err(error)) => panic!("{detail}: the fake agent failed: {error:?}"),
         }
         let (status, events) = read_artifacts(dir.path());
         let error = status.error.unwrap();
@@ -290,13 +301,17 @@ async fn v2_mode_fence_fails_closed() {
             (RunState::Error, vec![AttachmentEvent::Failed(error)])
         );
         let prompts = methods(&record).contains(&json!(["session/prompt"]));
-        if let Some(prompted) = prompted {
-            assert_eq!(
-                (prompts, status.runtime_session_id.is_some()),
-                (prompted, prompted),
-                "{detail}"
-            );
-        }
+        let expected = match prompted {
+            Prompted::Never => false,
+            Prompted::Always => true,
+            // Caught in setup, or in the turn if it came after setup's last read.
+            Prompted::Either => prompts,
+        };
+        assert_eq!(
+            (prompts, status.runtime_session_id.is_some()),
+            (expected, expected),
+            "{detail}"
+        );
     }
 }
 
