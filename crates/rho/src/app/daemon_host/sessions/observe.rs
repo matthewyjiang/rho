@@ -14,23 +14,12 @@
 //! run on an external agent runtime, replays what the run showed instead
 //! (see `engine_replay`).
 
-use rho_protocol::{
-    DetachReason, ErrorCode, RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription,
-};
+use rho_protocol::{RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription};
 use rho_sdk::SessionId;
 
 use super::{
-    attach_response,
-    engine::Engine,
-    engine_replay::{self, saved_engine},
-    open::open_to_read,
-    opening::opening_feed,
-    options::available_auths,
-    reopen::{parse_session, saved_to_read, saved_workspace},
-    worktree::{Restore, Restored},
-    writing, ResumeFrom, Sessions,
+    attach_response, engine_replay, reopen::parse_session, unloaded::Unloaded, ResumeFrom, Sessions,
 };
-use crate::app::daemon_host::jobs::{JobId, JobRecord, SessionJob};
 
 impl Sessions {
     /// Subscribes a client to a session's events without loading it: a
@@ -46,6 +35,7 @@ impl Sessions {
         let from = ResumeFrom {
             after,
             entry: query.after_entry.as_ref(),
+            window: query.window,
         };
         loop {
             let loaded = self.loaded().get(&id).cloned();
@@ -72,75 +62,28 @@ impl Sessions {
             if self.loaded().contains_key(&id) {
                 continue;
             }
-            return self.read_unloaded(&id, from).await;
+            return self.observe_unloaded(&id, from).await;
         }
     }
 
     /// The replay of saved session `id`, which the daemon has not loaded,
-    /// as a client resuming from `after` gets it, then nothing: the
-    /// session is read and shut down again (see [`open_to_read`]). Its
+    /// as a client resuming from `from` gets it, then nothing: the session
+    /// is read and shut down again (see [`Self::read_unloaded`]). Its
     /// reopen lock is held.
-    async fn read_unloaded(
+    async fn observe_unloaded(
         &self,
         id: &SessionId,
         from: ResumeFrom<'_>,
     ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        let mut last = match self.jobs.session_job(id) {
-            SessionJob::Busy(job) => return Err(writing(&job, id)),
-            SessionJob::Last(record) => Some(*record),
-            SessionJob::New => None,
-        };
-        // Read from what its run left, with no worktree to restore.
-        let workspace = saved_workspace(id).await?;
-        if let Some(engine) = saved_engine(workspace.clone(), id).await? {
-            let run = self.jobs.last_writer(id);
-            return engine_replay::read(id, &workspace, engine, from.after, run.as_ref()).await;
+        match self.read_unloaded(id).await? {
+            Unloaded::Engine {
+                workspace,
+                engine,
+                run,
+            } => engine_replay::read(id, &workspace, *engine, from.after, run.as_deref()).await,
+            Unloaded::Saved { workspace, feed } => {
+                Ok(attach_response(&workspace, feed.attach(from)))
+            }
         }
-        let restored = match &mut last {
-            Some(record) => self.restore_worktree(record, Restore::Reading).await?,
-            None => Restored::Nothing,
-        };
-        let observed = self.read_saved(id, from, last.clone()).await;
-        // Removed again however the read went.
-        if let (Restored::ForReading, Some(record)) = (restored, &last) {
-            Self::end_read_checkout(record).await;
-        }
-        observed
-    }
-
-    /// The replay of saved session `id` whose last job is `last`, as
-    /// [`Self::read_unloaded`] answers it once its worktree is on disk.
-    async fn read_saved(
-        &self,
-        id: &SessionId,
-        from: ResumeFrom<'_>,
-        last: Option<JobRecord>,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        let stored = saved_to_read(id).await?;
-        // A session no daemon has run is idle, with no last turn. Its job
-        // is not registered: reading it records nothing.
-        let job = last.unwrap_or_else(|| {
-            JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone())
-        });
-        let opened = open_to_read(stored, &self.subagents, &self.settings, &job.id).await?;
-        // Read through `engine_replay` before this when an agent ran it.
-        let Engine::Rho(runtime) = opened.engine else {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} is run by an agent, whose journal shows it"),
-            ));
-        };
-        let (feed, _, _) = opening_feed(
-            &job,
-            &runtime,
-            &opened.config,
-            &available_auths(runtime.credentials()).await,
-        );
-        // Unloaded, so nothing of it runs or wakes it: it is settled.
-        feed.update_activity(|| false);
-        feed.close(DetachReason::NotLoaded);
-        let observed = attach_response(runtime.workspace_root(), feed.attach(from));
-        runtime.shutdown().await;
-        Ok(observed)
     }
 }

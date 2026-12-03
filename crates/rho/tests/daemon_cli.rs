@@ -65,6 +65,9 @@ mod attach;
 #[path = "support/daemon_detach.rs"]
 mod detach;
 
+#[path = "support/daemon_entries.rs"]
+mod entries;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 

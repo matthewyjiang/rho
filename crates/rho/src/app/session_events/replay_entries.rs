@@ -114,6 +114,25 @@ impl SavedTranscript {
             .map(|boundary| boundary.index)
     }
 
+    /// How many bytes the replay's events from the `from`th to before the
+    /// `to`th take as JSON, event and notification, as a
+    /// [`rho_protocol::ReplayWindow`] counts them.
+    pub(crate) fn bytes(&self, from: usize, to: usize) -> u64 {
+        let through = |index: usize| index.checked_sub(1).map_or(0, |last| self.totals[last]);
+        through(to) - through(from)
+    }
+
+    /// Where the newest whole saved entries before the `end`th event that
+    /// fit in `max_bytes` start ([`newest_fitting`]).
+    pub(crate) fn fitting_start(&self, end: usize, max_bytes: u64) -> (usize, Option<EntryId>) {
+        let before = self
+            .boundaries
+            .partition_point(|boundary| boundary.index < end);
+        newest_fitting(&self.boundaries[..before], max_bytes, |start| {
+            self.bytes(start, end)
+        })
+    }
+
     /// The wire events that replay every turn, in order, the same each
     /// time, from the `from`th on, each with when its row was saved if the
     /// session file says. They render a row at a time as the replay is
@@ -139,4 +158,35 @@ impl SavedTranscript {
         }
         turns.into_iter().flat_map(turn_events).skip(skip)
     }
+}
+
+/// Where the newest whole entries of some events that fit in `max_bytes`
+/// start, and at least the newest one: that event's index, and the entry
+/// before it, which the events from there leave out; `None` at the first
+/// event. `boundaries` are those between the events, ascending, and
+/// `bytes(start)` what the events from `start` on take. Where several
+/// entries meet, the newest, as a replay stamps it.
+pub(crate) fn newest_fitting(
+    boundaries: &[Boundary],
+    max_bytes: u64,
+    bytes: impl Fn(usize) -> u64,
+) -> (usize, Option<EntryId>) {
+    let mut newest = (0, None);
+    for boundary in boundaries
+        .iter()
+        .rev()
+        .filter(|boundary| boundary.index > 0)
+    {
+        if boundary.index == newest.0 {
+            continue;
+        }
+        if newest.1.is_some() && bytes(boundary.index) > max_bytes {
+            return newest;
+        }
+        newest = (boundary.index, Some(boundary.entry.clone()));
+    }
+    if newest.1.is_some() && bytes(0) > max_bytes {
+        return newest;
+    }
+    (0, None)
 }

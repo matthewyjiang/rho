@@ -1,7 +1,8 @@
 //! What an attach replays before a loaded session's live events: a tail
 //! from the client's seq cursor while the buffer still holds it, else the
-//! saved transcript, whole for a reset or after the client's saved entry
-//! for a resume ([`rho_protocol::ReplayStart`]), then the turn in progress.
+//! saved transcript after the client's saved entry for a resume, or for a
+//! reset whole, or its newest entries that fit the client's window
+//! ([`rho_protocol::ReplayStart`]), then the turn in progress.
 //!
 //! A replay of the transcript carries the stamps the protocol promises
 //! ([`wire::SessionEventEnvelope::after_entry`]): each of the transcript's
@@ -15,7 +16,7 @@
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{usage_event, FeedState, TURN_START_EVICTED};
+use super::{usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
 use crate::app::session_events::{Boundary, FeedEvent, SavedTranscript};
 
 /// The events an attach replays, oldest first, and how many there are. A
@@ -32,18 +33,27 @@ pub(super) enum ReplayedFrom {
     Cursor,
     /// After the saved entry the client sent.
     Entry(EntryId),
-    /// At the start: the whole transcript.
-    Reset,
+    /// From the transcript's start, or after `earlier`, the newest saved
+    /// entry a window left out.
+    Reset { earlier: Option<EntryId> },
 }
 
 impl ReplayedFrom {
-    /// The replay's kind, and the entry a tail resumed after, as an attach
-    /// answers them.
-    pub(super) fn wire(self) -> (Replay, Option<EntryId>) {
+    /// The replay's kind.
+    pub(super) fn replay(&self) -> Replay {
         match self {
-            Self::Cursor => (Replay::Tail, None),
-            Self::Entry(entry) => (Replay::Tail, Some(entry)),
-            Self::Reset => (Replay::Reset, None),
+            Self::Cursor | Self::Entry(_) => Replay::Tail,
+            Self::Reset { .. } => Replay::Reset,
+        }
+    }
+
+    /// Sets the saved entry `answer`, of this replay's kind, says its
+    /// replay starts after.
+    pub(super) fn answer(self, answer: &mut wire::SessionAttachAnswer) {
+        match self {
+            Self::Cursor => {}
+            Self::Entry(entry) => answer.resumed_after = Some(entry),
+            Self::Reset { earlier } => answer.earlier = earlier,
         }
     }
 }
@@ -55,34 +65,39 @@ pub(super) struct Replayed {
 }
 
 impl FeedState {
-    /// What a client resuming from `after`, or failing that from saved
-    /// entry `entry`, is sent before the live events, ending with the
-    /// session's browser, once its tools ran, and its activity, once the
-    /// feed reports it.
-    pub(super) fn replay_from(&self, after: Option<&Cursor>, entry: Option<&EntryId>) -> Replayed {
+    /// What a client resuming from `resume` is sent before the live
+    /// events, ending with the session's browser, once its tools ran, and
+    /// its activity, once the feed reports it: the buffer after its seq
+    /// cursor, else the transcript after its saved entry unless that sends
+    /// more than its window's reset would, else that reset.
+    pub(super) fn replay_from(&self, resume: ResumeFrom<'_>) -> Replayed {
         // The replay's buffered events are those after `buffered`; the
         // transcript's boundaries go on the replay's events from `state`.
         let (from, events, buffered, stamps) =
-            if let Some(cursor) = after.filter(|cursor| self.resumes(cursor)) {
+            if let Some(cursor) = resume.after.filter(|cursor| self.resumes(cursor)) {
                 let tail = self.buffered_after(cursor.seq);
                 let events = ReplayEvents {
                     len: tail.len(),
                     events: Box::new(tail.into_iter()),
                 };
                 (ReplayedFrom::Cursor, events, cursor.seq, Vec::new())
-            } else if let Some((entry, start)) =
-                entry.and_then(|entry| Some((entry, self.transcript.start_of(entry)?)))
-            {
-                let (events, stamps) = self.saved_events(start);
-                (
-                    ReplayedFrom::Entry(entry.clone()),
-                    events,
-                    self.turn_start,
-                    stamps,
-                )
             } else {
-                let (events, stamps) = self.saved_events(0);
-                (ReplayedFrom::Reset, events, self.turn_start, stamps)
+                // The newest entries the window holds, at least the newest:
+                // a resume that starts no earlier sends no more.
+                let (window_start, earlier) = resume.window.map_or((0, None), |window| {
+                    self.transcript
+                        .fitting_start(self.transcript.len(), window.max_bytes)
+                });
+                let resumed = resume
+                    .entry
+                    .and_then(|entry| Some((entry, self.transcript.start_of(entry)?)))
+                    .filter(|(_, start)| *start >= window_start);
+                let (from, start) = match resumed {
+                    Some((entry, start)) => (ReplayedFrom::Entry(entry.clone()), start),
+                    None => (ReplayedFrom::Reset { earlier }, window_start),
+                };
+                let (events, stamps) = self.saved_events(start);
+                (from, events, self.turn_start, stamps)
             };
         // A replay whose last event is the activity event says the level
         // already; any other gets it again, under the stream's last seq.
@@ -166,7 +181,8 @@ impl FeedState {
         let engine = self.engine.map(super::super::capabilities::engine_event);
         let usage = self.saved_usage.map(usage_event);
         let state = 2 + usize::from(engine.is_some());
-        let stamps = shifted(&self.transcript, from, state);
+        // The boundary at the transcript's end goes on the event after it.
+        let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
         let numbered = state
             + (self.transcript.len() - from)
             + usize::from(evicted.is_some())
@@ -199,15 +215,20 @@ impl FeedState {
     }
 }
 
-/// `transcript`'s boundaries from its `from`th event on, moved to count
-/// from a replay that sends that event `at` events in.
-fn shifted(transcript: &SavedTranscript, from: usize, at: usize) -> Vec<Boundary> {
-    transcript
-        .boundaries()
+/// `transcript`'s boundaries at its events in `within`, moved to count
+/// from a replay that sends the first of them `at` events in.
+pub(super) fn shifted(
+    transcript: &SavedTranscript,
+    within: std::ops::Range<usize>,
+    at: usize,
+) -> Vec<Boundary> {
+    let boundaries = transcript.boundaries();
+    let first = boundaries.partition_point(|boundary| boundary.index < within.start);
+    let last = boundaries.partition_point(|boundary| boundary.index < within.end);
+    boundaries[first..last]
         .iter()
-        .filter(|boundary| boundary.index >= from)
         .map(|boundary| Boundary {
-            index: boundary.index - from + at,
+            index: boundary.index - within.start + at,
             entry: boundary.entry.clone(),
         })
         .collect()
@@ -216,7 +237,7 @@ fn shifted(transcript: &SavedTranscript, from: usize, at: usize) -> Vec<Boundary
 /// `events`, the first at or after each of `boundaries` stamped with the
 /// newest boundary there; the rest keep their own stamps. A boundary out of
 /// order lands late, which claims less, never more.
-struct Stamped<I> {
+pub(super) struct Stamped<I> {
     events: I,
     /// Ascending by index.
     boundaries: std::iter::Peekable<std::vec::IntoIter<Boundary>>,
@@ -224,7 +245,7 @@ struct Stamped<I> {
 }
 
 impl<I> Stamped<I> {
-    fn new(events: I, boundaries: Vec<Boundary>) -> Self {
+    pub(super) fn new(events: I, boundaries: Vec<Boundary>) -> Self {
         Self {
             events,
             boundaries: boundaries.into_iter().peekable(),

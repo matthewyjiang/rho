@@ -16,7 +16,7 @@ use rho_sdk::{
     tool::ToolMetadata,
 };
 
-pub(crate) use self::entries::Boundary;
+pub(crate) use self::entries::{newest_fitting, Boundary};
 use self::{
     entries::TurnEntries,
     finished::{FinishedCalls, JoinedEvents},
@@ -91,6 +91,9 @@ pub(crate) struct SavedTurn {
     rendered: usize,
     /// How many events a client is sent.
     sent: usize,
+    /// How many bytes each event a client is sent takes as JSON, event and
+    /// notification, in order, until the transcript sums them.
+    sizes: Vec<u32>,
     /// Where its events pass each saved row.
     entries: TurnEntries,
 }
@@ -158,7 +161,7 @@ impl SavedTurn {
         replay.finish(&plan);
         count.take(replay.take_events());
         count.finished_calls.finish(&mut count.ready);
-        count.sent += count.ready.len();
+        count.send_ready();
         entries.end(count.sent);
         Self {
             rows: rows.to_vec(),
@@ -169,6 +172,7 @@ impl SavedTurn {
             plan,
             rendered: count.rendered,
             sent: count.sent,
+            sizes: count.sizes,
             unencodable: count.unencodable,
             entries,
         }
@@ -183,6 +187,8 @@ struct Count {
     rendered: usize,
     /// How many events a client is sent so far.
     sent: usize,
+    /// How many bytes each of those takes.
+    sizes: Vec<u32>,
     finished_calls: FinishedCalls,
     ready: VecDeque<FeedEvent>,
 }
@@ -198,8 +204,19 @@ impl Count {
             }
             self.rendered += 1;
         }
+        self.send_ready();
+    }
+
+    /// Counts the events `FinishedCalls` let go as sent.
+    fn send_ready(&mut self) {
         self.sent += self.ready.len();
-        self.ready.clear();
+        // A joined call holds two encodable events, and one event is far
+        // below 4 GiB.
+        let sizes = self.ready.drain(..).map(|event| {
+            let size = event.encoded_len().unwrap_or_default();
+            u32::try_from(size).unwrap_or(u32::MAX)
+        });
+        self.sizes.extend(sizes);
     }
 
     /// How many events are sent so far, when no call open is held for its
@@ -291,15 +308,24 @@ pub(crate) struct SavedTranscript {
     /// Where a replay's events pass each saved entry, counted from its
     /// first event, ascending.
     boundaries: Vec<Boundary>,
+    /// How many bytes the replay's events through each take as JSON.
+    totals: Vec<u64>,
 }
 
 impl SavedTranscript {
-    pub(crate) fn push(&mut self, turn: SavedTurn) {
+    pub(crate) fn push(&mut self, mut turn: SavedTurn) {
         let offset = self.sent;
         self.boundaries
             .extend(turn.entries.boundaries().iter().map(|boundary| Boundary {
                 index: offset + boundary.index,
                 entry: boundary.entry.clone(),
+            }));
+        debug_assert_eq!(turn.sizes.len(), turn.sent, "one size per event sent");
+        let mut total = self.totals.last().copied().unwrap_or_default();
+        self.totals
+            .extend(std::mem::take(&mut turn.sizes).into_iter().map(|size| {
+                total += u64::from(size);
+                total
             }));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));

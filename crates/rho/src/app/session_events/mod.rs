@@ -57,7 +57,9 @@ mod tools;
 pub(crate) use external::{external_options, runtime_model, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
-pub(crate) use replay::{row_locations, row_user_message_id, Boundary, SavedTranscript, SavedTurn};
+pub(crate) use replay::{
+    newest_fitting, row_locations, row_user_message_id, Boundary, SavedTranscript, SavedTurn,
+};
 pub(crate) use tools::{Link, LinkSources};
 
 /// A wire event, with what a client is sent beside it

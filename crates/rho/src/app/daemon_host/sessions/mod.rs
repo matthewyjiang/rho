@@ -94,6 +94,7 @@ mod feed;
 mod fork;
 mod grant;
 mod held_context;
+mod history;
 mod hold;
 mod hooks;
 mod host_prompt;
@@ -135,6 +136,7 @@ mod tool_sources;
 mod tree;
 mod turn;
 mod unload;
+mod unloaded;
 mod workflows;
 mod worktree;
 
@@ -797,6 +799,7 @@ impl Sessions {
         let SessionAttachQuery {
             params,
             after_entry,
+            window,
             ..
         } = query;
         // Taken under the turn lock a prompt starts its turn under, so an
@@ -840,6 +843,7 @@ impl Sessions {
                         ResumeFrom {
                             after: params.after.as_ref(),
                             entry: after_entry.as_ref(),
+                            window,
                         },
                         viewer,
                     ),
