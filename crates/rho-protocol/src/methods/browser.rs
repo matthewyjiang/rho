@@ -75,6 +75,13 @@ pub const BROWSER_TAB: &str = "rho/browser/tab";
 /// running finishes first. The browser goes back to the agent when the
 /// connection that took it closes. The change shows in the next
 /// [`super::SessionEvent::Browser`].
+///
+/// Taking over a browser that is not running, as one that never started,
+/// unloaded or crashed, starts it as an agent's call would, and answers
+/// once it runs. A take-over that cannot give the person a browser changes
+/// nothing: a session without browser tools is
+/// [`crate::ErrorCode::InvalidParams`], and a browser that cannot start
+/// [`crate::ErrorCode::InternalError`], saying why.
 pub const BROWSER_CONTROL: &str = "rho/browser/control";
 
 /// Close the session's browser: its tabs and the browser context they live

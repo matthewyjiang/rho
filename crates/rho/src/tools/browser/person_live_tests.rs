@@ -4,8 +4,8 @@
 use super::super::tabs::SessionTabs;
 use crate::browser::config::BrowserConfig;
 use crate::browser::drive::PersonTabs;
-use crate::browser::view::{BrowserView, Driver};
-use crate::browser::Browsers;
+use crate::browser::view::{BrowserState, BrowserView, Driver};
+use crate::browser::{Browsers, SessionBrowser};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::runtime::Evaluate;
 use rho_protocol::{
@@ -193,4 +193,94 @@ async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
         )
     );
     browsers.close().await;
+}
+
+/// Takes `browser` over for the person at `connection`, opens a tab and
+/// loads `page` in it, then hands the browser back, answering the state
+/// right after the take-over.
+async fn take_over_and_load(
+    browser: &SessionBrowser,
+    view: &mut tokio::sync::watch::Receiver<BrowserView>,
+    connection: ConnectionId,
+    page: &str,
+) -> BrowserState {
+    browser.take_over(connection).await.unwrap();
+    let taken = view.borrow().state;
+    let opened = browser
+        .person_tab(BrowserTabAction::New)
+        .await
+        .unwrap()
+        .expect("a new tab has an id");
+    browser
+        .person_navigate(opened.clone(), BrowserDestination::Url { url: page.into() })
+        .await
+        .unwrap();
+    until(view, "the page should load", |view| {
+        view.tabs
+            .iter()
+            .any(|tab| tab.id == opened && tab.url == page && !tab.loading)
+    })
+    .await;
+    browser.control(Driver::Agent, connection);
+    taken
+}
+
+// Covers: a person who takes over a session's browser that is not running,
+// as one that never started, went unused and unloaded, or crashed, starts
+// it, and then opens a tab and loads a page in it, which the session's view
+// shows. Otherwise a person could drive a browser only once the agent had
+// started one.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn taking_over_a_browser_that_is_not_running_starts_it() {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let browsers = Browsers::for_tests(
+        home.path(),
+        BrowserConfig {
+            executable: Some(executable.into()),
+            unload_idle_after: Some(Duration::from_millis(500)),
+            ..BrowserConfig::default()
+        },
+    );
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let person: Arc<dyn PersonTabs> = tabs.clone();
+    browser.drive_with(Arc::downgrade(&person));
+    let mut view = browser.view();
+    let page = format!("http://{}/", serve().await);
+    let connection = ConnectionId::new(1);
+
+    let never_started = view.borrow().state;
+    let first = take_over_and_load(&browser, &mut view, connection, &page).await;
+    until(&mut view, "the browser should unload", |view| {
+        view.state == BrowserState::Unloaded
+    })
+    .await;
+    let after_unload = take_over_and_load(&browser, &mut view, connection, &page).await;
+    let context = browser.context().await.unwrap();
+    // Answered or not, the browser dies.
+    let _ = context
+        .connection()
+        .call_raw("Browser.crash", serde_json::json!({}))
+        .await;
+    drop(context);
+    until(&mut view, "the browser should crash", |view| {
+        view.state == BrowserState::Crashed
+    })
+    .await;
+    let after_crash = take_over_and_load(&browser, &mut view, connection, &page).await;
+    browsers.close().await;
+
+    assert_eq!(
+        (never_started, first, after_unload, after_crash),
+        (
+            BrowserState::NotStarted,
+            BrowserState::Running,
+            BrowserState::Running,
+            BrowserState::Running
+        )
+    );
 }
