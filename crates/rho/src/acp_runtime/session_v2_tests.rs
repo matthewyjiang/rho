@@ -602,12 +602,12 @@ fn state(running: bool, stop: Option<v2::StopReason>, listed: &[&str]) -> V2Step
     }
 }
 
-/// A root tool call `id` ending `completed`.
-fn tool_result(id: &str) -> V2Step {
+/// Tool call `id` of `session` (the root's when unset) at `status`.
+fn tool_call(session: Option<&str>, id: &str, status: v2::ToolCallStatus) -> V2Step {
     V2Step::Update {
-        session: None,
+        session: session.map(str::to_owned),
         update: Box::new(v2::SessionUpdate::ToolCallUpdate(
-            v2::ToolCallUpdate::new(id.to_owned()).status(v2::ToolCallStatus::Completed),
+            v2::ToolCallUpdate::new(id.to_owned()).status(status),
         )),
     }
 }
@@ -699,7 +699,8 @@ async fn keep_run(
 // agent starts on its own to report it (the v1 bug kept the placeholder):
 // - it waits 30 s for a report that does not come, and stops at the 10 min
 //   budget with a notice, keeping the last whole reply if a turn is cut;
-// - it does not wait when a tool result of the turn took in what ended;
+// - it does not wait when a call of the turn finished after the command
+//   ended, which took it in, but a subagent's call is no step of the root;
 // - a report turn that fails ends the run on the reply before it;
 // - a parent message meanwhile goes as the next turn at once, and one
 //   steered into a report turn that the agent takes late starts a turn of
@@ -721,6 +722,19 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
     };
     let report = |reply: &str| vec![state(true, None, &[]), text(reply), idle()];
     let one = |steps: Vec<Vec<V2Step>>| v2_script(vec![], vec![steps.concat()]);
+    // The turn reads the output of a command that ended, by a call of
+    // `session`, the root's when unset.
+    let read = |session: Option<&str>| {
+        one(vec![vec![
+            state(true, None, &["toolu_1"]),
+            tool_call(session, "toolu_2", v2::ToolCallStatus::Pending),
+            state(true, None, &[]),
+            tool_call(session, "toolu_2", v2::ToolCallStatus::Completed),
+            text("read it"),
+            state(false, end(), &[]),
+            V2Step::Rest,
+        ]])
+    };
     let refused = V2Step::Idle {
         stop_reason: Some(v2::StopReason::Refusal),
     };
@@ -779,18 +793,18 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
             (RunState::Ok, 1, "started", 0, vec![], 310),
         ),
         (
-            "a tool result after the command ended took it in: no wait",
-            one(vec![vec![
-                state(true, None, &["toolu_1"]),
-                state(true, None, &[]),
-                tool_result("toolu_2"),
-                text("read it"),
-                state(false, end(), &[]),
-                V2Step::Rest,
-            ]]),
+            "a call that finished after the command ended took it in: no wait",
+            read(None),
             Trigger::Nothing,
             Await,
             (RunState::Ok, 1, "read it", 0, vec![], 0),
+        ),
+        (
+            "a subagent's call that finished is no step of the turn",
+            read(Some("sub")),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "read it", 0, vec![], 300),
         ),
         (
             "work that never ends trips the 10 min budget",

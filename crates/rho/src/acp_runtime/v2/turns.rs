@@ -281,11 +281,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                 match &notification.update {
                     v2::SessionUpdate::StateUpdate(state) => background.observe(state),
-                    v2::SessionUpdate::ToolCallUpdate(call)
-                        if matches!(call.status.value(), Some(v2::ToolCallStatus::Completed | v2::ToolCallStatus::Failed)) =>
-                    {
-                        background.tool_ended(&call.tool_call_id.to_string());
-                    }
+                    v2::SessionUpdate::ToolCallUpdate(call) => background.tool_call(call),
                     _ => {}
                 }
                 let idle = match notification.update {
