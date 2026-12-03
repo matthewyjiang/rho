@@ -25,7 +25,7 @@ use agent_client_protocol::{
     v2::{schema as v2, ActiveSession},
     Agent, Error,
 };
-use std::{future::Future, pin::Pin, sync::Mutex};
+use std::{collections::VecDeque, future::Future, pin::Pin, sync::Mutex};
 use tokio::sync::mpsc;
 
 /// The agent's answer to a prompt: that it took it, or why not.
@@ -73,6 +73,17 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         runtime_session_id: Some(session_id.clone()),
         ..StatusPatch::default()
     }));
+    // What arrived while the session set up. A config update among it is
+    // older than the options the fence checked last, and the latest list
+    // wins, so it is not checked again.
+    let mut queued: VecDeque<_> = std::iter::from_fn(|| updates_rx.try_recv().ok())
+        .filter(|notification: &v2::UpdateSessionNotification| {
+            !matches!(
+                notification.update,
+                v2::SessionUpdate::ConfigOptionUpdate(_)
+            )
+        })
+        .collect();
     let mut cancelled_by_us = false;
     let mut cancel_deadline = None;
     // Foreground work started since the last prompt was sent.
@@ -99,7 +110,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     Err(refused) => return Err(error(format!("acp: session/prompt: {refused}"))),
                 }
             }
-            Some(notification) = updates_rx.recv() => {
+            Some(notification) = async { match queued.pop_front() { Some(notification) => Some(notification), None => updates_rx.recv().await } } => {
                 if notification.session_id.to_string() != session_id {
                     continue;
                 }

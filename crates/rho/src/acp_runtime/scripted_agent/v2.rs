@@ -109,9 +109,12 @@ pub(super) async fn run(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: v2::NewSessionRequest, responder, _cx| {
+            async move |request: v2::NewSessionRequest, responder, cx| {
                 record_request(&new_record, "session/new", &request);
                 let options = new_options.lock().expect("script options").clone();
+                // Before its answer, as an agent that reports the options it
+                // starts with does.
+                cx.send_notification(options_changed(&options))?;
                 responder.respond(v2::NewSessionResponse::new(SESSION).config_options(options))
             },
             agent_client_protocol::on_receive_request!(),
@@ -127,11 +130,14 @@ pub(super) async fn run(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: v2::SetSessionConfigOptionRequest, responder, _cx| {
+            async move |request: v2::SetSessionConfigOptionRequest, responder, cx| {
                 record_request(&config_record, "session/set_config_option", &request);
                 let mut options = config_options.lock().expect("script options");
                 if !sticky.contains(&request.config_id.to_string()) {
                     set_option(&mut options, &request)?;
+                    // A change is also reported before the answer, as
+                    // claude-agent-acp 0.114.0 does.
+                    cx.send_notification(options_changed(&options))?;
                 }
                 responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))
             },
@@ -190,6 +196,13 @@ fn set_option(
         .ok_or_else(|| fake_error("no such select option"))?;
     select.current_value = value.clone();
     Ok(())
+}
+
+fn options_changed(options: &[v2::SessionConfigOption]) -> v2::UpdateSessionNotification {
+    update(
+        SESSION,
+        v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(options.to_vec())),
+    )
 }
 
 fn update(session: &str, update: v2::SessionUpdate) -> v2::UpdateSessionNotification {

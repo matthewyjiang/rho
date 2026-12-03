@@ -111,8 +111,10 @@ fn methods(record: &Mutex<Record>) -> Vec<Value> {
 
 // Covers: on v2 the run fences the session's mode, the config option of
 // category `mode`, before it prompts, since a new session starts in the mode
-// the user's own Claude settings name; and the turn ends with the `idle`
-// state after its work, not with the prompt's acknowledgement.
+// the user's own Claude settings name. The options the agent reported
+// while it set up, before rho set the mode, do not fail the run. The turn
+// ends with the `idle` state after its work, not with the prompt's
+// acknowledgement.
 // Owner: ACP runtime setup and turn boundary.
 #[tokio::test]
 async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
