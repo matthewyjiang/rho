@@ -7,7 +7,7 @@ use crate::{
         AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec,
         AntigravityTool, ModelPolicy, PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
     },
-    config::Config,
+    config::{AuthOrigin, Config, ConversationModel},
 };
 
 #[path = "agent_binding_acp.rs"]
@@ -183,10 +183,14 @@ impl BoundAgent {
     /// Taken from the bound runtime rather than the definition, so a pinned
     /// model, an inherited one, and a Claude pass-through all report what this
     /// launch settled on.
-    pub(crate) fn prompt_model(&self) -> crate::model_identity::PromptModel {
+    pub(crate) fn prompt_model(
+        &self,
+    ) -> Result<crate::model_identity::PromptModel, crate::config::ModelRequired> {
         use crate::model_identity::PromptModel;
-        match &self.runtime {
-            BoundRuntime::Rho { config, .. } => PromptModel::from_config(config),
+        Ok(match &self.runtime {
+            BoundRuntime::Rho { config, .. } => {
+                PromptModel::from_conversation(config.require_conversation_model()?)
+            }
             BoundRuntime::ClaudeCli { model, .. } => PromptModel::ExternalCli {
                 runtime: crate::agent::AgentRuntime::ClaudeCli,
                 requested: model.clone(),
@@ -197,7 +201,7 @@ impl BoundAgent {
                 requested: model.clone(),
                 resolved: None,
             },
-        }
+        })
     }
 
     /// Rho-bound capabilities. Claude-cli agents do not bind host tools.
@@ -238,8 +242,17 @@ impl BoundAgent {
             BoundRuntime::Rho { config, .. } => crate::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
                 agent_fingerprint: self.fingerprint().to_string(),
-                provider: config.provider.clone(),
-                model: Some(config.model.clone()),
+                // Only the TUI's root binds with no model, and it records
+                // no run.
+                provider: config
+                    .conversation_model
+                    .as_ref()
+                    .map(|chosen| chosen.provider.clone())
+                    .unwrap_or_default(),
+                model: config
+                    .conversation_model
+                    .as_ref()
+                    .map(|chosen| chosen.model.clone()),
                 runtime: crate::agent::AgentRuntime::Rho,
                 reasoning: Some(config.reasoning),
             },
@@ -403,19 +416,11 @@ impl AgentBinder {
         let runtime = match frozen.runtime {
             crate::workflow::AgentRuntime::Rho => {
                 let mut config = current_config.clone();
-                if let Some(provider) = &frozen.provider {
-                    config.provider.clone_from(provider);
-                }
-                if let Some(model) = &frozen.model {
-                    config.model.clone_from(model);
-                }
+                run_frozen_model(frozen, &mut config);
                 if let Some(reasoning) = &frozen.reasoning {
                     config.reasoning = reasoning.parse().map_err(|_| {
                         anyhow::anyhow!("frozen agent reasoning is invalid: '{reasoning}'")
                     })?;
-                }
-                if let Some(auth) = &frozen.auth_profile {
-                    config.auth.clone_from(auth);
                 }
                 // Plan time already validated support; never inherit the
                 // current session's /fast.
@@ -647,6 +652,27 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
     .unwrap_or_else(|_| host_config.clone())
 }
 
+/// Moves `config` onto the model a frozen workflow agent froze, over its
+/// conversation model; leaves it unset when the two name no whole model.
+fn run_frozen_model(frozen: &crate::workflow::ResolvedAgent, config: &mut Config) {
+    let current = config.conversation_model.as_ref();
+    let (Some(provider), Some(model)) = (
+        frozen
+            .provider
+            .clone()
+            .or(current.map(|c| c.provider.clone())),
+        frozen.model.clone().or(current.map(|c| c.model.clone())),
+    ) else {
+        return;
+    };
+    let auth = frozen
+        .auth_profile
+        .clone()
+        .or(current.map(|c| c.auth.clone()))
+        .unwrap_or_else(|| crate::config::provider_default_auth(&provider));
+    config.run_conversation_on(provider, model, auth);
+}
+
 fn bind_rho_config(
     agent_id: &str,
     model: &ModelPolicy,
@@ -684,19 +710,19 @@ fn apply_fast_mode(
     config: &mut Config,
 ) -> anyhow::Result<()> {
     let fast = model.selection().is_some_and(|selection| selection.fast);
-    if fast
-        && !rho_providers::providers::fast_mode::supports_fast_mode(
-            &config.provider,
-            &config.model,
-            &config.auth,
-        )
-    {
-        anyhow::bail!(
-            "agent '{agent_id}': fast mode is not available for {}/{} with auth '{}'",
-            config.provider,
-            config.model,
-            config.auth
-        );
+    if fast {
+        // The TUI's root binds before a model is set up; it names none.
+        let (provider, model, auth) = config
+            .conversation_model
+            .as_ref()
+            .map_or(("", "", ""), |chosen| {
+                (&*chosen.provider, &*chosen.model, &*chosen.auth)
+            });
+        if !rho_providers::providers::fast_mode::supports_fast_mode(provider, model, auth) {
+            anyhow::bail!(
+                "agent '{agent_id}': fast mode is not available for {provider}/{model} with auth '{auth}'"
+            );
+        }
     }
     config.fast_mode = match role {
         AgentRole::Delegated | AgentRole::Workflow => fast,
@@ -734,26 +760,49 @@ fn apply_rho_model_policy(
                 }
                 _ => {}
             }
-            config.model_alias = resolved.alias;
             let provider = resolved.provider.or_else(|| selection.provider.clone());
-            apply_bound_provider_auth(
+            let bound = bound_provider_auth(
                 agent_id,
-                config,
+                config.conversation_model.as_ref(),
                 provider.as_deref(),
                 selection.auth.as_deref(),
                 store,
             )?;
+            // A model pin with no provider, on a host with no model set up,
+            // names no model; binding refuses it unless it is the TUI's.
+            let Some(BoundProviderAuth {
+                provider,
+                auth,
+                auth_origin,
+            }) = bound
+            else {
+                return Ok(());
+            };
             // Config load and CLI overrides already refused a decision-model
             // host; a pin replaces the provider after both.
-            crate::config::ensure_serves_chat(&config.provider)
+            crate::config::ensure_serves_chat(&provider)
                 .map_err(|error| anyhow::anyhow!("agent '{agent_id}': {error}"))?;
-            config.model = resolved.model;
+            config.conversation_model = Some(ConversationModel {
+                provider,
+                model: resolved.model,
+                auth,
+                auth_origin,
+                alias: resolved.alias,
+            });
             Ok(())
         }
     }
 }
 
-/// Applies optional provider/auth pins from an agent definition onto a host clone.
+/// The provider and auth a bound agent runs on, its model aside.
+struct BoundProviderAuth {
+    provider: String,
+    auth: String,
+    auth_origin: AuthOrigin,
+}
+
+/// Applies optional provider/auth pins from an agent definition over the
+/// host's conversation model, `host`; `None` when neither names a provider.
 ///
 /// - Explicit `auth` wins and must resolve to a known profile. When `provider` is
 ///   also set, it must accept that auth.
@@ -761,58 +810,68 @@ fn apply_rho_model_policy(
 ///   an available target-provider login using the catalog's preference order,
 ///   falling back to the provider default when none is available.
 /// - Auth without `provider` sets both from the auth profile.
-fn apply_bound_provider_auth(
+fn bound_provider_auth(
     agent_id: &str,
-    config: &mut Config,
+    host: Option<&ConversationModel>,
     provider: Option<&str>,
     auth: Option<&str>,
     store: &dyn CredentialStore,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<BoundProviderAuth>> {
     use rho_providers::provider::{
         legacy_provider_alias, resolve_auth_mode, resolve_profile_exact,
         resolve_provider_reference_with_credentials,
     };
 
+    let chosen = |provider: &str, auth: &str| BoundProviderAuth {
+        provider: provider.to_string(),
+        auth: auth.to_string(),
+        auth_origin: AuthOrigin::Configured,
+    };
     match (provider, auth) {
-        (None, None) => Ok(()),
+        (None, None) => Ok(host.map(|host| BoundProviderAuth {
+            provider: host.provider.clone(),
+            auth: host.auth.clone(),
+            auth_origin: host.auth_origin,
+        })),
         (None, Some(auth)) => {
             let (descriptor, mode) = resolve_auth_mode(auth).ok_or_else(|| {
                 anyhow::anyhow!("agent '{agent_id}': unknown auth profile '{auth}'")
             })?;
-            config.provider = descriptor.name.to_string();
-            config.choose_auth(mode.id);
-            Ok(())
+            Ok(Some(chosen(descriptor.name, mode.id)))
         }
         (Some(provider), None) => {
             // Only canonical references can inherit host auth. Legacy aliases
             // keep their fixed auth through the credential-aware resolver below.
-            if let Some((_, host_mode)) = resolve_auth_mode(&config.auth)
+            if let Some((host, (_, host_mode))) = host
+                .and_then(|host| Some((host, resolve_auth_mode(&host.auth)?)))
                 .filter(|_| legacy_provider_alias(provider).is_none())
             {
                 if let Ok(profile) = resolve_profile_exact(provider, host_mode.id) {
-                    config.provider = profile.provider_name().to_string();
-                    config.auth = profile.auth_id().to_string();
-                    return Ok(());
+                    return Ok(Some(BoundProviderAuth {
+                        provider: profile.provider_name().to_string(),
+                        auth: profile.auth_id().to_string(),
+                        auth_origin: host.auth_origin,
+                    }));
                 }
             }
             // A retired name such as `xai-oauth` chose its auth. Otherwise
             // it is picked with credentials now; a session settles it again.
             let profile = resolve_provider_reference_with_credentials(provider, store)
                 .map_err(|error| bind_profile_error(agent_id, provider, None, error))?;
-            config.provider = profile.provider_name().to_string();
-            if legacy_provider_alias(provider).is_some() {
-                config.choose_auth(profile.auth_id());
-            } else {
-                config.infer_auth(profile.auth_id());
-            }
-            Ok(())
+            Ok(Some(BoundProviderAuth {
+                provider: profile.provider_name().to_string(),
+                auth: profile.auth_id().to_string(),
+                auth_origin: if legacy_provider_alias(provider).is_some() {
+                    AuthOrigin::Configured
+                } else {
+                    AuthOrigin::Inferred
+                },
+            }))
         }
         (Some(provider), Some(auth)) => {
             let profile = resolve_profile_exact(provider, auth)
                 .map_err(|error| bind_profile_error(agent_id, provider, Some(auth), error))?;
-            config.provider = profile.provider_name().to_string();
-            config.choose_auth(profile.auth_id());
-            Ok(())
+            Ok(Some(chosen(profile.provider_name(), profile.auth_id())))
         }
     }
 }

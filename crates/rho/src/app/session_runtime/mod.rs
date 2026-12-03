@@ -38,7 +38,7 @@ use rho_providers::model::models_dev;
 use crate::{
     added_dirs::AddedDirs,
     app::{agent_binding::BoundAgent, session_assembly::BuiltSession},
-    config::Config,
+    config::{Config, ConversationModel},
     permission::PermissionMode,
     tools::mcp::config::McpConfig,
 };
@@ -153,10 +153,13 @@ pub(crate) struct CurrentModel {
     pub(crate) auth: String,
 }
 
-impl CurrentModel {
-    /// Whether this names a model; see [`crate::config::names_a_model`].
-    pub(crate) fn names_a_model(&self) -> bool {
-        crate::config::names_a_model(&self.provider, &self.model)
+impl From<&ConversationModel> for CurrentModel {
+    fn from(chosen: &ConversationModel) -> Self {
+        Self {
+            provider: chosen.provider.clone(),
+            model: chosen.model.clone(),
+            auth: chosen.auth.clone(),
+        }
     }
 }
 
@@ -502,12 +505,15 @@ pub(crate) fn context_window(
     configured.or(estimate.reported_context_window())
 }
 
-/// `process_config` with the session's current model and auth.
+/// `process_config` with the session's current model and auth (see
+/// [`Config::run_conversation_on`]).
 pub(crate) fn model_scoped_config(current: &CurrentModel, process_config: &Config) -> Config {
     let mut config = process_config.clone();
-    config.provider = current.provider.clone();
-    config.model = current.model.clone();
-    config.auth = current.auth.clone();
+    config.run_conversation_on(
+        current.provider.clone(),
+        current.model.clone(),
+        current.auth.clone(),
+    );
     config
 }
 

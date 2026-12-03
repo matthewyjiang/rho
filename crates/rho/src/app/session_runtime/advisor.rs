@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use rho_sdk::model::Message;
 
-use super::{model_context_window, model_scoped_config, SessionRuntime, SettingChangeError};
+use super::{model_scoped_config, SessionRuntime, SettingChangeError};
 use crate::{
     app::runtime_builder::{refresh_session_compaction, CompactionSetup},
     compaction::CompactionConfig,
@@ -148,7 +148,7 @@ impl SessionRuntime {
                 tool_specs: self.built.tools.specs(),
                 reasoning: session.reasoning_level(),
                 compaction: CompactionConfig::from(&config),
-                context_window: model_context_window(&config.provider, &config.model),
+                context_window: self.configured_context_window(),
                 usage_recording: self.built.runtime.usage_recording(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),

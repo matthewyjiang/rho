@@ -76,7 +76,7 @@ impl SessionRuntime {
                 resolve_model(
                     &source.provider,
                     &source.model,
-                    &current,
+                    Some(&current),
                     AuthPick::AnyOf(auths),
                 )
                 // The resolver falls back to the provider's default auth,

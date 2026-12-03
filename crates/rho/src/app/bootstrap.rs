@@ -579,8 +579,8 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     // process-wide. An overlay would additionally hide later `/login` additions
     // from every spawned task, since thread-locals do not follow `tokio::spawn`.
     // With no model set up there is no provider to try; setup opens.
-    let missing_auth_error = match startup.config.conversation_model() {
-        Some(_) => interactive_auth_unavailable(&startup.config, &startup.cwd)?,
+    let missing_auth_error = match &startup.config.conversation_model {
+        Some(chosen) => interactive_auth_unavailable(&startup.config, chosen, &startup.cwd)?,
         None => None,
     };
     interactive::run(interactive::Startup {
@@ -609,6 +609,7 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
 /// other failure stops startup.
 fn interactive_auth_unavailable(
     config: &crate::config::Config,
+    chosen: &crate::config::ConversationModel,
     cwd: &std::path::Path,
 ) -> anyhow::Result<Option<String>> {
     let sdk_options = SdkBootstrapOptions::from_config(config, cwd)?;
@@ -617,7 +618,7 @@ fn interactive_auth_unavailable(
     );
     let provider_result = config
         .providers
-        .require_endpoint_login(&config.provider)
+        .require_endpoint_login(&chosen.provider)
         .and_then(|()| {
             rho_providers::providers::build_sdk_provider_with_source(
                 sdk_options.provider,
@@ -736,7 +737,7 @@ fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEnt
     }
     bound
         .rho_config()
-        .is_some_and(|config| config.conversation_model().is_none())
+        .is_some_and(|config| config.conversation_model.is_none())
         .then_some(SetupEntry::Auto)
 }
 

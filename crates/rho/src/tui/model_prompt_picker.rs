@@ -15,19 +15,28 @@ pub(crate) async fn select(
 ) -> anyhow::Result<Option<catalog::ModelCatalogEntry>> {
     config.providers.activate()?;
     let mut entries = locally_known_models();
-    let current = config.model_aliases.resolve(&config.model)?;
-    let current_provider = current.provider.as_deref().unwrap_or(&config.provider);
-    let current_provider = provider::legacy_provider_alias(current_provider)
-        .map_or(current_provider, |(canonical, _)| canonical);
+    // The conversation model, as `provider` and `model`, when one is set up.
+    let current = match &config.conversation_model {
+        Some(chosen) => {
+            let resolved = config.model_aliases.resolve(&chosen.model)?;
+            let provider = resolved.provider.as_deref().unwrap_or(&chosen.provider);
+            let provider = provider::legacy_provider_alias(provider)
+                .map_or(provider, |(canonical, _)| canonical);
+            Some((provider.to_owned(), resolved.model))
+        }
+        None => None,
+    };
+    let is_current = |entry: &catalog::ModelCatalogEntry| {
+        current
+            .as_ref()
+            .is_some_and(|(provider, model)| entry.provider == *provider && entry.model == *model)
+    };
     // A configured pass-through model may not have a catalog entry yet.
-    if !entries
-        .iter()
-        .any(|entry| entry.provider == current_provider && entry.model == current.model)
-    {
+    if let Some((provider, model)) = current.as_ref().filter(|_| !entries.iter().any(is_current)) {
         entries.push(catalog::ModelCatalogEntry {
-            provider: current_provider.to_owned(),
-            model: current.model.clone(),
-            display_name: current.model.clone(),
+            provider: provider.clone(),
+            model: model.clone(),
+            display_name: model.clone(),
             auth_modes: Vec::new(),
         });
     }
@@ -56,10 +65,7 @@ pub(crate) async fn select(
             tab: super::TabKey::CompleteFilter,
             ..Default::default()
         });
-    picker.selected = entries
-        .iter()
-        .position(|entry| entry.provider == current_provider && entry.model == current.model)
-        .unwrap_or(0);
+    picker.selected = entries.iter().position(is_current).unwrap_or(0);
     let settings = super::TuiSettings::load(&crate::paths::rho_dir()?)?;
     let Some(selected) = standalone::select(picker, &settings.keybindings, &settings.theme).await?
     else {

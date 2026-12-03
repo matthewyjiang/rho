@@ -6,16 +6,21 @@ use super::*;
 // Covers: the disabled gate plans nothing; the live gate plans an endpoint
 // probe only for the active provider or a user-configured host, then the
 // binaries. Unused built-in defaults are not probed, nor is rtk when
-// `[behavior].rtk` is off. The active host is the argument, not
-// `config.provider`, so an unsaved session provider is still planned.
+// `[behavior].rtk` is off. The active host is the argument, not the
+// conversation model's, so an unsaved session provider is still planned.
 // Owner: pure unit
 #[test]
 fn plan_follows_gate_and_selected_or_configured_hosts() {
     let config = Config::default();
 
-    assert!(plan_probes(&config, &config.provider, DoctorProbeGate::Disabled).is_empty());
+    assert!(plan_probes(
+        &config,
+        /*active_provider*/ "",
+        DoctorProbeGate::Disabled
+    )
+    .is_empty());
     assert_eq!(
-        plan_probes(&config, &config.provider, DoctorProbeGate::Live),
+        plan_probes(&config, /*active_provider*/ "", DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
@@ -28,7 +33,7 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         ..Config::default()
     };
     assert_eq!(
-        plan_probes(&rtk_off, &rtk_off.provider, DoctorProbeGate::Live),
+        plan_probes(&rtk_off, /*active_provider*/ "", DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
@@ -37,14 +42,18 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
     );
 
     let active = Config::with_model("ollama", "local-model", "none");
-    assert_endpoint_then_binaries(&active, &active.provider, "ollama");
+    assert_endpoint_then_binaries(
+        &active,
+        &active.expect_conversation_model().provider,
+        "ollama",
+    );
 
     let mut configured = Config::default();
     configured
         .providers
         .set_endpoint("ollama", rho_providers::provider::OLLAMA_API_BASE)
         .unwrap();
-    assert_endpoint_then_binaries(&configured, &configured.provider, "ollama");
+    assert_endpoint_then_binaries(&configured, /*active_provider*/ "", "ollama");
 
     let unsaved = Config::default();
     assert_endpoint_then_binaries(&unsaved, "ollama", "ollama");

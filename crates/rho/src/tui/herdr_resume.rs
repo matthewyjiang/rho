@@ -51,11 +51,17 @@ impl ResumeSelection {
         }
     }
 
+    /// The TUI's runtime names a model with empty strings while none is set
+    /// up, so this does too, to compare alike.
     fn from_config(config: &crate::config::Config) -> Self {
+        let chosen = config.conversation_model.as_ref();
+        let named = |field: fn(&crate::config::ConversationModel) -> &String| {
+            chosen.map(field).cloned().unwrap_or_default()
+        };
         Self {
-            provider: config.provider.clone(),
-            model: config.model.clone(),
-            auth: config.auth.clone(),
+            provider: named(|chosen| &chosen.provider),
+            model: named(|chosen| &chosen.model),
+            auth: named(|chosen| &chosen.auth),
             reasoning: config.reasoning,
             permission_mode: config.permission_mode,
         }

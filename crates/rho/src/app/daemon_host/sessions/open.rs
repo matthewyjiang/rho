@@ -180,17 +180,9 @@ async fn open_on_own_model(
     };
     // Resolved as a switch from the conversation model, or from none.
     let current = config
-        .conversation_model()
-        .map(|chosen| crate::app::session_runtime::CurrentModel {
-            provider: chosen.provider.into(),
-            model: chosen.model.into(),
-            auth: chosen.auth.into(),
-        })
-        .unwrap_or_else(|| crate::app::session_runtime::CurrentModel {
-            provider: String::new(),
-            model: String::new(),
-            auth: String::new(),
-        });
+        .conversation_model
+        .as_ref()
+        .map(crate::app::session_runtime::CurrentModel::from);
     let (model, auth, refusable) = match opening {
         Opening::New { model: None, .. } => return Ok(()),
         Opening::New {
@@ -202,7 +194,7 @@ async fn open_on_own_model(
             ..
         } => (chosen, None, false),
         Opening::Saved(stored) | Opening::Fork(stored) => {
-            if config.conversation_model().is_some() {
+            if config.conversation_model.is_some() {
                 return Ok(());
             }
             if let Some(saved) = crate::app::session_runtime::saved_model(stored) {
@@ -216,9 +208,14 @@ async fn open_on_own_model(
             return Ok(());
         }
     };
+    // The empty reference the wire advertises while no model is set up
+    // picks none, so binding reports that no model is set up.
+    if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
+        return Ok(());
+    }
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
-    match resolve_model(&model.provider, &model.model, &current, pick) {
+    match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {
         Ok(selection) => {
             let origin = match auth {
                 Some(_) => AuthOrigin::Configured,

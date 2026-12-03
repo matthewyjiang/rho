@@ -13,7 +13,10 @@ fn config_normalizes_provider_profiles_for_top_level_and_internal_models() {
     let config = Config::load(Some(path)).unwrap();
 
     assert_eq!(
-        (config.provider.as_str(), config.auth.as_str()),
+        (
+            config.expect_conversation_model().provider.as_str(),
+            config.expect_conversation_model().auth.as_str()
+        ),
         ("openrouter", "openrouter-oauth")
     );
     let title = config.internal_agent_model("session-title").unwrap();
@@ -38,8 +41,8 @@ fn config_canonicalizes_legacy_poolside_wire_model_ids() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "poolside");
-    assert_eq!(config.model, "laguna-m.1");
+    assert_eq!(config.expect_conversation_model().provider, "poolside");
+    assert_eq!(config.expect_conversation_model().model, "laguna-m.1");
     let title = config.internal_agent_model("session-title").unwrap();
     assert_eq!(title.expect_rho().provider, "poolside");
     assert_eq!(title.expect_rho().model, "laguna-m.1");
@@ -162,8 +165,8 @@ fn custom_openai_compatible_resolves_configured_endpoint() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "composer");
-    assert_eq!(config.auth, "none");
+    assert_eq!(config.expect_conversation_model().provider, "composer");
+    assert_eq!(config.expect_conversation_model().auth, "none");
     assert_eq!(
         config
             .resolved_provider_endpoint("composer")
@@ -194,9 +197,9 @@ fn custom_openai_compatible_promotes_stored_key_over_keyless() {
         .set_secret("provider:composer:api-key", "composer-secret")
         .unwrap();
     let mut config = Config::load(Some(path)).unwrap();
-    assert_eq!(config.auth, "none");
+    assert_eq!(config.expect_conversation_model().auth, "none");
     assert!(config.promote_stored_custom_auth(&store));
-    assert_eq!(config.auth, "composer-api-key");
+    assert_eq!(config.expect_conversation_model().auth, "composer-api-key");
 }
 
 // Covers: startup must not write keyed custom auth back to `none`
@@ -217,9 +220,9 @@ fn custom_openai_compatible_keeps_keyed_auth_when_store_is_empty() {
 
     let store = MemoryCredentialStore::default();
     let mut config = Config::load(Some(path)).unwrap();
-    assert_eq!(config.auth, "composer-api-key");
+    assert_eq!(config.expect_conversation_model().auth, "composer-api-key");
     assert!(!config.promote_stored_custom_auth(&store));
-    assert_eq!(config.auth, "composer-api-key");
+    assert_eq!(config.expect_conversation_model().auth, "composer-api-key");
 }
 
 // Covers: endpoint updates change only their declared fields, so current and

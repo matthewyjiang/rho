@@ -9,8 +9,7 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::{SessionOptions, SessionSnapshot, SystemPrompt};
 
 use super::{
-    ensure_auto_classifier_model, model_context_window, model_scoped_config, RunShape,
-    SessionRuntime, SettingChangeError,
+    ensure_auto_classifier_model, model_scoped_config, RunShape, SessionRuntime, SettingChangeError,
 };
 use crate::{
     app::{
@@ -284,7 +283,7 @@ impl SessionRuntime {
                 reasoning: self.built.session.reasoning_level(),
                 service_tier: self.built.session.service_tier(),
                 compaction: CompactionConfig::from(config),
-                context_window: model_context_window(&config.provider, &config.model),
+                context_window: self.configured_context_window(),
                 usage_purpose: role.usage_purpose(),
                 usage_parent_session_id: role.parent().cloned(),
                 usage_recording: self.built.runtime.usage_recording(),

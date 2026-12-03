@@ -358,10 +358,10 @@ impl AgentExecutor {
         auth: &str,
     ) {
         let mut config = self.config.write().expect("delegated config lock");
-        config.provider = provider.to_string();
-        config.model = model.to_string();
+        config
+            .run_conversation_on(provider.into(), model.into(), auth.into())
+            .choose_auth(auth);
         config.reasoning = reasoning;
-        config.choose_auth(auth);
     }
 
     /// Updates the added directories future launches inherit. Already-spawned

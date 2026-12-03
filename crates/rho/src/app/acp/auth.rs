@@ -110,7 +110,12 @@ fn session_auth(agent: Option<&str>) -> anyhow::Result<String> {
     // a logout needs one.
     match bound.rho_config() {
         Some(rho) => Ok(rho.require_conversation_model()?.auth.to_owned()),
-        None => Ok(config.auth.clone()),
+        // An agent on another runtime logs out of the conversation
+        // model's auth, which names none while no model is set up.
+        None => Ok(config
+            .conversation_model
+            .map(|chosen| chosen.auth)
+            .unwrap_or_default()),
     }
 }
 

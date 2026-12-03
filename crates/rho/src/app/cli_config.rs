@@ -3,9 +3,14 @@ use std::sync::Arc;
 use tracing::Instrument;
 
 use super::agent_binding::BoundAgent;
+
+#[path = "cli_config_draft.rs"]
+mod draft;
+use draft::CliDraft;
+pub(super) use draft::ProviderWithoutModel;
 use {
     crate::cli::{Cli, Command},
-    crate::config::{Config, ProviderConfigs},
+    crate::config::{Config, ConversationModel, ProviderConfigs},
     crate::diagnostics::RuntimeDiagnostics,
     crate::model_aliases::ResolvedModelReference,
     rho_providers::credentials::{self, CredentialStore},
@@ -100,7 +105,10 @@ pub(super) async fn refresh_model_cache(
         provider,
         model: selected_model,
     } = cli_target(cli, config)?;
-    let provider = provider.as_str();
+    // Nothing names a provider: no flag, and no model set up.
+    let Some(provider) = provider.as_deref() else {
+        return Ok(ProviderRefreshStatus::NotAttempted);
+    };
     let explicit_selection = cli.provider.is_some() || cli.model.is_some() || cli.auth.is_some();
     // A host not logged in is never probed: naming it fails with the login
     // hint, and a saved selection is reported unavailable when it builds.
@@ -113,7 +121,10 @@ pub(super) async fn refresh_model_cache(
     if cli.provider.is_none()
         && cli.model.is_none()
         && cli.auth.is_none()
-        && !provider_model_capabilities_need_refresh(provider, &config.model)
+        && !config
+            .conversation_model
+            .as_ref()
+            .is_some_and(|chosen| provider_model_capabilities_need_refresh(provider, &chosen.model))
     {
         return Ok(ProviderRefreshStatus::NotAttempted);
     }
@@ -126,8 +137,16 @@ pub(super) async fn refresh_model_cache(
         Some(auth) => auth.to_string(),
         // Probe with the auth the overrides will select, so a keyed host is
         // not probed anonymously.
-        None => inferred_auth(provider, &config.auth, store)
-            .map_or_else(|| config.auth.clone(), |profile| profile.auth_id().into()),
+        None => {
+            let configured = config
+                .conversation_model
+                .as_ref()
+                .map(|chosen| &chosen.auth);
+            inferred_auth(provider, configured.map(String::as_str), store).map_or_else(
+                || configured.cloned().unwrap_or_default(),
+                |profile| profile.auth_id().into(),
+            )
+        }
     };
     let attempted = refresh_model_list_for_provider(
         provider,
@@ -164,7 +183,8 @@ fn forget_models_awaiting_endpoint_login(config: &Config) {
 /// Provider and model a CLI session resolves to once `--auth`, `--model`, and
 /// `--provider` apply.
 struct CliTarget {
-    provider: String,
+    /// `None` when no flag names one and no model is set up.
+    provider: Option<String>,
     /// Bare model id on `provider`; `None` when nothing names one and the
     /// provider has no default.
     model: Option<String>,
@@ -191,20 +211,24 @@ fn cli_target(cli: &Cli, config: &Config) -> anyhow::Result<CliTarget> {
                 .and_then(|selection| split_model_reference(&selection.model))
                 .map(|(provider, _)| provider)
         })
-        .unwrap_or(&config.provider);
+        .or_else(|| {
+            config
+                .conversation_model
+                .as_ref()
+                .map(|chosen| chosen.provider.as_str())
+        });
     let model = model_override
         .as_ref()
         .map(|selection| {
-            selection
-                .model
-                .trim()
-                .strip_prefix(&format!("{provider}/"))
-                .unwrap_or(selection.model.trim())
+            let model = selection.model.trim();
+            provider
+                .and_then(|provider| model.strip_prefix(&format!("{provider}/")))
+                .unwrap_or(model)
                 .to_string()
         })
-        .or_else(|| selected_model_for_refresh(config, provider));
+        .or_else(|| provider.and_then(|provider| selected_model_for_refresh(config, provider)));
     Ok(CliTarget {
-        provider: provider.to_string(),
+        provider: provider.map(str::to_string),
         model,
     })
 }
@@ -224,14 +248,16 @@ pub(super) async fn refresh_custom_provider_models_for_session(
     store: Arc<dyn CredentialStore>,
 ) -> anyhow::Result<Option<tokio::task::JoinHandle<()>>> {
     let CliTarget { provider, model } = cli_target(cli, config)?;
-    let session_needs_models = !provider_models_are_fresh(&provider)
-        || model
-            .as_deref()
-            .is_some_and(|model| cached_provider_model(&provider, model).is_none());
+    let session_needs_models = |provider: &str| {
+        !provider_models_are_fresh(provider)
+            || model
+                .as_deref()
+                .is_some_and(|model| cached_provider_model(provider, model).is_none())
+    };
     let mut background_hosts = config.providers.clone();
-    let awaited_host = session_needs_models
-        .then(|| background_hosts.custom.remove_entry(&provider))
-        .flatten();
+    let awaited_host = provider
+        .filter(|provider| session_needs_models(provider))
+        .and_then(|provider| background_hosts.custom.remove_entry(&provider));
     let background = spawn_custom_provider_models_refresh(background_hosts, Arc::clone(&store));
     if let Some((name, endpoint)) = awaited_host {
         refresh_custom_provider_model_list(&name, &endpoint.base_url, store.as_ref()).await;
@@ -314,6 +340,7 @@ pub(super) fn apply_overrides(
     store: &dyn CredentialStore,
 ) -> anyhow::Result<bool> {
     apply_cli_overrides(config, cli, store, CachedModelRequirement::Required)
+        .map(|applied| applied.changed)
 }
 
 /// Same resolution as [`apply_overrides`], including `@alias` checks, but keep
@@ -323,8 +350,16 @@ pub(super) fn apply_overrides_allowing_empty_cache(
     config: &mut Config,
     cli: &Cli,
     store: &dyn CredentialStore,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<ProviderWithoutModel>> {
     apply_cli_overrides(config, cli, store, CachedModelRequirement::Optional)
+        .map(|applied| applied.provider_without_model)
+}
+
+struct AppliedOverrides {
+    /// Whether the overrides changed the effective selection.
+    changed: bool,
+    /// Left `None` once the flags set up a model.
+    provider_without_model: Option<ProviderWithoutModel>,
 }
 
 fn apply_cli_overrides(
@@ -332,15 +367,22 @@ fn apply_cli_overrides(
     cli: &Cli,
     store: &dyn CredentialStore,
     cached_models: CachedModelRequirement,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<AppliedOverrides> {
     let before = CliSelection::capture(config);
+    let mut draft = CliDraft::of(config);
     let mut flags_present = false;
     if let Some(provider) = &cli.provider {
-        apply_provider_override(config, provider, cli.model.is_some(), store, cached_models)?;
+        apply_provider_override(
+            &mut draft,
+            provider,
+            cli.model.is_some(),
+            store,
+            cached_models,
+        )?;
         flags_present = true;
     }
     if let Some(model) = &cli.model {
-        apply_model_override(config, model, cli.provider.as_deref(), store)?;
+        apply_model_override(config, &mut draft, model, cli.provider.as_deref(), store)?;
         flags_present = true;
     }
     if let Some(profile) = cli_auth_profile(cli)? {
@@ -348,24 +390,22 @@ fn apply_cli_overrides(
             .auth
             .as_deref()
             .expect("cli_auth_profile is only Some when --auth is set");
-        let current = provider::provider_descriptor(&config.provider);
-        if cli.model.is_none()
-            && current.is_some_and(|descriptor| descriptor.shares_auth_family(*profile))
+        let current = draft.provider().and_then(provider::provider_descriptor);
+        if cli.model.is_some()
+            || !current.is_some_and(|descriptor| descriptor.shares_auth_family(*profile))
         {
-            config.provider = profile.name.into();
-            config.choose_auth(auth);
-        } else {
             apply_provider_override(
-                config,
+                &mut draft,
                 profile.name,
                 cli.model.is_some(),
                 store,
                 cached_models,
             )?;
-            config.choose_auth(auth);
         }
+        draft.choose_auth(profile.name, auth);
         flags_present = true;
     }
+    let provider_without_model = draft.commit(config);
     if let Some(reasoning) = cli.reasoning {
         config.reasoning = reasoning;
         flags_present = true;
@@ -375,29 +415,25 @@ fn apply_cli_overrides(
         flags_present = true;
     }
     config.normalize_provider_profiles()?;
-    Ok(flags_present && CliSelection::capture(config) != before)
+    Ok(AppliedOverrides {
+        changed: flags_present && CliSelection::capture(config) != before,
+        provider_without_model,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CliSelection {
-    provider: String,
-    model: String,
-    auth: String,
-    /// So `--auth` naming the auth that was only filled in still saves it.
-    auth_origin: crate::config::AuthOrigin,
+    /// With its auth's origin, so `--auth` naming the auth that was only
+    /// filled in still saves it.
+    model: Option<ConversationModel>,
     reasoning: rho_providers::reasoning::ReasoningLevel,
-    model_alias: Option<String>,
 }
 
 impl CliSelection {
     fn capture(config: &Config) -> Self {
         Self {
-            provider: config.provider.clone(),
-            model: config.model.clone(),
-            auth: config.auth.clone(),
-            auth_origin: config.auth_origin,
+            model: config.conversation_model.clone(),
             reasoning: config.reasoning,
-            model_alias: config.model_alias.clone(),
         }
     }
 }
@@ -420,13 +456,14 @@ pub(super) fn normalize_reasoning(
     config: &mut Config,
     source: rho_providers::model::ReasoningRequestSource,
 ) -> anyhow::Result<bool> {
-    if config.conversation_model().is_none() {
+    let Some(chosen) = &config.conversation_model else {
         return Ok(false);
-    }
+    };
+    let (provider, model) = (&chosen.provider, &chosen.model);
     let capabilities = if source == rho_providers::model::ReasoningRequestSource::Explicit {
-        current_reasoning_capabilities(&config.provider, &config.model)
+        current_reasoning_capabilities(provider, model)
     } else {
-        cached_reasoning_capabilities(&config.provider, &config.model)
+        cached_reasoning_capabilities(provider, model)
     };
     let resolution = capabilities.resolve(config.reasoning, source);
     if let rho_providers::model::ReasoningResolution::UnsupportedExplicit(requested) = resolution {
@@ -441,20 +478,14 @@ pub(super) fn normalize_reasoning(
             })
             .unwrap_or_else(|| "none".to_string());
         anyhow::bail!(
-            "provider '{}' model '{}' does not support reasoning level '{}'; supported levels: {}",
-            config.provider,
-            config.model,
-            requested,
-            supported
+            "provider '{provider}' model '{model}' does not support reasoning level '{requested}'; supported levels: {supported}"
         );
     }
     if source == rho_providers::model::ReasoningRequestSource::Explicit
         && resolution == rho_providers::model::ReasoningResolution::NotConfigurable
     {
         anyhow::bail!(
-            "provider '{}' model '{}' does not expose configurable reasoning",
-            config.provider,
-            config.model
+            "provider '{provider}' model '{model}' does not expose configurable reasoning"
         );
     }
     Ok(apply_reasoning_resolution(config, resolution))
@@ -465,15 +496,18 @@ pub(super) async fn prepare_model_metadata(
     store: &dyn CredentialStore,
     provider_refresh: &ProviderRefreshStatus,
 ) {
-    if needs_startup_capability_refresh(config, provider_refresh) {
-        let endpoint = config.resolved_provider_endpoint(&config.provider);
+    let Some(chosen) = &config.conversation_model else {
+        return;
+    };
+    if needs_startup_capability_refresh(config, chosen, provider_refresh) {
+        let endpoint = config.resolved_provider_endpoint(&chosen.provider);
         let model_endpoint = endpoint.as_ref().map_or(
             ProviderModelEndpoint::ProviderOwned,
             ProviderModelEndpoint::OpenAiCompatible,
         );
         let _ = refresh_provider_models_with_store(
-            &config.provider,
-            &config.auth,
+            &chosen.provider,
+            &chosen.auth,
             store,
             model_endpoint,
         )
@@ -498,7 +532,7 @@ pub(super) struct SettledConfig {
 /// sessions.
 ///
 /// An auth nothing chose is first settled on the provider's auth that
-/// `credentials` can use ([`Config::settle_inferred_auth`]).
+/// `credentials` can use ([`ConversationModel::settle_inferred_auth`]).
 ///
 /// The model's capabilities are fetched when the cache lacks them and
 /// `provider_refresh` did not just fetch them, and the reasoning is
@@ -512,10 +546,12 @@ pub(super) async fn settle_bound_config(
     provider_refresh: &ProviderRefreshStatus,
     reasoning: rho_providers::model::ReasoningRequestSource,
 ) -> anyhow::Result<SettledConfig> {
-    config.settle_inferred_auth(&provider_auths_with_credentials(
-        &config.provider,
-        credentials,
-    ));
+    if let Some(chosen) = &mut config.conversation_model {
+        chosen.settle_inferred_auth(&provider_auths_with_credentials(
+            &chosen.provider,
+            credentials,
+        ));
+    }
     prepare_model_metadata(&config, credentials, provider_refresh).await;
     normalize_reasoning(&mut config, reasoning)?;
     let diagnostics = RuntimeDiagnostics::new(&config);
@@ -539,14 +575,15 @@ fn provider_auths_with_credentials(provider: &str, store: &dyn CredentialStore) 
 
 fn needs_startup_capability_refresh(
     config: &Config,
+    chosen: &ConversationModel,
     provider_refresh: &ProviderRefreshStatus,
 ) -> bool {
-    !provider_refresh.was_attempted_for(&config.provider)
+    !provider_refresh.was_attempted_for(&chosen.provider)
         && config
             .providers
-            .require_endpoint_login(&config.provider)
+            .require_endpoint_login(&chosen.provider)
             .is_ok()
-        && provider_model_capabilities_need_refresh(&config.provider, &config.model)
+        && provider_model_capabilities_need_refresh(&chosen.provider, &chosen.model)
 }
 
 fn apply_reasoning_resolution(
@@ -564,14 +601,14 @@ fn apply_reasoning_resolution(
 }
 
 fn apply_provider_override(
-    config: &mut Config,
+    draft: &mut CliDraft,
     provider: &str,
     has_model_override: bool,
     store: &dyn CredentialStore,
     cached_models: CachedModelRequirement,
 ) -> anyhow::Result<()> {
     let reference_provider = provider;
-    let profile = inferred_auth(provider, &config.auth, store)
+    let profile = inferred_auth(provider, draft.auth(), store)
         .ok_or_else(|| anyhow::anyhow!("unknown provider '{provider}' for --provider"))?;
     let provider = profile.provider_name();
     crate::config::ensure_serves_chat(provider)?;
@@ -587,15 +624,16 @@ fn apply_provider_override(
             ),
         }
     };
-    take_unnamed_auth(config, reference_provider, provider, profile.auth_id());
+    draft.take_unnamed_auth(reference_provider, provider, profile.auth_id());
     if let Some(model) = model {
-        config.model = model;
+        draft.replace_model(model);
     }
     Ok(())
 }
 
 fn apply_model_override(
-    config: &mut Config,
+    config: &Config,
+    draft: &mut CliDraft,
     reference: &str,
     cli_provider: Option<&str>,
     store: &dyn CredentialStore,
@@ -610,7 +648,7 @@ fn apply_model_override(
             // The catalog still checks the inferred auth against the model's
             // own auth modes. An explicit `--auth` is applied afterward and
             // still takes precedence.
-            let auth = inferred_auth(provider, &config.auth, store)
+            let auth = inferred_auth(provider, draft.auth(), store)
                 .map(|profile| profile.auth_id().to_string());
             catalog::resolve_model_selection_for_provider(
                 provider,
@@ -621,34 +659,22 @@ fn apply_model_override(
                 },
             )?
         }
-        None => catalog::resolve_model_selection_for_auths(
-            &model_override.model,
-            &config.provider,
-            &config.auth,
-            std::slice::from_ref(&config.auth),
-        )?,
+        None => {
+            // The catalog takes an empty current provider and auth for none.
+            let (current_provider, current_auth) =
+                (draft.provider().unwrap_or(""), draft.auth().unwrap_or(""));
+            catalog::resolve_model_selection_for_auths(
+                &model_override.model,
+                current_provider,
+                current_auth,
+                &[current_auth.to_owned()],
+            )?
+        }
     };
     let reference = qualified.map_or_else(|| selection.provider.clone(), |(name, _)| name.into());
-    take_unnamed_auth(config, &reference, &selection.provider, &selection.auth);
-    config.model = selection.model;
-    config.model_alias = model_override.alias;
+    draft.take_unnamed_auth(&reference, &selection.provider, &selection.auth);
+    draft.set_model(selection.model, model_override.alias);
     Ok(())
-}
-
-/// Moves `config` onto `provider` and `auth`, which the CLI picked for
-/// want of `--auth` from the provider `reference` named: a retired name
-/// such as `xai-oauth` chose its auth; another provider's auth was only
-/// filled in, as nothing chose one for it; the same provider keeps where
-/// its auth came from.
-fn take_unnamed_auth(config: &mut Config, reference: &str, provider: &str, auth: &str) {
-    if provider::legacy_provider_alias(reference).is_some() {
-        config.choose_auth(auth);
-    } else if config.provider != provider {
-        config.infer_auth(auth);
-    } else {
-        config.auth = auth.to_owned();
-    }
-    config.provider = provider.to_owned();
 }
 
 /// Auth the CLI selects for `provider` when `--auth` is omitted, shared by
@@ -663,7 +689,7 @@ fn take_unnamed_auth(config: &mut Config, reference: &str, provider: &str, auth:
 /// checked, so the store is not queried for every provider.
 fn inferred_auth(
     provider: &str,
-    configured: &str,
+    configured: Option<&str>,
     store: &dyn CredentialStore,
 ) -> Option<provider::ResolvedProviderProfile> {
     let profile = provider::resolve_provider_reference(provider).ok()?;
@@ -675,7 +701,9 @@ fn inferred_auth(
     let has_credentials = |mode: &provider::AuthMode| {
         credentials::auth_has_credentials(store, mode.id).unwrap_or(false)
     };
-    let configured = descriptor.auth_mode(configured).filter(keyed);
+    let configured = configured
+        .and_then(|configured| descriptor.auth_mode(configured))
+        .filter(keyed);
     let auth = configured
         .filter(has_credentials)
         .or_else(|| {
@@ -747,8 +775,8 @@ async fn refresh_model_list_for_provider(
 }
 
 fn selected_model_for_refresh(config: &Config, provider: &str) -> Option<String> {
-    match config.conversation_model() {
-        Some(chosen) if chosen.provider == provider => Some(chosen.model.into()),
+    match &config.conversation_model {
+        Some(chosen) if chosen.provider == provider => Some(chosen.model.clone()),
         _ => catalog::default_model_for_provider(provider),
     }
 }

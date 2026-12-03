@@ -12,7 +12,7 @@ use rho_providers::{
 };
 use rho_sdk::{model::ServiceTier, ReasoningLevel};
 
-use super::{model_context_window, model_scoped_config, SessionRuntime};
+use super::{model_scoped_config, CurrentModel, SessionRuntime};
 use crate::{
     app::runtime_builder::{refresh_session_compaction, CompactionSetup},
     compaction::CompactionConfig,
@@ -71,8 +71,9 @@ impl SessionRuntime {
         if requested == current {
             return Ok(());
         }
-        let config = model_scoped_config(&self.current_model(), process_config);
-        let level = supported_level(&config, requested)?;
+        let model = self.current_model();
+        let config = model_scoped_config(&model, process_config);
+        let level = supported_level(&model, requested)?;
         let session = &self.built.session;
         session.set_reasoning_level(level)?;
         let refreshed = refresh_session_compaction(
@@ -82,7 +83,7 @@ impl SessionRuntime {
                 tool_specs: self.built.tools.specs(),
                 reasoning: level,
                 compaction: CompactionConfig::from(&config),
-                context_window: model_context_window(&config.provider, &config.model),
+                context_window: self.configured_context_window(),
                 usage_recording: self.built.runtime.usage_recording(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
@@ -133,17 +134,19 @@ impl SessionRuntime {
     }
 }
 
-/// `requested` if `config`'s model supports it as an explicit choice.
+/// `requested` if `model` supports it as an explicit choice.
 fn supported_level(
-    config: &Config,
+    model: &CurrentModel,
     requested: ReasoningLevel,
 ) -> Result<ReasoningLevel, SettingChangeError> {
-    let capabilities = cached_reasoning_capabilities(&config.provider, &config.model);
+    let CurrentModel {
+        provider, model, ..
+    } = model;
+    let capabilities = cached_reasoning_capabilities(provider, model);
     match capabilities.resolve(requested, ReasoningRequestSource::Explicit) {
         ReasoningResolution::Exact(level) | ReasoningResolution::Unknown(level) => Ok(level),
         ReasoningResolution::NotConfigurable => Err(SettingChangeError::Unsupported(format!(
-            "provider '{}' model '{}' does not expose configurable reasoning",
-            config.provider, config.model
+            "provider '{provider}' model '{model}' does not expose configurable reasoning"
         ))),
         ReasoningResolution::UnsupportedExplicit(requested) => {
             let supported = capabilities
@@ -157,8 +160,7 @@ fn supported_level(
                 })
                 .unwrap_or_else(|| "none".to_string());
             Err(SettingChangeError::Unsupported(format!(
-                "provider '{}' model '{}' does not support reasoning level '{}'; supported levels: {}",
-                config.provider, config.model, requested, supported
+                "provider '{provider}' model '{model}' does not support reasoning level '{requested}'; supported levels: {supported}"
             )))
         }
         ReasoningResolution::Normalized { .. } => Err(SettingChangeError::Apply(anyhow::anyhow!(

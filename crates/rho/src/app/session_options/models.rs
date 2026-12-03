@@ -22,7 +22,8 @@ use crate::app::session_runtime::CurrentModel;
 /// `current` and the models a session on it may switch to: every model in
 /// `available`, plus `current` when no catalog lists it so it stays
 /// selectable, favorites first in the TUI picker's order. A draft on a
-/// machine with no model set up has an empty `current`, which is no choice.
+/// machine with no model set up has no `current`, which the protocol sends
+/// as an empty model and auth.
 ///
 /// A current alias (`mistral-medium-latest`) takes the place of the row its
 /// model is listed under, keeping that row's label, so `current` is always
@@ -31,15 +32,24 @@ use crate::app::session_runtime::CurrentModel;
 /// Host pickers are narrow and truncate long labels, so each label is the
 /// short name a person recognizes (see [`model_labels`]).
 pub(super) fn model_options(
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     favorite_models: &[String],
     mut available: Vec<ModelCatalogEntry>,
 ) -> wire::ModelOptions {
+    let Some(current) = current else {
+        return wire::ModelOptions {
+            current: wire::ModelRef {
+                provider: String::new(),
+                model: String::new(),
+            },
+            auth: String::new(),
+            available: model_choices(favorite_models, available),
+        };
+    };
     let identity = ModelIds::new(&current.provider, &current.model);
-    if current.names_a_model()
-        && !available
-            .iter()
-            .any(|entry| identity.is(&entry.provider, &entry.model))
+    if !available
+        .iter()
+        .any(|entry| identity.is(&entry.provider, &entry.model))
     {
         available.push(ModelCatalogEntry {
             provider: current.provider.clone(),
@@ -227,12 +237,13 @@ pub(crate) enum AuthPick<'a> {
 pub(crate) fn resolve_model(
     provider: &str,
     model: &str,
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     auth: AuthPick<'_>,
 ) -> Result<ModelSelection, ModelRefused> {
     let asked = model_reference(provider, model);
-    let is_current = asked == model_reference(&current.provider, &current.model);
-    let kept = |auth: &str| ModelSelection {
+    let kept_current =
+        current.filter(|current| asked == model_reference(&current.provider, &current.model));
+    let kept = |current: &CurrentModel, auth: &str| ModelSelection {
         provider: current.provider.clone(),
         model: current.model.clone(),
         auth: auth.to_owned(),
@@ -242,24 +253,24 @@ pub(crate) fn resolve_model(
         catalog::resolve_model_selection_for_provider(provider, model, context)
             .map_err(|error| ModelRefused(refusal(error, &asked)))
     };
-    let selection = match auth {
-        AuthPick::AnyOf(_) if is_current => kept(&current.auth),
-        AuthPick::AnyOf(available) => listed(SelectionAuthContext {
-            current: Some(&current.auth),
+    let selection = match (auth, kept_current) {
+        (AuthPick::AnyOf(_), Some(current)) => kept(current, &current.auth),
+        (AuthPick::AnyOf(available), None) => listed(SelectionAuthContext {
+            current: current.map(|current| current.auth.as_str()),
             available,
         })?,
         // No catalog entry says which auths an off-catalog model takes;
         // its provider's do.
-        AuthPick::Named(named) if is_current => {
+        (AuthPick::Named(named), Some(current)) => {
             let takes = provider_descriptor(&current.provider)
                 .is_some_and(|descriptor| descriptor.auth_mode(named).is_some());
             if takes {
-                kept(named)
+                kept(current, named)
             } else {
                 return Err(not_on_auth(&asked, named));
             }
         }
-        AuthPick::Named(named) => {
+        (AuthPick::Named(named), None) => {
             let available = [named.to_owned()];
             // The catalog picks another auth when the model does not take
             // this one.

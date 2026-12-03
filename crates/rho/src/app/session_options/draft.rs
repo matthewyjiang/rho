@@ -24,10 +24,8 @@ use rho_sdk::ReasoningLevel;
 use super::{build, models::AuthPick, reasoning_from_wire, resolve_model};
 use crate::{
     agent::AgentDefinition,
-    app::session_runtime::{
-        model_scoped_config, resolve_switch_reasoning, CurrentModel, SettingChangeError,
-    },
-    config::Config,
+    app::session_runtime::{resolve_switch_reasoning, CurrentModel, SettingChangeError},
+    config::{settled_inferred_auth, AuthOrigin, Config},
     permission::PermissionMode,
 };
 
@@ -137,8 +135,16 @@ impl Setting {
     fn configured_alike(self, before: &Config, now: &Config) -> bool {
         match self {
             Self::Model => {
-                (&before.provider, &before.model, &before.auth)
-                    == (&now.provider, &now.model, &now.auth)
+                fn named(config: &Config) -> Option<(&str, &str, &str)> {
+                    config.conversation_model.as_ref().map(|chosen| {
+                        (
+                            chosen.provider.as_str(),
+                            chosen.model.as_str(),
+                            chosen.auth.as_str(),
+                        )
+                    })
+                }
+                named(before) == named(now)
             }
             Self::Reasoning => before.reasoning == now.reasoning,
             Self::FastMode => before.fast_mode == now.fast_mode,
@@ -277,7 +283,8 @@ impl SettingOrigins {
 /// A session's settings before it opens, and the options they make.
 #[derive(Clone, Debug)]
 pub(crate) struct DraftOptions {
-    current: CurrentModel,
+    /// `None` while no model is set up and none was picked.
+    current: Option<CurrentModel>,
     reasoning: ReasoningLevel,
     /// The fast-mode preference, kept across models as a session keeps it.
     fast_mode: bool,
@@ -305,13 +312,14 @@ impl DraftOptions {
         commands: Vec<wire::SessionCommand>,
         added_dirs: Vec<PathBuf>,
     ) -> Self {
-        process_config.settle_inferred_auth(&available_auths);
+        if let Some(chosen) = &mut process_config.conversation_model {
+            chosen.settle_inferred_auth(&available_auths);
+        }
         Self {
-            current: CurrentModel {
-                provider: process_config.provider.clone(),
-                model: process_config.model.clone(),
-                auth: process_config.auth.clone(),
-            },
+            current: process_config
+                .conversation_model
+                .as_ref()
+                .map(CurrentModel::from),
             reasoning: process_config.reasoning,
             fast_mode: process_config.fast_mode,
             permission_mode: process_config.permission_mode,
@@ -382,7 +390,7 @@ impl DraftOptions {
     /// The options these settings make now.
     pub(crate) fn options(&self) -> wire::SessionOptions {
         let mut options = build(
-            &self.current,
+            self.current.as_ref(),
             &self.process_config,
             &self.available_auths,
             self.reasoning,
@@ -399,14 +407,16 @@ impl DraftOptions {
     /// The model someone chose or carried here, for a setup's `model`;
     /// `None` while the draft runs on the one its config names.
     pub(crate) fn picked_model(&self) -> Option<wire::SetupModel> {
-        (self.origins.model.from != SettingOrigin::Config && self.current.names_a_model()).then(
-            || {
-                wire::SetupModel::new(wire::ModelRef {
-                    provider: self.current.provider.clone(),
-                    model: self.current.model.clone(),
-                })
-                .with_auth(self.current.auth.clone())
-            },
+        let current = self
+            .current
+            .as_ref()
+            .filter(|_| self.origins.model.from != SettingOrigin::Config)?;
+        Some(
+            wire::SetupModel::new(wire::ModelRef {
+                provider: current.provider.clone(),
+                model: current.model.clone(),
+            })
+            .with_auth(current.auth.clone()),
         )
     }
 
@@ -426,10 +436,21 @@ impl DraftOptions {
         let changed = self.available_auths != available_auths;
         if changed {
             self.available_auths = available_auths.to_vec();
-            if !self.switched_model && self.origins.model.from == SettingOrigin::Config {
-                let mut settled = model_scoped_config(&self.current, &self.process_config);
-                settled.settle_inferred_auth(&self.available_auths);
-                self.current.auth = settled.auth;
+            let follows_config =
+                !self.switched_model && self.origins.model.from == SettingOrigin::Config;
+            if let Some(current) = self.current.as_mut().filter(|_| follows_config) {
+                let chosen_auth = self
+                    .process_config
+                    .conversation_model
+                    .as_ref()
+                    .is_some_and(|chosen| chosen.auth_origin == AuthOrigin::Configured);
+                if !chosen_auth {
+                    current.auth = settled_inferred_auth(
+                        &current.provider,
+                        &current.auth,
+                        &self.available_auths,
+                    );
+                }
             }
         }
         changed
@@ -443,17 +464,35 @@ impl DraftOptions {
         model: &wire::ModelRef,
         auth: Option<&str>,
     ) -> Result<(), SettingChangeError> {
+        // The empty reference advertised while no model is set up picks
+        // none: the draft stays without one.
+        if self.current.is_none()
+            && auth.is_none()
+            && model.provider.is_empty()
+            && model.model.is_empty()
+        {
+            self.switched_model = true;
+            return Ok(());
+        }
         let pick = auth.map_or(AuthPick::AnyOf(&self.available_auths), AuthPick::Named);
-        let selection = resolve_model(&model.provider, &model.model, &self.current, pick)
+        let selection = resolve_model(&model.provider, &model.model, self.current.as_ref(), pick)
             .map_err(|refused| SettingChangeError::Unsupported(refused.to_string()))?;
         self.reasoning = resolve_switch_reasoning(&selection, self.reasoning)?;
-        self.current = CurrentModel {
+        self.current = Some(CurrentModel {
             provider: selection.provider,
             model: selection.model,
             auth: selection.auth,
-        };
+        });
         self.switched_model = true;
         Ok(())
+    }
+
+    /// The current model's `provider/model`, empty while there is none.
+    fn current_reference(&self) -> String {
+        self.current
+            .as_ref()
+            .map(|current| model_reference(&current.provider, &current.model))
+            .unwrap_or_default()
     }
 
     /// Spends `level`, one the current model offers, on the session's turns.
@@ -473,7 +512,7 @@ impl DraftOptions {
         if !offered {
             return Err(SettingChangeError::Unsupported(format!(
                 "reasoning level '{level}' is not supported for '{}'",
-                model_reference(&self.current.provider, &self.current.model)
+                self.current_reference()
             )));
         }
         self.reasoning = level;
@@ -482,11 +521,13 @@ impl DraftOptions {
 
     /// Turns fast mode on, for a model that has it, or off.
     pub(crate) fn set_fast_mode(&mut self, enabled: bool) -> Result<(), SettingChangeError> {
-        let current = &self.current;
-        if enabled && !supports_fast_mode(&current.provider, &current.model, &current.auth) {
+        let supported = self.current.as_ref().is_some_and(|current| {
+            supports_fast_mode(&current.provider, &current.model, &current.auth)
+        });
+        if enabled && !supported {
             return Err(SettingChangeError::Unsupported(format!(
                 "'{}' has no fast mode",
-                model_reference(&current.provider, &current.model)
+                self.current_reference()
             )));
         }
         self.fast_mode = enabled;

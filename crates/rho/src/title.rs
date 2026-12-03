@@ -5,7 +5,7 @@
 use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
-use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget};
+use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget, ModelRequired};
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \
@@ -28,39 +28,41 @@ const TITLE_MAX_CHARS: usize = 80;
 /// Resolve the session-title internal agent onto Rho's provider stack.
 ///
 /// The reserved title agent does not accept Claude Code, so a delegating
-/// selection is ignored and the conversation model is used instead.
-pub(crate) fn title_model_from_config(config: &Config) -> ResolvedRhoModel {
-    let configured = config
-        .internal_agents
-        .get(SESSION_TITLE_AGENT_ID)
-        .cloned()
-        .unwrap_or_else(|| {
+/// selection is ignored and the conversation model is used instead;
+/// [`ModelRequired`] when that is the one it needs and none is set up.
+pub(crate) fn title_model_from_config(config: &Config) -> Result<ResolvedRhoModel, ModelRequired> {
+    let configured = match config.internal_agents.get(SESSION_TITLE_AGENT_ID) {
+        Some(configured) => configured.clone(),
+        None => {
+            let chosen = config.require_conversation_model()?;
             InternalAgentModelConfig::new(
-                config.provider.clone(),
-                config.model.clone(),
-                config.auth.clone(),
+                chosen.provider.clone(),
+                chosen.model.clone(),
+                chosen.auth.clone(),
             )
-        });
+        }
+    };
     let reasoning = effective_internal_agent_reasoning(SESSION_TITLE_AGENT_ID, &configured);
     let rho = match configured.target {
         InternalAgentTarget::Rho(model) => model,
         InternalAgentTarget::ClaudeCli { .. } => {
-            return ResolvedRhoModel {
+            let chosen = config.require_conversation_model()?;
+            return Ok(ResolvedRhoModel {
                 providers: config.providers.clone(),
-                provider: config.provider.clone(),
-                model: config.model.clone(),
-                auth: config.auth.clone(),
+                provider: chosen.provider.clone(),
+                model: chosen.model.clone(),
+                auth: chosen.auth.clone(),
                 reasoning,
-            };
+            });
         }
     };
-    ResolvedRhoModel {
+    Ok(ResolvedRhoModel {
         providers: config.providers.clone(),
         provider: rho.provider,
         model: rho.model,
         auth: rho.auth,
         reasoning,
-    }
+    })
 }
 
 /// Title-agent input for a session, from the first message its user sent:

@@ -123,7 +123,7 @@ impl DaemonSession {
             && self
                 .launch
                 .config_now()
-                .is_none_or(|(settled, _)| settled.conversation_model().is_none())
+                .is_none_or(|(settled, _)| settled.conversation_model.is_none())
         {
             setup.model = draft.options.picked_model();
         }

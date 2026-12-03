@@ -77,8 +77,7 @@ fn keyed_custom_login_does_not_write_auth_for_a_different_default_provider() {
     });
 
     let saved = app.info.services.config_repository.load().unwrap();
-    pretty_assertions::assert_eq!(saved.provider, before.provider);
-    pretty_assertions::assert_eq!(saved.auth, before.auth);
+    pretty_assertions::assert_eq!(saved.conversation_model, before.conversation_model);
 }
 
 // Covers: the store picker defaults to the first available backend, and keys

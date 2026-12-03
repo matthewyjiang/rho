@@ -23,9 +23,11 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
     );
 
     let config = cloned.config.read().expect("delegated config lock");
-    assert_eq!(config.provider, "openai-codex");
-    assert_eq!(config.model, "gpt-5.6-luna");
-    assert_eq!(config.auth, "codex");
+    let chosen = config.expect_conversation_model();
+    assert_eq!(
+        (&*chosen.provider, &*chosen.model, &*chosen.auth),
+        ("openai-codex", "gpt-5.6-luna", "codex")
+    );
     assert_eq!(config.reasoning, rho_sdk::ReasoningLevel::Low);
     drop(config);
 
@@ -98,8 +100,14 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         .read()
         .expect("delegated config lock")
         .clone();
-    assert_eq!(host_after.provider, "moonshot-kimi");
-    assert_eq!(host_after.model, "kimi-parent-after");
+    assert_eq!(
+        host_after.expect_conversation_model().provider,
+        "moonshot-kimi"
+    );
+    assert_eq!(
+        host_after.expect_conversation_model().model,
+        "kimi-parent-after"
+    );
 
     // Already-bound Claude runtime keeps definition model/tools; parent snapshot
     // is irrelevant once BoundRuntime::ClaudeCli is produced.
@@ -146,6 +154,9 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             panic!("expected Claude bound runtime")
         }
     }
-    assert_ne!(host_after.model, "opus");
-    assert_ne!(host_after.provider, "claude-code");
+    assert_ne!(host_after.expect_conversation_model().model, "opus");
+    assert_ne!(
+        host_after.expect_conversation_model().provider,
+        "claude-code"
+    );
 }

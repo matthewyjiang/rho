@@ -56,7 +56,11 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
 /// A provider on `config`'s model with no scripted turns.
 fn idle_provider(config: &Config) -> Arc<dyn ModelProvider> {
     Arc::new(ScriptedProvider::new(
-        ModelIdentity::new(&config.provider, "scripted", &config.model),
+        ModelIdentity::new(
+            &config.expect_conversation_model().provider,
+            "scripted",
+            &config.expect_conversation_model().model,
+        ),
         Vec::new(),
     ))
 }
@@ -317,7 +321,7 @@ impl SessionRuntime {
                 writes: Default::default(),
                 workspace_root,
             },
-            config.auth.clone(),
+            config.expect_conversation_model().auth.clone(),
             config.providers.clone(),
         )
     }

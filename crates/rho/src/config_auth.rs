@@ -5,7 +5,7 @@
 //! agent's pin) is the one a session starts on, signed in or not, so a
 //! client asks to sign in to it. An auth nothing chose is only the
 //! provider's default; a session starts instead on the provider's auth
-//! that has credentials ([`Config::settle_inferred_auth`]), which every
+//! that has credentials ([`ConversationModel::settle_inferred_auth`]), which every
 //! starting point applies: a new session, a draft, a child, a reopen.
 
 use rho_providers::{
@@ -13,9 +13,9 @@ use rho_providers::{
     provider::{self, ProviderDescriptor},
 };
 
-use super::Config;
+use super::ConversationModel;
 
-/// Where [`Config::auth`] came from.
+/// Where [`ConversationModel::auth`] came from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AuthOrigin {
     /// Someone chose it: a session starts on it even without credentials.
@@ -26,7 +26,7 @@ pub(crate) enum AuthOrigin {
     Inferred,
 }
 
-impl Config {
+impl ConversationModel {
     /// The auth `config.toml` keeps: the chosen one, or none when it was
     /// filled in, so a write never pins an auth nobody chose.
     pub(crate) fn configured_auth(&self) -> Option<String> {
@@ -52,22 +52,30 @@ impl Config {
     /// `available`, the auths that have credentials (see
     /// [`provider_auth_with_credentials`]). A chosen auth stays.
     pub(crate) fn settle_inferred_auth(&mut self, available: &[String]) {
-        if self.auth_origin == AuthOrigin::Configured {
-            return;
+        if self.auth_origin == AuthOrigin::Inferred {
+            self.auth = settled_inferred_auth(&self.provider, &self.auth, available);
         }
-        if let Some(descriptor) = provider::provider_descriptor(&self.provider) {
-            self.auth = provider_auth_with_credentials(descriptor, &self.auth, available).into();
+    }
+}
+
+/// The auth `provider`'s inferred `auth` moves to with `available`, the
+/// auths that have credentials (see [`provider_auth_with_credentials`]).
+pub(crate) fn settled_inferred_auth(provider: &str, auth: &str, available: &[String]) -> String {
+    match provider::provider_descriptor(provider) {
+        Some(descriptor) => {
+            provider_auth_with_credentials(descriptor, Some(auth), available).into()
         }
+        None => auth.to_owned(),
     }
 }
 
 /// The auth `descriptor` runs on when nothing chose one: of the provider's
 /// modes in `available_auths`, the one the selection rules pick with
-/// `preferred_auth` first, so a stored key wins over keyless access; the
-/// provider's default mode when none is available.
+/// `preferred_auth`, if any, first, so a stored key wins over keyless
+/// access; the provider's default mode when none is available.
 pub(crate) fn provider_auth_with_credentials(
     descriptor: &'static ProviderDescriptor,
-    preferred_auth: &str,
+    preferred_auth: Option<&str>,
     available_auths: &[String],
 ) -> &'static str {
     let modes: Vec<String> = descriptor
@@ -75,7 +83,7 @@ pub(crate) fn provider_auth_with_credentials(
         .map(|mode| mode.id.to_string())
         .collect();
     let selected = SelectionAuthContext {
-        current: Some(preferred_auth),
+        current: preferred_auth,
         available: available_auths,
     }
     .select(&modes);

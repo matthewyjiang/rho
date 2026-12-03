@@ -72,9 +72,9 @@ pub(crate) enum DoctorProbeGate {
 /// `[behavior].rtk` is off, and the daemon. Built-in defaults for unused keyless hosts are not
 /// probed; those would fail `rho doctor` on machines that never run them.
 ///
-/// `active_provider` is the host the session is using. That can differ from
-/// [`Config::provider`] when a `--provider` override was not saved or a model
-/// switch did not persist.
+/// `active_provider` is the host the session is using, empty when it names
+/// none. That can differ from the conversation model's provider when a
+/// `--provider` override was not saved or a model switch did not persist.
 pub(crate) fn plan_probes(
     config: &Config,
     active_provider: &str,

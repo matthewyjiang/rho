@@ -133,7 +133,10 @@ pub(crate) fn apply_agent_changes(
             SettingChange::Set { value, .. } => Some(value),
             SettingChange::Reset { .. } => None,
         };
-        if let Err(message) = setting.change(&mut after, value) {
+        if let Err(message) = setting
+            .change(&mut after, value)
+            .and_then(|()| holds_set_model(setting.key(), value, &after))
+        {
             errors.push(ConfigError::at(setting.key(), message));
         }
     }
@@ -168,6 +171,20 @@ pub(crate) fn apply_agent_changes(
     let resolved = load::resolve(&edited).map_err(ChangeError::Refused)?;
     *doc = edited;
     Ok(resolved)
+}
+
+/// Refuses a conversation model `value` set on `after` that loading would
+/// unset: one may leave its provider for an `@alias` to name, which only
+/// loading resolves.
+fn holds_set_model(key: &str, value: Option<&SettingValue>, after: &Config) -> Result<(), String> {
+    if key != rho_protocol::methods::CONVERSATION_MODEL || value.is_none() {
+        return Ok(());
+    }
+    let mut resolved = after.clone();
+    match resolved.resolve_model_alias() {
+        Ok(()) if resolved.conversation_model.is_some() => Ok(()),
+        _ => Err("cannot hold that value; set the setting it belongs to first".into()),
+    }
 }
 
 /// `doc`, or a copy without the values it fails to load on when `changed`

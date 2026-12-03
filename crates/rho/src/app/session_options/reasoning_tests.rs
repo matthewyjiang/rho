@@ -3,10 +3,14 @@ use rho_protocol as wire;
 use rho_providers::reasoning::ReasoningLevel;
 
 use super::reasoning_options;
-use crate::config::{provider_default_auth, Config};
+use crate::app::session_runtime::CurrentModel;
 
-fn config(provider: &str, model: &str) -> Config {
-    Config::with_model(provider, model, provider_default_auth(provider))
+fn model(provider: &str, model: &str) -> CurrentModel {
+    CurrentModel {
+        provider: provider.into(),
+        model: model.into(),
+        auth: crate::config::provider_default_auth(provider),
+    }
 }
 
 // Covers: a model the catalog does not know offers every level at the
@@ -16,7 +20,7 @@ fn config(provider: &str, model: &str) -> Config {
 #[test]
 fn reasoning_options_follow_the_model_capabilities() {
     assert_eq!(
-        reasoning_options(&config("test", "model"), ReasoningLevel::High),
+        reasoning_options(Some(&model("test", "model")), ReasoningLevel::High),
         Some(wire::ReasoningOptions {
             current: wire::ReasoningLevel::High,
             available: vec![
@@ -31,7 +35,10 @@ fn reasoning_options_follow_the_model_capabilities() {
         })
     );
     assert_eq!(
-        reasoning_options(&config("github-copilot", "gpt-4.1"), ReasoningLevel::High),
+        reasoning_options(
+            Some(&model("github-copilot", "gpt-4.1")),
+            ReasoningLevel::High
+        ),
         None
     );
 }

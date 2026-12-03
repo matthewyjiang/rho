@@ -95,6 +95,7 @@ impl SessionRuntime {
         {
             return Ok(());
         }
+        let chosen = config.require_conversation_model()?;
         AgentBinder::bind_with_credentials(
             Arc::new(self.agent.definition().clone()),
             AgentInvocation {
@@ -103,9 +104,9 @@ impl SessionRuntime {
             },
             config,
             Some(ModelOverride::Saved {
-                provider: &config.provider,
-                model: &config.model,
-                auth: &config.auth,
+                provider: &chosen.provider,
+                model: &chosen.model,
+                auth: &chosen.auth,
             }),
             self.build.host.environment.credentials().as_ref(),
         )?;
@@ -223,14 +224,15 @@ impl SessionRuntime {
             &self.host_mcp,
         );
         let id = self.built.session.id().clone();
+        let chosen = config.require_conversation_model()?.clone();
         let saved_override = task
             .model_override
             .as_ref()
             .map(|_| {
                 serde_json::to_string(&SavedModelOverride {
-                    provider: config.provider.clone(),
-                    model: config.model.clone(),
-                    auth: config.auth.clone(),
+                    provider: chosen.provider.clone(),
+                    model: chosen.model.clone(),
+                    auth: chosen.auth.clone(),
                 })
             })
             .transpose()?;
@@ -264,7 +266,7 @@ impl SessionRuntime {
                 added_dirs: self.added_dirs.clone(),
                 left_out: self.build.launch.left_out,
                 host_prompt: self.build.launch.host_prompt.clone(),
-                auth: config.auth.clone(),
+                auth: chosen.auth.clone(),
                 // As before the rebind; the next save records the rebound
                 // session's.
                 settings: self.settings_record(),
@@ -289,8 +291,8 @@ impl SessionRuntime {
         let old = std::mem::replace(&mut self.built, built);
         old.teardown().await;
         self.permission = permission;
-        self.auth = config.auth.clone();
-        self.auth_origin = config.auth_origin;
+        self.auth = chosen.auth;
+        self.auth_origin = chosen.auth_origin;
         tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
         self.built.tools.bind_recall(self.storage.file());
@@ -363,11 +365,12 @@ pub(in crate::app) fn loaded_agent_with(
         .cloned()
         .ok_or_else(|| not_a_rho_agent(&bound))?;
     if let Some(saved) = model_override {
+        let chosen = config.require_conversation_model()?;
         anyhow::ensure!(
-            (config.provider.as_str(), config.model.as_str(), config.auth.as_str())
+            (chosen.provider.as_str(), chosen.model.as_str(), chosen.auth.as_str())
                 == (saved.provider.as_str(), saved.model.as_str(), saved.auth.as_str()),
             "agent '{stored_id}': saved model override {}/{} with auth '{}' resolved to {}/{} with auth '{}'; refusing to change the resumed selection",
-            saved.provider, saved.model, saved.auth, config.provider, config.model, config.auth,
+            saved.provider, saved.model, saved.auth, chosen.provider, chosen.model, chosen.auth,
         );
     }
     Ok((bound, config))

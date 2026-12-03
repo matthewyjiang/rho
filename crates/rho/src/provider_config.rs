@@ -463,19 +463,19 @@ impl Config {
     pub(crate) fn normalize_provider_profiles(&mut self) -> anyhow::Result<()> {
         // Auth ids such as `{name}-api-key` exist only after intern.
         let _ = self.providers.intern_names()?;
-        // A retired provider name such as `xai-oauth` names its auth too.
-        if rho_providers::provider::legacy_provider_alias(&self.provider).is_some() {
-            self.auth_origin = crate::config::AuthOrigin::Configured;
-        }
-        if self.conversation_model().is_some() {
+        if let Some(chosen) = &mut self.conversation_model {
+            // A retired provider name such as `xai-oauth` names its auth too.
+            if rho_providers::provider::legacy_provider_alias(&chosen.provider).is_some() {
+                chosen.auth_origin = crate::config::AuthOrigin::Configured;
+            }
             normalize_selection(
                 &self.providers,
-                &mut self.provider,
-                &mut self.auth,
-                &mut self.model,
+                &mut chosen.provider,
+                &mut chosen.auth,
+                &mut chosen.model,
                 None,
             )?;
-            ensure_serves_chat(&self.provider)?;
+            ensure_serves_chat(&chosen.provider)?;
         }
         // Delegating selections have no Rho provider or auth to normalize;
         // Claude Code owns both.
@@ -506,10 +506,13 @@ impl Config {
         &mut self,
         store: &dyn rho_providers::credentials::CredentialStore,
     ) -> bool {
-        if self.auth != rho_providers::provider::KEYLESS_AUTH {
+        let Some(chosen) = &mut self.conversation_model else {
+            return false;
+        };
+        if chosen.auth != rho_providers::provider::KEYLESS_AUTH {
             return false;
         }
-        let Some(descriptor) = rho_providers::provider::interned_custom_provider(&self.provider)
+        let Some(descriptor) = rho_providers::provider::interned_custom_provider(&chosen.provider)
         else {
             return false;
         };
@@ -517,7 +520,7 @@ impl Config {
         if selected == rho_providers::provider::KEYLESS_AUTH {
             return false;
         }
-        self.choose_auth(selected);
+        chosen.choose_auth(selected);
         true
     }
 

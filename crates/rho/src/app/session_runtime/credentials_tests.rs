@@ -38,7 +38,11 @@ async fn a_renewal_that_finds_no_credentials_rereads_other_processes_logins_next
     let stored = StoredSession::create_in_root(root.path(), root.path()).unwrap();
     let id = rho_sdk::SessionId::from_string(stored.id()).unwrap();
     let provider = Arc::new(ScriptedProvider::new(
-        ModelIdentity::new(&config.provider, "scripted", &config.model),
+        ModelIdentity::new(
+            &config.expect_conversation_model().provider,
+            "scripted",
+            &config.expect_conversation_model().model,
+        ),
         Vec::new(),
     ));
     let built = built_on(&config, id, provider).await;

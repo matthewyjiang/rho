@@ -326,15 +326,18 @@ fn resolve_agent(
         BoundRuntime::Rho {
             config,
             capabilities,
-        } => ResolvedAgent {
-            provider: Some(config.provider.clone()),
-            model: Some(config.model.clone()),
-            reasoning: Some(config.reasoning.to_string()),
-            capabilities: frozen_capabilities(capabilities),
-            auth_profile: Some(config.auth.clone()),
-            fast: config.fast_mode,
-            ..common
-        },
+        } => {
+            let chosen = config.require_conversation_model()?;
+            ResolvedAgent {
+                provider: Some(chosen.provider.clone()),
+                model: Some(chosen.model.clone()),
+                reasoning: Some(config.reasoning.to_string()),
+                capabilities: frozen_capabilities(capabilities),
+                auth_profile: Some(chosen.auth.clone()),
+                fast: config.fast_mode,
+                ..common
+            }
+        }
         BoundRuntime::ClaudeCli {
             model,
             tools,

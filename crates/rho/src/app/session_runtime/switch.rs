@@ -9,15 +9,14 @@ use rho_providers::{
 };
 
 use super::{
-    model_context_window, model_scoped_config, saved_settings::SettingsPolicy, SessionRuntime,
-    SettingChangeError,
+    model_context_window, saved_settings::SettingsPolicy, SessionRuntime, SettingChangeError,
 };
 use crate::{
     app::conversation_switch::{
         apply_conversation_switch, resolve_model_switch_reasoning, ConversationSwitch,
     },
     compaction::CompactionConfig,
-    config::{AuthOrigin, Config},
+    config::{settled_inferred_auth, AuthOrigin, Config},
     credential_store::{
         build_provider_from_config_ensuring_catalog, AppCredentialStore, CredentialGeneration,
     },
@@ -26,7 +25,7 @@ use crate::{
 impl SessionRuntime {
     /// Moves the session to the auth it would start on now that
     /// `available` are the auths with credentials (see
-    /// [`Config::settle_inferred_auth`]), as a credential write calls for:
+    /// [`crate::config::ConversationModel::settle_inferred_auth`]), as a credential write calls for:
     /// only while it follows its config and that config, as bound for the
     /// session's agent, chose no auth, and only when the rules now pick
     /// another: off an auth that lost its credentials, or off keyless
@@ -41,16 +40,14 @@ impl SessionRuntime {
             return Ok(());
         }
         let current = self.current_model();
-        let mut settled = model_scoped_config(&current, process_config);
-        settled.infer_auth(current.auth.clone());
-        settled.settle_inferred_auth(available);
-        if settled.auth == current.auth {
+        let settled = settled_inferred_auth(&current.provider, &current.auth, available);
+        if settled == current.auth {
             return Ok(());
         }
         let selection = ModelSelection {
             provider: current.provider,
             model: current.model,
-            auth: settled.auth,
+            auth: settled,
             from_catalog: false,
         };
         self.switch_model(&selection, process_config).await
@@ -74,9 +71,11 @@ impl SessionRuntime {
             let reasoning =
                 resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
             let mut config = process_config.clone();
-            config.provider = selection.provider.clone();
-            config.model = selection.model.clone();
-            config.auth = selection.auth.clone();
+            config.run_conversation_on(
+                selection.provider.clone(),
+                selection.model.clone(),
+                selection.auth.clone(),
+            );
             config.reasoning = reasoning;
             self.validate_model_override_switch(&config)
                 .map_err(SettingChangeError::Apply)?;
@@ -117,9 +116,9 @@ impl SessionRuntime {
         config: &Config,
         read: CredentialGeneration,
     ) -> anyhow::Result<()> {
-        let current = self.current_model();
-        let previous_context_window = model_context_window(&current.provider, &current.model);
-        let context_window = model_context_window(&config.provider, &config.model);
+        let previous_context_window = self.configured_context_window();
+        let next = config.require_conversation_model()?;
+        let context_window = model_context_window(&next.provider, &next.model);
         let prompt_model =
             crate::model_identity::PromptModel::from_sdk_identity(&provider.identity());
         // The prompt depends only on the model, so an auth-only change (such
@@ -143,7 +142,7 @@ impl SessionRuntime {
             previous_provider: Arc::clone(&self.built.provider),
             new_provider: Arc::clone(&provider),
             new_reasoning: config.reasoning,
-            auth: &config.auth,
+            auth: &next.auth,
             compaction: CompactionConfig::from(config),
             context_window,
             previous_context_window,
@@ -160,7 +159,7 @@ impl SessionRuntime {
                 self.built.tools.advisor(),
             );
         }
-        self.auth = config.auth.clone();
+        self.auth = next.auth.clone();
         Ok(())
     }
 }
