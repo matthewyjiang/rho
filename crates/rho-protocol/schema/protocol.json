@@ -1830,6 +1830,11 @@
           "type": "string"
         },
         {
+          "const": "runtime",
+          "description": "A child its parent's agent runtime started on its own, as Claude Code\nstarts a subagent with its Task tool in a session that runs on Claude\nCode. Rho did not start it and its conversation is the runtime's, so\nit cannot be prompted, forked or resumed, a client only follows it,\nand [`super::SESSION_OWNED`] never lists it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

@@ -19,7 +19,9 @@ pub(super) fn delegated_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
             run_id: job.run.clone()?,
             agent_id: child.agent.clone().unwrap_or_else(|| "agent".into()),
         }),
-        ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Unknown => None,
+        ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Runtime | ChildRole::Unknown => {
+            None
+        }
         // `ChildRole` is non-exhaustive.
         _ => None,
     }

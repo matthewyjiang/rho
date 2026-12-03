@@ -301,6 +301,12 @@ pub enum ChildRole {
     /// belongs to the workflow run, so no session owns it and
     /// [`super::SESSION_OWNED`] never lists it.
     WorkflowNode,
+    /// A child its parent's agent runtime started on its own, as Claude Code
+    /// starts a subagent with its Task tool in a session that runs on Claude
+    /// Code. Rho did not start it and its conversation is the runtime's, so
+    /// it cannot be prompted, forked or resumed, a client only follows it,
+    /// and [`super::SESSION_OWNED`] never lists it.
+    Runtime,
     /// A role a newer daemon sends that this crate does not know. Reading
     /// it leniently keeps the rest of the job list usable; daemons never
     /// send it.
