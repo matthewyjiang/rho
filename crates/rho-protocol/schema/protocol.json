@@ -925,6 +925,17 @@
         },
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserViewport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For [`BrowserControlDriver::User`], the size the person views the\nbrowser at, as [`BrowserViewportParams::viewport`]. Without it, the\ntabs keep the size they have. Handing the browser back with one is\n[`crate::ErrorCode::InvalidParams`]: the agent's tabs keep the\ndaemon's size.\n\nNEXT_MAJOR(rho-protocol): carry the viewport on BrowserControlDriver::User so a hand-back cannot name one."
         }
       },
       "required": [
@@ -935,6 +946,19 @@
     },
     "BrowserControlResponse": {
       "description": "Result of [`BROWSER_CONTROL`].",
+      "properties": {
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserViewport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The viewport the session's tabs render at now: the take-over's\n[`BrowserControlParams::viewport`] as clamped, the size they kept\nwithout one, or the agent's once handed back. Absent from a daemon\nfrom before it."
+        }
+      },
       "type": "object"
     },
     "BrowserDestination": {
@@ -1032,7 +1056,7 @@
         },
         "viewport": {
           "$ref": "#/$defs/BrowserViewport",
-          "description": "The viewport `rect` was measured in, which a watch's frames show\nwhole ([`BrowserWatchResponse::viewport`])."
+          "description": "The viewport `rect` was measured in, which a watch's frames show\nwhole when they show the same one ([`BrowserFrameParams::viewport`])."
         }
       },
       "required": [
@@ -1092,6 +1116,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserViewport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tab's viewport in CSS pixels as this frame shows it, which\n[`BROWSER_INPUT`]'s coordinates are in from this frame on: it\nchanges as [`BROWSER_VIEWPORT`] resizes the tab, or when the agent\ngets it back. Absent from a daemon from before it, whose tabs keep\nthe viewport [`BROWSER_WATCH`] answered with."
         },
         "watch": {
           "$ref": "#/$defs/BrowserWatchId"
@@ -1561,6 +1596,36 @@
       ],
       "type": "object"
     },
+    "BrowserViewportParams": {
+      "description": "Params of [`BROWSER_VIEWPORT`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "viewport": {
+          "$ref": "#/$defs/BrowserViewport",
+          "description": "The content area of the client the person views the browser in, in\nwhole CSS pixels, rounded down so the page fits the view. Each side\nis clamped to 320 by 256 at least and 4096 by 4096 at most."
+        }
+      },
+      "required": [
+        "session",
+        "viewport"
+      ],
+      "type": "object"
+    },
+    "BrowserViewportResponse": {
+      "description": "Result of [`BROWSER_VIEWPORT`].",
+      "properties": {
+        "viewport": {
+          "$ref": "#/$defs/BrowserViewport",
+          "description": "The viewport applied: the one asked for, each side clamped to 320 by\n256 at least and 4096 by 4096 at most ([`BrowserViewportParams::clamp`])."
+        }
+      },
+      "required": [
+        "viewport"
+      ],
+      "type": "object"
+    },
     "BrowserWatchId": {
       "description": "One watch of a tab, unique across the daemon's life and unguessable, so\nonly the client that started it can name it.",
       "type": "string"
@@ -1599,7 +1664,7 @@
       "properties": {
         "viewport": {
           "$ref": "#/$defs/BrowserViewport",
-          "description": "The tab's viewport in CSS pixels, which [`BROWSER_INPUT`]'s\ncoordinates are in: a frame shows all of it, at its own size."
+          "description": "The tab's viewport in CSS pixels as the watch starts, which\n[`BROWSER_INPUT`]'s coordinates are in until a frame names another\n([`BrowserFrameParams::viewport`]): a frame shows all of it, at its\nown size."
         },
         "watch": {
           "$ref": "#/$defs/BrowserWatchId"
@@ -17883,6 +17948,14 @@
       },
       "result": {
         "$ref": "#/$defs/BrowserUnwatchResponse"
+      }
+    },
+    "rho/browser/viewport": {
+      "params": {
+        "$ref": "#/$defs/BrowserViewportParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserViewportResponse"
       }
     },
     "rho/browser/watch": {

@@ -21,6 +21,7 @@ pub(crate) enum BrowserCall {
     Navigate(BrowserNavigateParams),
     Tab(BrowserTabParams),
     Control(BrowserControlParams),
+    Viewport(BrowserViewportParams),
     Close(BrowserCloseParams),
 }
 
@@ -38,6 +39,7 @@ impl BrowserCall {
             BROWSER_NAVIGATE => decode_params::<BrowserNavigate>(params).map(Self::Navigate),
             BROWSER_TAB => decode_params::<BrowserTabMethod>(params).map(Self::Tab),
             BROWSER_CONTROL => decode_params::<BrowserControl>(params).map(Self::Control),
+            BROWSER_VIEWPORT => decode_params::<BrowserViewportMethod>(params).map(Self::Viewport),
             BROWSER_CLOSE => decode_params::<BrowserClose>(params).map(Self::Close),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -55,6 +57,7 @@ impl BrowserCall {
             | Self::Navigate(_)
             | Self::Tab(_)
             | Self::Control(_)
+            | Self::Viewport(_)
             | Self::Close(_) => true,
             Self::FrameAck(_) | Self::Unwatch(_) => false,
         }
@@ -69,6 +72,7 @@ impl BrowserCall {
             | Self::Navigate(BrowserNavigateParams { session, .. })
             | Self::Tab(BrowserTabParams { session, .. })
             | Self::Control(BrowserControlParams { session, .. })
+            | Self::Viewport(BrowserViewportParams { session, .. })
             | Self::Close(BrowserCloseParams { session }) => Some(session),
             Self::FrameAck(_) | Self::Unwatch(_) => None,
         }
@@ -98,6 +102,9 @@ impl BrowserCall {
             }
             Self::Control(params) => {
                 encode_result::<BrowserControl>(&service.control_browser_from(from, params).await?)
+            }
+            Self::Viewport(params) => {
+                encode_result::<BrowserViewportMethod>(&service.browser_viewport(params).await?)
             }
             Self::Close(params) => {
                 encode_result::<BrowserClose>(&service.close_browser(params).await?)

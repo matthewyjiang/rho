@@ -811,10 +811,10 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Handles `rho/browser/input`: send a person's input to the tab. The
     /// connection calls this, `navigate_browser`, `browser_tab`,
-    /// `control_browser` and `close_browser` one at a time for each of its
-    /// clients, in the order the client sent them, so an answer resolves
-    /// only once the input was dispatched; calls of other connections may
-    /// run meanwhile.
+    /// `control_browser`, `browser_viewport` and `close_browser` one at a
+    /// time for each of its clients, in the order the client sent them, so
+    /// an answer resolves only once the input was dispatched; calls of
+    /// other connections may run meanwhile.
     fn browser_input(
         &self,
         params: BrowserInputParams,
@@ -871,6 +871,20 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BROWSER_CONTROL)
+    }
+
+    /// Handles `rho/browser/viewport`: render the session's tabs at the
+    /// viewport the client a person drives from reports, as
+    /// [`BrowserViewportParams::clamp`] clamps it, answering the one
+    /// applied. Any connection's request applies, the last one winning, so
+    /// it takes none. The connection runs it in order with
+    /// `browser_input` and the rest.
+    fn browser_viewport(
+        &self,
+        params: BrowserViewportParams,
+    ) -> impl Future<Output = Result<BrowserViewportResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_VIEWPORT)
     }
 
     /// Handles `rho/browser/close`: close the session's browser context.

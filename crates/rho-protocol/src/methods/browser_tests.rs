@@ -115,3 +115,48 @@ fn every_browser_input_round_trips_through_its_wire_form() {
         );
     }
 }
+
+// Covers: the viewport a person's client reports, and the one a frame
+// shows, stay off the wire when absent, so a request from an older client
+// and a frame from an older daemon decode as before, and round-trip when
+// present.
+// Owner: protocol wire contract.
+#[test]
+fn viewports_are_optional_on_the_wire() {
+    let session = || SessionId::new("s");
+    let viewport = BrowserViewport::new(600, 1000);
+    let controls = [
+        (
+            BrowserControlParams::new(session(), BrowserControlDriver::User),
+            json!({"session": "s", "driver": "user"}),
+        ),
+        (
+            BrowserControlParams::new(session(), BrowserControlDriver::User)
+                .with_viewport(viewport),
+            json!({"session": "s", "driver": "user", "viewport": {"width": 600, "height": 1000}}),
+        ),
+    ];
+    for (params, wire) in controls {
+        assert_eq!(serde_json::to_value(&params).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<BrowserControlParams>(wire).unwrap(),
+            params
+        );
+    }
+
+    let frame = || BrowserFrameParams::new(BrowserWatchId::new("w"), 1, "image/jpeg", "", 6, 10, 0);
+    let frame_wire = json!({"watch": "w", "seq": 1, "mime": "image/jpeg", "data": "",
+        "width": 6, "height": 10, "at": 0});
+    let mut sized_wire = frame_wire.clone();
+    sized_wire["viewport"] = json!({"width": 600, "height": 1000});
+    for (params, wire) in [
+        (frame(), frame_wire),
+        (frame().with_viewport(viewport), sized_wire),
+    ] {
+        assert_eq!(serde_json::to_value(&params).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<BrowserFrameParams>(wire).unwrap(),
+            params
+        );
+    }
+}
