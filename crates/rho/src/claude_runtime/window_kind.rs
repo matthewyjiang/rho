@@ -1,7 +1,7 @@
 //! Canonical Claude usage-window families.
 //!
 //! Parse keys, `/limits` labels, and display sort order live here so the
-//! `/usage` screen parser, stream observations, and cache stay aligned.
+//! `/usage` report, stream observations, and cache stay aligned.
 
 /// One Claude rate-limit window family.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,9 +34,11 @@ impl WindowKind {
         }
     }
 
-    /// Classify the inner text of a `Current week (...)` `/usage` header.
-    pub(crate) fn from_week_inner(inner: &str) -> Self {
-        let inner = inner.trim();
+    /// Classify a scoped weekly `/usage` row by its model or surface name
+    /// ("Fable", "Sonnet only").
+    pub(crate) fn from_week_scope(name: &str) -> Self {
+        let inner = name.trim().to_ascii_lowercase();
+        let inner = inner.as_str();
         if inner.contains("all model") {
             Self::SevenDay
         } else if inner.contains("sonnet") {

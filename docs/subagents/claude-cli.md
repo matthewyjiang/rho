@@ -186,9 +186,9 @@ Each delegated run is one adapter process (Node.js or Bun) driving the bundled C
 
 Per-run turns and cost (from ACP `usage_update.cost`) are stored on `result.json`, along with `runtime_model`, the concrete model the adapter reported. The adapter does not report token counts, so Claude runs have none.
 
-During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also runs `claude-agent-acp --cli -p /usage --output-format json`, which answers without a model turn and saves no session, and shows the remaining percentages it prints. Rho never reads Claude's credential files. If the read fails, `/limits` keeps last-observed windows from a prior claude-cli run.
+During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also runs `claude-agent-acp --cli -p /usage --output-format stream-json --verbose`, which answers without a model turn and saves no session, and reads the `usage_report` it prints: the usage endpoint's rows with their exact reset times. Rho never reads Claude's credential files. If the read fails, `/limits` keeps last-observed windows from a prior claude-cli run.
 
-When Anthropic's usage endpoint fails or throttles, Claude prints its last fetched numbers in the same format as fresh ones, so `/limits` cannot tell them apart and shows them as live. A read that prints no numbers leaves the previous observations in place. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
+The report holds only the endpoint's current reply. When the endpoint fails or throttles, it carries no rows, and `/limits` keeps the previous observations instead of showing Claude's last-known numbers as live. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
 
 When a run finishes, `result.json` may include `runtime_session_id`; for `runtime: claude-cli` the ACP session id is the Claude session id. Attach and the parent completion entry show it so you can reopen the full Claude transcript with:
 
