@@ -42,11 +42,19 @@ fn launch(home: &IsolatedHome, path: String, rows: u16, name: &str) -> PtyHarnes
 }
 
 /// The requests the scripted agent received, in order.
+/// What the fake's last process heard. A run first asks for ACP v2, which
+/// this v1 fake answers with v1 in a process of its own, then runs on v1.
 fn requests(fake: &FakeAcpPaths) -> Vec<Value> {
-    fake.journal()
+    let requests: Vec<Value> = fake
+        .journal()
         .into_iter()
         .filter_map(|entry| entry.get("request").cloned())
-        .collect()
+        .collect();
+    let last = requests
+        .iter()
+        .rposition(|request| request["method"] == "initialize")
+        .unwrap_or_default();
+    requests[last..].to_vec()
 }
 
 fn methods(requests: &[Value]) -> Vec<&str> {
