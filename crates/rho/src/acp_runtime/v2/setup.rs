@@ -92,9 +92,10 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
 
 /// Sets the policy's required mode, then its select options, on the agent's
 /// options `offered` as the session set up with, and checks the agent ends
-/// in the required mode. Each answer carries the whole option set, so each
-/// choice is checked against the latest, and the config updates that came
-/// with it are set aside ([`Updates::answered`]).
+/// in the required mode. Each answer carries the whole option set, and
+/// answers and config updates apply in the order the agent sent them, so
+/// each choice and the mode are checked against the latest
+/// ([`Updates::configured`], [`Updates::settled`]).
 pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
     offered: &[v2::SessionConfigOption],
@@ -114,20 +115,19 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
         if !needs_setting(&options, &choice)? {
             continue;
         }
-        let response = bounded(
-            &handshake::config_step(&choice),
-            session
-                .set_config_option(
-                    choice.id.to_string(),
-                    v2::SessionConfigOptionValue::Id {
-                        value: choice.value.to_string().into(),
-                    },
-                )
-                .block_task(),
-        )
-        .await?;
-        updates.answered();
-        options = v1_options(&response.config_options);
+        updates.set_config_option(
+            session,
+            choice.id.to_string(),
+            v2::SessionConfigOptionValue::Id {
+                value: choice.value.to_string().into(),
+            },
+        )?;
+        let answered = bounded(&handshake::config_step(&choice), updates.configured()).await?;
+        options = v1_options(&answered);
+    }
+    // An update the agent sent after the last answer moves the options on.
+    if let Some(latest) = updates.settled() {
+        options = v1_options(&latest);
     }
     check_mode(&options, required.as_ref())
 }

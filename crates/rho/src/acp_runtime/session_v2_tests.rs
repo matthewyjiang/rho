@@ -94,19 +94,30 @@ fn policy(dir: &std::path::Path, mode: Option<&str>) -> TestPolicy {
 }
 
 async fn exercise(dir: &std::path::Path, policy: TestPolicy, script: Script) -> Arc<Mutex<Record>> {
+    let (record, agent) = exercise_agent(dir, policy, script).await;
+    agent.unwrap();
+    record
+}
+
+/// [`exercise`], with how the fake agent's connection ended.
+async fn exercise_agent(
+    dir: &std::path::Path,
+    policy: TestPolicy,
+    script: Script,
+) -> (Arc<Mutex<Record>>, Result<(), agent_client_protocol::Error>) {
     let (client, agent) = Channel::duplex();
     let (fake, record, _signals) = ScriptedAgent::new(script);
-    tokio::time::timeout(TEST_BUDGET, async {
+    let agent = tokio::time::timeout(TEST_BUDGET, async {
         let (client, agent) = tokio::join!(
             run_on_channel(request(dir, None), policy, client),
             fake.run(agent)
         );
         client.unwrap();
-        agent.unwrap();
+        agent
     })
     .await
     .expect("ACP runtime/agent finished");
-    record
+    (record, agent)
 }
 
 /// Each request's method, and the params of the setup ones a test reads.
@@ -195,8 +206,10 @@ async fn v2_run_fences_the_mode_before_its_prompt_and_ends_at_idle() {
 
 // Covers: the v2 mode fence fails closed. A session without a mode option,
 // one that does not offer the policy's mode, an agent that keeps another
-// mode when asked, and one that moves the mode mid-turn each fail the run;
-// none of the first three ever prompts.
+// mode when asked, one that moves it right after answering, and one that
+// moves it mid-turn each fail the run; none of the first three ever
+// prompts. The move after the answer is caught in setup, or in the turn if
+// it arrives after setup's last read.
 // Owner: ACP runtime setup and turn boundary. Only diagnostic context is checked.
 #[tokio::test]
 async fn v2_mode_fence_fails_closed() {
@@ -208,12 +221,15 @@ async fn v2_mode_fence_fails_closed() {
     let moved = v2::SessionUpdate::ConfigOptionUpdate(v2::ConfigOptionUpdate::new(vec![mode(
         "bypassPermissions",
     )]));
+    let mut moves_after_set = v2_script(vec![mode("bypassPermissions")], vec![vec![idle()]]);
+    moves_after_set.v2.as_mut().unwrap().mode_after_set = Some("bypassPermissions".into());
+    // (script, step, detail, prompted: `None` when it depends on timing)
     let cases = [
         (
             v2_script(vec![select("model", "opus", &["opus"])], vec![]),
             "required mode `default`",
             "category `mode`",
-            false,
+            Some(false),
         ),
         (
             v2_script(
@@ -223,13 +239,19 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "session/set_config_option `mode`",
             "value `default` is not advertised",
-            false,
+            Some(false),
         ),
         (
             sticky(vec![mode("bypassPermissions")], vec![]),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            false,
+            Some(false),
+        ),
+        (
+            moves_after_set,
+            "acp",
+            "agent is in mode `bypassPermissions`, not required mode `default`",
+            None,
         ),
         (
             v2_script(
@@ -246,12 +268,17 @@ async fn v2_mode_fence_fails_closed() {
             ),
             "acp",
             "agent is in mode `bypassPermissions`, not required mode `default`",
-            true,
+            Some(true),
         ),
     ];
     for (script, step, detail, prompted) in cases {
         let dir = tempfile::tempdir().unwrap();
-        let record = exercise(dir.path(), policy(dir.path(), Some("default")), script).await;
+        let (record, agent) =
+            exercise_agent(dir.path(), policy(dir.path(), Some("default")), script).await;
+        // An agent that writes after its answer may find the run gone.
+        if prompted.is_some() {
+            agent.unwrap();
+        }
         let (status, events) = read_artifacts(dir.path());
         let error = status.error.unwrap();
         assert!(
@@ -263,11 +290,13 @@ async fn v2_mode_fence_fails_closed() {
             (RunState::Error, vec![AttachmentEvent::Failed(error)])
         );
         let prompts = methods(&record).contains(&json!(["session/prompt"]));
-        assert_eq!(
-            (prompts, status.runtime_session_id.is_some()),
-            (prompted, prompted),
-            "{detail}"
-        );
+        if let Some(prompted) = prompted {
+            assert_eq!(
+                (prompts, status.runtime_session_id.is_some()),
+                (prompted, prompted),
+                "{detail}"
+            );
+        }
     }
 }
 

@@ -237,6 +237,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             Some(inbound) = updates.next() => {
                 let notification = match inbound {
                     Inbound::Update(notification) => *notification,
+                    // Setup read each answer to its own options.
+                    Inbound::Configured(_) => continue,
                     Inbound::Took(took) => {
                         if let Steer::InFlight { .. } = steer {
                             let Steer::InFlight { text, late } = std::mem::replace(&mut steer, Steer::Ready) else { unreachable!() };

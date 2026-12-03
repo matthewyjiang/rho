@@ -63,6 +63,8 @@ enum Inbound {
     Update(Box<v2::UpdateSessionNotification>),
     /// The answer to a `session/prompt`: that the agent took it, or why not.
     Took(Result<v2::PromptResponse, Error>),
+    /// The answer to the setup's `session/set_config_option`.
+    Configured(Result<v2::SetSessionConfigOptionResponse, Error>),
 }
 
 /// What the agent sent, in order ([`Inbound`]), less what the session's
@@ -74,18 +76,61 @@ struct Updates {
 }
 
 impl Updates {
-    /// Sets aside what arrived by the setup answer just read. A config
-    /// update among it is no newer than the options that answer carries,
-    /// and the latest list wins, so it is dropped; the rest waits for the
-    /// turn.
-    fn answered(&mut self) {
+    /// Takes what arrived so far, in order: the options the latest config
+    /// update among it carries, which replace the setup's (a session has no
+    /// updates before the answer that names it, so all are newer); the rest
+    /// waits for the turn.
+    fn settled(&mut self) -> Option<Vec<v2::SessionConfigOption>> {
+        let mut latest = None;
         while let Ok(inbound) = self.rx.try_recv() {
-            if !matches!(
-                &inbound,
-                Inbound::Update(notification)
-                    if matches!(notification.update, v2::SessionUpdate::ConfigOptionUpdate(_))
-            ) {
-                self.queued.push_back(inbound);
+            match inbound {
+                Inbound::Update(notification) => match notification.update {
+                    v2::SessionUpdate::ConfigOptionUpdate(update) => {
+                        latest = Some(update.config_options);
+                    }
+                    _ => self.queued.push_back(Inbound::Update(notification)),
+                },
+                other => self.queued.push_back(other),
+            }
+        }
+        latest
+    }
+
+    /// Sets `value` on the option `id`; the answer arrives in order, as
+    /// [`Inbound::Configured`], for [`Self::configured`].
+    fn set_config_option(
+        &self,
+        session: &agent_client_protocol::v2::ActiveSession<Agent>,
+        id: String,
+        value: v2::SessionConfigOptionValue,
+    ) -> Result<(), Error> {
+        let tx = self.tx.clone();
+        // Called as the dispatch loop reads the answer, before what follows it.
+        session
+            .set_config_option(id, value)
+            .on_receiving_result(async move |answer| {
+                let _ = tx.send(Inbound::Configured(answer));
+                Ok(())
+            })
+    }
+
+    /// Reads up to the answer to the option just set: its options, which
+    /// replace a config update before it (a duplicate of the change may
+    /// come first); the rest waits for the turn, and what follows the answer
+    /// is read later ([`Self::settled`]).
+    async fn configured(&mut self) -> Result<Vec<v2::SessionConfigOption>, Error> {
+        loop {
+            match self.rx.recv().await {
+                Some(Inbound::Configured(answer)) => {
+                    return answer.map(|answer| answer.config_options)
+                }
+                Some(Inbound::Update(notification))
+                    if matches!(
+                        notification.update,
+                        v2::SessionUpdate::ConfigOptionUpdate(_)
+                    ) => {}
+                Some(other) => self.queued.push_back(other),
+                None => return Err(error("acp: the connection's updates ended")),
             }
         }
     }
@@ -253,12 +298,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         setup = bounded("session/new", cx.build_session_from(request).start_session().block_task()) => setup?,
                     };
-                    updates.answered();
+                    let offered = updates.settled().unwrap_or(response.config_options);
                     policy
                         .lock()
                         .expect("ACP policy")
-                        .config_seen(&v1_options(&response.config_options));
-                    (session, response.config_options)
+                        .config_seen(&v1_options(&offered));
+                    (session, offered)
                 }
                 Some(id) => {
                     // Rho keeps its own transcript, so nothing replays.
@@ -275,8 +320,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                             Err(refused) => return Err(connection::resume_refused(sink, refused)),
                         },
                     };
-                    updates.answered();
-                    (session, response.config_options)
+                    (session, updates.settled().unwrap_or(response.config_options))
                 }
             };
             if let Some(served) = served {
