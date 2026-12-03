@@ -11,6 +11,8 @@
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
 //! | [`DAEMON_REPLACE`] | [`ReplaceParams`] | [`ReplaceResponse`] |
+//! | [`DAEMON_UPDATE`] | [`DaemonUpdateParams`] | [`DaemonUpdateResponse`] |
+//! | [`DAEMON_UPDATE_RESULT`] | [`DaemonUpdateResultParams`] | [`DaemonUpdateResult`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -135,6 +137,7 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_update;
 mod entries;
 mod event;
 mod fs;
@@ -184,6 +187,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_update::*;
 pub use entries::*;
 pub use event::*;
 pub use fs::*;
@@ -500,6 +504,8 @@ protocol! {
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
+        DaemonUpdateMethod = DAEMON_UPDATE: DaemonUpdateParams => DaemonUpdateResponse,
+        DaemonUpdateResultMethod = DAEMON_UPDATE_RESULT: DaemonUpdateResultParams => DaemonUpdateResult,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,

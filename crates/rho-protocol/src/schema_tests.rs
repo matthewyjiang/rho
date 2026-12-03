@@ -440,6 +440,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "UntrackedEffectKind",
             reads_as(unseen(), UntrackedEffectKind::Unknown),
         ),
+        ("UpdateMethod", reads_as(unseen(), UpdateMethod::Unknown)),
+        (
+            "UpdateOutcome",
+            reads_as(unseen_kind(), UpdateOutcome::Unknown),
+        ),
+        ("UpdateRestart", reads_as(unseen(), UpdateRestart::Unknown)),
+        (
+            "UpdateRestarting",
+            reads_as(unseen_kind(), UpdateRestarting::Unknown),
+        ),
         ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
         (
             "WorktreeVerdict",

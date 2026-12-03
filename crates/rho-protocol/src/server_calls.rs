@@ -10,7 +10,7 @@ use crate::{
     server::Service,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
-    server_host::{Caller, HostCall},
+    server_host::{Caller, HostCall, HostService as _},
     server_sync::SyncCall,
     ErrorCode, RpcError,
 };
@@ -348,6 +348,7 @@ impl ServiceCall {
                 encode_result::<Stop>(&StopResponse {})
             }
             Self::Restart => {
+                service.host().restart_asked(&caller);
                 service.restart().await;
                 encode_result::<Restart>(&RestartResponse {})
             }

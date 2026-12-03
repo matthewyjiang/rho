@@ -3,7 +3,7 @@ use serde_json::json;
 use tokio::io::{duplex, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use super::*;
-use crate::{ProtocolVersion, RestartCost, VersionFix};
+use crate::{ProtocolVersion, RefusedConnection, RestartCost, VersionFix};
 
 fn client_hello() -> ClientHello {
     ClientHello::frontend(ClientInfo {
@@ -214,6 +214,80 @@ async fn handshake_maps_incompatible_daemons_to_version_mismatch() {
         assert_eq!(mismatch, expected);
         daemon.await.unwrap();
     }
+}
+
+// Covers: an older daemon that refuses this client's version but says the
+// connection still serves restarting it leaves a client that restarts it on
+// that connection; a refusal that says nothing of it is the version error
+// `handshake` gives.
+// Owner: protocol client handshake.
+#[tokio::test]
+async fn a_refused_connection_that_serves_a_restart_is_kept() {
+    let older = ProtocolVersion::new(0, 0);
+    let refusing = move |connection: Option<Value>| {
+        let mut data = json!({
+            "daemon": older,
+            "client": PROTOCOL_VERSION,
+            "fix": "restart_daemon",
+        });
+        if let Some(connection) = connection {
+            data["connection"] = connection;
+        }
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": -32001, "message": "incompatible", "data": data},
+        })
+    };
+
+    let (client, server) = duplex(64 * 1024);
+    let daemon = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut reader = MessageReader::new(read);
+        reader.read_line().await.unwrap().expect("hello");
+        write_lines(&mut write, &[refusing(Some(json!({"restart": true})))]).await;
+        let line = reader.read_line().await.unwrap().expect("a restart");
+        let Message::Request(request) = Message::parse(&line).unwrap() else {
+            panic!("expected a request");
+        };
+        write_lines(
+            &mut write,
+            &[json!({"jsonrpc": "2.0", "id": request.id, "result": {}})],
+        )
+        .await;
+        request.method
+    });
+    let Handshaken::Refused(refused, refusal) =
+        Client::handshake_or_refused(client, client_hello())
+            .await
+            .unwrap()
+    else {
+        panic!("expected a refused connection");
+    };
+    refused.restart().await.unwrap();
+    assert_eq!(
+        refusal.connection,
+        Some(RefusedConnection::new(false, true))
+    );
+    assert_eq!(daemon.await.unwrap(), DAEMON_RESTART);
+
+    let (client, server) = duplex(64 * 1024);
+    let daemon = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut reader = MessageReader::new(read);
+        reader.read_line().await.unwrap().expect("hello");
+        write_lines(&mut write, &[refusing(None)]).await;
+        reader.read_line().await.unwrap();
+    });
+    let error = Client::handshake_or_refused(client, client_hello())
+        .await
+        .err()
+        .expect("a version error");
+    assert!(
+        matches!(error, ClientError::VersionMismatch(_)),
+        "{error:?}"
+    );
+    daemon.await.unwrap();
 }
 
 // Covers: overlapping requests each get their own response although the

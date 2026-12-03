@@ -86,6 +86,7 @@
 mod browser_relay;
 mod build_id;
 mod client;
+mod client_refused;
 mod declared;
 pub mod display;
 #[cfg(not(target_family = "wasm"))]
@@ -123,7 +124,9 @@ mod version;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
-pub use client::{Client, ClientError, DaemonNotification, Notifications};
+pub use client::{
+    Client, ClientError, DaemonNotification, Handshaken, Notifications, RefusedClient,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
@@ -150,5 +153,6 @@ pub use subscription::{
 };
 pub use transport::CloseOnShutdown;
 pub use version::{
-    BuildSkew, ProtocolVersion, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    BuildSkew, ProtocolVersion, RefusedConnection, RestartCost, VersionFix, VersionMismatch,
+    VersionRefusal, PROTOCOL_VERSION,
 };

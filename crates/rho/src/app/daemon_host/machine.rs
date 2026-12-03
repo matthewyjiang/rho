@@ -11,8 +11,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::HOST_INFO, Caller, ClientEnvironment, ErrorCode, FsService, HostInfo, HostInfoParams,
-    HostPath, HostService, RpcError,
+    methods::{DAEMON_RESTART, HOST_INFO},
+    Caller, ClientEnvironment, ErrorCode, FsService, HostInfo, HostInfoParams, HostPath,
+    HostService, RpcError,
 };
 use tokio::sync::OnceCell;
 
@@ -145,6 +146,10 @@ impl Machine {
 }
 
 impl HostService for Machine {
+    fn restart_asked(&self, caller: &Caller) {
+        log_call(caller, DAEMON_RESTART, []);
+    }
+
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         log_call(&caller, HOST_INFO, []);
         let home = crate::paths::home_dir()

@@ -292,6 +292,12 @@ pub enum DaemonFeature {
     /// daemon that does not name it answers them with
     /// [`crate::ErrorCode::MethodNotFound`].
     HostGit,
+    /// It serves [`super::DAEMON_UPDATE`] and
+    /// [`super::DAEMON_UPDATE_RESULT`] to a connection that declared
+    /// [`ClientCapability::Answer`], also one whose hello it refused for its
+    /// version ([`crate::RefusedConnection`]). A daemon that does not name
+    /// it answers them with [`crate::ErrorCode::MethodNotFound`].
+    DaemonUpdate,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

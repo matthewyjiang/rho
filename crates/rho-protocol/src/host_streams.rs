@@ -10,7 +10,7 @@ use std::{
 };
 
 use base64::Engine as _;
-use tokio::sync::{mpsc, Notify, Semaphore};
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
 
 use crate::methods::{
     HostStreamEnd, HostStreamId, HostStreamLimit, HostStreamReadParams, HostStreamReadResponse,
@@ -51,13 +51,23 @@ impl std::fmt::Debug for HostStreams {
     }
 }
 
-#[derive(Default)]
 struct Table {
     /// The number the next stream takes.
     next: u64,
     open: HashMap<HostStreamId, Slot>,
-    /// Set once the connection stopped reading: it opens no more streams.
-    left: bool,
+    /// Set once the connection stopped reading: it opens no more streams,
+    /// and [`HostStreams::left`] resolves.
+    left: watch::Sender<bool>,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            open: HashMap::new(),
+            left: watch::Sender::new(false),
+        }
+    }
 }
 
 /// One open stream, as the connection holds it.
@@ -91,7 +101,7 @@ impl HostStreams {
     /// open or has left.
     pub(crate) fn open(&self) -> Result<HostStreamWriter, RpcError> {
         let mut table = self.table();
-        if table.left {
+        if *table.left.borrow() {
             return Err(RpcError::new(
                 ErrorCode::InvalidRequest,
                 "the connection is closing, so it opens no stream",
@@ -221,9 +231,20 @@ impl HostStreams {
     /// no more, so no stream outlives its connection.
     pub(crate) fn leave(&self) {
         let mut table = self.table();
-        table.left = true;
+        table.left.send_replace(true);
         for (_, slot) in table.open.drain() {
             slot.closed.notify_one();
+        }
+    }
+}
+
+impl HostStreams {
+    /// Resolves once the connection stopped reading, as it closes.
+    pub(crate) fn left(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut left = self.table().left.subscribe();
+        async move {
+            // An error means the table is gone, with its connection.
+            let _ = left.wait_for(|left| *left).await;
         }
     }
 }

@@ -33,7 +33,9 @@ const OTHER: &str = "x-rho-other";
 
 /// The protocol's JSON Schema (draft 2020-12). Wire types are under
 /// `$defs`; `methods` and `notifications` name them by method name, and
-/// `errors` by wire code.
+/// `errors` by wire code. `x-rho-refused-methods` lists the methods a
+/// connection whose hello was refused for its version may still make
+/// ([`crate::RefusedConnection`]).
 pub fn document() -> Value {
     generate(SchemaSettings::draft2020_12())
 }
@@ -149,6 +151,7 @@ fn generate(settings: SchemaSettings) -> Value {
         "methods": methods,
         "notifications": notifications,
         "errors": errors,
+        "x-rho-refused-methods": crate::server_route::REFUSED_METHODS,
         "$defs": definitions,
     })
 }
