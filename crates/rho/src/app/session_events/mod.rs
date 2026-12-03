@@ -45,6 +45,7 @@ use crate::{
 use rho_protocol::display::NotificationTone;
 
 pub(crate) mod call_content;
+mod deferred;
 mod external;
 mod live;
 mod message_ids;
@@ -54,11 +55,15 @@ mod replay;
 mod test_support;
 mod tools;
 
+#[cfg(test)]
+pub(crate) use deferred::item_ref;
+pub(crate) use deferred::{defer, Deferrables, Wanted};
 pub(crate) use external::{external_options, runtime_model, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
 pub(crate) use replay::{
-    newest_fitting, row_locations, row_user_message_id, Boundary, SavedTranscript, SavedTurn,
+    newest_fitting, row_locations, row_user_message_id, Boundary, NewestTurns, SavedTranscript,
+    SavedTurn,
 };
 pub(crate) use tools::{Link, LinkSources};
 

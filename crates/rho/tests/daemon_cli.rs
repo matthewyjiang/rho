@@ -71,6 +71,9 @@ mod entries;
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
+#[path = "support/daemon_tool_output.rs"]
+mod tool_output;
+
 #[path = "support/daemon_worktrees.rs"]
 mod worktrees;
 

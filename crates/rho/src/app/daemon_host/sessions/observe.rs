@@ -36,6 +36,7 @@ impl Sessions {
             after,
             entry: query.after_entry.as_ref(),
             window: query.window,
+            deferral: query.defer_tool_output,
         };
         loop {
             let loaded = self.loaded().get(&id).cloned();
@@ -52,7 +53,7 @@ impl Sessions {
                 ));
             }
             // A subagent run under way writes it: its stream is the run's.
-            if let Some(observed) = self.subagents.feeds().attach(&id, after) {
+            if let Some(observed) = self.subagents.feeds().attach(&id, from) {
                 return Ok(observed);
             }
             // Held while reading, so no request loads the session meanwhile

@@ -85,8 +85,11 @@ impl FeedState {
                 // The newest entries the window holds, at least the newest:
                 // a resume that starts no earlier sends no more.
                 let (window_start, earlier) = resume.window.map_or((0, None), |window| {
-                    self.transcript
-                        .fitting_start(self.transcript.len(), window.max_bytes)
+                    self.transcript.fitting_start(
+                        self.transcript.len(),
+                        window.max_bytes,
+                        resume.deferral,
+                    )
                 });
                 let resumed = resume
                     .entry

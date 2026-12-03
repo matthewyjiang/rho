@@ -66,6 +66,12 @@ use engine::Engine;
 use opening::EngineParts;
 use owner::Owner;
 
+/// How many bytes the list a one-message answer carries may take: a
+/// message less what wraps the list, the JSON-RPC envelope and id, a
+/// history page's `earlier` entry id and the brackets, about 150 bytes
+/// together, with room to spare.
+const ANSWER_LIMIT: usize = rho_protocol::MAX_LINE_BYTES - 4 * 1024;
+
 mod acp_asks;
 mod acp_background;
 mod acp_instructions;
@@ -132,6 +138,7 @@ mod t3_wake;
 mod test_events;
 #[cfg(test)]
 mod test_sessions;
+mod tool_output;
 mod tool_sources;
 mod tree;
 mod turn;
@@ -800,6 +807,7 @@ impl Sessions {
             params,
             after_entry,
             window,
+            defer_tool_output,
             ..
         } = query;
         // Taken under the turn lock a prompt starts its turn under, so an
@@ -844,6 +852,7 @@ impl Sessions {
                             after: params.after.as_ref(),
                             entry: after_entry.as_ref(),
                             window,
+                            deferral: defer_tool_output,
                         },
                         viewer,
                     ),

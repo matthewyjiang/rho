@@ -20,9 +20,10 @@
 
 use std::sync::Arc;
 
-use rho_protocol::EntryId;
+use rho_protocol::{EntryId, ToolOutputDeferral};
 
 use super::{turn_events, FeedEvent, SavedTranscript};
+use crate::app::session_events::deferred::LeftOut;
 use crate::session::tree::DisplayRowOrigin;
 
 /// The entry naming the row saved at `origin`.
@@ -116,20 +117,41 @@ impl SavedTranscript {
 
     /// How many bytes the replay's events from the `from`th to before the
     /// `to`th take as JSON, event and notification, as a
-    /// [`rho_protocol::ReplayWindow`] counts them.
-    pub(crate) fn bytes(&self, from: usize, to: usize) -> u64 {
+    /// [`rho_protocol::ReplayWindow`] counts them: as sent with `deferral`'s
+    /// items left out.
+    #[cfg(test)]
+    pub(crate) fn bytes(
+        &self,
+        from: usize,
+        to: usize,
+        deferral: Option<ToolOutputDeferral>,
+    ) -> u64 {
+        self.bytes_sent(from, to, &self.deferrable.left_out(deferral))
+    }
+
+    /// How many bytes the events from the `from`th to before the `to`th
+    /// take as a window counts them, less what `left_out` says a deferral
+    /// leaves out of them.
+    fn bytes_sent(&self, from: usize, to: usize, left_out: &LeftOut) -> u64 {
         let through = |index: usize| index.checked_sub(1).map_or(0, |last| self.totals[last]);
-        through(to) - through(from)
+        through(to) - through(from) - left_out.between(from, to)
     }
 
     /// Where the newest whole saved entries before the `end`th event that
-    /// fit in `max_bytes` start ([`newest_fitting`]).
-    pub(crate) fn fitting_start(&self, end: usize, max_bytes: u64) -> (usize, Option<EntryId>) {
+    /// fit in `max_bytes` start ([`newest_fitting`]), counted as sent with
+    /// `deferral`'s items left out.
+    pub(crate) fn fitting_start(
+        &self,
+        end: usize,
+        max_bytes: u64,
+        deferral: Option<ToolOutputDeferral>,
+    ) -> (usize, Option<EntryId>) {
         let before = self
             .boundaries
             .partition_point(|boundary| boundary.index < end);
+        let left_out = self.deferrable.left_out(deferral);
         newest_fitting(&self.boundaries[..before], max_bytes, |start| {
-            self.bytes(start, end)
+            self.bytes_sent(start, end, &left_out)
         })
     }
 

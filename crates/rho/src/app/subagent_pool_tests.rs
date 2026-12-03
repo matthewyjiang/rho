@@ -36,7 +36,7 @@ fn an_external_runs_session_opens_once_with_its_binding() {
         feed.recorded(&AttachmentEvent::Notice("acp: note".into()));
         std::iter::from_fn(|| told.try_recv().ok())
             .map(|event| match event {
-                ChildEvent::Opened { options, agent } => Some((
+                ChildEvent::Opened { options, agent, .. } => Some((
                     agent,
                     options.model.current,
                     options.permission_mode.current,

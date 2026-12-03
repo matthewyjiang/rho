@@ -17,12 +17,14 @@ use rho_sdk::{
 };
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
+pub(crate) use self::newest::NewestTurns;
 use self::{
     entries::TurnEntries,
     finished::{FinishedCalls, JoinedEvents},
 };
 use super::{
     card,
+    deferred::DeferrableIndex,
     message_ids::{keyed_message_id, KeyedPart},
     opened_call, plan_entries, result_content, status_update, tools, user_content, CallIds,
     FeedEvent, UNNAMED_TOOL_TITLE,
@@ -94,6 +96,9 @@ pub(crate) struct SavedTurn {
     /// How many bytes each event a client is sent takes as JSON, event and
     /// notification, in order, until the transcript sums them.
     sizes: Vec<u32>,
+    /// What a deferral may leave out of the events sent, until the
+    /// transcript takes it.
+    deferrable: DeferrableIndex,
     /// Where its events pass each saved row.
     entries: TurnEntries,
 }
@@ -173,6 +178,7 @@ impl SavedTurn {
             rendered: count.rendered,
             sent: count.sent,
             sizes: count.sizes,
+            deferrable: count.deferrable,
             unencodable: count.unencodable,
             entries,
         }
@@ -189,6 +195,8 @@ struct Count {
     sent: usize,
     /// How many bytes each of those takes.
     sizes: Vec<u32>,
+    /// What a deferral may leave out of those.
+    deferrable: DeferrableIndex,
     finished_calls: FinishedCalls,
     ready: VecDeque<FeedEvent>,
 }
@@ -209,14 +217,15 @@ impl Count {
 
     /// Counts the events `FinishedCalls` let go as sent.
     fn send_ready(&mut self) {
-        self.sent += self.ready.len();
-        // A joined call holds two encodable events, and one event is far
-        // below 4 GiB.
-        let sizes = self.ready.drain(..).map(|event| {
+        for event in self.ready.drain(..) {
+            let index = self.sent;
+            self.sent += 1;
+            // A joined call holds two encodable events, and one event is far
+            // below 4 GiB.
             let size = event.encoded_len().unwrap_or_default();
-            u32::try_from(size).unwrap_or(u32::MAX)
-        });
-        self.sizes.extend(sizes);
+            self.sizes.push(u32::try_from(size).unwrap_or(u32::MAX));
+            self.deferrable.record(index, &event.event);
+        }
     }
 
     /// How many events are sent so far, when no call open is held for its
@@ -310,6 +319,8 @@ pub(crate) struct SavedTranscript {
     boundaries: Vec<Boundary>,
     /// How many bytes the replay's events through each take as JSON.
     totals: Vec<u64>,
+    /// What a deferral may leave out of the replay's events.
+    deferrable: DeferrableIndex,
 }
 
 impl SavedTranscript {
@@ -327,6 +338,8 @@ impl SavedTranscript {
                 total += u64::from(size);
                 total
             }));
+        self.deferrable
+            .append(offset, std::mem::take(&mut turn.deferrable));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
@@ -970,6 +983,8 @@ impl MessageIds {
 mod entries;
 #[path = "replay_finished.rs"]
 mod finished;
+#[path = "replay_newest.rs"]
+mod newest;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

@@ -124,10 +124,12 @@ pub(crate) trait ChildObserver: Send + Sync {
 /// recorded under ([`ExternalRun`]).
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
-    /// whose id is `agent`. Sent once, before any [`Self::Session`].
+    /// whose id is `agent`, on `runtime`. Sent once, before any
+    /// [`Self::Session`].
     Opened {
         options: Box<SessionOptions>,
         agent: String,
+        runtime: crate::agent::AgentRuntime,
     },
     /// One event of the run's session, as the daemon protocol's.
     Session(WireEvent),
@@ -226,6 +228,7 @@ impl ExternalRunFeed {
                     mode.into(),
                 )),
                 agent: identity.agent_id.clone(),
+                runtime: identity.runtime,
             }),
             pending: None,
             mapped: ExternalEvents::default(),
