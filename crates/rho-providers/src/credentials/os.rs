@@ -63,6 +63,18 @@ impl OsCredentialStore {
         })
     }
 
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    fn get_entry_secret(account: &str) -> CredentialResult<Option<String>> {
+        super::secret_service::get_secret(account)
+    }
+
+    #[cfg(not(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    )))]
     fn get_entry_secret(account: &str) -> CredentialResult<Option<String>> {
         match Self::entry(account)?.get_password() {
             Ok(secret) => Ok(Some(secret)),

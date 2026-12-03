@@ -493,7 +493,7 @@ pub(super) fn normalize_reasoning(
 
 pub(super) async fn prepare_model_metadata(
     config: &Config,
-    store: &dyn CredentialStore,
+    store: Arc<dyn CredentialStore>,
     provider_refresh: &ProviderRefreshStatus,
 ) {
     let Some(chosen) = &config.conversation_model else {
@@ -501,17 +501,26 @@ pub(super) async fn prepare_model_metadata(
     };
     if needs_startup_capability_refresh(config, chosen, provider_refresh) {
         let endpoint = config.resolved_provider_endpoint(&chosen.provider);
-        let model_endpoint = endpoint.as_ref().map_or(
-            ProviderModelEndpoint::ProviderOwned,
-            ProviderModelEndpoint::OpenAiCompatible,
-        );
-        let _ = refresh_provider_models_with_store(
-            &chosen.provider,
-            &chosen.auth,
-            store,
-            model_endpoint,
-        )
+        let provider = chosen.provider.clone();
+        let auth = chosen.auth.clone();
+        let runtime = tokio::runtime::Handle::current();
+        // Native discovery reads the credential store as it authenticates.
+        let result = tokio::task::spawn_blocking(move || {
+            let endpoint = endpoint.as_ref().map_or(
+                ProviderModelEndpoint::ProviderOwned,
+                ProviderModelEndpoint::OpenAiCompatible,
+            );
+            runtime.block_on(refresh_provider_models_with_store(
+                &provider,
+                &auth,
+                store.as_ref(),
+                endpoint,
+            ))
+        })
         .await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "model metadata refresh worker did not finish");
+        }
     }
     // models.dev metadata is optional and fetched asynchronously by the TUI.
     // Blocking automation and background-agent startup on the full catalog makes
@@ -542,15 +551,20 @@ pub(super) struct SettledConfig {
 pub(super) async fn settle_bound_config(
     mut config: Config,
     agent: &BoundAgent,
-    credentials: &dyn CredentialStore,
+    credentials: Arc<dyn CredentialStore>,
     provider_refresh: &ProviderRefreshStatus,
     reasoning: rho_providers::model::ReasoningRequestSource,
 ) -> anyhow::Result<SettledConfig> {
     if let Some(chosen) = &mut config.conversation_model {
-        chosen.settle_inferred_auth(&provider_auths_with_credentials(
-            &chosen.provider,
-            credentials,
-        ));
+        if chosen.auth_origin == crate::config::AuthOrigin::Inferred {
+            let provider = chosen.provider.clone();
+            let store = Arc::clone(&credentials);
+            let auths = crate::credential_store::read_off_workers(move || {
+                provider_auths_with_credentials(&provider, store.as_ref())
+            })
+            .await?;
+            chosen.settle_inferred_auth(&auths);
+        }
     }
     prepare_model_metadata(&config, credentials, provider_refresh).await;
     normalize_reasoning(&mut config, reasoning)?;

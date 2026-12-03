@@ -165,7 +165,9 @@ Rho recommends the native OS credential store. When the credential backend is st
 
 `rho login` signs in through the [rho daemon](/daemon#credentials), which writes the credential, so the question offers the stores the daemon can reach rather than the ones your shell can. A daemon started from an SSH login has no session D-Bus, so it cannot reach the Secret Service: the question marks the OS store unavailable and Enter takes the file store. Rho never moves credentials to the file store on its own; until you choose it, sign-ins through that daemon fail with `CredentialStoreUnavailable`. `rho daemon status` and `rho doctor` show which store the daemon uses, what chose it, and why it cannot be reached.
 
-Interactive startup, including `rho --resume`, prints a notice before its first OS-keyring access. If startup pauses there, check your desktop for a keyring unlock prompt. The notice does not mean the keyring is locked; it identifies a step that can wait for desktop approval. File-backed credentials and non-interactive runs do not show it.
+On Linux and the BSDs, Rho does not prompt to unlock the Secret Service keyring when reading credentials. Locked entries are omitted from the list of usable sign-ins. If the selected model needs one, unlock the keyring in your desktop session or explicitly choose the file store and sign in there. Choosing a store does not copy existing credentials. A read the Secret Service does not answer within 2 seconds fails, and reads for the next 30 seconds fail at once rather than wait again.
+
+Interactive startup, including `rho --resume`, prints a notice before its first OS-keyring access. On platforms that prompt for access, check your desktop if it pauses there. File-backed credentials and non-interactive runs do not show the notice.
 
 Local file storage keeps secrets in `~/.rho/credentials/secrets.json` (or under `RHO_HOME`). Rho applies owner-only directory and file permissions on Unix and a protected user-only ACL on Windows. It is not encrypted at rest. Rho never selects it without an explicit login picker answer, CLI command, config value, or environment setting.
 

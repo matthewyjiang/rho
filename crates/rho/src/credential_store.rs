@@ -15,10 +15,12 @@ use rho_providers::credentials::{
 use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
 
 mod client;
+mod read_worker;
 mod selection;
 mod startup_notice;
 pub(crate) mod wire;
 pub(crate) use client::ClientCredentialStore;
+pub(crate) use read_worker::read_off_workers;
 pub(crate) use selection::{SelectedBy, StoreSelection};
 pub(crate) use startup_notice::{notifying_store, StartupKeyringNotice};
 

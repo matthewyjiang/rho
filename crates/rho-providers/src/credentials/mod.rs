@@ -25,6 +25,11 @@ mod file_windows;
 #[cfg(any(test, debug_assertions))]
 mod memory;
 mod os;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+mod secret_service;
 
 #[cfg(test)]
 #[path = "../credentials_openrouter_tests.rs"]

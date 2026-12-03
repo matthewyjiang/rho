@@ -571,17 +571,26 @@ async fn open_runtime(
         &config,
         LaunchTools::from_flags(left_out.tools, left_out.subagents),
     );
-    let agent = match &opening {
-        Opening::New { agent, .. } => bind_agent(
-            cwd,
-            &config,
-            agent.as_deref().unwrap_or(DEFAULT_AGENT_ID),
-            available_tools.clone(),
-            &environment,
-        )?,
-        Opening::Saved(stored) | Opening::Fork(stored) => {
-            bind_saved_agent(cwd, &config, stored, available_tools.clone(), &environment)?
-        }
+    let (opening, agent) = {
+        let (config, available_tools, environment) =
+            (config.clone(), available_tools.clone(), environment.clone());
+        crate::credential_store::read_off_workers(move || -> anyhow::Result<_> {
+            let cwd = opening.cwd();
+            let agent = match &opening {
+                Opening::New { agent, .. } => bind_agent(
+                    cwd,
+                    &config,
+                    agent.as_deref().unwrap_or(DEFAULT_AGENT_ID),
+                    available_tools,
+                    &environment,
+                )?,
+                Opening::Saved(stored) | Opening::Fork(stored) => {
+                    bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
+                }
+            };
+            Ok((opening, agent))
+        })
+        .await??
     };
     // An agent on another runtime runs the session's turns itself, with
     // none of what Rho's loop builds below.
@@ -662,7 +671,7 @@ async fn open_runtime(
     } = settle_bound_config(
         config,
         &agent,
-        environment.credentials().as_ref(),
+        environment.credentials(),
         &ProviderRefreshStatus::NotAttempted,
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )
