@@ -4,10 +4,7 @@ use anyhow::Result;
 
 use crate::{keys::Key, scenario::Step, IsolatedHome, PtyHarness};
 
-use super::{SETTLE, STARTUP};
-
-/// Opens setup and lets it choose its own step, as a real first launch does.
-pub(super) const FIRST_RUN_ENV: &[(&str, &str)] = &[("RHO_FIRST_RUN", "1")];
+use super::{SETTLE, STARTUP, STREAM};
 
 /// Opens setup at sign-in whatever credentials are around, so the provider
 /// menu is reachable on a machine that could already list models.
@@ -84,17 +81,19 @@ const DAEMON_SIGNED_OUT_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-/// Exercise the credential-store prompt on a fresh installation.
+/// A fresh installation: no conversation model chosen and no credential
+/// store, so setup opens by itself and asks where to keep credentials.
 pub(super) fn setup_without_credential_store(home: &IsolatedHome) -> Result<()> {
+    std::fs::write(&home.config_path, "web_search.mode = \"off\"\n")?;
+    Ok(())
+}
+
+/// A config that never chose a conversation model, as one written before
+/// rho stopped choosing one does.
+pub(super) fn setup_without_model(home: &IsolatedHome) -> Result<()> {
     std::fs::write(
         &home.config_path,
-        r#"web_search.mode = "off"
-
-[model]
-provider = "openai"
-model = "gpt-5.5"
-auth = "api-key"
-"#,
+        "web_search.mode = \"off\"\n\n[behavior]\ncredential_store = \"file\"\n",
     )?;
     Ok(())
 }
@@ -212,6 +211,14 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
         timeout: STARTUP,
     },
     Step::AssertText("shift+tab"),
+    // The config named no model before setup, so this turn runs on the one
+    // setup just chose.
+    Step::Phase("prompt_on_chosen_model"),
+    Step::SubmitText("fixture stream"),
+    Step::WaitText {
+        text: "assistant stream part one",
+        timeout: STREAM,
+    },
     Step::Phase("exit"),
     Step::ExitCommand,
 ];
@@ -284,8 +291,11 @@ pub(super) const FIRST_RUN_DECISION_HOST_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-/// Esc at the first step leaves setup for a normal session, so a user who does
-/// not want to sign in yet is never stuck on a screen with no way out.
+// Covers: a config with no conversation model opens setup by itself, and
+// Esc leaves it for a session, so a user who does not want to sign in yet
+// is never stuck; a prompt there says to choose a model rather than run on
+// one nobody chose.
+// Owner: interactive setup and startup.
 pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
     Step::Phase("setup_opens"),
     Step::WaitText {
@@ -309,6 +319,14 @@ pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
         timeout: STARTUP,
     },
     Step::AssertText("shift+tab"),
+    Step::Phase("prompt_without_model"),
+    Step::SubmitText("hello"),
+    Step::WaitText {
+        text: "no model is set up",
+        timeout: SETTLE,
+    },
+    // The prompt comes back to the composer.
+    Step::Key(Key::Ctrl('c')),
     Step::Phase("exit"),
     Step::ExitCommand,
 ];

@@ -173,7 +173,7 @@ use document_attachment::DOCUMENT_ATTACHMENT_SCENARIO;
 use edit_diff::EDIT_DIFF_SCENARIO;
 use file_palette::FILE_PATH_AUTOCOMPLETE_SCENARIO;
 use first_run::{
-    setup_prompt_template, FIRST_RUN_DECISION_HOST_STEPS, FIRST_RUN_ENV, FIRST_RUN_SETUP_STEPS,
+    setup_prompt_template, FIRST_RUN_DECISION_HOST_STEPS, FIRST_RUN_SETUP_STEPS,
     FIRST_RUN_SIGNIN_ENV, FIRST_RUN_SKIP_STEPS, SIGNED_OUT_SETUP_STEPS,
 };
 #[cfg(unix)]
@@ -736,7 +736,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
         FIRST_RUN_SKIP_STEPS,
         /*smoke*/ false,
     )
-    .with_env(FIRST_RUN_ENV),
+    .with_setup(first_run::setup_without_model),
     Scenario::new(
         "signed_out_setup_state",
         "Show the signed-out header and statusline, and route a prompt to login",

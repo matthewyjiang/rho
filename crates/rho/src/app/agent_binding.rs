@@ -347,6 +347,15 @@ impl AgentBinder {
                     model_override,
                     store,
                 )?;
+                // Every Rho session, root or child, binds here, so none
+                // starts without a model: an agent or request that names a
+                // whole model has one, and the rest run on the conversation
+                // model, unset until someone chooses. The interactive TUI
+                // binds before its setup can choose one; each session it
+                // runs binds again in the daemon.
+                if invocation.role != AgentRole::InteractiveRoot {
+                    config.require_conversation_model()?;
+                }
                 apply_fast_mode(&definition.id, model, invocation.role, &mut config)?;
                 BoundRuntime::Rho {
                     capabilities: bind_rho_capabilities(&definition, tools, &invocation)?,
@@ -654,10 +663,6 @@ fn bind_rho_config(
             config
         }
     };
-    // Every Rho session, root or child, binds here, so none starts without
-    // a model: an agent or request that names a whole model has one, and
-    // the rest run on the conversation model, unset until someone chooses.
-    config.require_conversation_model()?;
     if let Some(reasoning) = reasoning {
         config.reasoning = reasoning;
     }

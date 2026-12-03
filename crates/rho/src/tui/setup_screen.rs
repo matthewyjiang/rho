@@ -186,6 +186,12 @@ impl App {
     /// credentials offer no models to choose between.
     fn setup_model_picker(&mut self) -> Option<super::UiPicker> {
         self.refresh_available_auths();
+        // A session not opened yet lists the models of a login's
+        // credentials once its options show; show them now, so the step
+        // after a login does not offer the list from before it.
+        if let Some(options) = self.info.session.daemon.draft_options() {
+            self.show_daemon_options(options);
+        }
         let picker = self.conversation_model_picker();
         (!picker.items.is_empty()).then_some(picker)
     }

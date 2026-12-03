@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use rho_protocol::{methods::SessionNew, ClientEnvironment, SessionChange, SessionNewParams};
+use rho_protocol::{
+    methods::SessionNew, ClientEnvironment, ErrorCode, SessionChange, SessionNewParams,
+};
 use tokio::sync::watch;
 
 use super::{
@@ -16,7 +18,10 @@ use super::{
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
 use crate::{
-    app::{daemon_client::Link, DraftOptions, SettingChangeError, SettingOrigin},
+    app::{
+        daemon_client::{DaemonError, Link},
+        DraftOptions, SettingChangeError, SettingOrigin,
+    },
     tui::{
         daemon_events::DaemonView,
         daemon_launch::{DaemonLaunch, InitialSettings},
@@ -25,6 +30,11 @@ use crate::{
         daemon_settings_read::{load_settings, route_settings, settings_loaded},
     },
 };
+
+/// Why a draft could not open while no model is set up, which the TUI
+/// can choose itself.
+const NO_MODEL: &str =
+    "no model is set up: choose one with /model, after /login if no provider is signed in";
 
 /// A session the first prompt opens.
 pub(super) struct Draft {
@@ -70,6 +80,15 @@ impl DaemonSession {
         })
     }
 
+    /// The options of a session not opened yet, as they are now; `None`
+    /// once it opened, whose options the daemon reports.
+    pub(in crate::tui) fn draft_options(&self) -> Option<rho_protocol::SessionOptions> {
+        match &self.following {
+            Following::Draft(draft) => Some(draft.options.options()),
+            Following::Attached(_) => None,
+        }
+    }
+
     /// Whether the session waits for its first prompt to open.
     pub(in crate::tui) fn is_draft(&self) -> bool {
         matches!(self.following, Following::Draft(_))
@@ -91,6 +110,23 @@ impl DaemonSession {
         let mut setup = self.launch.setup.clone();
         // The launch's, and those `/add-dir` added since.
         setup.additional_directories = draft.options.added_dirs().to_vec();
+        // While `config.toml` names no model the daemon opens a session
+        // only on one its setup names, so a model someone chose or carried
+        // goes there rather than in a switch after the open.
+        let applies_setup_models = self
+            .daemon
+            .link()
+            .await
+            .context(LOST)?
+            .applies_setup_models();
+        if applies_setup_models
+            && self
+                .launch
+                .config_now()
+                .is_none_or(|(settled, _)| settled.conversation_model().is_none())
+        {
+            setup.model = draft.options.picked_model();
+        }
         let params = SessionNewParams {
             cwd: self.launch.cwd.clone(),
             environment: ClientEnvironment::of_this_process(),
@@ -100,11 +136,17 @@ impl DaemonSession {
             grant: None,
             worktree: false,
         };
-        let created = self
-            .daemon
-            .request::<SessionNew>(&params)
-            .await
-            .context("could not open a daemon session")?;
+        let created = match self.daemon.request::<SessionNew>(&params).await {
+            Ok(created) => created,
+            Err(DaemonError::Request(refused))
+                if refused.error_code() == Some(ErrorCode::ModelRequired) =>
+            {
+                anyhow::bail!(NO_MODEL)
+            }
+            Err(error) => {
+                return Err(anyhow::Error::new(error).context("could not open a daemon session"))
+            }
+        };
         let link = self.daemon.current().await.context(LOST)?;
         let model = if draft.options.switched_model() {
             ModelChange::Switch

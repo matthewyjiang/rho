@@ -650,6 +650,54 @@ fn first_launch_setup_survives_a_decision_host_sign_in() {
     assert_pass("first_run_decision_host");
 }
 
+// Covers: on a machine that can list models but never chose one, setup opens
+// at its model step, and the model chosen there is saved to config.toml, so
+// every new session and the next launch run on it.
+// Owner: interactive setup
+#[test]
+fn first_launch_setup_saves_the_model_it_chose() {
+    let home = IsolatedHome::new().unwrap();
+    fs::write(
+        &home.config_path,
+        "web_search.mode = \"off\"\n\n[behavior]\ncredential_store = \"file\"\n",
+    )
+    .unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize {
+            rows: 28,
+            cols: 100,
+        },
+    )
+    .with_env("OPENAI_API_KEY", "sk-test-matrix");
+    let mut harness = PtyHarness::spawn_named(&plan, "first_launch_saves_model").unwrap();
+    harness
+        .wait_for_text("select model", WaitTimeout::secs(20, "setup model step"))
+        .unwrap();
+    harness.inject_key(&Key::Enter).unwrap();
+    harness
+        .wait_for_text("Type a message", WaitTimeout::secs(20, "hand-off"))
+        .unwrap();
+    // Read while the TUI runs, so a save it has yet to send still lands.
+    let saved_model = || {
+        let saved: toml::Table = fs::read_to_string(&home.config_path).ok()?.parse().ok()?;
+        let model = saved.get("model")?.as_table()?;
+        Some((
+            model.get("provider")?.as_str()?.to_owned(),
+            model.get("model")?.as_str()?.to_owned(),
+        ))
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut saved = saved_model();
+    while saved.is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        saved = saved_model();
+    }
+    assert_eq!(saved, Some(("openai".into(), "gpt-5.5".into())));
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+}
+
 #[test]
 fn first_launch_setup_can_be_skipped_into_a_session() {
     assert_pass("first_run_setup_skipped");
