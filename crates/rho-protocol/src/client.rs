@@ -249,7 +249,12 @@ impl Client {
             build: Some(BuildId::of_this_crate()),
         };
         let hello = match self.request::<HelloAnswered>(&params).await {
-            Ok(HelloAnswer { response, features }) => {
+            // This client offers no compression, so none follows.
+            Ok(HelloAnswer {
+                response,
+                features,
+                compression: _,
+            }) => {
                 self.features = features;
                 response
             }
@@ -286,7 +291,7 @@ impl Client {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+    /// NEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
     pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
         &self.features
     }

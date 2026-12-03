@@ -1,0 +1,100 @@
+//! Compressing what the daemon sends a client, which the client asks for in
+//! its hello ([`HelloQuery::compression`]) and the daemon picks in its
+//! answer ([`super::HelloAnswer::compression`]).
+//!
+//! Only the daemon's side is compressed: what a client sends, small and
+//! carrying its environment's credentials, stays as it is. A client offers
+//! it for a slow link, such as a remote daemon's; on a local socket it
+//! costs CPU and saves nothing.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::HelloParams;
+
+/// The largest window a daemon's [`Compression::Zstd`] frames declare:
+/// 1 MiB. A client may refuse a frame that declares more, and end the
+/// connection.
+// Measured on the study's recorded streams, a 1 MiB window compresses a p99
+// replay 2.90 times where 128 KiB does 2.71, for about 1 to 2 MiB of
+// compressor state on the daemon per connection.
+pub const ZSTD_MAX_WINDOW_BYTES: u64 = 1 << 20;
+
+/// How the daemon compresses what it sends after its hello answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Compression {
+    /// Zstandard (RFC 8878). Every byte the daemon sends after its hello
+    /// answer's line is a sequence of zstd frames, which decompress to the
+    /// same newline-ended JSON lines, each at most
+    /// [`crate::MAX_LINE_BYTES`] once decompressed. The daemon flushes
+    /// after each message, so a client decodes each as it arrives. It may
+    /// end a frame and start another between two messages, as around a
+    /// message that may carry secrets, such as one with a client's
+    /// `environment` or credentials, which then shares no compression
+    /// context with the rest. Each frame's header declares its window, at
+    /// most [`ZSTD_MAX_WINDOW_BYTES`], and none is single-segment, which
+    /// would size its window by its content. The connection may end inside
+    /// a frame, right after a whole line: that is a clean close.
+    Zstd,
+    /// A value a newer client offers that this crate does not know; the
+    /// daemon never picks it, and a client whose answer names it cannot
+    /// read what follows, and closes the connection.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct
+/// cannot take in a protocol minor. A daemon that reads only
+/// [`HelloParams`] ignores the rest.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.
+///
+/// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
+/// a field is a major change. Until then the schema publishes
+/// [`super::HELLO`] with this type, and a client that offers compression
+/// sends it with [`super::HelloQueried`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HelloQuery {
+    #[serde(flatten)]
+    pub params: HelloParams,
+    /// The codecs the client reads the daemon's messages in, the one it
+    /// prefers first, for the daemon to compress what it sends after its
+    /// answer. The daemon picks one or none, and says which in
+    /// [`super::HelloAnswer::compression`]; empty, or from a daemon that
+    /// predates compression, nothing is compressed. A daemon may decline,
+    /// as past its cap of compressed connections, and logs why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compression: Vec<Compression>,
+}
+
+impl From<HelloParams> for HelloQuery {
+    fn from(params: HelloParams) -> Self {
+        Self::new(params)
+    }
+}
+
+impl HelloQuery {
+    /// `params`, asking for nothing compressed.
+    pub fn new(params: HelloParams) -> Self {
+        Self {
+            params,
+            compression: Vec::new(),
+        }
+    }
+
+    /// Offers `compression`, the preferred first.
+    pub fn with_compression(mut self, compression: Vec<Compression>) -> Self {
+        self.compression = compression;
+        self
+    }
+}
+
+#[cfg(test)]
+#[path = "compression_tests.rs"]
+mod tests;

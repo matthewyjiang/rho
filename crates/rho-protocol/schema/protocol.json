@@ -2671,6 +2671,21 @@
       ],
       "type": "object"
     },
+    "Compression": {
+      "anyOf": [
+        {
+          "const": "zstd",
+          "description": "Zstandard (RFC 8878). Every byte the daemon sends after its hello\nanswer's line is a sequence of zstd frames, which decompress to the\nsame newline-ended JSON lines, each at most\n[`crate::MAX_LINE_BYTES`] once decompressed. The daemon flushes\nafter each message, so a client decodes each as it arrives. It may\nend a frame and start another between two messages, as around a\nmessage that may carry secrets, such as one with a client's\n`environment` or credentials, which then shares no compression\ncontext with the rest. Each frame's header declares its window, at\nmost [`ZSTD_MAX_WINDOW_BYTES`], and none is single-segment, which\nwould size its window by its content. The connection may end inside\na frame, right after a whole line: that is a clean close.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How the daemon compresses what it sends after its hello answer."
+    },
     "ConfigCategory": {
       "description": "A settings page; [`SettingSpec::category`] names its `id`.",
       "properties": {
@@ -4731,8 +4746,19 @@
       ]
     },
     "HelloAnswer": {
-      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
+      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
       "properties": {
+        "compression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the daemon compresses every message it sends after this answer,\none the hello offered ([`super::HelloQuery::compression`]); absent,\nit sends them as they are."
+        },
         "daemon": {
           "$ref": "#/$defs/DaemonInfo"
         },
@@ -4766,8 +4792,8 @@
       ],
       "type": "object"
     },
-    "HelloParams": {
-      "description": "Params of [`HELLO`].",
+    "HelloQuery": {
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "build": {
           "anyOf": [
@@ -4790,6 +4816,13 @@
         },
         "client": {
           "$ref": "#/$defs/ClientInfo"
+        },
+        "compression": {
+          "description": "The codecs the client reads the daemon's messages in, the one it\nprefers first, for the daemon to compress what it sends after its\nanswer. The daemon picks one or none, and says which in\n[`super::HelloAnswer::compression`]; empty, or from a daemon that\npredates compression, nothing is compressed. A daemon may decline,\nas past its cap of compressed connections, and logs why.",
+          "items": {
+            "$ref": "#/$defs/Compression"
+          },
+          "type": "array"
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",
@@ -19316,7 +19349,7 @@
     },
     "rho/hello": {
       "params": {
-        "$ref": "#/$defs/HelloParams"
+        "$ref": "#/$defs/HelloQuery"
       },
       "result": {
         "$ref": "#/$defs/HelloAnswer"

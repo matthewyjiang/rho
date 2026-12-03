@@ -165,7 +165,7 @@ pub struct HelloResponse {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+/// NEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
 ///
 /// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change. Until then the schema publishes
@@ -179,12 +179,27 @@ pub struct HelloAnswer {
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
+    /// How the daemon compresses every message it sends after this answer,
+    /// one the hello offered ([`super::HelloQuery::compression`]); absent,
+    /// it sends them as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compression: Option<super::Compression>,
 }
 
 impl HelloAnswer {
-    /// `response`, from a daemon that does `features`.
+    /// `response`, from a daemon that does `features`, compressing nothing.
     pub fn new(response: HelloResponse, features: BTreeSet<DaemonFeature>) -> Self {
-        Self { response, features }
+        Self {
+            response,
+            features,
+            compression: None,
+        }
+    }
+
+    /// Compresses what follows the answer with `compression`.
+    pub fn with_compression(mut self, compression: super::Compression) -> Self {
+        self.compression = Some(compression);
+        self
     }
 }
 
