@@ -10,7 +10,7 @@ use crate::{
     server::Service,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
-    server_connection::ConnectionId,
+    server_host::{Caller, HostCall},
     server_sync::SyncCall,
     ErrorCode, RpcError,
 };
@@ -92,6 +92,7 @@ pub(crate) enum ServiceCall {
     RefreshModels(ModelRefreshParams),
     Sync(SyncCall),
     Browser(BrowserCall),
+    Host(HostCall),
 }
 
 impl ServiceCall {
@@ -104,6 +105,9 @@ impl ServiceCall {
             }
             method if method.starts_with(BrowserCall::PREFIX) => {
                 BrowserCall::decode(method, params).map(Self::Browser)
+            }
+            method if HostCall::METHODS.contains(&method) => {
+                HostCall::decode(method, params).map(Self::Host)
             }
             DAEMON_STATUS => decode_params::<Status>(params).map(|StatusParams {}| Self::Status),
             DAEMON_STOP => decode_params::<Stop>(params).map(|StopParams {}| Self::Stop),
@@ -264,6 +268,7 @@ impl ServiceCall {
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
             Self::Browser(call) => call.session(),
+            Self::Host(_) => None,
             Self::Status
             | Self::Stop
             | Self::Restart
@@ -321,11 +326,11 @@ impl ServiceCall {
         matches!(self, Self::Browser(call) if call.drives())
     }
 
-    /// Runs the call, which connection `from` sent, returning its answer.
+    /// Runs the call, which `caller` made, returning its answer.
     pub(crate) async fn run<Svc: Service>(
         self,
         service: &Svc,
-        from: ConnectionId,
+        caller: Caller,
     ) -> Result<Value, RpcError> {
         match self {
             Self::Status => encode_result::<StatusAnswered>(&service.answer_status().await),
@@ -546,7 +551,8 @@ impl ServiceCall {
                 encode_result::<ModelRefresh>(&service.refresh_models(params).await?)
             }
             Self::Sync(call) => call.run(service).await,
-            Self::Browser(call) => call.run(service, from).await,
+            Self::Browser(call) => call.run(service, caller.connection).await,
+            Self::Host(call) => call.run(service.host(), caller).await,
         }
     }
 }

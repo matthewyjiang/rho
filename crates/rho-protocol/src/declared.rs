@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::methods::*;
-use crate::{ErrorCode, ProtocolVersion, RpcError};
+use crate::{server_host::HostCall, ErrorCode, ProtocolVersion, RpcError};
 
 /// The role and capabilities an accepted hello declared, which hold until
 /// its connection ends.
@@ -128,9 +128,13 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// gate keeps a client to its part; it stops no process that opens the
 /// socket or reads the credential store or `config.toml` itself. Custom
 /// per-method permissions may come after the beta (#1810).
+///
+/// Every host call needs `answer` too ([`HostCall::METHODS`]): host calls
+/// read the user's files and environment, which may hold secrets, outside
+/// any session's approvals. The list host calls are decoded by is the one
+/// gated, so a host method cannot be added ungated.
 fn needed_by(method: &str) -> Option<ClientCapability> {
-    NEEDS_ANSWER
-        .contains(&method)
+    (NEEDS_ANSWER.contains(&method) || HostCall::METHODS.contains(&method))
         .then_some(ClientCapability::Answer)
 }
 

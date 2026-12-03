@@ -10,10 +10,12 @@ use tokio::{io::AsyncRead, sync::mpsc, task::JoinSet};
 
 use crate::{
     forward::Forwarders,
+    host_streams::HostStreams,
     methods::{SessionDetach, SessionDetachParams, SessionDetachResponse},
     server::Service,
     server_calls::ServiceCall,
     server_codec::encode_result,
+    server_host::Caller,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
     server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
@@ -45,12 +47,18 @@ where
     Svc: Service + 'static,
 {
     let mut shutdown = std::pin::pin!(shutdown);
-    let mut connection = Connection::AwaitingHello;
     let this = ConnectionId::next();
     // Tells the service its client left, however this stops reading, once
     // the ordered lane, which holds it too, has answered its calls.
     let mut accepted: Option<Arc<Accepted<Svc>>> = None;
     let mut lane = Lane::default();
+    // The connection's host streams close once it stops reading, however
+    // that happens, so none outlives it.
+    let streams = LeaveOnDrop(HostStreams::default());
+    let mut connection = Connection::AwaitingHello {
+        this,
+        streams: streams.0.clone(),
+    };
     loop {
         // `read_line` is not cancel-safe, so only branches that end the
         // connection may race it.
@@ -90,11 +98,11 @@ where
                             outcome: Ok(response),
                         }
                     }
-                    Ok(Route::Call(call)) => {
+                    Ok(Route::Call(call, caller)) => {
                         let in_order = call.in_order();
                         let answered = answer(
                             *call,
-                            this,
+                            caller,
                             Responder::new(id, outbox),
                             Arc::clone(&service),
                             Arc::clone(forwarders),
@@ -142,17 +150,17 @@ where
     }
 }
 
-/// Runs `call`, which connection `from` sent, and sends its answer through
+/// Runs `call`, which `caller` made, and sends its answer through
 /// `responder`.
 async fn answer<Svc: Service>(
     call: ServiceCall,
-    from: ConnectionId,
+    caller: Caller,
     responder: Responder,
     service: Arc<Svc>,
     forwarders: Arc<Forwarders>,
 ) {
     let session = call.session().cloned();
-    let answer = call.run(&*service, from).await;
+    let answer = call.run(&*service, caller).await;
     // What the session published before answering, such as a refused
     // turn's end, comes first.
     if let Some(session) = session {
@@ -206,5 +214,15 @@ struct Accepted<Svc: Service>(Arc<Svc>, ConnectionId);
 impl<Svc: Service> Drop for Accepted<Svc> {
     fn drop(&mut self) {
         self.0.left_connection(self.1);
+    }
+}
+
+/// Closes a connection's host streams once dropped: once its reader
+/// stopped.
+struct LeaveOnDrop(HostStreams);
+
+impl Drop for LeaveOnDrop {
+    fn drop(&mut self) {
+        self.0.leave();
     }
 }

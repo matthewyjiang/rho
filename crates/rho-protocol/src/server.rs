@@ -6,9 +6,13 @@ use std::{collections::BTreeSet, future::Future};
 
 use crate::methods::*;
 use crate::{
-    forward::JobWatch, login_relay::LoginStream, server_codec::unsupported,
-    server_settings::SettingsService, subscription::Subscription, BrowserFrames, BuildId,
-    ConnectionId, ProtocolVersion, RestartCost, RpcError,
+    forward::JobWatch,
+    login_relay::LoginStream,
+    server_codec::unsupported,
+    server_host::{HostService, NoHost},
+    server_settings::SettingsService,
+    subscription::Subscription,
+    BrowserFrames, BuildId, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -894,6 +898,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<BrowserCloseResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BROWSER_CLOSE)
+    }
+
+    /// What answers host calls, which work on the daemon's machine for a
+    /// person's frontend, such as `rho/host/info`. A service that works on
+    /// no machine keeps this, which answers each with
+    /// [`crate::ErrorCode::MethodNotFound`]. An accessor, not a supertrait
+    /// as [`SettingsService`] is, so implementors outside this crate build
+    /// unchanged.
+    fn host(&self) -> &impl HostService {
+        &NoHost
     }
 }
 

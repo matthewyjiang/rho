@@ -1,0 +1,314 @@
+//! A person's frontend working on the daemon's machine through the daemon,
+//! as it would through ssh: what the machine is ([`HOST_INFO`]), and the
+//! byte streams that carry what host calls read, such as a file or a diff,
+//! a piece at a time ([`HOST_STREAM_READ`], [`HOST_STREAM_CLOSE`]).
+//!
+//! Every method here needs [`super::ClientCapability::Answer`]: each reads
+//! the user's files or environment, which may hold secrets, and an agent's
+//! session control must not reach them around its sessions' approvals.
+
+use std::{fmt, num::NonZeroU32};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::ClientEnvironment;
+use crate::MAX_LINE_BYTES;
+
+/// What the daemon's machine is: its home folders, its kind of paths, and
+/// the environment a login shell there starts with.
+pub const HOST_INFO: &str = "rho/host/info";
+/// Read the next bytes of a stream a host call opened.
+pub const HOST_STREAM_READ: &str = "rho/host/stream/read";
+/// Close a stream a host call opened, stopping the work that feeds it.
+pub const HOST_STREAM_CLOSE: &str = "rho/host/stream/close";
+
+/// The most bytes one [`HOST_STREAM_READ`] answers, whatever it asks for: as
+/// many as fit one JSON-RPC message ([`MAX_LINE_BYTES`]) once
+/// base64-encoded, less 64 KiB for the rest of the message, about 12 MiB.
+pub const HOST_STREAM_READ_MAX_BYTES: u32 = ((MAX_LINE_BYTES - 64 * 1024) / 4 * 3) as u32;
+
+/// The most streams one connection holds open; a host call that would open
+/// one more fails with [`crate::ErrorCode::TooManyHostStreams`].
+//
+// A tripwire for a client that leaks streams, each of which may hold a
+// process on the machine. rho-ui, the client host calls are for, runs at
+// most 5 scripts and 10 terminal shells at once on a machine over ssh
+// (sshd's default `MaxSessions` of 10 bounds both), so 64 leaves it room
+// several times over.
+pub const HOST_STREAM_LIMIT: u32 = 64;
+
+/// The most bytes of a [`HostStreamEnd::Failed`] message, which
+/// [`HostStreamEnd::failed`] cuts a longer one to, so a read that answers
+/// [`HOST_STREAM_READ_MAX_BYTES`] and its ending still fits one message.
+pub const HOST_STREAM_FAILURE_MAX_BYTES: usize = 4 * 1024;
+
+/// Params of [`HOST_INFO`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostInfoParams {}
+
+/// Result of [`HOST_INFO`]. Protocol minors may add fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostInfo {
+    /// The user's home folder.
+    pub home: HostPath,
+    /// Rho's home folder: `RHO_HOME`, or `.rho` in [`Self::home`].
+    pub rho_home: HostPath,
+    /// The operating system, as Rust's `std::env::consts::OS` names it,
+    /// such as `linux`, `macos` or `windows`.
+    pub os: String,
+    /// The processor, as Rust's `std::env::consts::ARCH` names it, such as
+    /// `x86_64` or `aarch64`.
+    pub arch: String,
+    /// How the machine spells paths.
+    pub paths: PathStyle,
+    /// The user's login shell, as the machine's account database names it
+    /// (passwd on Unix); absent where there is none, as on Windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<HostPath>,
+    /// The environment a login shell there starts with, which a client
+    /// gives the sessions it opens as their environment, as it would the
+    /// one ssh found. On Unix it is what [`Self::shell`] printed as a login
+    /// shell when the daemon first needed it, kept until the daemon
+    /// restarts; where that shell fails, what it would have started with.
+    /// On Windows it is the daemon's own.
+    /// It may hold secrets, such as a token a login file exports.
+    pub login_environment: ClientEnvironment,
+}
+
+impl HostInfo {
+    /// The machine whose home is `home` and rho's home `rho_home`, of the
+    /// kind this crate was built for, with `login_environment` and no
+    /// shell.
+    pub fn new(home: HostPath, rho_home: HostPath, login_environment: ClientEnvironment) -> Self {
+        Self {
+            home,
+            rho_home,
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            paths: PathStyle::native(),
+            shell: None,
+            login_environment,
+        }
+    }
+
+    /// The same machine, whose login shell is `shell`.
+    pub fn with_shell(mut self, shell: Option<HostPath>) -> Self {
+        self.shell = shell;
+        self
+    }
+}
+
+/// A path on the daemon's machine, spelled as that machine spells it
+/// ([`PathStyle`]): a client joins and splits it by that style, never its
+/// own, since a Windows machine's paths reach a Unix client and the other
+/// way round. A path that is not UTF-8 cannot travel as one.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct HostPath(String);
+
+impl HostPath {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for HostPath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// How a machine spells paths, which a client needs to join and show the
+/// paths host calls take and answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PathStyle {
+    /// `/home/me/project`.
+    Unix,
+    /// `C:\Users\me\project`.
+    Windows,
+    /// A style a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl PathStyle {
+    /// The style of the machine this crate was built for.
+    pub const fn native() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Unix
+        }
+    }
+}
+
+/// A byte stream a host call opened, which only the connection that made
+/// the call can read or close, and which closes with that connection.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct HostStreamId(String);
+
+impl HostStreamId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for HostStreamId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// Params of [`HOST_STREAM_READ`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostStreamReadParams {
+    pub stream: HostStreamId,
+    /// How many of the stream's bytes the client has read: where this read
+    /// starts. One other than the daemon answered is
+    /// [`crate::ErrorCode::InvalidParams`], so a client that dropped a read
+    /// whose bytes the daemon sent anyway learns it lost them, rather than
+    /// reading on past a hole.
+    pub offset: u64,
+    /// The most bytes to answer. The daemon answers no more than
+    /// [`HOST_STREAM_READ_MAX_BYTES`] whatever this asks. A read's bytes
+    /// hold up the connection's other messages, such as a session's events,
+    /// while they cross the link, and the daemon's WebSocket bridge drops a
+    /// client it hears nothing from for 60 s, so a client asks for what its
+    /// link carries in a few seconds.
+    pub max_bytes: NonZeroU32,
+}
+
+impl HostStreamReadParams {
+    /// Read at most `max_bytes` of `stream`, from `offset`.
+    pub fn new(stream: HostStreamId, offset: u64, max_bytes: NonZeroU32) -> Self {
+        Self {
+            stream,
+            offset,
+            max_bytes,
+        }
+    }
+}
+
+/// Result of [`HOST_STREAM_READ`]: the stream's next bytes, and whether they
+/// are its last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostStreamReadResponse {
+    /// The bytes, base64-encoded: as many as the stream had ready, up to
+    /// the read's `max_bytes`. Empty only with [`Self::end`].
+    pub data: String,
+    /// How the stream ended, on the read that answers its last bytes.
+    /// After it, the stream is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<HostStreamEnd>,
+}
+
+impl HostStreamReadResponse {
+    /// `data`, base64-encoded, which `end` ends if set.
+    pub fn new(data: String, end: Option<HostStreamEnd>) -> Self {
+        Self { data, end }
+    }
+}
+
+/// How a stream ended. Protocol minors may add endings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HostStreamEnd {
+    /// It carried everything.
+    Done,
+    /// It stopped at the most bytes the call that opened it asked for,
+    /// with more left.
+    Truncated,
+    /// The work feeding it failed partway, as a process that died or a
+    /// connection that broke.
+    #[non_exhaustive]
+    Failed {
+        /// Why, in words for people.
+        message: String,
+    },
+    /// [`HOST_STREAM_CLOSE`] closed it while this read waited, or the
+    /// connection is closing.
+    Closed,
+    /// An ending a newer daemon sends that this crate does not know: treat
+    /// it as [`Self::Failed`].
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl HostStreamEnd {
+    /// [`Self::Failed`] because of `message`, cut to
+    /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
+    pub fn failed(message: impl Into<String>) -> Self {
+        let mut message = message.into();
+        if message.len() > HOST_STREAM_FAILURE_MAX_BYTES {
+            let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
+            while !message.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            message.truncate(cut);
+            message.push('…');
+        }
+        Self::Failed { message }
+    }
+}
+
+/// Params of [`HOST_STREAM_CLOSE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostStreamCloseParams {
+    pub stream: HostStreamId,
+}
+
+impl HostStreamCloseParams {
+    /// Close `stream`.
+    pub fn new(stream: HostStreamId) -> Self {
+        Self { stream }
+    }
+}
+
+/// Result of [`HOST_STREAM_CLOSE`]: the stream is closed, if it was open.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostStreamCloseResponse {}
+
+/// `data` of [`crate::ErrorCode::TooManyHostStreams`]: the connection's limit
+/// on open streams, which a call that would open one more was refused for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostStreamLimit {
+    /// The most streams one connection may hold open.
+    pub limit: u32,
+}
+
+impl HostStreamLimit {
+    /// A connection may hold `limit` streams open.
+    pub fn new(limit: u32) -> Self {
+        Self { limit }
+    }
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;

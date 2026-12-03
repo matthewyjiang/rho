@@ -19,8 +19,10 @@ use crate::{
 ///
 /// Responses are unbounded: each answers a request the peer sent, so they
 /// grow only while the peer sends requests faster than it reads the answers.
-/// The socket is private to the daemon's user, so only a buggy frontend does
-/// that, and it costs memory rather than correctness. A request's answer
+/// Only the daemon's user reaches the socket, directly or through the
+/// WebSocket bridge with their token, so only a buggy frontend does that,
+/// and it costs memory rather than correctness. Host stream reads answer
+/// at most 1 MiB each, one waiting per stream. A request's answer
 /// never waits behind events.
 ///
 /// Notifications are bounded: each holds one of the connection's

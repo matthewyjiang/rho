@@ -233,6 +233,12 @@ pub enum DaemonFeature {
     /// it, and answers those methods with
     /// [`crate::ErrorCode::MethodNotFound`].
     Browser,
+    /// It serves [`super::HOST_INFO`] and the streams host calls open
+    /// ([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection
+    /// that declared [`ClientCapability::Answer`]. A daemon that does not
+    /// name it answers [`super::HOST_INFO`] with
+    /// [`crate::ErrorCode::MethodNotFound`] and opens no stream.
+    Host,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

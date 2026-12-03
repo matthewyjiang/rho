@@ -247,6 +247,11 @@ error_codes! {
         /// it, it expired, or it was fully reverted or discarded. Nothing
         /// was changed.
         SyncNotFound = -32030,
+        /// A host call would open a stream past the connection's limit on
+        /// open streams, so it did nothing. `data` is a [`crate::HostStreamLimit`]
+        /// naming the limit. Read or close the connection's other streams
+        /// ([`crate::HOST_STREAM_CLOSE`]) first.
+        TooManyHostStreams = -32064 => crate::HostStreamLimit,
         /// The turn ended before its prompt was saved, as when a cancel
         /// arrives before the turn begins, its time limit passes, or it
         /// fails first, for example because the provider's credentials
