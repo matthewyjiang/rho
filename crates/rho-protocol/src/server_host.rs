@@ -1,0 +1,198 @@
+//! Host calls, which work on the daemon's machine for a person's frontend
+//! ([`crate::methods::HOST_INFO`] and the streams they open): the
+//! [`HostService`] that answers them, who made each ([`Caller`]), and
+//! decoding and running them for [`crate::server_calls`], behind one of its
+//! variants.
+
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+};
+
+use serde_json::Value;
+
+use crate::methods::*;
+use crate::{
+    host_streams::{HostStreamWriter, HostStreams},
+    server_codec::{decode_params, encode_result, unsupported},
+    ConnectionId, ErrorCode, RpcError,
+};
+
+/// Who made a host call: the connection, which owns the streams the call
+/// opens ([`Self::open_stream`]), and the client its hello named, for the
+/// daemon's log.
+#[derive(Clone, Debug)]
+pub struct Caller {
+    pub connection: ConnectionId,
+    pub client: ClientInfo,
+    streams: HostStreams,
+    /// The streams this call opened, which close if it fails: the client
+    /// never learns their ids, so nothing else would.
+    opened: Arc<Mutex<Vec<HostStreamId>>>,
+}
+
+impl Caller {
+    /// A call from `connection`, whose hello named `client`, which holds no
+    /// stream yet. [`crate::serve_connection`] makes the callers of the
+    /// connections it serves; a service's own tests make theirs.
+    pub fn new(connection: ConnectionId, client: ClientInfo) -> Self {
+        Self::with_streams(connection, client, HostStreams::default())
+    }
+
+    pub(crate) fn with_streams(
+        connection: ConnectionId,
+        client: ClientInfo,
+        streams: HostStreams,
+    ) -> Self {
+        Self {
+            connection,
+            client,
+            streams,
+            opened: Arc::default(),
+        }
+    }
+
+    /// The caller of one more call on the same connection, which has
+    /// opened no stream yet.
+    pub(crate) fn for_call(&self) -> Self {
+        Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
+    }
+
+    /// Passes on what a call answered, first closing the streams it opened
+    /// if it failed.
+    fn closing_on_error<T>(&self, answer: Result<T, RpcError>) -> Result<T, RpcError> {
+        if answer.is_err() {
+            self.close_opened();
+        }
+        answer
+    }
+
+    fn close_opened(&self) {
+        let opened = std::mem::take(
+            &mut *self
+                .opened
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        for stream in &opened {
+            self.streams.close(stream);
+        }
+    }
+
+    /// Opens a stream on the caller's connection, which a host call names
+    /// in its answer and then writes. The connection reads it out to the
+    /// client and closes it, at the client's word or when it ends.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::TooManyHostStreams`] when the connection holds
+    /// [`HOST_STREAM_LIMIT`] open; [`ErrorCode::InvalidRequest`] once it is
+    /// closing.
+    /// A call that fails after opening one closes it; the client never
+    /// learns its id.
+    pub fn open_stream(&self) -> Result<HostStreamWriter, RpcError> {
+        let writer = self.streams.open()?;
+        self.opened
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(writer.id().clone());
+        Ok(writer)
+    }
+
+    /// Reads a stream of the caller's connection, as `rho/host/stream/read`
+    /// does: for a service's own tests of what its streams carry.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::InvalidParams`] for a stream the connection has not
+    /// open, one a read is waiting on, or a read from another offset than
+    /// the one the stream is at.
+    pub async fn read_stream(
+        &self,
+        params: HostStreamReadParams,
+    ) -> Result<HostStreamReadResponse, RpcError> {
+        self.streams.read(params).await
+    }
+
+    /// Closes a stream of the caller's connection, if open, as
+    /// `rho/host/stream/close` does.
+    pub fn close_stream(&self, stream: &HostStreamId) {
+        self.streams.close(stream);
+    }
+}
+
+/// The daemon's answers to host calls, which [`crate::Service::host`]
+/// hands out. Each method answers [`ErrorCode::MethodNotFound`] unless
+/// overridden, so a daemon that works on no machine implements none.
+///
+/// The protocol lets only connections that declared
+/// [`ClientCapability::Answer`] make host calls, before their params are
+/// read. Each call runs in its own task, as a [`crate::Service`] call does.
+/// A call that reads more than fits one answer opens a stream with
+/// [`Caller::open_stream`], answers with its id, and writes it from a task
+/// of its own; the connection answers `rho/host/stream/read` and
+/// `rho/host/stream/close` itself.
+pub trait HostService: Send + Sync {
+    /// Answers `rho/host/info`: what the machine is.
+    fn host_info(
+        &self,
+        caller: Caller,
+        params: HostInfoParams,
+    ) -> impl Future<Output = Result<HostInfo, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(HOST_INFO)
+    }
+}
+
+/// What [`crate::Service::host`] hands out unless overridden: a service
+/// that works on no machine.
+pub(crate) struct NoHost;
+
+impl HostService for NoHost {}
+
+/// A host call whose params decoded.
+pub(crate) enum HostCall {
+    Info(HostInfoParams),
+    Read(HostStreamReadParams),
+    Close(HostStreamCloseParams),
+}
+
+impl HostCall {
+    /// The host methods.
+    pub(crate) const METHODS: [&str; 3] = [HOST_INFO, HOST_STREAM_READ, HOST_STREAM_CLOSE];
+
+    /// Decodes a request for one of [`Self::METHODS`], or refuses another.
+    pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
+        match method {
+            HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
+            HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
+            HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
+            method => Err(RpcError::new(
+                ErrorCode::MethodNotFound,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    /// Runs the call, which `caller` made, returning its answer.
+    pub(crate) async fn run(
+        self,
+        host: &impl HostService,
+        caller: Caller,
+    ) -> Result<Value, RpcError> {
+        match self {
+            Self::Info(params) => {
+                let call = caller.clone();
+                let info = host.host_info(caller, params).await;
+                encode_result::<HostInfoMethod>(&call.closing_on_error(info)?)
+            }
+            Self::Read(params) => {
+                encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
+            }
+            Self::Close(HostStreamCloseParams { stream }) => {
+                caller.close_stream(&stream);
+                encode_result::<HostStreamClose>(&HostStreamCloseResponse {})
+            }
+        }
+    }
+}

@@ -3538,6 +3538,11 @@
           "type": "string"
         },
         {
+          "const": "host",
+          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5003,6 +5008,223 @@
         }
       ],
       "description": "What a [`SESSION_HOOKS_RELOAD`] did."
+    },
+    "HostInfo": {
+      "description": "Result of [`HOST_INFO`]. Protocol minors may add fields.",
+      "properties": {
+        "arch": {
+          "description": "The processor, as Rust's `std::env::consts::ARCH` names it, such as\n`x86_64` or `aarch64`.",
+          "type": "string"
+        },
+        "home": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The user's home folder."
+        },
+        "login_environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The environment a login shell there starts with, which a client\ngives the sessions it opens as their environment, as it would the\none ssh found. On Unix it is what [`Self::shell`] printed as a login\nshell when the daemon first needed it, kept until the daemon\nrestarts; where that shell fails, what it would have started with.\nOn Windows it is the daemon's own.\nIt may hold secrets, such as a token a login file exports."
+        },
+        "os": {
+          "description": "The operating system, as Rust's `std::env::consts::OS` names it,\nsuch as `linux`, `macos` or `windows`.",
+          "type": "string"
+        },
+        "paths": {
+          "$ref": "#/$defs/PathStyle",
+          "description": "How the machine spells paths."
+        },
+        "rho_home": {
+          "$ref": "#/$defs/HostPath",
+          "description": "Rho's home folder: `RHO_HOME`, or `.rho` in [`Self::home`]."
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The user's login shell, as the machine's account database names it\n(passwd on Unix); absent where there is none, as on Windows."
+        }
+      },
+      "required": [
+        "home",
+        "rho_home",
+        "os",
+        "arch",
+        "paths",
+        "login_environment"
+      ],
+      "type": "object"
+    },
+    "HostInfoParams": {
+      "description": "Params of [`HOST_INFO`].",
+      "type": "object"
+    },
+    "HostPath": {
+      "description": "A path on the daemon's machine, spelled as that machine spells it\n([`PathStyle`]): a client joins and splits it by that style, never its\nown, since a Windows machine's paths reach a Unix client and the other\nway round. A path that is not UTF-8 cannot travel as one.",
+      "type": "string"
+    },
+    "HostStreamCloseParams": {
+      "description": "Params of [`HOST_STREAM_CLOSE`].",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/HostStreamId"
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "HostStreamCloseResponse": {
+      "description": "Result of [`HOST_STREAM_CLOSE`]: the stream is closed, if it was open.",
+      "type": "object"
+    },
+    "HostStreamEnd": {
+      "anyOf": [
+        {
+          "description": "It carried everything.",
+          "properties": {
+            "kind": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It stopped at the most bytes the call that opened it asked for,\nwith more left.",
+          "properties": {
+            "kind": {
+              "const": "truncated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The work feeding it failed partway, as a process that died or a\nconnection that broke.",
+          "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
+            "message": {
+              "description": "Why, in words for people.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "[`HOST_STREAM_CLOSE`] closed it while this read waited, or the\nconnection is closing.",
+          "properties": {
+            "kind": {
+              "const": "closed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a stream ended. Protocol minors may add endings."
+    },
+    "HostStreamId": {
+      "description": "A byte stream a host call opened, which only the connection that made\nthe call can read or close, and which closes with that connection.",
+      "type": "string"
+    },
+    "HostStreamLimit": {
+      "description": "`data` of [`crate::ErrorCode::TooManyHostStreams`]: the connection's limit\non open streams, which a call that would open one more was refused for.",
+      "properties": {
+        "limit": {
+          "description": "The most streams one connection may hold open.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "HostStreamReadParams": {
+      "description": "Params of [`HOST_STREAM_READ`].",
+      "properties": {
+        "max_bytes": {
+          "description": "The most bytes to answer. The daemon answers no more than\n[`HOST_STREAM_READ_MAX_BYTES`] whatever this asks. A read's bytes\nhold up the connection's other messages, such as a session's events,\nwhile they cross the link, and the daemon's WebSocket bridge drops a\nclient it hears nothing from for 60 s, so a client asks for what its\nlink carries in a few seconds.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "How many of the stream's bytes the client has read: where this read\nstarts. One other than the daemon answered is\n[`crate::ErrorCode::InvalidParams`], so a client that dropped a read\nwhose bytes the daemon sent anyway learns it lost them, rather than\nreading on past a hole.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stream": {
+          "$ref": "#/$defs/HostStreamId"
+        }
+      },
+      "required": [
+        "stream",
+        "offset",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "HostStreamReadResponse": {
+      "description": "Result of [`HOST_STREAM_READ`]: the stream's next bytes, and whether they\nare its last.",
+      "properties": {
+        "data": {
+          "description": "The bytes, base64-encoded: as many as the stream had ready, up to\nthe read's `max_bytes`. Empty only with [`Self::end`].",
+          "type": "string"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostStreamEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the stream ended, on the read that answers its last bytes.\nAfter it, the stream is gone."
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
     },
     "IdempotencyKey": {
       "description": "A client's own name for one prompt, which makes sending it again\nsafe ([`super::SessionPromptParams::idempotency_key`]). Any\nnon-empty string the client will not reuse for another prompt of\nthe session, such as a UUID.",
@@ -8098,6 +8320,26 @@
         }
       ],
       "description": "Where a path an operation names lies."
+    },
+    "PathStyle": {
+      "anyOf": [
+        {
+          "const": "unix",
+          "description": "`/home/me/project`.",
+          "type": "string"
+        },
+        {
+          "const": "windows",
+          "description": "`C:\\Users\\me\\project`.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a machine spells paths, which a client needs to join and show the\npaths host calls take and answer."
     },
     "PendingUpgrade": {
       "description": "A replaced executable the daemon re-executes once it is idle.",
@@ -17832,6 +18074,12 @@
     "-32030": {
       "name": "SyncNotFound"
     },
+    "-32064": {
+      "data": {
+        "$ref": "#/$defs/HostStreamLimit"
+      },
+      "name": "TooManyHostStreams"
+    },
     "-32009": {
       "data": {
         "$ref": "#/$defs/TurnOutcome"
@@ -18092,6 +18340,30 @@
       },
       "result": {
         "$ref": "#/$defs/HooksListResponse"
+      }
+    },
+    "rho/host/info": {
+      "params": {
+        "$ref": "#/$defs/HostInfoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostInfo"
+      }
+    },
+    "rho/host/stream/close": {
+      "params": {
+        "$ref": "#/$defs/HostStreamCloseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostStreamCloseResponse"
+      }
+    },
+    "rho/host/stream/read": {
+      "params": {
+        "$ref": "#/$defs/HostStreamReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostStreamReadResponse"
       }
     },
     "rho/job/list": {

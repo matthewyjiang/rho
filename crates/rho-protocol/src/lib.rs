@@ -93,6 +93,7 @@ mod endpoint;
 mod error;
 mod forward;
 mod frame_stream;
+mod host_streams;
 mod jsonrpc;
 #[cfg(not(target_family = "wasm"))]
 mod local_daemon;
@@ -107,6 +108,7 @@ mod server_browser;
 mod server_calls;
 mod server_codec;
 mod server_connection;
+mod server_host;
 mod server_outbox;
 mod server_read;
 mod server_route;
@@ -125,6 +127,7 @@ pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
 pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
+pub use host_streams::{HostStreamClosed, HostStreamWriter};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
     RequestId, Response, RpcError, MAX_LINE_BYTES,
@@ -136,6 +139,7 @@ pub use root_methods::*;
 pub use server::Service;
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
+pub use server_host::{Caller, HostService};
 pub use server_settings::SettingsService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,

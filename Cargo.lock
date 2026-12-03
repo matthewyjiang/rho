@@ -5200,6 +5200,7 @@ dependencies = [
 name = "rho-protocol"
 version = "1.11.0"
 dependencies = [
+ "base64 0.23.1",
  "pretty_assertions",
  "schemars 1.2.3",
  "serde",

@@ -174,6 +174,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), HooksReloadOutcome::Unknown),
         ),
         (
+            "HostStreamEnd",
+            reads_as(unseen_kind(), HostStreamEnd::Unknown),
+        ),
+        (
             "ImportOutcome",
             reads_as(unseen_tag(), ImportOutcome::Unknown),
         ),
@@ -239,6 +243,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
         ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
+        ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (
             "PermissionMode",
             reads_as(unseen(), PermissionMode::Unknown),

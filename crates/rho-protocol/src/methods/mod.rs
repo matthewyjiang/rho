@@ -97,6 +97,9 @@
 //! | [`BROWSER_CONTROL`] | [`BrowserControlParams`] | [`BrowserControlResponse`] |
 //! | [`BROWSER_VIEWPORT`] | [`BrowserViewportParams`] | [`BrowserViewportResponse`] |
 //! | [`BROWSER_CLOSE`] | [`BrowserCloseParams`] | [`BrowserCloseResponse`] |
+//! | [`HOST_INFO`] | [`HostInfoParams`] | [`HostInfo`] |
+//! | [`HOST_STREAM_READ`] | [`HostStreamReadParams`] | [`HostStreamReadResponse`] |
+//! | [`HOST_STREAM_CLOSE`] | [`HostStreamCloseParams`] | [`HostStreamCloseResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
 //!
@@ -134,6 +137,7 @@ mod grant;
 mod hooks_config;
 mod hooks_file;
 mod hooks_list;
+mod host;
 mod input;
 mod inspect;
 mod job;
@@ -176,6 +180,7 @@ pub use grant::*;
 pub use hooks_config::*;
 pub use hooks_file::*;
 pub use hooks_list::*;
+pub use host::*;
 pub use input::*;
 pub use inspect::*;
 pub use job::*;
@@ -507,6 +512,9 @@ protocol! {
         BrowserControl = BROWSER_CONTROL: BrowserControlParams => BrowserControlResponse,
         BrowserViewportMethod = BROWSER_VIEWPORT: BrowserViewportParams => BrowserViewportResponse,
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
+        HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
+        HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
+        HostStreamClose = HOST_STREAM_CLOSE: HostStreamCloseParams => HostStreamCloseResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.

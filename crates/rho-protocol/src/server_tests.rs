@@ -18,11 +18,12 @@ use crate::{
         NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
         NotificationSubject, NotificationTone, NotificationUrgency,
     },
-    jsonrpc, login_relay, serve_connection, subscription, BrowserFrameSender, BrowserFrames,
-    BuildSkew, Client, ConfigWatch, DaemonNotification, ErrorCode, FrameError, JobWatch,
-    LoginRelay, Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published,
-    Publisher, RequestId, Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE,
-    PROTOCOL_VERSION,
+    jsonrpc, login_relay, serve_connection,
+    server_host::{Caller, HostService},
+    subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
+    ConfigWatch, DaemonNotification, ErrorCode, FrameError, JobWatch, LoginRelay, Message,
+    MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher, RequestId,
+    Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE, PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize
@@ -473,6 +474,16 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 ),
             ],
         ),
+        numbered(
+            "an agent's connection may not make host calls",
+            "agent",
+            &[],
+            vec![
+                (HOST_INFO, None, CAPABILITY_REQUIRED),
+                (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
+                (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
+            ],
+        ),
         (
             "an agent's connection may read a config table but not write one",
             vec![
@@ -714,6 +725,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             BROWSER_FRAME_ACK,
             serde_json::json!({"watch": "w1", "seq": 1}),
         ),
+        request_line(11, HOST_INFO),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -737,8 +749,118 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(8), not_supported),
             (id(9), not_supported),
             (id(10), not_supported),
+            (id(11), not_supported),
         ]
     );
+}
+
+/// Records who made each host call that reaches it, and answers
+/// `rho/host/info` after opening a stream that carries `hello`, as a host
+/// call that reads a file would.
+#[derive(Default)]
+struct HostingService {
+    callers: Mutex<Vec<ClientInfo>>,
+}
+
+impl Service for HostingService {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn host(&self) -> &impl HostService {
+        self
+    }
+}
+
+impl SettingsService for HostingService {}
+
+impl HostService for HostingService {
+    async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
+        let mut stream = caller.open_stream()?;
+        tokio::spawn(async move {
+            stream.write(b"hello".to_vec()).await.unwrap();
+            stream.finish();
+        });
+        self.callers.lock().unwrap().push(caller.client);
+        Ok(HostInfo::new(
+            HostPath::new("/home/me"),
+            HostPath::new("/home/me/.rho"),
+            ClientEnvironment::default(),
+        ))
+    }
+}
+
+// Covers: a host call reaches the service's host with the client its
+// connection's hello named, and the stream it opened reads out through
+// that connection, which refuses a read asking for no bytes.
+// Owner: protocol server dispatch.
+#[tokio::test]
+async fn a_host_call_reaches_the_host_and_its_stream_reads_out() {
+    let service = Arc::new(HostingService::default());
+    let (client, server) = duplex(64 * 1024);
+    let serving = Arc::clone(&service);
+    let server = tokio::spawn(async move {
+        serve_connection(server, &test_info(), serving, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[hello_line(1, PROTOCOL_VERSION), request_line(2, HOST_INFO)],
+    )
+    .await;
+    assert_eq!(next_outcome(&mut reader).await, Some((id(1), Ok(()))));
+    assert_eq!(next_outcome(&mut reader).await, Some((id(2), Ok(()))));
+
+    // A connection numbers its streams from 1.
+    send_lines(
+        &mut write,
+        &[
+            request_with_params(
+                3,
+                HOST_STREAM_READ,
+                serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 0}),
+            ),
+            request_with_params(
+                4,
+                HOST_STREAM_READ,
+                serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 100}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(3), Err(Some(ErrorCode::InvalidParams))))
+    );
+    let line = reader.read_line().await.unwrap().unwrap();
+    let Message::Response(Response {
+        id: read_id,
+        outcome,
+    }) = Message::parse(&line).unwrap()
+    else {
+        panic!("expected a response");
+    };
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(read_id, id(4));
+    assert_eq!(
+        outcome.unwrap(),
+        serde_json::json!({"data": "aGVsbG8=", "end": {"kind": "done"}})
+    );
+    let client = ClientInfo {
+        name: "test".to_owned(),
+        version: "0".to_owned(),
+    };
+    assert_eq!(*service.callers.lock().unwrap(), vec![client]);
 }
 
 /// What a daemon whose restart costs `restart` answers the hello of a client

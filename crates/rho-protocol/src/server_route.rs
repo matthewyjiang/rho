@@ -6,20 +6,25 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     declared::{hello_protocol, Declared},
+    host_streams::HostStreams,
     server::Service,
     server_calls::ServiceCall,
     server_codec::{decode_params, encode, encode_result},
+    server_host::Caller,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
-    BuildSkew, ErrorCode, RpcError, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    BuildSkew, ConnectionId, ErrorCode, RpcError, VersionFix, VersionMismatch, PROTOCOL_VERSION,
 };
 
 /// Handshake state of one connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Connection {
-    AwaitingHello,
-    /// Its hello was accepted, declaring this.
-    Ready(Declared),
+    /// Connection `this`, whose host calls will open `streams`.
+    AwaitingHello {
+        this: ConnectionId,
+        streams: HostStreams,
+    },
+    /// Its hello was accepted, declaring this, from this caller.
+    Ready(Declared, Caller),
 }
 
 /// Where one request's answer comes from.
@@ -27,9 +32,9 @@ pub(crate) enum Route {
     /// The protocol accepted the handshake from `client` and answers it in
     /// place, once the service heard of it.
     Hello { response: Value, client: ClientInfo },
-    /// The service answers it, in its own task. Boxed for
+    /// The service answers it, in its own task, for this caller. Boxed for
     /// `clippy::large_enum_variant`: a call can carry a session's setup.
-    Call(Box<ServiceCall>),
+    Call(Box<ServiceCall>, Caller),
     /// A request the service answers in its own task, after which the
     /// connection keeps sending: an attach or observe, a login, a watched
     /// read, a job list, or a browser watch.
@@ -59,7 +64,7 @@ impl Connection {
         service: &impl Service,
     ) -> Result<Route, RpcError> {
         match (&*self, method) {
-            (Self::AwaitingHello, HELLO) => {
+            (Self::AwaitingHello { this, streams }, HELLO) => {
                 // The version is read first and alone, so a client of
                 // another version hears that, not that the rest of its
                 // hello is one this daemon cannot read.
@@ -94,18 +99,19 @@ impl Connection {
                     response,
                     service.features(),
                 ))?;
-                *self = Self::Ready(declared);
+                let caller = Caller::with_streams(*this, client.clone(), streams.clone());
+                *self = Self::Ready(declared, caller);
                 Ok(Route::Hello { response, client })
             }
-            (Self::AwaitingHello, method) => Err(RpcError::new(
+            (Self::AwaitingHello { .. }, method) => Err(RpcError::new(
                 ErrorCode::HandshakeRequired,
                 format!("send {HELLO} before {method}"),
             )),
-            (Self::Ready(_), HELLO) => Err(RpcError::new(
+            (Self::Ready(..), HELLO) => Err(RpcError::new(
                 ErrorCode::InvalidRequest,
                 format!("{HELLO} was already accepted on this connection"),
             )),
-            (Self::Ready(declared), method) => {
+            (Self::Ready(declared, caller), method) => {
                 declared.permit(method)?;
                 match method {
                     SESSION_ATTACH => {
@@ -143,7 +149,7 @@ impl Connection {
                             }
                             _ => {}
                         }
-                        Ok(Route::Call(Box::new(call)))
+                        Ok(Route::Call(Box::new(call), caller.for_call()))
                     }
                 }
             }

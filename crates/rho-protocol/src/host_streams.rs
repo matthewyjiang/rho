@@ -1,0 +1,375 @@
+//! A connection's host streams: the byte streams its host calls open,
+//! which the connection itself reads out to its client
+//! (`rho/host/stream/read`) and closes (`rho/host/stream/close`, or when the
+//! connection ends). A service only writes them, through the
+//! [`HostStreamWriter`] that [`crate::Caller::open_stream`] hands it.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use base64::Engine as _;
+use tokio::sync::{mpsc, Notify, Semaphore};
+
+use crate::methods::{
+    HostStreamEnd, HostStreamId, HostStreamLimit, HostStreamReadParams, HostStreamReadResponse,
+    HOST_STREAM_LIMIT, HOST_STREAM_READ_MAX_BYTES,
+};
+use crate::{ErrorCode, RpcError};
+
+/// How many bytes of a stream the daemon holds that no read took yet;
+/// beyond them a write waits. A read answers at most what is held, so one
+/// read per round trip carries up to this: it must cover the link's
+/// bandwidth-delay product for a stream to fill the link.
+//
+// rho-ui's study of slow links measured none above 400 KB: in-flight LEO
+// wifi (64 Mbit/s down, 50 ms round trip) holds 400 KB in flight, and GEO
+// (2 Mbit/s, 760 ms) 190 KB. 1 MiB covers the first 2.6 times, and a
+// connection's HOST_STREAM_LIMIT streams hold at most 64 MiB.
+const BUFFER_BYTES: usize = 1 << 20;
+
+/// What a writer hands a stream.
+enum Piece {
+    /// At most [`BUFFER_BYTES`], each byte holding one of the stream's
+    /// permits until a read takes it.
+    Bytes(Vec<u8>),
+    End(HostStreamEnd),
+}
+
+/// One connection's open streams.
+#[derive(Clone, Default)]
+pub(crate) struct HostStreams(Arc<Mutex<Table>>);
+
+/// Shows how many streams are open.
+impl std::fmt::Debug for HostStreams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HostStreams")
+            .field("open", &self.table().open.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+struct Table {
+    /// The number the next stream takes.
+    next: u64,
+    open: HashMap<HostStreamId, Slot>,
+    /// Set once the connection stopped reading: it opens no more streams.
+    left: bool,
+}
+
+/// One open stream, as the connection holds it.
+struct Slot {
+    /// `None` while a read has it.
+    reader: Option<Reader>,
+    /// Tells a waiting read the stream closed.
+    closed: Arc<Notify>,
+}
+
+/// What reads take from: the writer's pieces, the bytes of those a read
+/// did not take whole, and how the stream ended once a piece said so.
+struct Reader {
+    pieces: mpsc::UnboundedReceiver<Piece>,
+    held: VecDeque<u8>,
+    end: Option<HostStreamEnd>,
+    /// Hands a read's bytes back to the writer as room to write.
+    room: Arc<Semaphore>,
+    /// How many bytes reads answered.
+    offset: u64,
+}
+
+impl HostStreams {
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Opens a stream, unless the connection holds [`HOST_STREAM_LIMIT`]
+    /// open or has left.
+    pub(crate) fn open(&self) -> Result<HostStreamWriter, RpcError> {
+        let mut table = self.table();
+        if table.left {
+            return Err(RpcError::new(
+                ErrorCode::InvalidRequest,
+                "the connection is closing, so it opens no stream",
+            ));
+        }
+        if table.open.len() >= HOST_STREAM_LIMIT as usize {
+            return Err(RpcError::new(
+                ErrorCode::TooManyHostStreams,
+                format!(
+                    "this connection holds {HOST_STREAM_LIMIT} host streams open, the most it may (HOST_STREAM_LIMIT); read or close one first"
+                ),
+            )
+            .with_data(
+                serde_json::to_value(HostStreamLimit::new(HOST_STREAM_LIMIT))
+                    .expect("a limit is JSON"),
+            ));
+        }
+        table.next += 1;
+        let id = HostStreamId::new(table.next.to_string());
+        let (pieces, receiver) = mpsc::unbounded_channel();
+        let room = Arc::new(Semaphore::new(BUFFER_BYTES));
+        let reader = Reader {
+            pieces: receiver,
+            held: VecDeque::new(),
+            end: None,
+            room: Arc::clone(&room),
+            offset: 0,
+        };
+        table.open.insert(
+            id.clone(),
+            Slot {
+                reader: Some(reader),
+                closed: Arc::default(),
+            },
+        );
+        Ok(HostStreamWriter { id, pieces, room })
+    }
+
+    /// Answers `rho/host/stream/read`: once `params.stream` has bytes, or
+    /// has ended, or closes.
+    pub(crate) async fn read(
+        &self,
+        params: HostStreamReadParams,
+    ) -> Result<HostStreamReadResponse, RpcError> {
+        let HostStreamReadParams {
+            stream,
+            offset,
+            max_bytes,
+        } = params;
+        let (reader, closed) = {
+            let mut table = self.table();
+            let slot = table.open.get_mut(&stream).ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("this connection has no open host stream {stream}"),
+                )
+            })?;
+            let reader = slot.reader.take().ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("a read of host stream {stream} is already waiting"),
+                )
+            })?;
+            (reader, Arc::clone(&slot.closed))
+        };
+        // Hands the reader back however this read ends, dropped included.
+        let mut taken = Taken {
+            streams: self,
+            stream: &stream,
+            reader: Some(reader),
+        };
+        let at = taken.reader().offset;
+        if offset != at {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "host stream {stream} is at byte {at}, not {offset}: a read the client did not wait for took the bytes between"
+                ),
+            ));
+        }
+        let reader = taken.reader();
+        if reader.held.is_empty() && reader.end.is_none() {
+            let piece = tokio::select! {
+                biased;
+                () = closed.notified() => None,
+                piece = reader.pieces.recv() => Some(piece),
+            };
+            match piece {
+                Some(piece) => taken.reader().take(piece),
+                None => return Ok(taken.end(String::new(), HostStreamEnd::Closed)),
+            }
+        }
+        let reader = taken.reader();
+        let most = max_bytes.get().min(HOST_STREAM_READ_MAX_BYTES) as usize;
+        while reader.held.len() < most && reader.end.is_none() {
+            match reader.pieces.try_recv() {
+                Ok(piece) => reader.take(Some(piece)),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => reader.take(None),
+            }
+        }
+        let count = reader.held.len().min(most);
+        let bytes: Vec<u8> = reader.held.drain(..count).collect();
+        reader.offset += count as u64;
+        reader.room.add_permits(count);
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        if reader.held.is_empty() {
+            if let Some(end) = reader.end.take() {
+                return Ok(taken.end(data, end));
+            }
+        }
+        Ok(match taken.put_back() {
+            Kept::Open => HostStreamReadResponse::new(data, None),
+            Kept::Closed => HostStreamReadResponse::new(data, Some(HostStreamEnd::Closed)),
+        })
+    }
+
+    /// Answers `rho/host/stream/close`: closes `stream`, if open, which
+    /// tells its writer and answers a read waiting on it.
+    pub(crate) fn close(&self, stream: &HostStreamId) {
+        if let Some(slot) = self.table().open.remove(stream) {
+            slot.closed.notify_one();
+        }
+    }
+
+    /// Closes every stream once the connection stopped reading, and opens
+    /// no more, so no stream outlives its connection.
+    pub(crate) fn leave(&self) {
+        let mut table = self.table();
+        table.left = true;
+        for (_, slot) in table.open.drain() {
+            slot.closed.notify_one();
+        }
+    }
+}
+
+/// A stream's reader while one read has it.
+struct Taken<'a> {
+    streams: &'a HostStreams,
+    stream: &'a HostStreamId,
+    /// `None` once handed back or dropped with the stream.
+    reader: Option<Reader>,
+}
+
+/// Whether a stream was still open when its read handed the reader back.
+enum Kept {
+    Open,
+    Closed,
+}
+
+impl Taken<'_> {
+    fn reader(&mut self) -> &mut Reader {
+        self.reader
+            .as_mut()
+            .expect("a read has its reader until it ends")
+    }
+
+    /// Hands the reader back to the stream's slot, unless the stream
+    /// closed meanwhile, which drops it and so tells the writer.
+    fn put_back(&mut self) -> Kept {
+        let reader = self.reader.take();
+        match self.streams.table().open.get_mut(self.stream) {
+            Some(slot) => {
+                slot.reader = reader;
+                Kept::Open
+            }
+            None => Kept::Closed,
+        }
+    }
+
+    /// The read that ends the stream as `end`, after `data`: the stream is
+    /// gone.
+    fn end(mut self, data: String, end: HostStreamEnd) -> HostStreamReadResponse {
+        self.reader = None;
+        self.streams.table().open.remove(self.stream);
+        HostStreamReadResponse::new(data, Some(end))
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if self.reader.is_some() {
+            self.put_back();
+        }
+    }
+}
+
+impl Reader {
+    /// Takes in what the writer handed over, `None` once it is gone.
+    fn take(&mut self, piece: Option<Piece>) {
+        match piece {
+            Some(Piece::Bytes(bytes)) => self.held.extend(bytes),
+            Some(Piece::End(end)) => self.end = Some(end),
+            None => {
+                self.end = Some(HostStreamEnd::failed(
+                    "the daemon stopped writing the stream without ending it",
+                ));
+            }
+        }
+    }
+}
+
+/// Writes one host stream, which a host call opened with
+/// [`crate::Caller::open_stream`] and named in its answer.
+///
+/// Dropping it before it ends the stream ([`Self::finish`],
+/// [`Self::truncate`], [`Self::fail`]) ends the stream as failed.
+pub struct HostStreamWriter {
+    id: HostStreamId,
+    pieces: mpsc::UnboundedSender<Piece>,
+    /// How many more bytes the stream may hold that no read took.
+    room: Arc<Semaphore>,
+}
+
+/// The stream's client closed it, or left: stop the work feeding it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the client closed the host stream")]
+pub struct HostStreamClosed;
+
+impl HostStreamWriter {
+    /// The stream, as the call that opened it names it in its answer.
+    pub fn id(&self) -> &HostStreamId {
+        &self.id
+    }
+
+    /// Hands the reads `bytes`, waiting while the stream holds 1 MiB the
+    /// reads did not take yet.
+    ///
+    /// # Errors
+    ///
+    /// [`HostStreamClosed`] once the client closed the stream or left.
+    pub async fn write(&mut self, bytes: Vec<u8>) -> Result<(), HostStreamClosed> {
+        for piece in bytes.chunks(BUFFER_BYTES) {
+            let permits = u32::try_from(piece.len()).expect("a piece fits BUFFER_BYTES");
+            tokio::select! {
+                room = self.room.acquire_many(permits) => {
+                    // The read that takes these bytes gives the room back.
+                    room.expect("the stream's room is never closed").forget();
+                }
+                () = self.pieces.closed() => return Err(HostStreamClosed),
+            }
+            self.pieces
+                .send(Piece::Bytes(piece.to_vec()))
+                .map_err(|_| HostStreamClosed)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the stream: it carried everything.
+    pub fn finish(self) {
+        self.end(HostStreamEnd::Done);
+    }
+
+    /// Ends the stream at the most bytes its call asked for, with more
+    /// left.
+    pub fn truncate(self) {
+        self.end(HostStreamEnd::Truncated);
+    }
+
+    /// Ends the stream as failed partway, because of `message`, cut to
+    /// [`crate::HOST_STREAM_FAILURE_MAX_BYTES`].
+    pub fn fail(self, message: impl Into<String>) {
+        self.end(HostStreamEnd::failed(message));
+    }
+
+    fn end(self, end: HostStreamEnd) {
+        // Fails only once the client closed the stream; then nobody hears
+        // how it ended.
+        let _ = self.pieces.send(Piece::End(end));
+    }
+
+    /// Resolves once the client closed the stream or left, so work that
+    /// writes nothing for a while, such as a clone, stops all the same.
+    pub async fn closed(&self) {
+        self.pieces.closed().await;
+    }
+}
+
+#[cfg(test)]
+#[path = "host_streams_tests.rs"]
+mod tests;
