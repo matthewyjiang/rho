@@ -1,30 +1,20 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use anyhow::Context as _;
-use rho_protocol::TreeNodeId;
+use rho_protocol::{RewindConversation, SessionRewindPreviewResponse, TreeNodeId};
 
 use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
-    app::{
-        sdk_config::WorkspaceOptions,
-        workspace_rewind::{
-            classification_label, limitation_label, plans_full_restore, uncaptured_line,
-            PlannedRewind,
-        },
-    },
+    app::workspace_rewind::{action_label, uncaptured_line, untracked_label},
     commands::CommandInvocation,
-    session::{
-        tree::{NodeId, SessionTree},
-        workspace_checkpoint::{
-            CheckpointFileBudgetExceeded, RestorePlan, RewoundTurns, WorkspaceCheckpointStore,
-        },
-    },
+    session::{tree::SessionTree, workspace_checkpoint::WorkspaceCheckpointStore},
 };
 
 use super::{
-    picker::OverlayChrome, App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem,
-    PickerLayout, UiPicker,
+    daemon_events::{Moved, PreviewAsked},
+    picker::OverlayChrome,
+    App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 
 /// What a rewind confirmation's one row holds as its value: the checkpoint,
@@ -32,8 +22,8 @@ use super::{
 /// rewind is held to.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RewindConfirmation {
-    pub(super) checkpoint: NodeId,
-    pub(super) tip: NodeId,
+    pub(super) checkpoint: TreeNodeId,
+    pub(super) tip: TreeNodeId,
 }
 
 impl RewindConfirmation {
@@ -47,9 +37,18 @@ impl RewindConfirmation {
             .rsplit_once(' ')
             .context("the rewind confirmation names no tip")?;
         Ok(Self {
-            checkpoint: NodeId::from_string(checkpoint)?,
-            tip: NodeId::from_string(tip)?,
+            checkpoint: TreeNodeId::new(checkpoint),
+            tip: TreeNodeId::new(tip),
         })
+    }
+}
+
+impl Moved {
+    fn why(self) -> &'static str {
+        match self {
+            Self::Session => "the session moved on",
+            Self::Conversation => "the conversation moved on since the rewind preview",
+        }
     }
 }
 
@@ -66,42 +65,54 @@ impl App {
         }
     }
 
-    /// Plans the rewind confirmation on screen again once the session came
-    /// to rest, so it never confirms a preview from before a turn that since
-    /// ended, or a conversation a reattach replayed moved.
+    /// Previews the rewind confirmation on screen again once the session
+    /// came to rest, so it never confirms a preview from before a turn that
+    /// since ended, or a conversation a reattach replayed moved.
     pub(super) fn refresh_rewind_confirmation(&mut self) {
         if let Some(open) = self.open_rewind_confirmation() {
-            self.preview_rewind_again(open.checkpoint.as_str(), "the session moved on");
+            self.preview_rewind_again(open.checkpoint, Moved::Session);
         }
     }
 
-    /// Previews the rewind of `checkpoint` again, as `why` asks, or closes
-    /// the confirmation on screen, and says why, when it can no longer be
-    /// previewed, as when the checkpoint left the branch. It reopens only
-    /// over that checkpoint's confirmation or an empty composer: never over
-    /// a draft, where the next Enter would confirm a rewind unseen, nor
-    /// over another picker.
-    pub(super) fn preview_rewind_again(&mut self, checkpoint: &str, why: &str) {
-        let showing = match self.open_rewind_confirmation() {
-            Some(open) => open.checkpoint.as_str() == checkpoint,
-            None => {
+    /// Whether a preview of `checkpoint`, asked for as `asked` says, may
+    /// open its confirmation: over an empty composer, or a rewind
+    /// confirmation it replaces, any for a checkpoint just picked, else only
+    /// that checkpoint's; never over a draft, where the next Enter would
+    /// confirm a rewind unseen, nor over another picker.
+    fn can_show_rewind_preview(&self, checkpoint: &TreeNodeId, asked: PreviewAsked) -> bool {
+        match (self.open_rewind_confirmation(), asked) {
+            (Some(_), PreviewAsked::Picked) => true,
+            (Some(open), PreviewAsked::Again(_)) => open.checkpoint == *checkpoint,
+            (None, _) => {
                 matches!(self.input_ui.composer(), ComposerMode::Input)
                     && self.input_ui.text().is_empty()
                     && self.input_ui.attachments().is_empty()
             }
-        };
-        if !showing {
+        }
+    }
+
+    /// Asks the daemon to preview the rewind of `checkpoint` again, as
+    /// `moved` says why, closing the confirmation on screen meanwhile so
+    /// its stale plan cannot be confirmed. Only where the answer may open
+    /// (see [`Self::can_show_rewind_preview`]); elsewhere it says to run
+    /// `/rewind` again.
+    pub(super) fn preview_rewind_again(&mut self, checkpoint: TreeNodeId, moved: Moved) {
+        let why = moved.why();
+        if !self.can_show_rewind_preview(&checkpoint, PreviewAsked::Again(moved)) {
             self.set_status(format!("{why}; run /rewind again"));
             return;
         }
-        match self.submit_rewind_preview(checkpoint) {
-            Ok(()) => self.set_status(format!("{why}; review the rewind again")),
-            Err(error) => {
-                self.input_ui.set_composer(ComposerMode::Input);
-                self.set_status(format!(
-                    "{why}; the rewind can no longer be previewed: {error:#}"
-                ));
-            }
+        self.input_ui.set_composer(ComposerMode::Input);
+        match self
+            .info
+            .session
+            .daemon
+            .preview_rewind(checkpoint, PreviewAsked::Again(moved))
+        {
+            Ok(()) => self.set_status(format!("{why}; previewing the rewind again")),
+            Err(error) => self.set_status(format!(
+                "{why}; the rewind can no longer be previewed: {error:#}"
+            )),
         }
     }
 
@@ -230,26 +241,71 @@ impl App {
         Ok(())
     }
 
+    /// Asks the daemon to preview the rewind of the picked checkpoint
+    /// `value`. It goes behind the changes this TUI queued before it, such
+    /// as a `!` command's context, so it plans against the conversation
+    /// those left, which the rewind is then held to; read from the session's
+    /// file instead, it could miss a row the daemon had yet to save.
     pub(super) fn submit_rewind_preview(&mut self, value: &str) -> anyhow::Result<()> {
-        let node_id = NodeId::from_string(value)?;
-        // Planned here against the files as they are; the daemon plans again
-        // when it restores.
-        let store = self
-            .checkpoint_store()?
-            .ok_or_else(|| anyhow::anyhow!("workspace rewind is unavailable for this session"))?;
-        let root = self.info.runtime.cwd.clone();
-        let workspace = WorkspaceOptions { root: root.clone() }
-            .build_workspace(&self.info.runtime.added_dirs)?;
-        let tree = self
-            .session_tree()?
-            .ok_or_else(|| anyhow::anyhow!("the session has no saved conversation yet"))?;
-        let planned = PlannedRewind::new(&store, &workspace, &node_id, &tree)?;
-        let detail = rewind_preview_text(&planned.turns, &planned.plan, &root);
-        let confirmation = RewindConfirmation {
-            checkpoint: node_id,
-            tip: planned.tip,
+        self.input_ui.set_composer(ComposerMode::Input);
+        self.info
+            .session
+            .daemon
+            .preview_rewind(TreeNodeId::new(value), PreviewAsked::Picked)?;
+        self.set_status("previewing workspace rewind");
+        Ok(())
+    }
+
+    /// Opens the confirmation of the daemon's `answer` to a preview of
+    /// `checkpoint`, where it may open (see
+    /// [`Self::can_show_rewind_preview`]), or says why it did not.
+    pub(super) fn show_rewind_preview(
+        &mut self,
+        checkpoint: TreeNodeId,
+        asked: PreviewAsked,
+        answer: Result<Box<SessionRewindPreviewResponse>, String>,
+    ) {
+        let preview = match (answer, asked) {
+            (Ok(preview), _) => preview,
+            (Err(error), PreviewAsked::Picked) => {
+                self.insert_entry(&Entry::Error(format!(
+                    "could not preview the workspace rewind: {error}"
+                )));
+                return;
+            }
+            (Err(error), PreviewAsked::Again(moved)) => {
+                // Asking again closed it, but an answer to an earlier ask
+                // may have opened it since.
+                if self
+                    .open_rewind_confirmation()
+                    .is_some_and(|open| open.checkpoint == checkpoint)
+                {
+                    self.input_ui.set_composer(ComposerMode::Input);
+                }
+                self.set_status(format!(
+                    "{}; the rewind can no longer be previewed: {error}",
+                    moved.why()
+                ));
+                return;
+            }
         };
-        let blocked = !plans_full_restore(&planned.plan);
+        if !self.can_show_rewind_preview(&checkpoint, asked) {
+            self.set_status(match asked {
+                PreviewAsked::Picked => {
+                    "the rewind preview arrived while the composer was in use; run /rewind again"
+                        .into()
+                }
+                PreviewAsked::Again(moved) => format!("{}; run /rewind again", moved.why()),
+            });
+            return;
+        }
+        let root = self.info.runtime.cwd.clone();
+        let detail = rewind_preview_text(&checkpoint, &preview, &root);
+        let blocked = !matches!(preview.conversation, RewindConversation::Moves { .. });
+        let confirmation = RewindConfirmation {
+            checkpoint,
+            tip: preview.tip,
+        };
         let item = PickerItem {
             detail: Some(detail.into()),
             badge: blocked.then_some(PickerBadge {
@@ -274,8 +330,10 @@ impl App {
             })
             .with_confirm_verb("rewind");
         self.input_ui.set_composer(ComposerMode::Picker(picker));
-        self.set_status("confirm workspace rewind");
-        Ok(())
+        self.set_status(match asked {
+            PreviewAsked::Picked => "confirm workspace rewind".into(),
+            PreviewAsked::Again(moved) => format!("{}; review the rewind again", moved.why()),
+        });
     }
 
     /// The daemon restores the files, says what became of each, and has
@@ -287,61 +345,71 @@ impl App {
     ) -> anyhow::Result<()> {
         let RewindConfirmation { checkpoint, tip } = RewindConfirmation::parse(value)?;
         self.input_ui.set_composer(ComposerMode::Input);
-        if let Err(error) = self.info.session.daemon.rewind(
-            TreeNodeId::new(checkpoint.as_str()),
-            TreeNodeId::new(tip.as_str()),
-        ) {
+        if let Err(error) = self.info.session.daemon.rewind(checkpoint, tip) {
             self.insert_entry(&Entry::Error(format!("{REWIND_FAILED}: {error}")));
         }
         Ok(())
     }
 }
 
+/// The confirmation's detail: what the daemon's `preview` of the rewind
+/// of `checkpoint` would do, with paths shown relative to `workspace`.
 fn rewind_preview_text(
-    turns: &RewoundTurns,
-    plan: &RestorePlan,
-    workspace: &std::path::Path,
+    checkpoint: &TreeNodeId,
+    preview: &SessionRewindPreviewResponse,
+    workspace: &Path,
 ) -> String {
-    let target = turns.turns()[0].as_str();
-    let short_id = &target[..target.len().min(8)];
+    let short_id: String = checkpoint.as_str().chars().take(8).collect();
     let mut lines = vec![
         format!("target turn: {short_id}"),
-        format!("timestamp: {}", turns.finalized_at()),
-        match turns.turns().len() - 1 {
+        match preview.turns.len().saturating_sub(1) {
             0 => "turns undone: this one".into(),
             later => format!("turns undone: this one and {later} later on this branch"),
         },
-        if plans_full_restore(plan) {
-            "conversation: return to before this turn and preserve the existing branch".into()
-        } else {
-            "conversation: unchanged, because some paths will not be restored".into()
+        match preview.conversation {
+            RewindConversation::Moves { .. } => {
+                "conversation: return to before this turn and preserve the existing branch".into()
+            }
+            RewindConversation::Stays => {
+                "conversation: unchanged, because some paths will not be restored".into()
+            }
+            _ => "conversation: this rho cannot tell where the rewind leaves it".into(),
         },
     ];
-    for entry in &plan.entries {
+    let display = |path: &Path| rho_tools::compact_display_path(workspace, &path.to_string_lossy());
+    for file in &preview.files {
         lines.push(format!(
             "{}  {}",
-            classification_label(entry.classification),
-            rho_tools::compact_display_path(workspace, &entry.path.to_string_lossy())
+            action_label(file.action),
+            display(&file.path)
         ));
     }
-    for entry in &plan.entries {
-        if let Some(CheckpointFileBudgetExceeded { asked, limit }) = entry.over_budget {
+    for file in &preview.files {
+        if let Some(budget) = file.over_budget {
             lines.push(format!(
-                "warning  per-file capture budget: limit {limit} bytes, asked {asked} bytes ({})",
-                rho_tools::compact_display_path(workspace, &entry.path.to_string_lossy())
+                "warning  per-file capture budget: limit {} bytes, asked {} bytes ({})",
+                budget.limit,
+                budget.asked,
+                display(&file.path)
             ));
         }
     }
-    if plan.entries.is_empty() {
+    if preview.files.is_empty() {
         lines.push("skip  no native file changes were captured".into());
     }
-    lines.extend(uncaptured_line(plan.uncaptured_turns));
-    for limitation in &plan.limitations {
+    lines.extend(uncaptured_line(
+        usize::try_from(preview.uncaptured_turns).unwrap_or(usize::MAX),
+    ));
+    for effect in &preview.untracked {
         lines.push(format!(
             "warning  {} effects from '{}' cannot be restored",
-            limitation_label(&limitation.kind),
-            limitation.source
+            untracked_label(effect.kind),
+            effect.tool
         ));
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "rewind_actions_tests.rs"]
+mod tests;

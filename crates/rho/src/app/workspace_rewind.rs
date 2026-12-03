@@ -253,6 +253,8 @@ pub(crate) fn uncaptured_line(turns: usize) -> Option<String> {
     })
 }
 
+/// Names what a rewind does to a path in its notice; [`action_label`]
+/// names the same on the wire, for a client's preview.
 pub(crate) fn classification_label(classification: RestoreClassification) -> &'static str {
     match classification {
         RestoreClassification::Create => "create",
@@ -269,5 +271,33 @@ pub(crate) fn limitation_label(kind: &UntrackedEffectKind) -> &'static str {
         UntrackedEffectKind::ShellCommand => "shell",
         UntrackedEffectKind::UntrackedMutatingTool => "process",
         UntrackedEffectKind::ExternalEffect => "external",
+    }
+}
+
+/// Names what a rewind would do to a file, as a daemon's preview tells it,
+/// in [`classification_label`]'s words.
+pub(crate) fn action_label(action: rho_protocol::RewindAction) -> &'static str {
+    use rho_protocol::RewindAction;
+    match action {
+        RewindAction::Restore => "modify",
+        RewindAction::Recreate => "create",
+        RewindAction::Delete => "delete",
+        RewindAction::Conflict => "conflict",
+        RewindAction::Unsupported => "unsupported",
+        RewindAction::Unchanged => "skip",
+        _ => "unknown",
+    }
+}
+
+/// Names an effect a rewind would not undo, as a daemon's preview tells
+/// it. The wire tells processes and external effects apart from shell
+/// commands only, so where [`limitation_label`] says "process" or
+/// "external", this says "tool".
+pub(crate) fn untracked_label(kind: rho_protocol::UntrackedEffectKind) -> &'static str {
+    use rho_protocol::UntrackedEffectKind;
+    match kind {
+        UntrackedEffectKind::Shell => "shell",
+        UntrackedEffectKind::Tool => "tool",
+        _ => "other",
     }
 }

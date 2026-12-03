@@ -67,6 +67,27 @@ impl From<String> for ReportRefusal {
     }
 }
 
+/// Why the TUI asked the daemon for a rewind preview, which decides what
+/// its answer tells the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum PreviewAsked {
+    /// The person picked the checkpoint, from `/rewind`'s list or by id.
+    Picked,
+    /// The confirmation on screen went stale, as `Moved` says.
+    Again(Moved),
+}
+
+/// What made a rewind confirmation on screen stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum Moved {
+    /// The session came to rest while it was open: a turn ended, or a
+    /// reattach replayed the conversation.
+    Session,
+    /// The daemon refused its rewind: the conversation moved on since its
+    /// preview.
+    Conversation,
+}
+
 /// One change to what the TUI shows of a daemon session.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DaemonView {
@@ -177,6 +198,13 @@ pub(super) enum DaemonView {
     /// The daemon refused this TUI's rewind of the checkpoint because the
     /// conversation moved on since its preview: it previews again.
     RewindMoved(rho_protocol::TreeNodeId),
+    /// The daemon's preview of the rewind of `checkpoint`, asked for as
+    /// `asked` says, or why it could not preview it.
+    RewindPreview {
+        checkpoint: rho_protocol::TreeNodeId,
+        asked: PreviewAsked,
+        answer: Result<Box<rho_protocol::SessionRewindPreviewResponse>, String>,
+    },
     /// Whether a turn runs, as the job's state says.
     Turn(TurnState),
     /// The steer the TUI sent with this id applied: the user row that
