@@ -1,8 +1,7 @@
 name: CI
 
-# PROBE ONLY - never merge. Paired timing on one runner: the workspace rebuild
-# a pull request does (main's dependency cache, 8 workspace crates rebuilt)
-# with link.exe on NTFS, then the same rebuild under the variant.
+# PROBE ONLY - never merge. Where do the ~33 s between "Updating crates.io
+# index" and the first compile go on Windows (Linux: ~3 s)?
 on:
   pull_request:
 
@@ -16,59 +15,52 @@ concurrency:
 env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
-  WS: -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser -p rho-coding-agent -p rho-providers -p rho-agent-tools
   BUILD: cargo nextest archive --workspace --all-targets --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
 
 jobs:
-  windows-build:
-    name: probe ${{ matrix.variant }} ${{ matrix.rep }}
-    runs-on: windows-latest
+  index:
+    name: probe ${{ matrix.os }} ${{ matrix.mode }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        variant: [lld, devdrive]
-        rep: [1, 2]
+        include:
+          - os: windows-latest
+            mode: fetch-then-offline
+          - os: windows-latest
+            mode: offline
+          - os: ubuntu-latest
+            mode: fetch-then-offline
     steps:
       - uses: actions/checkout@v7
-      - name: CPU
-        shell: pwsh
-        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
-      - name: Dev Drive
-        if: matrix.variant == 'devdrive'
-        uses: samypr100/setup-dev-drive@v4
-        with:
-          drive-size: 40GB
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo registry
+        id: cache
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: workspace-tests-windows-latest
+          shared-key: workspace-tests-${{ matrix.os }}
           save-if: false
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Warm build (base, verbose)
-        shell: bash
-        run: $BUILD --cargo-verbose
-      - name: Timed base
-        shell: bash
-        run: cargo clean $WS && rm nextest-archive.tar.zst && echo "PROBE-START base" && $BUILD && echo "PROBE-END base"
-      - name: Variant environment
+      - name: Index and cache state
         shell: bash
         run: |
-          if [[ "${{ matrix.variant }}" == lld ]]; then
-            echo 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe' >> "$GITHUB_ENV"
-          else
-            echo "CARGO_TARGET_DIR=$DEV_DRIVE/target" >> "$GITHUB_ENV"
-          fi
-      - name: Warm build (variant)
+          echo "cache-hit=${{ steps.cache.outputs.cache-hit }} CARGO_HOME=${CARGO_HOME:-unset}"
+          du -sh ~/.cargo/registry/index ~/.cargo/registry/cache 2>&1 || true
+          cargo -V; cargo config get --format json-value registries 2>/dev/null || true
+      - name: Fetch, first
+        if: matrix.mode == 'fetch-then-offline'
         shell: bash
-        run: rm nextest-archive.tar.zst && $BUILD
-      - name: Timed variant
+        run: time cargo fetch --locked -v
+      - name: Fetch, second
+        if: matrix.mode == 'fetch-then-offline'
         shell: bash
-        run: >-
-          cargo clean $WS && rm nextest-archive.tar.zst && echo "PROBE-START ${{ matrix.variant }}"
-          && $BUILD && echo "PROBE-END ${{ matrix.variant }}"
-          && "${CARGO_TARGET_DIR:-target}/debug/rho.exe" --version
+        run: time cargo fetch --locked
+      - name: Offline build
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: echo "PROBE-START" && $BUILD && echo "PROBE-END"
