@@ -185,10 +185,8 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         arguments: Vec::new(),
     };
     let current = Config {
-        provider: "openai".into(),
-        model: "changed".into(),
         permission_mode: crate::permission::PermissionMode::Plan,
-        ..Config::default()
+        ..Config::with_model("openai", "changed", "api-key")
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
 
@@ -345,11 +343,7 @@ fn frozen_cursor_plan_loads_and_asks_to_plan_again() {
 // Owner: delegated agent binding
 #[test]
 fn bind_keeps_web_search_ceiling_when_search_is_currently_off() {
-    let mut host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
-        ..Config::default()
-    };
+    let mut host = Config::with_model("openai", "gpt-5.5", "api-key");
     host.web_search.mode = crate::config::WebSearchMode::Off;
     let available = capability_set(&["read_file", "web_search"]);
     let bound = AgentBinder::bind(
@@ -539,11 +533,9 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
 #[test]
 fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() {
     let host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
         model_aliases: aliases(&[("deep", "anthropic/claude-opus-4-8")]),
         permission_mode: crate::permission::PermissionMode::Plan,
-        ..Config::default()
+        ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
     let bound = AgentBinder::bind(
         claude_definition(ModelPolicy::Select(ModelSelection {
@@ -754,12 +746,7 @@ fn artifact_identity_stamps_bound_reasoning_onto_starting_status() {
 // Owner: agent binding
 #[test]
 fn provider_without_auth_keeps_compatible_host_auth() {
-    let host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     let bound = AgentBinder::bind_with_credentials(
         definition_with_model(ModelPolicy::Prefer(ModelSelection {
             provider: Some("xai".into()),
@@ -786,12 +773,7 @@ fn provider_without_auth_keeps_compatible_host_auth() {
 // Owner: agent binding
 #[test]
 fn explicit_auth_pin_overrides_host_auth() {
-    let host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     let bound = AgentBinder::bind_with_credentials(
         definition_with_model(ModelPolicy::Select(ModelSelection {
             provider: Some("xai".into()),
@@ -842,11 +824,8 @@ fn provider_switch_without_auth_uses_available_host_credentials() {
         return;
     }
     let host = Config {
-        provider: "openai-codex".into(),
-        model: "gpt-5.5".into(),
-        auth: "codex".into(),
         model_aliases: aliases(&[("grok", "xai/grok-4.5")]),
-        ..Config::default()
+        ..Config::with_model("openai-codex", "gpt-5.5", "codex")
     };
     let cases: &[(&str, &[&str], &str)] = &[
         (
@@ -912,11 +891,8 @@ fn bound_agent_prompt_model_reflects_model_policy() {
     use crate::model_identity::PromptModel;
 
     let host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
-        auth: "api-key".into(),
         model_aliases: aliases(&[("fast", "xai/grok-4.5"), ("bare", "gpt-5.6-sol")]),
-        ..Config::default()
+        ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
 
     let policies = [
@@ -1105,11 +1081,8 @@ fn delegated_fast_mode_follows_definition_not_parent() {
     ];
     for (index, (definition, parent_fast, expected)) in cases.into_iter().enumerate() {
         let host = Config {
-            provider: "openai-codex".into(),
-            model: "gpt-5.6-sol".into(),
-            auth: "codex".into(),
             fast_mode: parent_fast,
-            ..Config::default()
+            ..Config::with_model("openai-codex", "gpt-5.6-sol", "codex")
         };
         let result = AgentBinder::bind_with_credentials(
             definition,

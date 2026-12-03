@@ -78,11 +78,22 @@ impl Config {
     /// API key.
     #[cfg(test)]
     pub(crate) fn with_test_model() -> Self {
+        Self::with_model("openai", "gpt-5.5", "api-key")
+    }
+
+    /// The default config with `provider`'s `model` on `auth`, filled in
+    /// rather than chosen, as the conversation model.
+    #[cfg(test)]
+    pub(crate) fn with_model(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        auth: impl Into<String>,
+    ) -> Self {
         let mut config = Self::default();
         config.set_conversation_model(
-            "openai".into(),
-            "gpt-5.5".into(),
-            "api-key".into(),
+            provider.into(),
+            model.into(),
+            auth.into(),
             AuthOrigin::Inferred,
         );
         config

@@ -13,11 +13,7 @@ use crate::{
 };
 
 fn config() -> Config {
-    Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    }
+    Config::with_model("test", "model", "none")
 }
 
 /// How a test's turn ends, its model never answering.

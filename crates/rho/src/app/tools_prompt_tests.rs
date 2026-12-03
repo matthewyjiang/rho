@@ -190,11 +190,7 @@ async fn the_advisor_receives_the_executor_system_prompt() {
 #[tokio::test]
 async fn the_assembled_prompt_names_the_bound_model() {
     let cwd = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "openai".into(),
-        model: "gpt-5.6-sol".into(),
-        ..Config::with_test_model()
-    };
+    let config = Config::with_model("openai", "gpt-5.6-sol", "api-key");
 
     let (_, prompt) = assemble(&config, cwd.path()).await;
 

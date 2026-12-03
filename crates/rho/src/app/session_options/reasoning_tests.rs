@@ -3,14 +3,10 @@ use rho_protocol as wire;
 use rho_providers::reasoning::ReasoningLevel;
 
 use super::reasoning_options;
-use crate::config::Config;
+use crate::config::{provider_default_auth, Config};
 
 fn config(provider: &str, model: &str) -> Config {
-    Config {
-        provider: provider.into(),
-        model: model.into(),
-        ..Config::default()
-    }
+    Config::with_model(provider, model, provider_default_auth(provider))
 }
 
 // Covers: a model the catalog does not know offers every level at the

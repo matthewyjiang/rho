@@ -8,12 +8,7 @@ use {crate::config::Config, rho_providers::providers::ProviderBuildOptions};
 // Owner: sdk config bootstrap
 #[test]
 fn passes_configured_ollama_base_to_provider_build_options() {
-    let mut config = Config {
-        provider: "ollama".into(),
-        model: "local-model".into(),
-        auth: "none".into(),
-        ..Config::default()
-    };
+    let mut config = Config::with_model("ollama", "local-model", "none");
     config
         .providers
         .set_endpoint("ollama", "http://ollama.internal:22000/v1")

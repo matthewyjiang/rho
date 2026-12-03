@@ -28,12 +28,7 @@ async fn a_renewal_that_finds_no_credentials_rereads_other_processes_logins_next
     // A provider nothing in the test home signs in to, for a client whose
     // environment holds no key either and names its own store, whatever
     // store another test left this process with.
-    let config = Config {
-        provider: "minimax".into(),
-        model: "unsigned".into(),
-        auth: "minimax-api-key".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("minimax", "unsigned", "minimax-api-key");
     let mut build = test_build(&config, root.path());
     build.host.environment =
         SessionEnvironment::new(Ambient::Client(Arc::new(BTreeMap::from([(

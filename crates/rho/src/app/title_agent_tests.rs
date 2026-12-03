@@ -95,12 +95,11 @@ const TITLE: &str = "Migrate billing tables to ledger";
 impl Fixture {
     async fn new() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut config = Config {
-            provider: "titlehost".into(),
-            model: "local-model".into(),
-            auth: rho_providers::provider::KEYLESS_AUTH.into(),
-            ..Config::default()
-        };
+        let mut config = Config::with_model(
+            "titlehost",
+            "local-model",
+            rho_providers::provider::KEYLESS_AUTH,
+        );
         config
             .providers
             .set_endpoint(

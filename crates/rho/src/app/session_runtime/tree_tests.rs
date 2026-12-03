@@ -48,11 +48,7 @@ fn leaf(runtime: &SessionRuntime) -> Option<NodeId> {
 #[tokio::test]
 async fn selecting_a_node_moves_the_model_conversation_and_the_leaf_to_it() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     let add = |runtime: &mut SessionRuntime, text: &str| {
         runtime
@@ -114,11 +110,7 @@ async fn selecting_a_node_moves_the_model_conversation_and_the_leaf_to_it() {
 #[tokio::test]
 async fn each_checkpoint_lists_on_the_row_its_turn_started_on() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     let save = |runtime: &mut SessionRuntime, display: Message| {

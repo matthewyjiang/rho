@@ -136,10 +136,8 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
         ),
     ];
     let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "model", "none")
     };
     for (label, approvals, expected) in cases {
         let root = tempfile::tempdir().unwrap();

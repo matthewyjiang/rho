@@ -10,12 +10,7 @@ use crate::{
 };
 
 fn draft(provider: &str, model: &str, auth: &str) -> DraftOptions {
-    let config = Config {
-        provider: provider.into(),
-        model: model.into(),
-        auth: auth.into(),
-        ..Config::default()
-    };
+    let config = Config::with_model(provider, model, auth);
     DraftOptions::new(
         config,
         vec!["xai-oauth".into(), "codex".into()],
@@ -130,13 +125,8 @@ fn a_draft_on_an_auth_nothing_chose_follows_the_credentials() {
         ),
     ];
     for (case, auth_origin, pick, [before, after], expected) in cases {
-        let config = Config {
-            provider: "xai".into(),
-            model: "grok-4.7".into(),
-            auth: key.into(),
-            auth_origin,
-            ..Config::default()
-        };
+        let mut config = Config::default();
+        config.set_conversation_model("xai".into(), "grok-4.7".into(), key.into(), auth_origin);
         let mut draft = DraftOptions::new(config, auths(before), Vec::new(), Vec::new());
         if pick {
             draft
@@ -180,12 +170,9 @@ fn refused_settings_leave_the_draft_unchanged() {
 /// `config.toml` with `model`, `reasoning`, and `permission_mode`.
 fn file(model: &str, reasoning: rho_sdk::ReasoningLevel, mode: PermissionMode) -> Arc<Config> {
     Arc::new(Config {
-        provider: "openai-codex".into(),
-        model: model.into(),
-        auth: "codex".into(),
         reasoning,
         permission_mode: mode,
-        ..Config::default()
+        ..Config::with_model("openai-codex", model, "codex")
     })
 }
 

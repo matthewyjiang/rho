@@ -36,10 +36,7 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         ]
     );
 
-    let active = Config {
-        provider: "ollama".into(),
-        ..Default::default()
-    };
+    let active = Config::with_model("ollama", "local-model", "none");
     assert_endpoint_then_binaries(&active, &active.provider, "ollama");
 
     let mut configured = Config::default();

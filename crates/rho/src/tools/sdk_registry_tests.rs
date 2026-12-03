@@ -690,9 +690,8 @@ fn advisor_registration_toggles_without_rebuilding_the_tool_set() {
 #[test]
 fn auto_edit_tool_constructs_the_preferred_provider_format() {
     let config = Config {
-        provider: "anthropic".into(),
         edit_tool: crate::config::EditTool::Auto,
-        ..Config::default()
+        ..Config::with_model("anthropic", "claude-opus-4-8", "anthropic-api-key")
     };
     let tools = AppToolSet::new(
         &config,

@@ -62,11 +62,7 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
     session
         .append_message(Message::user_text("retained conversation"))
         .unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "next".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "next", "none");
     let diagnostics = RuntimeDiagnostics::new(&config);
     let advisor = AdvisorSessionStore::new();
     advisor.bind_session(session.clone());

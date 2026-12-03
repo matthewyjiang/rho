@@ -139,10 +139,8 @@ fn ended_as(ended: &anyhow::Result<TurnOutcome>) -> &'static str {
 #[tokio::test]
 async fn the_plan_handoff_follows_the_decision_and_the_turn() {
     let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "model", "none")
     };
     let approve = || PlanExitDecision::approve(PermissionMode::AllowEdits);
     let cases = [
