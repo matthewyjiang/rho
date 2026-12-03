@@ -1,8 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{next_target, parent_notice, ParentWait};
+use crate::tui::agent_rail::SubagentAttachTarget;
 use crate::tui::attachment::ParentNotice;
-use crate::tui::subagent_panel::SubagentAttachTarget;
 
 fn target(run_id: &str) -> SubagentAttachTarget {
     SubagentAttachTarget {

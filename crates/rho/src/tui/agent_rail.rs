@@ -1,3 +1,6 @@
+//! The agent rail: one row per child of the followed session, a subagent
+//! run or a session it started, under the activity spinner.
+
 use std::time::Duration;
 
 use ratatui::{
@@ -21,7 +24,7 @@ const OPEN_ATTACH_PICKER_ID: &str = "/attach";
 /// One row of the agent rail: a subagent run, or a session the followed
 /// session started.
 #[derive(Clone, Debug, PartialEq)]
-struct RunningSubagent {
+struct AgentRow {
     /// The run's id, or the session's.
     id: String,
     title: Option<String>,
@@ -32,7 +35,7 @@ struct RunningSubagent {
     child: RailChild,
 }
 
-impl RunningSubagent {
+impl AgentRow {
     /// The agent the row names, if any.
     fn agent(&self) -> Option<&str> {
         match &self.child {
@@ -117,16 +120,16 @@ pub(super) struct SubagentAttachTarget {
     pub(super) agent_id: String,
 }
 
-/// Pointer hit on the subagent rail: attach one run, follow a session the
+/// Pointer hit on the agent rail: attach one run, follow a session the
 /// followed session started, or open `/attach`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum SubagentPointerTarget {
+pub(super) enum AgentRailTarget {
     Run(SubagentAttachTarget),
     Session(SessionId),
     OpenAttachPicker,
 }
 
-impl SubagentPointerTarget {
+impl AgentRailTarget {
     pub(super) fn pointer_id(&self) -> &str {
         match self {
             Self::Run(target) => target.run_id.as_str(),
@@ -137,14 +140,14 @@ impl SubagentPointerTarget {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct SubagentPanel {
-    rail: StackedRail<RunningSubagent>,
+pub(super) struct AgentRail {
+    rail: StackedRail<AgentRow>,
     /// The rows of the runs, then of the sessions, last shown.
-    runs: Vec<RunningSubagent>,
-    sessions: Vec<RunningSubagent>,
+    runs: Vec<AgentRow>,
+    sessions: Vec<AgentRow>,
 }
 
-impl Default for SubagentPanel {
+impl Default for AgentRail {
     fn default() -> Self {
         Self {
             rail: StackedRail::new(RailPointerPolicy::LiveAndOverflow {
@@ -156,13 +159,16 @@ impl Default for SubagentPanel {
     }
 }
 
-impl SubagentPanel {
+impl AgentRail {
     /// Shows `snapshots`, the runs, before the sessions it shows; returns
     /// whether the rows changed.
-    pub(super) fn ingest(&mut self, snapshots: Vec<crate::tools::agent::SubagentSnapshot>) -> bool {
+    pub(super) fn ingest_runs(
+        &mut self,
+        snapshots: Vec<crate::tools::agent::SubagentSnapshot>,
+    ) -> bool {
         self.runs = snapshots
             .into_iter()
-            .map(|snapshot| RunningSubagent {
+            .map(|snapshot| AgentRow {
                 id: snapshot.id,
                 title: snapshot.title,
                 state: snapshot.status.state.into(),
@@ -182,7 +188,7 @@ impl SubagentPanel {
     pub(super) fn ingest_sessions(&mut self, sessions: Vec<StartedSession>) -> bool {
         self.sessions = sessions
             .into_iter()
-            .map(|started| RunningSubagent {
+            .map(|started| AgentRow {
                 id: started.session.as_str().to_owned(),
                 title: Some(started.title),
                 state: started.state,
@@ -222,17 +228,17 @@ impl SubagentPanel {
         self.rail.clear_pressed();
     }
 
-    /// Returns whether the hovered run changed.
-    pub(super) fn set_hovered(&mut self, run_id: Option<&str>) -> bool {
-        self.rail.set_hovered(run_id)
+    /// Returns whether the hovered row changed.
+    pub(super) fn set_hovered(&mut self, row_id: Option<&str>) -> bool {
+        self.rail.set_hovered(row_id)
     }
 
-    /// Returns whether the pressed run changed.
-    pub(super) fn set_pressed(&mut self, run_id: Option<&str>) -> bool {
-        self.rail.set_pressed(run_id)
+    /// Returns whether the pressed row changed.
+    pub(super) fn set_pressed(&mut self, row_id: Option<&str>) -> bool {
+        self.rail.set_pressed(row_id)
     }
 
-    pub(super) fn pressed_run_id(&self) -> Option<&str> {
+    pub(super) fn pressed_row_id(&self) -> Option<&str> {
         self.rail.pressed_id()
     }
 
@@ -263,24 +269,20 @@ impl SubagentPanel {
         area: Rect,
         column: u16,
         row: u16,
-    ) -> Option<SubagentPointerTarget> {
+    ) -> Option<AgentRailTarget> {
         match self.rail.hit_at(area, column, row)? {
-            RailHit::Overflow => Some(SubagentPointerTarget::OpenAttachPicker),
-            RailHit::Item(run_id) => self
+            RailHit::Overflow => Some(AgentRailTarget::OpenAttachPicker),
+            RailHit::Item(row_id) => self
                 .rail
                 .items()
                 .iter()
-                .find(|agent| agent.id == run_id)
+                .find(|agent| agent.id == row_id)
                 .map(|agent| match &agent.child {
-                    RailChild::Run { agent_id, .. } => {
-                        SubagentPointerTarget::Run(SubagentAttachTarget {
-                            run_id: agent.id.clone(),
-                            agent_id: agent_id.clone(),
-                        })
-                    }
-                    RailChild::Session { session, .. } => {
-                        SubagentPointerTarget::Session(session.clone())
-                    }
+                    RailChild::Run { agent_id, .. } => AgentRailTarget::Run(SubagentAttachTarget {
+                        run_id: agent.id.clone(),
+                        agent_id: agent_id.clone(),
+                    }),
+                    RailChild::Session { session, .. } => AgentRailTarget::Session(session.clone()),
                 }),
         }
     }
@@ -325,7 +327,7 @@ impl SubagentPanel {
     }
 }
 
-impl RailItem for RunningSubagent {
+impl RailItem for AgentRow {
     fn id(&self) -> &str {
         &self.id
     }
@@ -340,7 +342,7 @@ impl RailItem for RunningSubagent {
 }
 
 fn agent_line(
-    agent: &RunningSubagent,
+    agent: &AgentRow,
     activity_text: String,
     activity_style: ratatui::style::Style,
     connector: &'static str,
@@ -400,7 +402,7 @@ fn overflow_line(
     .into_line(width)
 }
 
-fn rail_identity(agent: &RunningSubagent, row_style: ratatui::style::Style) -> Vec<Span<'static>> {
+fn rail_identity(agent: &AgentRow, row_style: ratatui::style::Style) -> Vec<Span<'static>> {
     let mut identity = vec![Span::styled(
         activity::AGENT_GLYPH,
         Theme::text_strong().patch(row_style),
@@ -423,7 +425,7 @@ fn rail_identity(agent: &RunningSubagent, row_style: ratatui::style::Style) -> V
     identity
 }
 
-fn agent_activity(agent: &RunningSubagent) -> (String, ratatui::style::Style) {
+fn agent_activity(agent: &AgentRow) -> (String, ratatui::style::Style) {
     match agent.state {
         RailState::Queued => ("queued".into(), Theme::text()),
         RailState::Starting => ("starting".into(), Theme::text()),
@@ -440,5 +442,5 @@ fn agent_activity(agent: &RunningSubagent) -> (String, ratatui::style::Style) {
 }
 
 #[cfg(test)]
-#[path = "subagent_panel_tests.rs"]
+#[path = "agent_rail_tests.rs"]
 mod tests;

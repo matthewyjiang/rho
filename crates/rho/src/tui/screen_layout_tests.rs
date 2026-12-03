@@ -9,7 +9,7 @@ use super::{
 
 /// Lay the stacked bands out below a fixed history panel, mirroring the
 /// `y`-walk in `build_screen_layout` without standing up a whole `App`.
-fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> ScreenLayout {
+fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> ScreenLayout {
     const WIDTH: u16 = 80;
     let history = Rect::new(0, 0, WIDTH, 4);
     let mut y = history.bottom();
@@ -18,7 +18,7 @@ fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> Scr
         y += height;
         rect
     };
-    let subagents = place(subagents);
+    let agents = place(agents);
     let processes = place(processes);
     let workflows = place(0);
     let pending_input = place(pending);
@@ -30,7 +30,7 @@ fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> Scr
         activity_gap: None,
         activity_rail: None,
         jump_to_bottom: None,
-        subagents,
+        agents,
         processes,
         workflows,
         pending_input,
@@ -177,14 +177,14 @@ fn interactive_split_follows_claim_priority() {
         budget: 8,
         composer_lines: 3,
         desired_pending: 5,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(split.composer, 1);
     assert_eq!(split.pending_input, 2);
-    assert_eq!(split.subagents, 2);
+    assert_eq!(split.agents, 2);
     assert_eq!(split.processes, 2);
     assert_eq!(split.history, 1);
 
@@ -192,14 +192,14 @@ fn interactive_split_follows_claim_priority() {
         budget: 10,
         composer_lines: 1,
         desired_pending: 5,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(grown.composer, 1);
     assert_eq!(grown.pending_input, 4);
-    assert_eq!(grown.subagents, 2);
+    assert_eq!(grown.agents, 2);
     assert_eq!(grown.processes, 2);
     assert_eq!(grown.history, 1);
 
@@ -207,14 +207,14 @@ fn interactive_split_follows_claim_priority() {
         budget: 4,
         composer_lines: 2,
         desired_pending: 3,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(starved.composer, 1);
     assert_eq!(starved.pending_input, 2);
-    assert_eq!(starved.subagents, 0);
+    assert_eq!(starved.agents, 0);
     assert_eq!(starved.processes, 0);
     assert_eq!(starved.history, 1);
 }
@@ -224,18 +224,17 @@ fn interactive_split_follows_claim_priority() {
 // Owner: pure layout
 #[test]
 fn rail_connectors_ignore_the_pending_input_band() {
-    let layout = layout_with_band_heights(
-        /*subagents*/ 1, /*processes*/ 1, /*pending*/ 2,
-    );
-    assert!(layout.rail_continues_below(StackedBand::Subagents));
+    let layout =
+        layout_with_band_heights(/*agents*/ 1, /*processes*/ 1, /*pending*/ 2);
+    assert!(layout.rail_continues_below(StackedBand::Agents));
     assert!(!layout.rail_continues_below(StackedBand::Processes));
 
-    // Processes hidden: the subagent rail is now the last rail even though
+    // Processes hidden: the agent rail is now the last rail even though
     // pending input still paints below it.
     let no_processes = layout_with_band_heights(1, 0, 2);
-    assert!(!no_processes.rail_continues_below(StackedBand::Subagents));
+    assert!(!no_processes.rail_continues_below(StackedBand::Agents));
 
     let no_pending = layout_with_band_heights(1, 1, 0);
-    assert!(no_pending.rail_continues_below(StackedBand::Subagents));
+    assert!(no_pending.rail_continues_below(StackedBand::Agents));
     assert!(!no_pending.rail_continues_below(StackedBand::Processes));
 }

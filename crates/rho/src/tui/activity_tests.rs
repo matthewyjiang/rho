@@ -146,9 +146,9 @@ fn responding_parent() -> (ActivityPhase, Option<ProviderRetryHint>) {
     (ActivityPhase::Responding, None)
 }
 
-fn counts(subagent_count: usize, job_count: usize) -> BackgroundCounts {
+fn counts(agent_count: usize, job_count: usize) -> BackgroundCounts {
     BackgroundCounts {
-        subagent_count,
+        agent_count,
         job_count,
         workflow_count: 0,
     }

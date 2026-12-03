@@ -157,7 +157,7 @@ pub(super) enum DaemonView {
     HooksNotReloaded(String),
     /// What the interactive login the TUI started in the daemon did.
     Login(LoginUpdate),
-    /// The daemon's jobs, asked for to refresh the subagent rail.
+    /// The daemon's jobs, asked for to refresh the rails.
     Jobs(Result<Vec<rho_protocol::JobSummary>, String>),
     /// The session's processes, asked for to refresh the process rail, and
     /// the output `asked` for the peek view.

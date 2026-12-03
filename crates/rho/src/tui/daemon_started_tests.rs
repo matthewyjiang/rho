@@ -7,7 +7,7 @@ use rho_protocol::{
 };
 
 use super::started_session;
-use crate::tui::subagent_panel::RailState;
+use crate::tui::agent_rail::RailState;
 
 const NOW: u64 = 1_000;
 

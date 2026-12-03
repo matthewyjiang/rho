@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
 use rho_protocol::SessionId;
 
-use super::{RailState, StartedSession, SubagentPanel, SubagentPointerTarget};
+use super::{AgentRail, AgentRailTarget, RailState, StartedSession};
 use crate::{
     subagent::{RunState, RunStatus},
     tools::agent::SubagentSnapshot,
@@ -28,43 +28,43 @@ fn snapshot(id: &str, agent_id: &str, state: RunState, elapsed_seconds: u64) -> 
 }
 
 // Covers: spinner agent count ignores finished, undelivered rows.
-// Owner: pure unit (subagent count)
+// Owner: pure unit (agent count)
 #[test]
 fn count_excludes_finished_rows() {
-    let mut panel = SubagentPanel::default();
-    panel.ingest(vec![
+    let mut rail = AgentRail::default();
+    rail.ingest_runs(vec![
         snapshot("live01", "worker", RunState::Running, 2),
         snapshot("done01", "explorer", RunState::Running, 3),
     ]);
-    panel.ingest(vec![
+    rail.ingest_runs(vec![
         snapshot("live01", "worker", RunState::Running, 2),
         snapshot("done01", "explorer", RunState::Error, 3),
     ]);
-    assert_eq!(panel.count(), 1);
-    assert_eq!(panel.desired_height(), 2);
-    assert!(panel.candidates().iter().all(|c| c.run_id == "live01"));
+    assert_eq!(rail.count(), 1);
+    assert_eq!(rail.desired_height(), 2);
+    assert!(rail.candidates().iter().all(|c| c.run_id == "live01"));
 }
 
 // Covers: overflow rows collapse into one summary row that opens the attach picker.
 // Owner: pure unit (overflow pointer)
 #[test]
 fn subagent_overflow_summary_opens_attach_picker() {
-    let mut panel = SubagentPanel::default();
-    panel.ingest(vec![
+    let mut rail = AgentRail::default();
+    rail.ingest_runs(vec![
         snapshot("aa0001", "worker", RunState::Running, 1),
         snapshot("aa0002", "explorer", RunState::Running, 1),
         snapshot("aa0003", "reviewer", RunState::Running, 1),
     ]);
-    assert_eq!(panel.lines(80, 8, "attach", false).len(), 2);
+    assert_eq!(rail.lines(80, 8, "attach", false).len(), 2);
 
     let area = Rect::new(0, 0, 80, 2);
     assert_eq!(
-        panel.attach_target_at(area, 1, 1),
-        Some(SubagentPointerTarget::OpenAttachPicker)
+        rail.attach_target_at(area, 1, 1),
+        Some(AgentRailTarget::OpenAttachPicker)
     );
     assert!(matches!(
-        panel.attach_target_at(area, 1, 0),
-        Some(SubagentPointerTarget::Run(_))
+        rail.attach_target_at(area, 1, 0),
+        Some(AgentRailTarget::Run(_))
     ));
 }
 
@@ -72,12 +72,12 @@ fn subagent_overflow_summary_opens_attach_picker() {
 // Owner: pure unit (attach gating)
 #[test]
 fn finished_subagent_rows_are_not_clickable() {
-    let mut panel = SubagentPanel::default();
-    panel.ingest(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
-    panel.ingest(vec![snapshot("aa0001", "worker", RunState::Ok, 4)]);
+    let mut rail = AgentRail::default();
+    rail.ingest_runs(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
+    rail.ingest_runs(vec![snapshot("aa0001", "worker", RunState::Ok, 4)]);
     let area = Rect::new(0, 0, 80, 1);
-    assert_eq!(panel.attach_target_at(area, 1, 0), None);
-    assert!(panel.candidates().is_empty());
+    assert_eq!(rail.attach_target_at(area, 1, 0), None);
+    assert!(rail.candidates().is_empty());
 }
 
 // Covers: a session the followed session started is a rail row after the
@@ -95,29 +95,28 @@ fn a_started_session_is_an_agent_rail_row() {
         state,
         elapsed: Some(Duration::from_secs(2)),
     };
-    let mut panel = SubagentPanel::default();
-    panel.ingest(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
+    let mut rail = AgentRail::default();
+    rail.ingest_runs(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
     let area = Rect::new(0, 0, 80, 2);
-    let seen = |panel: &mut SubagentPanel, state| {
-        panel.ingest_sessions(vec![started(state)]);
+    let seen = |rail: &mut AgentRail, state| {
+        rail.ingest_sessions(vec![started(state)]);
         (
-            panel.count(),
-            panel.attach_target_at(area, 1, 1),
-            panel
-                .candidates()
+            rail.count(),
+            rail.attach_target_at(area, 1, 1),
+            rail.candidates()
                 .into_iter()
                 .map(|candidate| candidate.run_id)
                 .collect::<Vec<_>>(),
         )
     };
-    let followed = Some(SubagentPointerTarget::Session(session.clone()));
+    let followed = Some(AgentRailTarget::Session(session.clone()));
     let runs = vec!["aa0001".to_owned()];
 
     assert_eq!(
         [
-            seen(&mut panel, RailState::Working),
-            seen(&mut panel, RailState::NeedsInput),
-            seen(&mut panel, RailState::Idle),
+            seen(&mut rail, RailState::Working),
+            seen(&mut rail, RailState::NeedsInput),
+            seen(&mut rail, RailState::Idle),
         ],
         [
             (2, followed.clone(), runs.clone()),

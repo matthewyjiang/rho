@@ -25,7 +25,7 @@ pub(super) fn tree_connector(is_last: bool) -> &'static str {
     }
 }
 
-/// Visible stacked rows shared by the subagent and process rails.
+/// Visible stacked rows shared by the agent and process rails.
 pub(super) const MAX_VISIBLE_RAIL_ROWS: usize = 2;
 
 /// Agent-row identity prefix (glyph + space).
@@ -256,18 +256,18 @@ impl ProviderRetryHint {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BackgroundCounts {
-    pub(super) subagent_count: usize,
+    pub(super) agent_count: usize,
     pub(super) job_count: usize,
     pub(super) workflow_count: usize,
 }
 
 impl BackgroundCounts {
     fn is_empty(self) -> bool {
-        self.subagent_count == 0 && self.job_count == 0 && self.workflow_count == 0
+        self.agent_count == 0 && self.job_count == 0 && self.workflow_count == 0
     }
 
     fn nonzero(self) -> impl Iterator<Item = usize> {
-        [self.subagent_count, self.job_count, self.workflow_count]
+        [self.agent_count, self.job_count, self.workflow_count]
             .into_iter()
             .filter(|count| *count > 0)
     }
@@ -364,11 +364,11 @@ fn background_only_rungs(spinner: &str, counts: BackgroundCounts) -> Vec<String>
             format!("{spinner} {compact}"),
             spinner.into(),
         ]
-    } else if counts.subagent_count > 0 {
+    } else if counts.agent_count > 0 {
         vec![
             format!("{spinner} {wide} working"),
             format!("{spinner} {wide}"),
-            format!("{spinner} {}", counts.subagent_count),
+            format!("{spinner} {}", counts.agent_count),
             spinner.into(),
         ]
     } else {
@@ -383,7 +383,7 @@ fn background_only_rungs(spinner: &str, counts: BackgroundCounts) -> Vec<String>
 
 fn background_wide(counts: BackgroundCounts) -> String {
     [
-        (counts.subagent_count, "agent", "agents"),
+        (counts.agent_count, "agent", "agents"),
         (counts.job_count, "job", "jobs"),
         (counts.workflow_count, "workflow", "workflows"),
     ]

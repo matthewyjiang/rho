@@ -43,11 +43,11 @@ impl App {
             composer_line_count: composer.lines.len(),
             command_line_count: palette.lines.len(),
             desired_pending: self.pending_input_height(),
-            desired_subagents: self.subagent_panel.desired_height(),
+            desired_agents: self.agent_rail.desired_height(),
             desired_processes: self.process_panel.desired_height(),
             desired_workflows: self.workflow_panel.desired_height(),
             activity_floor: usize::from(
-                self.subagent_panel.is_active()
+                self.agent_rail.is_active()
                     || self.process_panel.is_active()
                     || self.workflow_panel.is_active(),
             ),

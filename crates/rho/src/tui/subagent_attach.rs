@@ -5,9 +5,9 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 
 use super::{
+    agent_rail::SubagentAttachTarget,
     attachment::{AttachInput, AttachmentApp, AttachmentDisplaySettings, ParentNotice},
     exclusive_screen::ExclusiveOccupant,
-    subagent_panel::SubagentAttachTarget,
     App, ComposerMode,
 };
 
@@ -174,7 +174,7 @@ impl App {
 
     fn cycle_attachment_view(&mut self, delta: isize) {
         let targets = self
-            .subagent_panel
+            .agent_rail
             .candidates()
             .into_iter()
             .map(|candidate| SubagentAttachTarget {
