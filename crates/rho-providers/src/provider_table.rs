@@ -126,7 +126,7 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         catalog_lookup: CatalogLookupMode::Slug,
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: None,
+        default_model: Some("gpt-6.2-astra"),
     },
     ProviderDescriptor {
         id: ProviderId::OpenAiCodex,
@@ -399,16 +399,16 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
             catalog_construction: CatalogConstruction::Runtime,
         },
         name: "meta",
-        display_name: "Meta Model API",
+        display_name: "Meta",
         auth_modes: &[
             AuthMode {
                 id: "meta-api-key",
-                login_label: "Meta Model API key",
+                login_label: "Meta API key",
                 auth_kind: ProviderAuthKind::ApiKey {
                     env_var: "MODEL_API_KEY",
                     account: META_API_KEY_ACCOUNT,
-                    entry_label: "Meta Model API key",
-                    missing_message: "missing Meta Model API key; run /login meta-api-key in the TUI or set MODEL_API_KEY as a CI/dev override",
+                    entry_label: "Meta API key",
+                    missing_message: "missing Meta API key; run /login meta-api-key in the TUI or set MODEL_API_KEY as a CI/dev override",
                 },
             },
             AuthMode {

@@ -59,11 +59,27 @@ pub(super) fn repository() -> ConfigRepository {
 pub(super) async fn list(params: AuthListParams) -> Result<AuthListResponse, RpcError> {
     let credentials = client_credentials(&params.environment)?;
     let (_, signed_in) = config_and_auths(credentials).await?;
-    let auths = catalog::login_targets()
+    Ok(AuthListResponse {
+        auths: offered(&signed_in),
+    })
+}
+
+/// Every profile `rho/auth/list` offers, given the auths `signed_in`.
+pub(super) fn offered(signed_in: &[String]) -> Vec<AuthSummary> {
+    catalog::login_targets()
         .into_iter()
-        .filter_map(|target| summary(target, &signed_in))
-        .collect();
-    Ok(AuthListResponse { auths })
+        .filter_map(|target| summary(target, signed_in))
+        .collect()
+}
+
+/// How a client signs in to `auth`: `None` for a profile that takes no
+/// credential, or one rho does not know.
+pub(super) fn kind(auth: &str) -> Option<AuthKind> {
+    match ProviderAuthentication::method(auth).ok()? {
+        AuthenticationMethod::None => None,
+        AuthenticationMethod::ApiKey { .. } => Some(AuthKind::ApiKey),
+        AuthenticationMethod::Interactive { .. } => Some(AuthKind::Login),
+    }
 }
 
 /// The daemon's config, with the credential store it selects opened, and
@@ -87,11 +103,7 @@ pub(super) async fn config_and_auths(
 /// `target` as `rho/auth/list` reports it, given the auths `signed_in`;
 /// `None` for one that takes no credential.
 fn summary(target: LoginTarget, signed_in: &[String]) -> Option<AuthSummary> {
-    let kind = match ProviderAuthentication::method(&target.auth).ok()? {
-        AuthenticationMethod::None => return None,
-        AuthenticationMethod::ApiKey { .. } => AuthKind::ApiKey,
-        AuthenticationMethod::Interactive { .. } => AuthKind::Login,
-    };
+    let kind = kind(&target.auth)?;
     let status = if signed_in.contains(&target.auth) {
         AuthStatus::SignedIn
     } else {
@@ -196,7 +208,7 @@ pub(super) async fn off_workers<T: Send + 'static>(
         .map_err(|error| {
             RpcError::new(
                 ErrorCode::InternalError,
-                format!("the credential write did not finish: {error}"),
+                format!("the blocking task did not finish: {error}"),
             )
         })
 }
