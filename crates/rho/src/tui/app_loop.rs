@@ -274,7 +274,7 @@ impl App {
             Err(event) => match event {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     self.clear_selections();
-                    self.subagent_panel.clear_pointer_state();
+                    self.agent_rail.clear_pointer_state();
                     self.process_panel.clear_pointer_state();
                     self.workflow_panel.clear_pointer_state();
                     self.handle_key(key, terminal).await?;
@@ -303,7 +303,7 @@ impl App {
                     self.input_ui.cancel_pointer_click_sequence();
                     self.input_ui.finalize_selection();
                     self.settle_side_composer_pointer();
-                    self.subagent_panel.clear_pointer_state();
+                    self.agent_rail.clear_pointer_state();
                     self.process_panel.clear_pointer_state();
                     self.workflow_panel.clear_pointer_state();
                 }
@@ -353,7 +353,7 @@ impl App {
         self.loading_active()
             || self.transcript_search_indexing()
             || self.exclusive_should_redraw(now)
-            || self.subagent_panel.is_active()
+            || self.agent_rail.is_active()
             || self.process_panel.is_active()
             || self.workflow_panel.is_active()
             || self
@@ -558,7 +558,7 @@ impl App {
     pub(super) fn activity_status(&self) -> Option<ActivityStatus> {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
-        // subagent rows are not an orphaned full-width strip.
+        // agent rows are not an orphaned full-width strip.
         let phase = match self.input_ui.composer() {
             ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
@@ -575,11 +575,11 @@ impl App {
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
-                subagent_count: self.subagent_panel.count(),
+                agent_count: self.agent_rail.count(),
                 job_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },
-            self.subagent_panel.is_active()
+            self.agent_rail.is_active()
                 || self.process_panel.is_active()
                 || self.workflow_panel.is_active(),
         )
@@ -598,7 +598,7 @@ impl App {
         self.clamp_panel_overlay_scroll(terminal);
         self.clear_selections();
         self.clear_hovered_copy_buttons();
-        self.subagent_panel.clear_pointer_state();
+        self.agent_rail.clear_pointer_state();
         self.process_panel.clear_pointer_state();
         self.workflow_panel.clear_pointer_state();
         self.hide_history_scrollbar();

@@ -228,8 +228,8 @@ impl App {
     /// Forgets the session the rails showed, for the one followed next.
     pub(super) fn reset_daemon_rail(&mut self) {
         self.daemon_rail = DaemonRail::default();
-        self.subagent_panel.ingest(Vec::new());
-        self.subagent_panel.ingest_sessions(Vec::new());
+        self.agent_rail.ingest_runs(Vec::new());
+        self.agent_rail.ingest_sessions(Vec::new());
         self.workflow_panel.ingest(Vec::new());
         self.process_panel.ingest(Vec::new());
     }

@@ -25,7 +25,7 @@ use crate::{
     tools::agent::SubagentSnapshot,
 };
 
-/// What the subagent rail remembers between job lists.
+/// What the agent rail remembers between job lists.
 #[derive(Default)]
 pub(super) struct SubagentRuns {
     /// Each run's artifact directory, resolved once.
@@ -101,7 +101,7 @@ impl App {
             })
             .collect();
         self.daemon_rail.subagents.shown.clone_from(&snapshots);
-        if self.subagent_panel.ingest(snapshots) {
+        if self.agent_rail.ingest_runs(snapshots) {
             self.refresh_attach_picker();
         }
     }
@@ -125,7 +125,7 @@ impl App {
         runs.delivered.insert(run.clone());
         runs.shown.retain(|shown| &shown.id != run);
         let shown = runs.shown.clone();
-        if self.subagent_panel.ingest(shown) {
+        if self.agent_rail.ingest_runs(shown) {
             self.refresh_attach_picker();
         }
     }

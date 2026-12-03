@@ -7,13 +7,13 @@ use rho_providers::credentials::CredentialStore;
 use crate::credential_store::AppCredentialStore;
 
 use super::{
+    agent_rail::AgentRail,
     app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi},
     clipboard::SystemClipboard,
     feed_image::picker_from_environment,
     palette::PaletteCaches,
     process_panel::ProcessPanel,
     statusline::StatusLine,
-    subagent_panel::SubagentPanel,
     workflow_panel::WorkflowPanel,
     App, StatusSource, StreamUi, TuiBootstrap, UsageUi,
 };
@@ -63,7 +63,7 @@ impl App {
             info,
             terminal_session: None,
             statusline,
-            subagent_panel: SubagentPanel::default(),
+            agent_rail: AgentRail::default(),
             process_panel: ProcessPanel::default(),
             workflow_panel: WorkflowPanel::default(),
             daemon_answers: Default::default(),

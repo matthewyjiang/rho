@@ -297,7 +297,7 @@ impl App {
             return Vec::new();
         }
         match band {
-            StackedBand::Subagents => self.subagent_panel.lines(
+            StackedBand::Agents => self.agent_rail.lines(
                 width,
                 height,
                 super::subagent_attach::ACTION_HINT,
@@ -326,7 +326,7 @@ impl App {
         height: usize,
     ) -> Option<(usize, super::activity::RailRowState)> {
         match band {
-            StackedBand::Subagents => self.subagent_panel.highlighted_row(height),
+            StackedBand::Agents => self.agent_rail.highlighted_row(height),
             StackedBand::Processes => self.process_panel.highlighted_row(height),
             StackedBand::Workflows => self.workflow_panel.highlighted_row(height),
             StackedBand::PendingInput => None,

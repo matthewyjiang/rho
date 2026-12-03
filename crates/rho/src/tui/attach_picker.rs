@@ -430,7 +430,7 @@ impl App {
         let agent_id = candidate_agent_id(&self.sync_attach_candidates(), run_id)
             .unwrap_or("agent")
             .to_owned();
-        self.activate_subagent_row(&super::subagent_panel::SubagentAttachTarget {
+        self.activate_subagent_row(&super::agent_rail::SubagentAttachTarget {
             run_id: run_id.to_owned(),
             agent_id,
         });
@@ -460,7 +460,7 @@ impl App {
     }
 
     fn sync_attach_candidates(&mut self) -> Vec<AttachCandidate> {
-        let live = self.subagent_panel.candidates();
+        let live = self.agent_rail.candidates();
         let live_ids = live
             .iter()
             .map(|candidate| candidate.run_id.clone())

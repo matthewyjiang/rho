@@ -68,7 +68,7 @@ fn claim_rows(remaining: &mut usize, desired: usize, floor: usize) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct InteractiveSplit {
     pending_input: usize,
-    subagents: usize,
+    agents: usize,
     processes: usize,
     workflows: usize,
     composer: usize,
@@ -81,7 +81,7 @@ struct InteractiveBudget {
     budget: usize,
     composer_lines: usize,
     desired_pending: usize,
-    desired_subagents: usize,
+    desired_agents: usize,
     desired_processes: usize,
     desired_workflows: usize,
     activity_floor: usize,
@@ -95,7 +95,7 @@ pub(super) struct ChromeRails {
     pub(super) composer_line_count: usize,
     pub(super) command_line_count: usize,
     pub(super) desired_pending: usize,
-    pub(super) desired_subagents: usize,
+    pub(super) desired_agents: usize,
     pub(super) desired_processes: usize,
     pub(super) desired_workflows: usize,
     pub(super) activity_floor: usize,
@@ -132,7 +132,7 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
         budget: interactive_budget,
         composer_lines: rails.composer_line_count,
         desired_pending: rails.desired_pending,
-        desired_subagents: rails.desired_subagents,
+        desired_agents: rails.desired_agents,
         desired_processes: rails.desired_processes,
         desired_workflows: rails.desired_workflows,
         activity_floor: rails.activity_floor,
@@ -148,12 +148,12 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
 ///
 /// This is deliberately not the paint order — that lives in [`StackedBand::ORDER`],
 /// which paints pending input *below* the rails. Pending input is allocated
-/// first so a busy subagent/process rail can never starve a queued prompt out
+/// first so a busy agent/process rail can never starve a queued prompt out
 /// of the frame, then painted last so it sits adjacent to the composer it will
 /// feed. Do not "fix" the mismatch by aligning the two.
 ///
 /// First pass (floors held for composer + a one-row activity history):
-/// pending reserve (capped at 2), subagents, processes, workflows, then composer.
+/// pending reserve (capped at 2), agents, processes, workflows, then composer.
 /// Second pass: pending may grow into leftover history up to its full desired
 /// height. Remainder is history.
 fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
@@ -162,7 +162,7 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
 
     let mut remaining = input.budget;
     let pending_reserve = claim_rows(&mut remaining, input.desired_pending.min(2), keep);
-    let subagents = claim_rows(&mut remaining, input.desired_subagents, keep);
+    let agents = claim_rows(&mut remaining, input.desired_agents, keep);
     let processes = claim_rows(&mut remaining, input.desired_processes, keep);
     let workflows = claim_rows(&mut remaining, input.desired_workflows, keep);
     let composer = claim_rows(&mut remaining, input.composer_lines, input.activity_floor);
@@ -171,7 +171,7 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
     let pending_input = claim_rows(&mut remaining, input.desired_pending, input.activity_floor);
     InteractiveSplit {
         pending_input,
-        subagents,
+        agents,
         processes,
         workflows,
         composer,
@@ -210,7 +210,7 @@ pub(super) fn visible_composer_start(
 /// nothing else — no render site can silently disagree with the geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StackedBand {
-    Subagents,
+    Agents,
     Processes,
     Workflows,
     PendingInput,
@@ -219,7 +219,7 @@ pub(super) enum StackedBand {
 impl StackedBand {
     /// Top-to-bottom paint order. See the type docs before reordering.
     pub(super) const ORDER: [Self; 4] = [
-        Self::Subagents,
+        Self::Agents,
         Self::Processes,
         Self::Workflows,
         Self::PendingInput,
@@ -230,7 +230,7 @@ impl StackedBand {
     /// not active work, so the tree terminates at the last rail above it.
     fn is_rail(self) -> bool {
         match self {
-            Self::Subagents | Self::Processes | Self::Workflows => true,
+            Self::Agents | Self::Processes | Self::Workflows => true,
             Self::PendingInput => false,
         }
     }
@@ -247,7 +247,7 @@ impl StackedBand {
 
     fn height(self, split: InteractiveSplit) -> usize {
         match self {
-            Self::Subagents => split.subagents,
+            Self::Agents => split.agents,
             Self::Processes => split.processes,
             Self::Workflows => split.workflows,
             Self::PendingInput => split.pending_input,
@@ -266,7 +266,7 @@ pub(super) struct ScreenLayout {
     pub(super) activity_gap: Option<Rect>,
     pub(super) activity_rail: Option<Rect>,
     pub(super) jump_to_bottom: Option<Rect>,
-    pub(super) subagents: Rect,
+    pub(super) agents: Rect,
     pub(super) processes: Rect,
     pub(super) workflows: Rect,
     pub(super) pending_input: Rect,
@@ -283,7 +283,7 @@ impl ScreenLayout {
     /// Rect assigned to one stacked band.
     pub(super) fn band(&self, band: StackedBand) -> Rect {
         match band {
-            StackedBand::Subagents => self.subagents,
+            StackedBand::Agents => self.agents,
             StackedBand::Processes => self.processes,
             StackedBand::Workflows => self.workflows,
             StackedBand::PendingInput => self.pending_input,
@@ -386,13 +386,13 @@ impl App {
         // in agreement, and makes the bands contiguous by construction. Reorder
         // the stack by editing ORDER, never by moving these assignments.
         let empty = Rect::new(area.x, y, area.width, 0);
-        let (mut subagents, mut processes, mut workflows, mut pending_input) =
+        let (mut agents, mut processes, mut workflows, mut pending_input) =
             (empty, empty, empty, empty);
         for band in StackedBand::ORDER {
             let rect = Rect::new(area.x, y, area.width, band.height(split) as u16);
             y = y.saturating_add(rect.height);
             match band {
-                StackedBand::Subagents => subagents = rect,
+                StackedBand::Agents => agents = rect,
                 StackedBand::Processes => processes = rect,
                 StackedBand::Workflows => workflows = rect,
                 StackedBand::PendingInput => pending_input = rect,
@@ -424,7 +424,7 @@ impl App {
             activity_gap,
             activity_rail,
             jump_to_bottom,
-            subagents,
+            agents,
             processes,
             workflows,
             pending_input,

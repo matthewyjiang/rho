@@ -8,8 +8,8 @@ use std::{collections::HashMap, time::Duration};
 use rho_protocol::{JobState, JobSummary, SessionId};
 
 use super::{
+    agent_rail::{RailState, StartedSession},
     daemon_job::{self, ChildAgent},
-    subagent_panel::{RailState, StartedSession},
     App,
 };
 
@@ -31,7 +31,7 @@ impl App {
             .iter()
             .filter_map(|job| started_session(job, times, now))
             .collect();
-        self.subagent_panel.ingest_sessions(rows);
+        self.agent_rail.ingest_sessions(rows);
     }
 }
 

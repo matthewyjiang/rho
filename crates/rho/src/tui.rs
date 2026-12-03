@@ -10,6 +10,7 @@ mod advisor_status;
 mod agent_delete;
 mod agent_editor;
 mod agent_picker;
+mod agent_rail;
 mod agent_tools_picker;
 mod app_construct;
 mod app_state;
@@ -233,7 +234,6 @@ mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
-mod subagent_panel;
 mod surface;
 mod synced_backend;
 mod terminal_events;
@@ -272,6 +272,7 @@ mod types;
 use types::*;
 
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
+use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
 use approval::{approval_frame, ApprovalKeyOutcome};
 use chat_media::{
@@ -305,7 +306,6 @@ use render::{
 };
 use scrollbar::HistoryScrollbar;
 use statusline::StatusLine;
-use subagent_panel::SubagentPanel;
 use terminal_session::TerminalSession;
 use text_selection::{highlight_selection, render_copy_notice, TextSelection};
 use theme::Theme;
@@ -557,7 +557,7 @@ struct App {
     info: TuiBootstrap,
     terminal_session: Option<TerminalSession>,
     statusline: StatusLine,
-    subagent_panel: SubagentPanel,
+    agent_rail: AgentRail,
     process_panel: ProcessPanel,
     workflow_panel: WorkflowPanel,
     /// The followed daemon session's input request the TUI shows, and those
@@ -656,7 +656,7 @@ struct App {
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
-    /// The subagent rail's job-list polling for the daemon session.
+    /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
