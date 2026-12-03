@@ -581,6 +581,150 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
     }
 }
 
+/// A root state, listing the background commands `listed`.
+fn state(running: bool, stop: Option<v2::StopReason>, listed: &[&str]) -> V2Step {
+    let background = listed
+        .iter()
+        .map(|id| v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(id.to_string())))
+        .collect::<Vec<_>>();
+    let state = if running {
+        v2::StateUpdate::Running(v2::RunningStateUpdate::new().background(background))
+    } else {
+        v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new()
+                .stop_reason(stop)
+                .background(background),
+        )
+    };
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::StateUpdate(state)),
+    }
+}
+
+fn wait(millis: u64) -> V2Step {
+    V2Step::Wait { millis }
+}
+
+// Covers: on v2 the run keeps the agent after its prompted turn while its
+// background work may still report, so the run's answer is the turn the
+// agent starts on its own to report it (the v1 bug kept the placeholder);
+// it waits 30 s for a report that does not come, stops at the 10 min budget
+// with a notice, and a cancel while it waits stops the run. Timings as
+// claude-agent-acp 0.114.0 showed them (`running` 0.5-0.75 s after the
+// list emptied), on tokio's paused clock.
+// Owner: ACP v2 run boundary (background work).
+#[tokio::test(start_paused = true)]
+async fn v2_keeps_the_agent_while_its_background_work_may_report() {
+    let end = || Some(v2::StopReason::EndTurn);
+    let started = |listed: &[&str]| {
+        vec![
+            state(true, None, listed),
+            text("started"),
+            state(false, end(), listed),
+        ]
+    };
+    let report = |reply: &str| vec![state(true, None, &[]), text(reply), idle()];
+    // (case, the agent's one script, cancel once it rests, expected
+    // (state, turns, answer, notices, seconds kept to a tenth))
+    let cases = [
+        (
+            "a background command's report is the answer",
+            [
+                started(&["toolu_1"]),
+                vec![wait(5_000), state(false, None, &[]), wait(700)],
+                report("slept"),
+            ]
+            .concat(),
+            false,
+            (RunState::Ok, 2, "slept", 0, 57),
+        ),
+        (
+            "a subagent that ended mid-turn reports",
+            [
+                vec![state(true, None, &["sub"]), state(true, None, &[])],
+                started(&[]),
+                vec![wait(700)],
+                report("pong"),
+            ]
+            .concat(),
+            false,
+            (RunState::Ok, 2, "pong", 0, 7),
+        ),
+        (
+            "no report comes: 30 s after the list empties",
+            [
+                started(&["toolu_1"]),
+                vec![wait(1_000), state(false, None, &[]), V2Step::Rest],
+            ]
+            .concat(),
+            false,
+            (RunState::Ok, 1, "started", 0, 310),
+        ),
+        (
+            "work that never ends trips the 10 min budget",
+            [started(&["toolu_1"]), vec![V2Step::Rest]].concat(),
+            false,
+            (RunState::Ok, 1, "started", 1, 6_000),
+        ),
+        (
+            "a cancel while the run waits stops it",
+            // The second passes once the run took the idle, so it waits.
+            [started(&["toolu_1"]), vec![wait(1_000), V2Step::Rest]].concat(),
+            true,
+            // The 200 ms cancel drain: no `idle` is owed.
+            (RunState::Stopped, 1, "started", 0, 12),
+        ),
+    ];
+    for (case, steps, cancel, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request(dir.path(), None);
+        let cancellation = request.cancellation.clone();
+        let (client, agent) = Channel::duplex();
+        let (fake, _record, mut signals) = ScriptedAgent::new(v2_script(vec![], vec![steps]));
+        let begun = tokio::time::Instant::now();
+        tokio::time::timeout(std::time::Duration::from_secs(3_600), async {
+            let cancel = async {
+                while let Some(signal) = signals.recv().await {
+                    if cancel && signal == super::scripted_agent::Signal::Waiting {
+                        cancellation.cancel();
+                    }
+                }
+            };
+            let run = async {
+                let (client, _agent) = tokio::join!(
+                    run_on_channel(request, policy(dir.path(), None), client),
+                    fake.run(agent)
+                );
+                client.unwrap();
+            };
+            tokio::select! {
+                () = run => {}
+                () = cancel => unreachable!("the fake outlives its signals"),
+            }
+        })
+        .await
+        .expect("ACP runtime finished");
+        let kept = begun.elapsed().as_millis() / 100;
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        assert_eq!(
+            (
+                status.state,
+                status.turns,
+                status.result.as_deref().unwrap_or_default(),
+                notices,
+                kept
+            ),
+            expected,
+            "{case}"
+        );
+    }
+}
+
 // Covers: ACP v2 forwards image content blocks verbatim when the agent
 // advertises `session.prompt.image`, and fails before `session/new` when the
 // agent does not advertise image prompt support.

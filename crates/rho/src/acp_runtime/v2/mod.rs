@@ -18,6 +18,7 @@
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
 mod ask_bridge;
+mod background;
 mod options;
 mod setup;
 mod tool_calls;

@@ -56,6 +56,20 @@ pub(super) struct DriverOutcome {
 }
 
 impl DriverOutcome {
+    /// The run ended as its last turn did, with that turn's reply.
+    pub(super) fn ended(
+        classification: TurnClassification,
+        renderer: &EventRenderer,
+        session_id: String,
+    ) -> Self {
+        Self {
+            classification,
+            session_id: Some(session_id),
+            result_text: renderer.result_text().to_owned(),
+            turns: renderer.turns(),
+        }
+    }
+
     pub(super) fn stopped(renderer: &EventRenderer, session_id: Option<String>) -> Self {
         Self {
             classification: TurnClassification::Stopped,
