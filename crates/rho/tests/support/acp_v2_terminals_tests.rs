@@ -191,12 +191,24 @@ fn v2_background_process_is_a_terminal_with_its_output() {
     let linked = log.iter().any(|message| links(update(message), &id));
 
     let cancel = json!({"sessionId": session_id, "terminalId": id});
-    let cancelled = server.request("terminal/cancel", cancel.clone()).0;
     let ended_at = log.len();
-    read_until(&server, &mut log, |message| {
-        listed(message).is_some_and(|listed| listed.is_empty())
-    });
-    let ended = &log[ended_at..];
+    // The exit and the state that drops the terminal may come before the
+    // cancel's reply, so the updates that precede it are kept.
+    let (cancelled, before_reply) = server.request_notifications("terminal/cancel", cancel.clone());
+    log.extend(
+        before_reply
+            .into_iter()
+            .map(|params| json!({"method": "session/update", "params": params})),
+    );
+    let dropped = |message: &Value| listed(message).is_some_and(|listed| listed.is_empty());
+    let dropped_at = match log[ended_at..].iter().position(dropped) {
+        Some(at) => ended_at + at,
+        None => {
+            read_until(&server, &mut log, dropped);
+            log.len() - 1
+        }
+    };
+    let ended = &log[ended_at..=dropped_at];
     let exit = ended
         .iter()
         .position(|message| update(message).get("exitStatus").is_some());
