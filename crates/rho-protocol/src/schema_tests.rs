@@ -124,6 +124,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), CompactionTrigger::Unknown),
         ),
         ("CompareState", reads_as(unseen(), CompareState::Unknown)),
+        ("Compression", reads_as(unseen(), Compression::Unknown)),
         ("ConfigLayer", reads_as(unseen(), ConfigLayer::Unknown)),
         (
             "ConfigNamespace",

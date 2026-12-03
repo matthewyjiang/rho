@@ -6,7 +6,7 @@
 //!
 //! | Method | Params | Result |
 //! |---|---|---|
-//! | [`HELLO`] | [`HelloParams`] | [`HelloResponse`] |
+//! | [`HELLO`] | [`HelloQuery`]: [`HelloParams`], with the compression the client reads beside it | [`HelloAnswer`]: [`HelloResponse`], with the daemon's features and compression beside it |
 //! | [`DAEMON_STATUS`] | [`StatusParams`] | [`DaemonStatus`] |
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
@@ -131,6 +131,7 @@ mod auth;
 mod background;
 mod browser;
 mod catalog;
+mod compression;
 mod config;
 mod config_table;
 mod daemon;
@@ -178,6 +179,7 @@ pub use auth::*;
 pub use background::*;
 pub use browser::*;
 pub use catalog::*;
+pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
@@ -241,6 +243,26 @@ pub struct HelloAnswered;
 impl Method for HelloAnswered {
     const NAME: &'static str = HELLO;
     type Params = HelloParams;
+    type Result = HelloAnswer;
+}
+
+/// [`HELLO`] as the daemon reads and answers it, which a client that
+/// offers compression sends and decodes whole: [`HelloQuery`] and
+/// [`HelloAnswer`], where [`HelloAnswered`] sends its [`HelloParams`]
+/// alone. The schema publishes the method once, under [`Hello`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.
+///
+/// [`HelloAnswered`]'s params are [`HelloParams`], which cannot take a
+/// field in a minor, and changing a method's params type is a major change,
+/// so the offer travels on this marker until then.
+pub struct HelloQueried;
+
+impl Method for HelloQueried {
+    const NAME: &'static str = HELLO;
+    type Params = HelloQuery;
     type Result = HelloAnswer;
 }
 
@@ -450,8 +472,9 @@ macro_rules! protocol {
 
 protocol! {
     methods {
-        // NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
-        Hello = HELLO: HelloParams => HelloResponse as HelloAnswer,
+        // NEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+        // NEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.
+        Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
         // NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
