@@ -119,12 +119,17 @@ fn local_catalog_includes_cached_models_without_credentials() {
                 auth_modes: vec!["api-key".into()],
             },
         ];
+        let sort_by_id = |entries: &mut Vec<ModelCatalogEntry>| {
+            entries.sort_by(|left, right| {
+                (&left.provider, &left.model).cmp(&(&right.provider, &right.model))
+            });
+        };
         let mut expected = cached.clone();
         expected.extend_from_slice(model_catalog());
-        expected.sort_by(|left, right| {
-            (&left.provider, &left.model).cmp(&(&right.provider, &right.model))
-        });
-        assert_eq!(locally_known_models(), expected);
+        sort_by_id(&mut expected);
+        let mut known = locally_known_models();
+        sort_by_id(&mut known);
+        assert_eq!(known, expected);
         assert_eq!(available_models_for_auths(&[]), vec![]);
         let mut keyless = cached[0].clone();
         keyless.auth_modes = vec!["none".into()];
@@ -459,8 +464,9 @@ fn preferred_cached_default_prefers_descriptor_default_when_present() {
     });
 }
 
-// Covers: baked provider defaults resolve with an empty cache and stay the
-// default when the live /models cache also lists older models
+// Covers: baked provider defaults resolve with an empty cache, stay the
+// default when the live /models cache also lists older models, and come
+// first among their provider's models, as `rho/model/list` promises
 // Owner: model catalog
 #[test]
 fn baked_provider_defaults_survive_empty_and_cached_models() {
@@ -505,7 +511,7 @@ fn baked_provider_defaults_survive_empty_and_cached_models() {
                     .filter(|entry| entry.provider == provider)
                     .map(|entry| entry.model.as_str())
                     .collect::<Vec<_>>();
-                assert_eq!(provider_models, vec![older, default], "{provider}");
+                assert_eq!(provider_models, vec![default, older], "{provider}");
             },
         );
     }

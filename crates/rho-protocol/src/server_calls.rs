@@ -62,6 +62,7 @@ pub(crate) enum ServiceCall {
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
     ListRuntimes(RuntimeListParams),
+    ListProviders(ProviderListParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
@@ -188,6 +189,7 @@ impl ServiceCall {
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
+            PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
@@ -281,6 +283,7 @@ impl ServiceCall {
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
+            | Self::ListProviders(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -457,6 +460,9 @@ impl ServiceCall {
             }
             Self::ListRuntimes(params) => {
                 encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
+            }
+            Self::ListProviders(params) => {
+                encode_result::<ProviderList>(&service.list_providers(params).await?)
             }
             Self::SaveAuthKey(params) => {
                 encode_result::<AuthKey>(&service.save_auth_key(params).await?)

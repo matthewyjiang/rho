@@ -15,7 +15,7 @@
 //! so two cannot race to save one profile or to bind one callback port.
 //! That also bounds how many run at once by the profiles that take an
 //! interactive login (seven built in: Codex, GitHub Copilot, Kimi, Meta,
-//! SpaceXAI, Ollama Cloud, and OpenRouter), so no other limit is needed.
+//! SpaceXSI, Ollama Cloud, and OpenRouter), so no other limit is needed.
 //!
 //! A login ends when the provider approves or fails, a client cancels it,
 //! or the connection that started it closes. Ending drops the provider's

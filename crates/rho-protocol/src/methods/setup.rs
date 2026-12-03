@@ -32,6 +32,14 @@ use serde::{Deserialize, Serialize};
 /// `session/load` and `session/resume` save the session with that
 /// process's own flags and directories, and the terminal UI keeps what a
 /// session saved but does not save its own `--no-*` flags.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.
+///
+/// Its fields are public and it is exhaustive, so each field a minor adds
+/// (`system_prompt`, `model`) breaks a struct literal that does not end in
+/// `..SessionSetup::default()`; build it that way until then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSetup {
     /// Directories outside the workspace the session's tools may use, as
@@ -102,6 +110,48 @@ pub struct SessionSetup {
     /// ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<SystemPrompt>,
+    /// The model a new session opens on in place of the conversation model,
+    /// as `rho --model` names one: the session opens as if a
+    /// [`super::SessionChange::Model`] with `setup` had switched it to
+    /// `model` as it opened, so it keeps that model as its own, and a
+    /// model that change would refuse fails the open with
+    /// [`crate::ErrorCode::InvalidParams`]. A session opens on it even while
+    /// [`super::CONVERSATION_MODEL`] is unset, where one without it, on a
+    /// session that would run on the conversation model, fails with
+    /// [`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,
+    /// a model whose auth has no usable credentials opens signed out, as
+    /// the conversation model would. Only a new session takes it: a fork
+    /// keeps the model of the session it forks, and a reopened session runs
+    /// on the model it saved, or the conversation model. A daemon applies it only when it names
+    /// [`super::DaemonFeature::SetupModels`]; to another, send the change
+    /// after the open instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<SetupModel>,
+}
+
+/// The model a [`SessionSetup::model`] opens a session on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SetupModel {
+    pub model: super::ModelRef,
+    /// As [`super::SessionChange::Model`]'s `auth`: the auth profile to
+    /// run `model` on, as `--auth` names one; absent, one of the
+    /// provider's that has credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<String>,
+}
+
+impl SetupModel {
+    /// `model` on an auth the daemon picks.
+    pub fn new(model: super::ModelRef) -> Self {
+        Self { model, auth: None }
+    }
+
+    /// `model` on `auth`.
+    pub fn with_auth(mut self, auth: impl Into<String>) -> Self {
+        self.auth = Some(auth.into());
+        self
+    }
 }
 
 impl SessionSetup {

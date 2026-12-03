@@ -134,6 +134,7 @@ pub(super) async fn open(
             // It masks a secret ask, so its agent may ask for one.
             secret_asks: rho_protocol::SecretAsks::Shown,
             system_prompt: None,
+            model: None,
         },
         config: std::sync::Arc::new(config.clone()),
         definition: std::sync::Arc::new(bound.definition().clone()),

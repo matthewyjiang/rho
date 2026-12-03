@@ -499,7 +499,7 @@ impl UsageProvider for XaiUsage {
     type Source = TokenAuthSource;
     type Payload = XaiBillingPayload;
 
-    const PROVIDER: &'static str = "SpaceXAI";
+    const PROVIDER: &'static str = "SpaceXSI";
     const LOGIN: &'static str = "/login xai-oauth";
     const URL: &'static str = XAI_BILLING_URL;
 

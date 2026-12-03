@@ -114,7 +114,7 @@ impl SessionRuntime {
         let current = self.current_model();
         if enabled && !supports_fast_mode(&current.provider, &current.model, &current.auth) {
             let message = if current.provider == "xai" && current.model == GROK_4_7 {
-                "fast mode for xai/grok-4.7 requires SpaceXAI OAuth".to_string()
+                "fast mode for xai/grok-4.7 requires SpaceXSI OAuth".to_string()
             } else {
                 format!(
                     "fast mode is not available for {}/{}",

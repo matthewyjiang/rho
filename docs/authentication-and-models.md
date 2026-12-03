@@ -24,7 +24,7 @@ Rho's implemented providers are:
 | `anthropic` | `anthropic-api-key` | [Anthropic](/providers/anthropic) |
 | `google` | `google-api-key` | [Google Gemini](/providers/google-gemini) |
 | `github-copilot` | `github-copilot` | [GitHub Copilot](/providers/github-copilot) |
-| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXAI](/providers/xai) |
+| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXSI](/providers/xai) |
 | `poolside` | `poolside-api-key` | [Poolside](/providers/poolside) |
 | `openrouter` | `openrouter-api-key`, `openrouter-oauth` | [OpenRouter](/providers/openrouter) |
 | `ollama` | `none`, optional `ollama-api-key` | [Ollama](/providers/ollama) |
@@ -41,9 +41,9 @@ Rho's implemented providers are:
 
 User-defined OpenAI-compatible hosts use `[providers.custom.<name>]` with `auth = "none"` or `{name}-api-key`. They speak Chat Completions by default, or Responses when `api = "responses"`. Create one from `/login` by choosing **Custom · Chat Completions** or **Custom · Responses**, or add the table in config. See [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
-When `[model]` names a provider with several auth modes but no `auth`, a session starts on the mode you are signed in to, preferring an API key when you have both. Until you change one of its settings, it also moves to another mode when a sign-in or sign-out leaves its own without credentials. With only `rho login xai-oauth`, for example, a SpaceXAI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
+When `[model]` names a provider with several auth modes but no `auth`, a session starts on the mode you are signed in to, preferring an API key when you have both. Until you change one of its settings, it also moves to another mode when a sign-in or sign-out leaves its own without credentials. With only `rho login xai-oauth`, for example, a SpaceXSI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
 
-Most providers expose a refreshable API model list after authentication. The [daemon](/daemon) fetches it as soon as you sign in and shares it with every client. Which of those models a client or a session offers depends on the credentials it uses. `/login ollama` stores the local API base and an optional key, then refreshes the model list. Until that login, Rho neither refreshes nor lists Ollama. Custom hosts can run without a key. OpenAI Codex OAuth and SpaceXAI OAuth use static allowlists maintained by Rho, so `/refresh-models` does not fetch them.
+Most providers expose a refreshable API model list after authentication. The [daemon](/daemon) fetches it as soon as you sign in and shares it with every client. Which of those models a client or a session offers depends on the credentials it uses. `/login ollama` stores the local API base and an optional key, then refreshes the model list. Until that login, Rho neither refreshes nor lists Ollama. Custom hosts can run without a key. OpenAI Codex OAuth and SpaceXSI OAuth use static allowlists maintained by Rho, so `/refresh-models` does not fetch them.
 
 ## First run
 
@@ -96,7 +96,7 @@ flowchart TD
     logoutCmd["/logout"] --> remove[Delete stored credentials]
 ```
 
-`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXAI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
+`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXSI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
 
 Interactive logins always show the authorize URL, including when a local browser opened. Headless or remote sessions (SSH, no display, nested harness) skip launching a browser and prefer a device-code flow when the provider has one. In the TUI the URL and any device code stay in the composer, including on first-run setup, so they are visible without the transcript. Press `c` to copy the URL (OSC-52 over SSH), or click **COPY** next to the link. Esc cancels, or goes back when a parent picker is open. `rho login` prints the same URL and code; it selects device-code automatically when no browser can appear, so you do not need `--device-auth` after the fact. `--device-auth` still forces device-code on a graphical session.
 
@@ -148,7 +148,7 @@ Use `/model provider/model` to switch explicitly, including to another provider:
 
 A bare model id works when it uniquely matches the catalog for the active selection rules. Uncataloged bare model ids stay on the current provider as an escape hatch for newly released models.
 
-Refresh a provider list with `/refresh-models` before selecting a newly released model. Codex OAuth and SpaceXAI OAuth stay on static allowlists.
+Refresh a provider list with `/refresh-models` before selecting a newly released model. Codex OAuth and SpaceXSI OAuth stay on static allowlists.
 
 ## Where credentials live
 
@@ -187,6 +187,6 @@ For normal interactive setup, prefer `/login`. Environment variables are CI/deve
 
 Rho uses cached model metadata to choose context windows for status display and [auto compaction](/configuration/compaction). The same metadata supplies each model's available [reasoning effort levels](/configuration#reasoning-options), so the TUI can skip unsupported choices without model-name allowlists. Override a window or reasoning list in `~/.rho/models.toml`. A custom OpenAI-compatible host that is not itself in models.dev can set `catalog` to another provider slug and borrow that catalog. See [local model metadata](/configuration#local-model-metadata) and [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
-For subscription auth modes such as Codex OAuth, SpaceXAI OAuth, and Muse subscription, the statusline still estimates an equivalent API cost from [models.dev](https://models.dev/) pricing (including long-context rate tiers when available). `/info` marks that cost as a subscription. When a model is seen for the first time, Rho refreshes models.dev so newly added providers are not stuck on a stale local snapshot.
+For subscription auth modes such as Codex OAuth, SpaceXSI OAuth, and Muse subscription, the statusline still estimates an equivalent API cost from [models.dev](https://models.dev/) pricing (including long-context rate tiers when available). `/info` marks that cost as a subscription. When a model is seen for the first time, Rho refreshes models.dev so newly added providers are not stuck on a stale local snapshot.
 
 For persistent defaults, see [configuration](/configuration). For one-shot prompts, see [automation and CLI](/automation-cli).

@@ -159,6 +159,13 @@ error_codes! {
         /// No login under way has that id: it already ended, or never
         /// existed (#1662).
         LoginNotFound = -32018,
+        /// The daemon could not open the session, new or saved, because it
+        /// would run on the conversation model and none is chosen: the agent
+        /// [`crate::methods::CONVERSATION_MODEL`] setting is unset. A session
+        /// on another model, such as one its agent names, still opens. Set
+        /// the setting (`rho/config/set`), signing in first if needed, then
+        /// try again.
+        ModelRequired = -32053,
         /// The agent drives the session's browser, so a person's input
         /// (`rho/browser/input`, `navigate` or `tab`) was refused. Take
         /// the browser over first with `rho/browser/control`.

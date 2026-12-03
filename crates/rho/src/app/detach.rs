@@ -126,6 +126,7 @@ fn session_new(
             surfaces: rho_protocol::Surfaces::Unsupported,
             secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
+            model: None,
         },
         parent: None,
         grant: None,

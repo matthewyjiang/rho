@@ -92,23 +92,23 @@ impl std::fmt::Debug for CallbackOutcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum XaiOAuthError {
-    #[error("could not bind local SpaceXAI OAuth callback listener: {0}")]
+    #[error("could not bind local SpaceXSI OAuth callback listener: {0}")]
     Bind(std::io::Error),
-    #[error("timed out waiting for SpaceXAI OAuth browser callback")]
+    #[error("timed out waiting for SpaceXSI OAuth browser callback")]
     Timeout,
-    #[error("could not read SpaceXAI OAuth callback: {0}")]
+    #[error("could not read SpaceXSI OAuth callback: {0}")]
     CallbackIo(std::io::Error),
-    #[error("SpaceXAI OAuth callback was invalid: {0}")]
+    #[error("SpaceXSI OAuth callback was invalid: {0}")]
     InvalidCallback(String),
-    #[error("SpaceXAI OAuth was denied or failed: {0}")]
+    #[error("SpaceXSI OAuth was denied or failed: {0}")]
     OAuthDenied(String),
-    #[error("SpaceXAI device login setup failed: {0}")]
+    #[error("SpaceXSI device login setup failed: {0}")]
     DeviceSetup(String),
-    #[error("timed out waiting for SpaceXAI device login")]
+    #[error("timed out waiting for SpaceXSI device login")]
     DeviceTimeout,
-    #[error("SpaceXAI OAuth request failed: {0}")]
+    #[error("SpaceXSI OAuth request failed: {0}")]
     Request(#[source] TransportError),
-    #[error("SpaceXAI OAuth token response was missing {0}")]
+    #[error("SpaceXSI OAuth token response was missing {0}")]
     MissingToken(&'static str),
 }
 
@@ -246,8 +246,8 @@ async fn wait_for_callback(
     expected_state: &str,
 ) -> Result<CallbackOutcome, XaiOAuthError> {
     const BODIES: ResponseBodies<'static> = ResponseBodies {
-        success: "SpaceXAI login complete. You can return to Rho.",
-        failure: "SpaceXAI login failed. You can return to Rho for details.",
+        success: "SpaceXSI login complete. You can return to Rho.",
+        failure: "SpaceXSI login failed. You can return to Rho for details.",
         ignored: "Not found",
     };
     wait_for_oauth_callback(

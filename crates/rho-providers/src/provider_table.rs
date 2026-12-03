@@ -578,25 +578,25 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         id: ProviderId::Xai,
         runtime: ProviderRuntime::Xai,
         name: "xai",
-        display_name: "SpaceXAI",
+        display_name: "SpaceXSI",
         auth_modes: &[
         AuthMode {
             id: "xai-api-key",
-            login_label: "SpaceXAI API key",
+            login_label: "SpaceXSI API key",
             auth_kind: ProviderAuthKind::ApiKey {
             env_var: "XAI_API_KEY",
             account: XAI_API_KEY_ACCOUNT,
-            entry_label: "SpaceXAI API key",
-            missing_message: "missing SpaceXAI API key; run /login xai in the TUI or set XAI_API_KEY as a CI/dev override",
+            entry_label: "SpaceXSI API key",
+            missing_message: "missing SpaceXSI API key; run /login xai in the TUI or set XAI_API_KEY as a CI/dev override",
         },
         },
         AuthMode {
             id: "xai-oauth",
-            login_label: "SpaceXAI OAuth",
+            login_label: "SpaceXSI OAuth",
             auth_kind: ProviderAuthKind::XaiOAuth {
             env_var: "XAI_ACCESS_TOKEN",
             account: XAI_TOKENS_ACCOUNT,
-            missing_message: "missing SpaceXAI OAuth credentials; run /login xai-oauth in the TUI or set XAI_ACCESS_TOKEN as a CI/dev override",
+            missing_message: "missing SpaceXSI OAuth credentials; run /login xai-oauth in the TUI or set XAI_ACCESS_TOKEN as a CI/dev override",
         },
         }
         ],

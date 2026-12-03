@@ -153,6 +153,7 @@ fn launch_flags_and_host_request_make_the_session_setup() {
             surfaces: rho_protocol::Surfaces::Unsupported,
             secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
+            model: None,
         }
     );
     assert_eq!(

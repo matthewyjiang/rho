@@ -18,7 +18,7 @@ use rho_providers::{
 
 use super::sessions::{settled_job, Sandbox};
 
-/// SpaceXAI's two auth profiles.
+/// SpaceXSI's two auth profiles.
 const KEY: &str = "xai-api-key";
 const OAUTH: &str = "xai-oauth";
 

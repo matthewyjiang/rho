@@ -455,6 +455,15 @@ fn enumerate_models(
         .filter(|entry| entry.auth_modes.iter().any(|mode| include_auth(mode)))
         .cloned()
         .collect::<Vec<_>>();
+    // Each listed provider's default model, as `default_model_for_provider`
+    // picks it, under the id its row is listed with: a static provider's
+    // first catalog entry, a cached provider's preferred cached model.
+    let mut defaults = std::collections::HashMap::<String, String>::new();
+    for entry in &models {
+        defaults
+            .entry(entry.provider.clone())
+            .or_insert_with(|| entry.model.clone());
+    }
     for provider in provider::providers()
         .iter()
         .filter(|provider| provider_uses_cached_models(provider.name))
@@ -467,18 +476,36 @@ fn enumerate_models(
         if available_modes.is_empty() {
             continue;
         }
-        models.extend(cached_provider_entries(provider.name, &available_modes));
+        let cached = provider_models::cached_provider_models(provider.name);
+        if let Some(model) =
+            preferred_cached_default(provider.name, provider.default_model, &cached)
+        {
+            let listed = provider_models::listed_model_id(provider.name, &model);
+            defaults.insert(provider.name.to_owned(), listed);
+        }
+        models.extend(cached_provider_entries(cached, &available_modes));
     }
+    // `rho/model/list` documents this order: by provider, its default model
+    // first, so a setup screen can preselect a provider's first row.
+    let is_default = |entry: &ModelCatalogEntry| {
+        defaults
+            .get(&entry.provider)
+            .is_some_and(|model| *model == entry.model)
+    };
     models.sort_by(|left, right| {
         left.provider
             .cmp(&right.provider)
+            .then_with(|| is_default(right).cmp(&is_default(left)))
             .then_with(|| left.model.cmp(&right.model))
     });
     models
 }
 
-fn cached_provider_entries(provider: &str, auth_modes: &[String]) -> Vec<ModelCatalogEntry> {
-    provider_models::cached_provider_models(provider)
+fn cached_provider_entries(
+    cached: Vec<provider_models::ProviderModel>,
+    auth_modes: &[String],
+) -> Vec<ModelCatalogEntry> {
+    cached
         .into_iter()
         .map(|model| ModelCatalogEntry {
             provider: model.provider,

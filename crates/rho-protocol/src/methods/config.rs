@@ -46,7 +46,8 @@ pub struct SettingSpec {
     pub key: SettingKey,
     pub kind: SettingKind,
     /// Absent for an optional setting that is unset by default, such as a
-    /// timeout that is off until set.
+    /// timeout that is off until set, or, from rho 3.10,
+    /// [`CONVERSATION_MODEL`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<SettingValue>,
     /// The id of the category whose page lists the setting.
@@ -204,6 +205,16 @@ pub const CONFIG_GET: &str = "rho/config/get";
 pub const CONFIG_SET: &str = "rho/config/set";
 /// Notification: settings of a namespace this connection read changed.
 pub const CONFIG_CHANGED: &str = "rho/config/changed";
+
+/// The key of the agent setting that holds the conversation model, the one
+/// a session runs on unless its agent or runtime names another.
+///
+/// From rho 3.10 it is unset until someone chooses a model: while its
+/// [`SettingEntry::value`] is absent, the machine needs setup, and a session
+/// that would run on it fails to open with
+/// [`crate::ErrorCode::ModelRequired`]. An earlier daemon always sends a
+/// value.
+pub const CONVERSATION_MODEL: &str = "model";
 
 /// Whose settings a request names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -388,7 +399,8 @@ pub struct ConfigGetResponse {
 /// A setting's value and where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SettingEntry {
-    /// Absent for an optional setting that is unset.
+    /// Absent for an optional setting that is unset, such as, from rho
+    /// 3.10, [`CONVERSATION_MODEL`] before anyone chose a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SettingValue>,
     pub source: ValueSource,
