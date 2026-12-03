@@ -1,7 +1,9 @@
 name: CI
 
 # PROBE ONLY - never merge. Times the Windows workspace test build under
-# linker and filesystem variants, with the same cache main gives pull requests.
+# linker and disk variants. Each variant first builds once (its own warm
+# dependency cache, like main's), then removes the 8 workspace crates and
+# times the rebuild, which is what a pull request with main's cache compiles.
 on:
   pull_request:
 
@@ -23,20 +25,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, lld, devdrive, devdrive-lld]
+        include:
+          - variant: base
+          - variant: lld
+            cargo-args: --config target.x86_64-pc-windows-msvc.linker=\"rust-lld.exe\"
+          - variant: devdrive
     steps:
       - uses: actions/checkout@v7
-      - name: Mount a Dev Drive at target
-        # Same absolute target path, so the cache version and the
-        # CARGO_BIN_EXE_rho path compiled into the tests do not change.
-        if: startsWith(matrix.variant, 'devdrive')
+      - name: Dev Drive for CARGO_HOME and target
+        if: matrix.variant == 'devdrive'
         uses: samypr100/setup-dev-drive@v4
         with:
           drive-size: 40GB
-          mount-path: target
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}\.cargo
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo registry
+        if: matrix.variant == 'base' || matrix.variant == 'lld'
         uses: swatinem/rust-cache@v2
         with:
           shared-key: workspace-tests-windows-latest
@@ -45,12 +52,23 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Build the workspace tests
+      - name: Warm build
         shell: bash
         run: >-
-          cargo nextest archive --workspace --all-targets
-          --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
-          ${{ endsWith(matrix.variant, 'lld') && '--config target.x86_64-pc-windows-msvc.linker=\"rust-lld.exe\"' || '' }}
+          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
+          --archive-file nextest-archive.tar.zst ${{ matrix.cargo-args }}
+      - name: Remove the workspace crates
+        shell: bash
+        run: >-
+          cargo clean -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser
+          -p rho-coding-agent -p rho-providers -p rho-agent-tools && rm nextest-archive.tar.zst
+      - name: Timed build
+        shell: bash
+        run: >-
+          echo "PROBE-START $(date +%s.%N)" &&
+          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
+          --archive-file nextest-archive.tar.zst ${{ matrix.cargo-args }} &&
+          echo "PROBE-END $(date +%s.%N)"
       - name: Check the rho binary runs
         shell: bash
-        run: ./target/debug/rho.exe --version
+        run: '"${CARGO_TARGET_DIR:-target}/debug/rho.exe" --version'
