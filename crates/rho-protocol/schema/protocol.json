@@ -6941,7 +6941,7 @@
           "type": "integer"
         },
         "queue": {
-          "description": "Wait behind a read of the stream that waits already, rather than be\nrefused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next\nbytes find a read waiting on the daemon instead of one crossing the\nlink: a terminal's echo comes back a round trip sooner. Answers come\nin the order the reads take their bytes, but may cross the link in\nanother, so the client places each by its\n[`HostStreamReadResponse::offset`]. Needs the\n[`super::DaemonFeature::HostStreamQueuedReads`] feature; an earlier\ndaemon ignores it and refuses the read as waiting already.",
+          "description": "Wait behind a read of the stream that waits already, rather than be\nrefused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next\nbytes find a read waiting on the daemon instead of one crossing the\nlink: a terminal's echo comes back a round trip sooner. A client\nthat keeps several reads of a stream sets it on every one, the\nfirst included, since reads sent together may start in any order.\nAnswers may cross the link in another order than the reads took\ntheir bytes, so the client places each by its\n[`HostStreamReadResponse::offset`]. A queued read that finds the\nstream gone, as after another read answered its end, answers no\nbytes, [`HostStreamEnd::Closed`] and no `offset`: the stream's own\nending is the one an answer with an `offset` carried, if any. Needs\nthe [`super::DaemonFeature::HostStreamQueuedReads`] feature; an\nearlier daemon ignores it and refuses the read as waiting already.",
           "type": "boolean"
         },
         "stream": {
@@ -6974,7 +6974,7 @@
           "description": "How the stream ended, on the read that answers its last bytes.\nAfter it, the stream is gone."
         },
         "offset": {
-          "description": "Where in the stream `data` starts. Every answer of a daemon that\nnames [`super::DaemonFeature::HostStreamQueuedReads`] has it; an\nearlier daemon's has not, and starts where the read's `offset` said.",
+          "description": "Where in the stream `data` starts. Every answer of a daemon that\nnames [`super::DaemonFeature::HostStreamQueuedReads`] has it, but a\nqueued read's that found the stream gone; an earlier daemon's has\nnot, and starts where the read's `offset` said.",
           "format": "uint64",
           "minimum": 0,
           "type": [

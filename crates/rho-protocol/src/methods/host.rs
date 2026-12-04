@@ -219,12 +219,17 @@ pub struct HostStreamReadParams {
     /// Wait behind a read of the stream that waits already, rather than be
     /// refused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next
     /// bytes find a read waiting on the daemon instead of one crossing the
-    /// link: a terminal's echo comes back a round trip sooner. Answers come
-    /// in the order the reads take their bytes, but may cross the link in
-    /// another, so the client places each by its
-    /// [`HostStreamReadResponse::offset`]. Needs the
-    /// [`super::DaemonFeature::HostStreamQueuedReads`] feature; an earlier
-    /// daemon ignores it and refuses the read as waiting already.
+    /// link: a terminal's echo comes back a round trip sooner. A client
+    /// that keeps several reads of a stream sets it on every one, the
+    /// first included, since reads sent together may start in any order.
+    /// Answers may cross the link in another order than the reads took
+    /// their bytes, so the client places each by its
+    /// [`HostStreamReadResponse::offset`]. A queued read that finds the
+    /// stream gone, as after another read answered its end, answers no
+    /// bytes, [`HostStreamEnd::Closed`] and no `offset`: the stream's own
+    /// ending is the one an answer with an `offset` carried, if any. Needs
+    /// the [`super::DaemonFeature::HostStreamQueuedReads`] feature; an
+    /// earlier daemon ignores it and refuses the read as waiting already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
 }
@@ -260,8 +265,9 @@ pub struct HostStreamReadResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<HostStreamEnd>,
     /// Where in the stream `data` starts. Every answer of a daemon that
-    /// names [`super::DaemonFeature::HostStreamQueuedReads`] has it; an
-    /// earlier daemon's has not, and starts where the read's `offset` said.
+    /// names [`super::DaemonFeature::HostStreamQueuedReads`] has it, but a
+    /// queued read's that found the stream gone; an earlier daemon's has
+    /// not, and starts where the read's `offset` said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u64>,
 }

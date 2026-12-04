@@ -237,13 +237,20 @@ impl HostStreams {
         let (reader, closed) = loop {
             let returned = {
                 let mut table = self.table();
+                let opened = stream
+                    .as_str()
+                    .parse::<u64>()
+                    .is_ok_and(|number| (1..=table.next).contains(&number));
                 let Some(slot) = table.open.get_mut(&stream) else {
-                    if turn.queued {
-                        // It closed while this read waited its turn.
+                    // One of this connection's that ended or closed before
+                    // this read's turn, while the client kept reads
+                    // queued: no bytes, and no `offset`, which says so.
+                    if turn.queued || (queue && opened) {
                         turn.queued = false;
-                        let closed =
-                            HostStreamReadResponse::new(String::new(), Some(HostStreamEnd::Closed));
-                        return Ok(closed.at(offset));
+                        return Ok(HostStreamReadResponse::new(
+                            String::new(),
+                            Some(HostStreamEnd::Closed),
+                        ));
                     }
                     return Err(RpcError::new(
                         ErrorCode::InvalidParams,
@@ -262,7 +269,7 @@ impl HostStreams {
                         return Err(RpcError::new(
                             ErrorCode::InvalidParams,
                             format!(
-                                "{} of host stream {stream} already waiting, the most that may (HOST_STREAM_READS_WAITING is {HOST_STREAM_READS_WAITING}, and only a queued read waits behind another)",
+                                "{} reads of host stream {stream} already waiting, the most that may (HOST_STREAM_READS_WAITING is {HOST_STREAM_READS_WAITING}, and only a queued read waits behind another)",
                                 slot.queued + 1
                             ),
                         ));
@@ -387,10 +394,21 @@ struct Turn<'a> {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        if self.queued {
-            if let Some(slot) = self.streams.table().open.get_mut(self.stream) {
-                slot.queued -= 1;
-            }
+        if !self.queued {
+            return;
+        }
+        let mut table = self.streams.table();
+        let Some(slot) = table.open.get_mut(self.stream) else {
+            return;
+        };
+        slot.queued -= 1;
+        // The last read left to answer an ending another read answered.
+        let ended = slot
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.end.is_some() && reader.held.is_empty());
+        if slot.queued == 0 && ended {
+            table.open.remove(self.stream);
         }
     }
 }

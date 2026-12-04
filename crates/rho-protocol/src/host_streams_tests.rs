@@ -437,10 +437,18 @@ async fn every_waiting_read_hears_how_the_stream_ended() {
             (b"last".to_vec(), Some(HostStreamEnd::Done), Some(0)),
             (Vec::new(), Some(HostStreamEnd::Done), Some(4)),
             (Vec::new(), Some(HostStreamEnd::Closed), Some(0)),
-            (Vec::new(), Some(HostStreamEnd::Closed), Some(0)),
+            (Vec::new(), Some(HostStreamEnd::Closed), None),
         ]
     );
     assert!(!streams.is_open(&ended));
+    // A queued read that reached the daemon after the end, as one the
+    // client sent before it heard of it.
+    let late = streams.read(read(&ended, 4, 10).queued()).await.unwrap();
+    assert_eq!(
+        answered(late.clone()),
+        (Vec::new(), Some(HostStreamEnd::Closed))
+    );
+    assert_eq!(late.offset, None);
 }
 
 // Covers: a queued read the client stopped waiting on, as a dropped call,
@@ -463,4 +471,35 @@ async fn a_queued_read_dropped_while_waiting_gives_its_place_back() {
 
     assert_eq!(first, (b"ab".to_vec(), None, Some(0)));
     assert_eq!(answered_at(again).await, (b"cd".to_vec(), None, Some(2)));
+}
+
+// Covers: a stream whose end one read answered, kept open for the reads
+// queued behind it, closes once those are dropped before answering, so it
+// does not hold one of the connection's HOST_STREAM_LIMIT places.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn an_ended_stream_whose_queued_reads_were_dropped_closes() {
+    let streams = HostStreams::default();
+    let writer = streams.open(StreamPacing::Bulk).unwrap();
+    let stream = writer.id().clone();
+    // Read here, not on a task, so the queued read cannot run between
+    // the end and its drop: the test's runtime has one thread.
+    let first = streams.read(read(&stream, 0, 10));
+    tokio::pin!(first);
+    tokio::select! {
+        biased;
+        _ = &mut first => panic!("the stream has nothing to read yet"),
+        () = std::future::ready(()) => {}
+    }
+    let queued = waiting(&streams, read(&stream, 0, 10).queued()).await;
+
+    writer.finish();
+    let first = answered(first.await.unwrap());
+    let kept_for_the_queued_read = streams.is_open(&stream);
+    queued.abort();
+    let _ = queued.await;
+
+    assert_eq!(first, (Vec::new(), Some(HostStreamEnd::Done)));
+    assert!(kept_for_the_queued_read);
+    assert!(!streams.is_open(&stream));
 }
