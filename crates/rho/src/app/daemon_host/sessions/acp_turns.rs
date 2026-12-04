@@ -57,7 +57,7 @@ use crate::{
         daemon_host::{jobs::JobRecord, wire::state_event},
         prompt_content::Prompt,
         session_events::{external_options, runtime_model, ExternalEvents},
-        session_runtime::{first_user_message, TitleJob, TitleState},
+        session_runtime::{first_user_message, StartedSessions, TitleJob, TitleState},
         title_agent::TitleRequest,
     },
     cli_runtime::{status_sink::RunObserver, CliPrompt},
@@ -69,6 +69,7 @@ use crate::{
 };
 
 mod daemon_turn;
+pub(super) mod started;
 mod unsent;
 
 use unsent::UnsentPrompt;
@@ -170,6 +171,8 @@ pub(super) struct AcpTurns {
     tools: Option<ServedTools>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
+    /// What the sessions it starts open with (see `started.rs`).
+    started_sessions: StartedSessions,
 }
 
 impl AcpTurns {
@@ -203,6 +206,7 @@ impl AcpTurns {
             allowed: AllowedForSession::default(),
             tools: None,
             title: TitleState::Unasked,
+            started_sessions: StartedSessions::default(),
         })
     }
 
@@ -230,6 +234,7 @@ impl AcpTurns {
         let agent_session = subagent::read_status(&artifacts.join(RESULT_FILE_NAME))
             .and_then(|status| status.runtime_session_id);
         restore_settings(&mut agent, &artifacts)?;
+        let started_sessions = started::read(&artifacts);
         Ok(Self {
             id: SessionId::from_string(file.id())?,
             workspace: file.cwd().to_path_buf(),
@@ -242,6 +247,7 @@ impl AcpTurns {
             allowed: AllowedForSession::default(),
             tools: None,
             title: TitleState::Unasked,
+            started_sessions,
         })
     }
 
@@ -339,6 +345,14 @@ impl AcpTurns {
         self.keep(next)
     }
 
+    /// Opens the sessions this session starts with `started`, a copy of the
+    /// choice that applied to it as it opened, saved in its folder first.
+    pub(super) fn keep_started_sessions(&mut self, started: StartedSessions) -> anyhow::Result<()> {
+        started::write(&self.artifacts, &started)?;
+        self.started_sessions = started;
+        Ok(())
+    }
+
     /// Saves `agent`'s mode and model in the session's folder, then runs
     /// later turns as it: a setting the folder did not take never runs.
     fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
@@ -370,6 +384,9 @@ impl AcpTurns {
             self.options(),
             self.agent_id().to_owned(),
         );
+        feed.seed_started_session_defaults(super::options::started_session_defaults(
+            &self.started_sessions,
+        ));
         let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
         if journal.exists() {
             match AttachmentReader::new(journal).read_new() {

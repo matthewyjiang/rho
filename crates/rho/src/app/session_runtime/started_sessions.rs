@@ -3,9 +3,10 @@
 //! runtime and model, they open with. A host sets it
 //! (`rho/session/configure`), never a tool the model calls; the daemon
 //! applies it to each session it opens under this one
-//! (`daemon_host/sessions/new.rs`), and that session, on rho's loop, keeps
-//! it as its own choice, so the sessions it starts in turn open with it
-//! too; a session on another runtime keeps none yet. A
+//! (`daemon_host/sessions/new.rs`), and that session keeps it as its own
+//! choice, so the sessions it starts in turn open with it too: in this
+//! record on rho's loop, in its folder on another runtime
+//! (`daemon_host/sessions/acp_turns/started.rs`). A
 //! fork keeps the choice of the session it forks. A session takes a copy
 //! of the choice as it opens: changing the starter's choice later does not
 //! change what the sessions it already started hand to the sessions they
@@ -144,7 +145,7 @@ impl StartedSessions {
     /// [`Self::Unreadable`], keeping it, for one this rho cannot read,
     /// such as one with a field it does not know or one that is not a JSON
     /// object (serde would read `[]` as a struct with nothing chosen).
-    fn read(record: Option<String>) -> Self {
+    pub(crate) fn read(record: Option<String>) -> Self {
         let Some(record) = record else {
             return Self::default();
         };
@@ -159,6 +160,18 @@ impl StartedSessions {
                 );
                 Self::Unreadable(Some(record))
             }
+        }
+    }
+
+    /// The record this choice saves as, which [`Self::read`] reads back:
+    /// `None` when nothing is chosen, or for a file that did not read.
+    pub(crate) fn record(&self) -> Option<String> {
+        match self {
+            Self::Chosen(defaults) if *defaults == StartedSessionDefaults::default() => None,
+            Self::Chosen(defaults) => {
+                Some(serde_json::to_string(defaults).expect("the choice holds only plain values"))
+            }
+            Self::Unreadable(record) => record.clone(),
         }
     }
 

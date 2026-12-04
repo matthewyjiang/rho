@@ -49,7 +49,7 @@ use crate::{
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
             AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
-            StartedModel,
+            StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
         },
         workspace_rewind::rewind_audit_text,
     },
@@ -614,10 +614,12 @@ impl Change {
 /// Applies to `turns`, a new session on `engine`, another runtime than
 /// rho's, that `choosing`'s choice applies to, what `chosen` holds, as a
 /// person's changes would: its model, when chosen for `engine` (a model of
-/// another runtime is not the agent's), then its permission mode. A part the
-/// agent's runtime refuses, as Supervised in a session nobody attends, fails
-/// the open rather than run looser or on another model. The agent checks
-/// the model as its first turn starts.
+/// another runtime is not the agent's), then its permission mode, and the
+/// choice itself, which the session keeps, so the sessions its agent starts
+/// open with it too. A part the agent's runtime refuses, as Supervised in a
+/// session nobody attends, or one this rho cannot read, fails the open
+/// rather than run looser or on another model. The agent checks the model
+/// as its first turn starts.
 pub(super) fn set_up_started_agent_session(
     turns: &mut AcpTurns,
     engine: AgentRuntime,
@@ -632,24 +634,41 @@ pub(super) fn set_up_started_agent_session(
             ),
         )
     };
-    if let Some(model) = chosen
-        .model
-        .filter(|_| chosen.runtime == Some(engine.into()))
-    {
+    let unreadable =
+        |part: &str| refused(part, "this rho could not read the saved choice".to_owned());
+    let mode = chosen
+        .permission_mode
+        .map(PermissionMode::try_from)
+        .transpose()
+        .map_err(|_| unreadable("in the permission mode"))?;
+    let chosen_runtime = chosen
+        .runtime
+        .map(AgentRuntime::try_from)
+        .transpose()
+        .map_err(|_| unreadable("on the runtime"))?
+        .unwrap_or_default();
+    if let Some(model) = chosen.model.as_ref().filter(|_| chosen_runtime == engine) {
         let part = format!("on the model {}/{}", model.provider, model.model);
         turns
-            .set_model(model.model)
+            .set_model(model.model.clone())
             .map_err(|error| refused(&part, format!("{error:#}")))?;
     }
-    let Some(mode) = chosen.permission_mode else {
-        return Ok(());
-    };
-    let part = "in the permission mode";
-    let mode = PermissionMode::try_from(mode)
-        .map_err(|_| refused(part, "this rho could not read the saved choice".to_owned()))?;
-    turns
-        .set_permission_mode(mode)
-        .map_err(|error| refused(part, format!("{error:#}")))
+    if let Some(mode) = mode {
+        turns
+            .set_permission_mode(mode)
+            .map_err(|error| refused("in the permission mode", format!("{error:#}")))?;
+    }
+    let copy = StartedSessions::Chosen(StartedSessionDefaults {
+        permission_mode: mode.map(StartedMode::Known),
+        runtime: chosen_runtime,
+        model: chosen.model.map(Into::into),
+    });
+    turns.keep_started_sessions(copy).map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not save what the sessions it starts open with: {error:#}"),
+        )
+    })
 }
 
 /// Who chose a change a new session opens with, which its refusal names.
