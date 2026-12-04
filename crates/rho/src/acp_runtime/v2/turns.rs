@@ -5,8 +5,9 @@
 //! The prompt response only says the agent took the prompt. Work starts
 //! with the session's `running` (or `requires_action`) state and ends with
 //! its next `idle`; an `idle` before any work since the prompt, such as the
-//! snapshot a session sends as it sets up, ends nothing. Updates of other
-//! sessions, such as the agent's own subagents, are not followed here.
+//! snapshot a session sends as it sets up, ends nothing. The agent's own
+//! subagents work under sessions of their own, which their runs record
+//! ([`Children`]), and end nothing of the root's turn.
 //!
 //! The agent's answers to prompts are read in order with its updates
 //! ([`Inbound`]), so a turn knows which `idle` came before an answer.
@@ -29,6 +30,7 @@
 use super::{
     ask_bridge::{self, AgentAsk},
     background::Background,
+    children::Children,
     setup,
     tool_calls::ToolCalls,
     updates,
@@ -128,11 +130,14 @@ pub(super) struct Incoming<'a> {
     pub(super) events: &'a mut mpsc::UnboundedReceiver<AgentEvent>,
 }
 
+/// Runs the session's turns until the run ends, recording the agent's own
+/// subagents into `children`, which the caller ends with the run.
 pub(super) async fn run<P: AcpAgentPolicy>(
     session: &ActiveSession<Agent>,
     policy: &Mutex<P>,
     context: Turns<'_>,
     incoming: Incoming<'_>,
+    children: &mut Children<'_>,
 ) -> Result<DriverOutcome, Error> {
     let Turns {
         prompt,
@@ -278,6 +283,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                 };
                 if notification.session_id.to_string() != session_id {
+                    children.updated(notification, &rejected);
                     continue;
                 }
                 // What a served call drew goes first, as on v1.
@@ -307,6 +313,16 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                 awaiting = true;
                             }
                             AfterIdle::End => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
+                        }
+                        continue;
+                    }
+                    v2::SessionUpdate::SubagentUpdate(update) => {
+                        children.announced(update);
+                        continue;
+                    }
+                    v2::SessionUpdate::SessionMessage(message) => {
+                        if let Err(notice) = children.messaged(&message, &session_id) {
+                            render(renderer, sink, AgentEvent::Notice(notice));
                         }
                         continue;
                     }

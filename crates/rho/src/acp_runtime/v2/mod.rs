@@ -19,6 +19,7 @@
 
 mod ask_bridge;
 mod background;
+mod children;
 mod inbound;
 mod options;
 mod setup;
@@ -85,6 +86,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        runtime_children,
         adapter,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -224,9 +226,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             }
             let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
-            turns::run(&session, &policy, context, incoming)
-                .await
-                .map(Driven::Ran)
+            // The runs of subagents still working end with the run's.
+            let label = policy.lock().expect("ACP policy").label();
+            let mut children = children::Children::new(runtime_children, cwd, label);
+            let ran = turns::run(&session, &policy, context, incoming, &mut children).await;
+            children.end().await;
+            ran.map(Driven::Ran)
         })
         .await;
     connection::ended(outcome, cancellation, renderer, sink, Driven::Ran)

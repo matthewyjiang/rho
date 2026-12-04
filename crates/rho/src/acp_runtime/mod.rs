@@ -16,6 +16,7 @@ pub(crate) mod one_shot;
 pub(crate) mod permission;
 pub(crate) mod person;
 pub(crate) mod policy;
+pub(crate) mod runtime_children;
 mod session;
 mod steering;
 mod transport;

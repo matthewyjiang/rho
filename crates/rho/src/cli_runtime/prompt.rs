@@ -32,7 +32,6 @@ impl CliPrompt {
     }
 
     /// A prompt of `blocks`, in order.
-    #[cfg(test)]
     pub(crate) fn from_blocks(blocks: Vec<PromptBlock>) -> Self {
         Self { blocks }
     }
