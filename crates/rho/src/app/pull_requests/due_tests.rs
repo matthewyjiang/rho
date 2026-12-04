@@ -66,6 +66,8 @@ fn quiet(number: u32) -> PrDetail {
                 head_oid: "1a2b3c4d5e6f".into(),
                 rollup: Rollup::Passing,
             },
+            opened_at: None,
+            merged_at: None,
         },
         author: "me".into(),
         head: "feature".into(),
@@ -368,7 +370,7 @@ fn a_lease_decides_what_a_tick_reads() {
                     .interest
                     .show(&session(), on("feature"), Shown::Branch, NOW);
                 let found = BranchRead {
-                    found: Some(Found::Pr(quiet(12).summary)),
+                    found: Some(Found::Pr(Box::new(quiet(12).summary))),
                     asked_at: Some(ago(30)),
                     trouble: None,
                 };
@@ -603,7 +605,7 @@ fn a_show_reads_only_what_nothing_kept_answers() {
         (
             "a branch whose lookup found a PR it read only as a summary",
             |state| {
-                looked_up(state, Found::Pr(quiet(12).summary), ago(5));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(5));
                 read_summary(state, 12, ago(5));
             },
             Of::Feature,
@@ -613,7 +615,7 @@ fn a_show_reads_only_what_nothing_kept_answers() {
         (
             "a branch whose PR was read in full",
             |state| {
-                looked_up(state, Found::Pr(quiet(12).summary), ago(5));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(5));
                 read_quiet(state, 12, ago(5));
             },
             Of::Feature,

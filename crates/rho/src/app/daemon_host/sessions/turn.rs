@@ -35,7 +35,7 @@ use super::{
 use crate::{
     app::{
         prompt_content::Prompt,
-        pull_requests::unix_ms,
+        pull_requests::{unix_ms, PullRequests},
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
@@ -149,6 +149,7 @@ enum TurnInput {
     Prompt {
         input: Prompt,
         author: wire::PromptAuthor,
+        sender: marks::Sender,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -192,16 +193,21 @@ pub(super) struct TurnTask {
     /// Cancelled once the daemon stops: a turn cancelled then was
     /// interrupted, not cancelled by a client.
     pub(super) stopping: CancellationToken,
+    /// The daemon's pull request service, which the turn's end reads the
+    /// session's links from (see [`marks::turn_ended`]), whether or not its
+    /// tools hold an inbox.
+    pub(super) pull_requests: PullRequests,
 }
 
 impl TurnTask {
-    /// Runs the turn of `input`, which `author` sent, in a daemon task,
-    /// which tells [`StartedTurn::start`] how the turn began.
-    pub(super) fn spawn(self, input: Prompt, author: wire::PromptAuthor) {
+    /// Runs the turn of `input`, which `author` sent as `sender`, in a
+    /// daemon task, which tells [`StartedTurn::start`] how the turn began.
+    pub(super) fn spawn(self, input: Prompt, author: wire::PromptAuthor, sender: marks::Sender) {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             input,
             author,
+            sender,
             user_key,
         }));
     }
@@ -226,11 +232,9 @@ impl TurnTask {
                     limit,
                 },
             stopping,
+            pull_requests,
         } = self;
-        let origin = match &input {
-            TurnInput::Prompt { .. } => marks::TurnOrigin::Prompt { at: unix_ms() },
-            TurnInput::Daemon(_) => marks::TurnOrigin::Daemon,
-        };
+        let prompted_at = unix_ms();
         // Locked for the whole turn and released only after the turn's end
         // is recorded, so the daemon's stop, which waits for the lock, finds
         // every turn it waited for recorded. Free once the session's last
@@ -240,6 +244,8 @@ impl TurnTask {
         // Declared after the lock, so even a panic records the end (see
         // `DaemonView`'s drop) before the lock is released.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message);
+        // What the turn's end settles once it is told.
+        let mut still_done: Option<marks::StillDone> = None;
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
             // The daemon began stopping while the turn waited for the
@@ -300,6 +306,14 @@ impl TurnTask {
                 within_limit(&session, limit, &cancel, turn).await
             }
             Some(Engine::Rho(runtime)) => {
+                // Before the prompt saves anything, which moves the
+                // session's `updated_at`.
+                let origin = match &input {
+                    TurnInput::Prompt { sender, .. } => {
+                        marks::TurnOrigin::prompt(&session, runtime, *sender, prompted_at)
+                    }
+                    TurnInput::Daemon(_) => marks::TurnOrigin::Daemon,
+                };
                 let (ended, timed_out) = {
                     let turn = async {
                         let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
@@ -316,6 +330,7 @@ impl TurnTask {
                                     input,
                                     author,
                                     user_key,
+                                    sender: _,
                                 } => {
                                     let prompt = PromptTurn {
                                         input,
@@ -345,7 +360,7 @@ impl TurnTask {
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
                 wake::prompt_ended(&session, runtime, &stopping).await;
                 // After the turn's last save, so the mark is not before it.
-                marks::turn_ended(&session, runtime, origin);
+                still_done = marks::turn_ended(&session, runtime, origin);
                 (
                     ended.map_err(|error| failure(&session, runtime, &error)),
                     timed_out,
@@ -370,6 +385,14 @@ impl TurnTask {
             }
         };
         view.end(outcome, end);
+        // Its forge lookup delays no client's news of the end; still under
+        // the runtime's lock, so the next prompt's turn starts after it.
+        if let (Some(still_done), Some(Engine::Rho(runtime))) = (still_done, &*runtime) {
+            tokio::select! {
+                () = still_done.settle(&session, runtime, &pull_requests) => {}
+                () = stopping.cancelled() => {}
+            }
+        }
     }
 }
 

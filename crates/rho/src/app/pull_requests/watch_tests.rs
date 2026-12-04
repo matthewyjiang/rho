@@ -37,6 +37,8 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
                 head_oid: HEAD.into(),
                 rollup: Rollup::Pending,
             },
+            opened_at: None,
+            merged_at: None,
         },
         author: "me".into(),
         head: "feature".into(),

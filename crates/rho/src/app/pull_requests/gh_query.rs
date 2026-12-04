@@ -70,7 +70,7 @@ const BRANCH_PRS: usize = 5;
 
 /// What a summary reads of each PR.
 const SUMMARY: &str = "fragment Summary on PullRequest {
-  number title url state isDraft isCrossRepository updatedAt headRefOid
+  number title url state isDraft isCrossRepository createdAt mergedAt updatedAt headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }
 ";
@@ -322,7 +322,9 @@ fn batch(plan: &FetchPlan, data: &Value, errors: &[Value]) -> Result<Batch, Read
             // A linked PR may be a fork's.
             let read: Option<GhSummary> =
                 serde_json::from_value(answer[format!("l{ix}")].clone()).map_err(unreadable)?;
-            let found = read.map_or(Found::None, |read| Found::Pr(read.into_summary(repo)));
+            let found = read.map_or(Found::None, |read| {
+                Found::Pr(Box::new(read.into_summary(repo)))
+            });
             batch.links.push((id.clone(), found));
         }
         for (ix, id) in plan.details.iter().enumerate() {
@@ -368,7 +370,7 @@ fn pick(repo: &RepoId, found: Vec<GhSummary>) -> Found {
         .collect();
     let open = own.iter().position(|pr| pr.state == "OPEN").unwrap_or(0);
     match own.into_iter().nth(open) {
-        Some(pr) => Found::Pr(pr.into_summary(repo)),
+        Some(pr) => Found::Pr(Box::new(pr.into_summary(repo))),
         None if read == BRANCH_PRS => Found::OnlyForks(BRANCH_PRS),
         None => Found::None,
     }
@@ -385,6 +387,10 @@ struct GhSummary {
     is_draft: bool,
     #[serde(default)]
     is_cross_repository: bool,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    merged_at: Option<String>,
     updated_at: String,
     head_ref_oid: String,
     commits: Nodes<CommitNode>,
@@ -792,6 +798,8 @@ impl GhSummary {
                 head_oid: self.head_ref_oid,
                 rollup,
             },
+            opened_at: self.created_at.as_deref().and_then(unix_seconds),
+            merged_at: self.merged_at.as_deref().and_then(unix_seconds),
         }
     }
 }

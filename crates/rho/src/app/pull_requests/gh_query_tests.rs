@@ -128,7 +128,7 @@ fn a_real_answer_reads_by_its_aliases() {
     let [(_, Some(detail))] = batch.details.as_slice() else {
         panic!("PR 32's detail: {:?}", batch.details);
     };
-    assert_eq!(detail.summary, *found, "the detail reads the same summary");
+    assert_eq!(detail.summary, **found, "the detail reads the same summary");
     assert_eq!(
         (detail.additions, detail.deletions, detail.changed_files),
         (111, 4, 8)
@@ -496,6 +496,8 @@ fn a_full_read_takes_what_the_watch_needs() {
                 head_oid: "1a2b3c4".to_owned(),
                 rollup: Rollup::Passing,
             },
+            opened_at: None,
+            merged_at: None,
         },
         author: "alice".to_owned(),
         head: "widgets".to_owned(),

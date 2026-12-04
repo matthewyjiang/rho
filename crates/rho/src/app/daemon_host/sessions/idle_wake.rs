@@ -145,6 +145,7 @@ impl Sessions {
             session: Arc::clone(session),
             turn,
             stopping: self.stopping.clone(),
+            pull_requests: self.pull_requests.service().clone(),
         }
         .spawn_daemon(DaemonTurn::delivery());
         Some(id)

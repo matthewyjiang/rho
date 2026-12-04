@@ -76,7 +76,9 @@ pub(super) struct Shared {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AllMerged {
     pub(crate) session: SessionId,
-    /// When rho found the merge, in unix milliseconds.
+    /// When rho found the merge, or, for a pull request of the session's
+    /// own branch first found already merged, when it merged; in unix
+    /// milliseconds.
     pub(crate) at: u64,
 }
 
@@ -534,7 +536,9 @@ impl PullRequests {
     /// Each session a tick found the last unmerged linked pull request of
     /// merged, watched or not, once, as that tick ends. A merge that leaves
     /// another of the session's linked pull requests unmerged is not told,
-    /// nor a pull request first read after it merged. `Some` only the
+    /// nor a pull request first read after it merged, but for one of the
+    /// branch of the session's own worktree that opened after the worktree
+    /// was added (see `poller::link_branch_pull_requests`). `Some` only the
     /// first time.
     pub(crate) fn take_all_merged(&self) -> Option<mpsc::UnboundedReceiver<AllMerged>> {
         self.0

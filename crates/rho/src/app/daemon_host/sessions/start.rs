@@ -24,7 +24,7 @@ use super::{
     },
     being_deleted, ended_early,
     engine::Engine,
-    grant,
+    grant, marks,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     stopping, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind, TurnLimit,
     TurnSlot, TurnTask,
@@ -142,6 +142,13 @@ impl Sessions {
             &params.environment,
             SessionSetup::default(),
         )?;
+        // A grant that limits the turn is session control's, as a person's
+        // client sends none.
+        let sender = if with.grant.is_root() {
+            marks::Sender::Person
+        } else {
+            marks::Sender::SessionControl
+        };
         // Refused before a turn starts, rather than failing it.
         let attaches = params
             .content
@@ -177,8 +184,9 @@ impl Sessions {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
+                        pull_requests: self.pull_requests.service().clone(),
                     }
-                    .spawn(prompt, params.author);
+                    .spawn(prompt, params.author, sender);
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => break (sent, /*sent_again*/ true),

@@ -109,6 +109,8 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
                 head_oid: HEAD.into(),
                 rollup,
             },
+            opened_at: None,
+            merged_at: None,
         },
         author: "me".into(),
         head: "feature".into(),
@@ -1334,23 +1336,49 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
 // one a lookup finds open is linked as the branch's; one closed without
 // merging gives way to the branch's next, whose merge is then told; a new
 // one after a merge is linked too, and its merge told again. A branch's
-// pull request first found merged is not linked, so it marks nothing; nor
-// is one whose head is the default branch, as a release pull request from
-// `main`, which is no session's own. Owner: PR service
+// pull request first found merged is linked, and its merge told at once
+// as of when it merged (as of the lookup when GitHub did not say), only
+// when it opened after the worktree was added: the session's own work,
+// which merged while no client listed the session. One that opened before,
+// as an old branch checked out again, or that GitHub did not say when it
+// opened, is not linked, so it marks nothing; nor is one whose head is the
+// default branch, as a release pull request from `main`, which is no
+// session's own. Owner: PR service
 #[tokio::test]
 async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_closes() {
     let fixture = Fixture::new();
     let mut merges = fixture.service.take_all_merged().unwrap();
     let (worked_on, finished, on_default) = (SessionId::new(), SessionId::new(), SessionId::new());
+    let (landed, undated, unknown) = (SessionId::new(), SessionId::new(), SessionId::new());
+    // An hour before the first list.
+    let added_at = NOW / 1000 - 3600;
     let checkout = |branch: &str| Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
             branch: branch.into(),
         },
-        worktree: Worktree::Own,
+        worktree: Worktree::Own { added_at },
     };
-    fixture.forge.set(merged(open(20, CheckStatus::Passed)));
+    let opened = |mut detail: PrDetail, at: u64| {
+        detail.summary.opened_at = Some(i64::try_from(at).unwrap());
+        detail
+    };
+    fixture
+        .forge
+        .set(opened(merged(open(20, CheckStatus::Passed)), added_at - 1));
     fixture.forge.set_branch(&target(20), "finished");
+    // Merged a minute after it opened, long before the first list.
+    let landed_at = added_at + 60;
+    let mut landing = opened(merged(open(40, CheckStatus::Passed)), added_at);
+    landing.summary.merged_at = Some(i64::try_from(landed_at).unwrap());
+    fixture.forge.set(landing);
+    fixture.forge.set_branch(&target(40), "landed");
+    fixture
+        .forge
+        .set(opened(merged(open(41, CheckStatus::Passed)), added_at));
+    fixture.forge.set_branch(&target(41), "undated");
+    fixture.forge.set(merged(open(42, CheckStatus::Passed)));
+    fixture.forge.set_branch(&target(42), "unknown");
     fixture.forge.set(open(30, CheckStatus::Passed));
     fixture.forge.set_branch(&target(30), DEFAULT_BRANCH);
     let mut closed = edited(open(12, CheckStatus::Passed));
@@ -1372,11 +1400,16 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
         fixture.forge.set_branch(&target(number), "feature");
         fixture.service.list(&worked_on, checkout("feature"), now);
         fixture.service.list(&finished, checkout("finished"), now);
+        fixture.service.list(&landed, checkout("landed"), now);
+        fixture.service.list(&undated, checkout("undated"), now);
+        fixture.service.list(&unknown, checkout("unknown"), now);
         fixture
             .service
             .list(&on_default, checkout(DEFAULT_BRANCH), now);
         fixture.service.tick(now).await;
-        told.push(std::iter::from_fn(|| merges.try_recv().ok()).collect::<Vec<_>>());
+        let mut merged: Vec<_> = std::iter::from_fn(|| merges.try_recv().ok()).collect();
+        merged.sort_by_key(|merge| merge.session.to_string());
+        told.push(merged);
     }
 
     let linked = |session: &SessionId| -> Vec<(u32, LinkOrigin)> {
@@ -1386,9 +1419,20 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
             .map(|listed| (listed.pr.number, listed.origin))
             .collect()
     };
-    let merged_at = |step: u64| {
+    let mut first_tick = vec![
+        AllMerged {
+            session: landed.clone(),
+            at: landed_at * 1000,
+        },
+        AllMerged {
+            session: undated.clone(),
+            at: NOW,
+        },
+    ];
+    first_tick.sort_by_key(|merge| merge.session.to_string());
+    let merged_at = |session: &SessionId, step: u64| {
         vec![AllMerged {
-            session: worked_on.clone(),
+            session: session.clone(),
             at: NOW + step * millis(LISTED_POLL),
         }]
     };
@@ -1397,15 +1441,28 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
             told,
             linked(&worked_on),
             linked(&finished),
+            linked(&landed),
+            linked(&undated),
+            linked(&unknown),
             linked(&on_default)
         ),
         (
-            vec![vec![], vec![], vec![], merged_at(3), vec![], merged_at(5)],
+            vec![
+                first_tick,
+                vec![],
+                vec![],
+                merged_at(&worked_on, 3),
+                vec![],
+                merged_at(&worked_on, 5),
+            ],
             vec![
                 (12, LinkOrigin::Branch),
                 (13, LinkOrigin::Branch),
                 (14, LinkOrigin::Branch),
             ],
+            Vec::new(),
+            vec![(40, LinkOrigin::Branch)],
+            vec![(41, LinkOrigin::Branch)],
             Vec::new(),
             Vec::new(),
         )

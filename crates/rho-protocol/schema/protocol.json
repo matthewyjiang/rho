@@ -11538,7 +11538,7 @@
         },
         {
           "const": "branch",
-          "description": "The daemon, for the pull request its lookup of the branch of a\nworktree it added for the session found open, so that its merge\nsettles the session as a link's does, also once the branch is no\nlonger checked out.",
+          "description": "The daemon, for the pull request its lookup of the branch of a\nworktree it added for the session found open, or merged when it\nopened after the worktree was added, so that its merge\nsettles the session as a link's does, also once the branch is no\nlonger checked out.",
           "type": "string"
         },
         {
@@ -15410,7 +15410,7 @@
     "SessionMark": {
       "anyOf": [
         {
-          "description": "The person is finished with the session, as of `at`. The daemon\nmarks a session done itself when the last of the pull requests\nlinked to it merges: as it reads the merge, and, when the agent\nwatched that pull request, again at or after the last save of the\nturn that told it.",
+          "description": "The person is finished with the session, as of `at`. The daemon\nmarks a session done itself when the last of the pull requests\nlinked to it merges: as it reads the merge, and, when the agent\nwatched that pull request, again at or after the last save of the\nturn that told it. A turn a prompt sent through session control\nstarted marks a finished session done again as it ends, while its\nlinked pull requests are all still merged.",
           "properties": {
             "at": {
               "format": "uint64",

@@ -84,6 +84,40 @@ impl Session {
         change_mark(&self.session_root, &self.workspace_key, &self.id, change)
     }
 
+    /// The session's `updated_at` as its index row lists it, which clients
+    /// compare a done mark with; `None` while it is not indexed yet.
+    pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
+        let connection = open_index(&self.session_root)?;
+        let connection = connection
+            .lock()
+            .expect("session index connection poisoned");
+        let updated_at = connection
+            .query_row(
+                "select updated_at from sessions where workspace_key = ?1 and id = ?2",
+                params![self.workspace_key, self.id],
+                |row| row.get::<_, u64>(0),
+            )
+            .optional()?;
+        Ok(updated_at)
+    }
+
+    /// The session's mark as its index row lists it; `None` for none, or
+    /// while it is not indexed yet.
+    pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<SessionMark>> {
+        let connection = open_index(&self.session_root)?;
+        let connection = connection
+            .lock()
+            .expect("session index connection poisoned");
+        let column = connection
+            .query_row(
+                "select mark from sessions where workspace_key = ?1 and id = ?2",
+                params![self.workspace_key, self.id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(SessionMark::decode(column.flatten()))
+    }
+
     /// [`Self::change_mark`] of the session saved under exactly `id`, in
     /// whichever workspace, among the sessions `rho_home` keeps, open or
     /// not: `None` when nothing is saved under it.
