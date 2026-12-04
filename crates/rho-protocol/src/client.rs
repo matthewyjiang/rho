@@ -89,6 +89,9 @@ pub enum DaemonNotification {
     /// `rho/browser/frame`: a frame of a browser watch this connection
     /// started ([`crate::methods::BROWSER_WATCH`]); ack it once drawn.
     BrowserFrame(BrowserFrameParams),
+    /// `rho/browser/cursor`: the cursor over a browser watch this
+    /// connection started changed, while a person drives.
+    BrowserCursor(BrowserCursorParams),
     /// A notification a newer daemon sends that this crate does not know.
     Unknown {
         method: String,
@@ -750,6 +753,8 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {
         decode_params::<BrowserFrameNotification>(params).map(DaemonNotification::BrowserFrame)
+    } else if method == BROWSER_CURSOR {
+        decode_params::<BrowserCursorNotification>(params).map(DaemonNotification::BrowserCursor)
     } else {
         Ok(DaemonNotification::Unknown { method })
     }

@@ -365,6 +365,9 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
                     "watch": "w1", "seq": 1, "mime": "image/jpeg", "data": "aGk=",
                     "width": 640, "height": 400, "at": 1_792_133_984_000_u64,
                 }}),
+                json!({"jsonrpc": "2.0", "method": BROWSER_CURSOR, "params": {
+                    "watch": "w1", "cursor": "not-allowed",
+                }}),
                 answer(&first),
             ],
         )
@@ -409,6 +412,10 @@ async fn overlapping_requests_pair_by_id_and_notifications_interleave() {
                 640,
                 400,
                 1_792_133_984_000,
+            )),
+            DaemonNotification::BrowserCursor(BrowserCursorParams::new(
+                BrowserWatchId::new("w1"),
+                BrowserCursor::NotAllowed,
             )),
         ]
     );

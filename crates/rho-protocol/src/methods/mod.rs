@@ -123,6 +123,7 @@
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
 //! | [`BROWSER_FRAME`] | [`BrowserFrameParams`] |
+//! | [`BROWSER_CURSOR`] | [`BrowserCursorParams`] |
 //!
 //! [`crate::schema`] publishes every method and notification as JSON Schema.
 //! Enums that read values they do not know as `Unknown`, so a protocol minor
@@ -650,6 +651,7 @@ protocol! {
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,
         BrowserFrameNotification = BROWSER_FRAME: BrowserFrameParams,
+        BrowserCursorNotification = BROWSER_CURSOR: BrowserCursorParams,
     }
 }
 
