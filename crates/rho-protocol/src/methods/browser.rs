@@ -60,8 +60,12 @@ pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
 /// A connection runs its input, navigate, tab, control, viewport and close
 /// requests one at a time, in the order it sent them, each once the one before has
 /// answered. So a client may send input without waiting for answers, and a
-/// key's release never lands before its press. Requests from different
-/// connections have no order between them.
+/// key's release never lands before its press. A mouse move is answered
+/// as soon as the daemon takes it: while the session's tabs are still
+/// taking an earlier move, only the newest that came meanwhile reaches the
+/// page, a failure after that goes unreported, and any other input sends
+/// the move still waiting first. Requests from different connections have
+/// no order between them.
 pub const BROWSER_INPUT: &str = "rho/browser/input";
 
 /// Load a URL in one of a session's tabs, or go back, forward or reload,
