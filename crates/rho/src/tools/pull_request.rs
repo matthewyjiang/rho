@@ -406,6 +406,7 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
         let origin = match origin {
             LinkOrigin::User => "linked by the user",
             LinkOrigin::Agent => "linked by the agent",
+            LinkOrigin::Branch => "linked for this session's branch",
         };
         let watched = if *watched { "watched" } else { "not watched" };
         let read = match last_read {

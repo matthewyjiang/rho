@@ -276,7 +276,9 @@ pub struct SessionPullRequests {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchPullRequest>,
     /// In the order linked, each once. The branch's own pull request is here
-    /// too when it is linked, as a watch links it: match by `id`.
+    /// too when it is linked: by the daemon, for a session in a worktree of
+    /// its own ([`PullRequestLinkOrigin::Branch`]), or by a watch: match by
+    /// `id`.
     pub linked: Vec<LinkedPullRequest>,
 }
 
@@ -417,6 +419,11 @@ pub enum PullRequestLinkOrigin {
     User,
     /// The session's agent, through its tools.
     Agent,
+    /// The daemon, for the pull request its lookup of the branch of a
+    /// worktree it added for the session found open, so that its merge
+    /// settles the session as a link's does, also once the branch is no
+    /// longer checked out.
+    Branch,
     /// An origin a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

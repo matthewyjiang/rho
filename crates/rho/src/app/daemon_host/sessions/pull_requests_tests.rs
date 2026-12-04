@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, sync::Arc};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, PullRequestRead, PullRequestTarget};
@@ -9,7 +9,7 @@ use crate::app::{
         jobs::{JobRegistry, JobStore},
         sessions::{
             pull_request_wake::TEST_PULL_REQUEST,
-            test_sessions::{load, Load},
+            test_sessions::{git, load, Load},
             LoadedSession, Sessions,
         },
         wire::session_to_wire,
@@ -122,28 +122,6 @@ async fn a_change_reaches_an_attached_client_once() {
                 wire::SessionPullRequests::new(not_git, vec![linked(Some(failing))]),
             ]
         )
-    );
-}
-
-/// Runs `git args` in `dir`, isolated from the caller's repository and
-/// config.
-fn git(dir: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
     );
 }
 

@@ -92,7 +92,7 @@ fn branch(
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
-        Checkout::Branch(branch) => branch,
+        Checkout::Branch { branch, .. } => branch,
     };
     let name = Some(branch.branch.clone());
     if state.is_default(branch) {
@@ -310,6 +310,7 @@ impl From<LinkOrigin> for wire::PullRequestLinkOrigin {
         match origin {
             LinkOrigin::User => Self::User,
             LinkOrigin::Agent => Self::Agent,
+            LinkOrigin::Branch => Self::Branch,
         }
     }
 }

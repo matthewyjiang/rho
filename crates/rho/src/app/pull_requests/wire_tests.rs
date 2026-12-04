@@ -4,7 +4,7 @@ use rho_sdk::SessionId;
 
 use super::session;
 use crate::app::pull_requests::{
-    checkout::Checkout,
+    checkout::{Checkout, Worktree},
     gh::ReadError,
     model::{BranchId, Budget, ChangeKey, Found, PrId, PrState, PrSummary, RepoId, Rollup},
     poller::BUDGET_FLOOR,
@@ -102,6 +102,14 @@ fn linked_12(
     linked
 }
 
+/// `branch`, checked out in a worktree other sessions may share.
+fn shared(branch: BranchId) -> Checkout {
+    Checkout::Branch {
+        branch,
+        worktree: Worktree::Shared,
+    }
+}
+
 /// A client listed the session, whose workspace has `checkout`.
 fn list(state: &mut State, checkout: Checkout) {
     state.interest.list(&listed(), checkout, NOW);
@@ -185,7 +193,7 @@ fn a_view_says_what_was_found_and_why_not() {
         ),
         (
             "a branch never looked up is looking",
-            |state| list(state, Checkout::Branch(branch("feature"))),
+            |state| list(state, shared(branch("feature"))),
             false,
             wire::SessionPullRequests::new(
                 on_branch(Some("feature"), wire::BranchLookup::Looking, None),
@@ -195,7 +203,7 @@ fn a_view_says_what_was_found_and_why_not() {
         (
             "a lookup that failed is still looking, and says why",
             |state| {
-                list(state, Checkout::Branch(branch("feature")));
+                list(state, shared(branch("feature")));
                 let read = BranchRead {
                     found: None,
                     asked_at: Some(NOW),
@@ -216,7 +224,7 @@ fn a_view_says_what_was_found_and_why_not() {
         (
             "an earlier answer stands while a later lookup fails",
             |state| {
-                list(state, Checkout::Branch(branch("feature")));
+                list(state, shared(branch("feature")));
                 let read = BranchRead {
                     found: Some(Found::None),
                     asked_at: Some(NOW),
@@ -239,7 +247,7 @@ fn a_view_says_what_was_found_and_why_not() {
         (
             "a found pull request shows its newest read",
             |state| {
-                list(state, Checkout::Branch(branch("feature")));
+                list(state, shared(branch("feature")));
                 let read = BranchRead {
                     found: Some(Found::Pr(summary(7, "2026-11-22T00:00:00Z"))),
                     asked_at: Some(NOW),
@@ -267,7 +275,7 @@ fn a_view_says_what_was_found_and_why_not() {
         (
             "the default branch is not looked up",
             |state| {
-                list(state, Checkout::Branch(branch("main")));
+                list(state, shared(branch("main")));
                 let main = DefaultBranch {
                     name: Some("main".into()),
                     at: NOW,

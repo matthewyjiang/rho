@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{BUDGET_FLOOR, LINKED_POLL, WATCHES_PER_SESSION};
 use crate::app::pull_requests::{
-    checkout::Checkout,
+    checkout::{Checkout, Worktree},
     due::QUIET_REREAD,
     gh::ReadError,
     inbox::{
@@ -23,7 +23,7 @@ use crate::app::pull_requests::{
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News},
-    test_forge::ScriptedForge,
+    test_forge::{ScriptedForge, DEFAULT_BRANCH},
 };
 
 /// When each test's watches begin, in unix milliseconds.
@@ -868,7 +868,10 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.forge.set_branch(&target(12), "feature");
-    let on_feature = || Checkout::Branch(feature.clone());
+    let on_feature = || Checkout::Branch {
+        branch: feature.clone(),
+        worktree: Worktree::Shared,
+    };
 
     fixture.service.list(&session, on_feature(), NOW);
     fixture.service.tick(NOW).await;
@@ -938,7 +941,10 @@ async fn a_link_or_a_new_watch_looks_the_branch_up_again() {
             repo: pr(12).repo,
             branch: "feature".into(),
         };
-        let on_feature = || Checkout::Branch(feature.clone());
+        let on_feature = || Checkout::Branch {
+            branch: feature.clone(),
+            worktree: Worktree::Shared,
+        };
         fixture.forge.set(open(12, CheckStatus::Passed));
         match adds {
             Adds::Link => {}
@@ -1274,7 +1280,10 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
         repo: pr(12).repo,
         branch: "feature".into(),
     };
-    let on_feature = || Checkout::Branch(feature.clone());
+    let on_feature = || Checkout::Branch {
+        branch: feature.clone(),
+        worktree: Worktree::Shared,
+    };
     fixture.forge.set(open(12, CheckStatus::Passed));
     let before = fixture
         .service
@@ -1316,6 +1325,88 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
                 detail: open(12, CheckStatus::Passed),
                 at: tick,
             })),
+            Vec::new(),
+        )
+    );
+}
+
+// Covers: the pull requests a listed session's branch has in turn. Each
+// one a lookup finds open is linked as the branch's; one closed without
+// merging gives way to the branch's next, whose merge is then told; a new
+// one after a merge is linked too, and its merge told again. A branch's
+// pull request first found merged is not linked, so it marks nothing; nor
+// is one whose head is the default branch, as a release pull request from
+// `main`, which is no session's own. Owner: PR service
+#[tokio::test]
+async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_closes() {
+    let fixture = Fixture::new();
+    let mut merges = fixture.service.take_all_merged().unwrap();
+    let (worked_on, finished, on_default) = (SessionId::new(), SessionId::new(), SessionId::new());
+    let checkout = |branch: &str| Checkout::Branch {
+        branch: BranchId {
+            repo: pr(0).repo,
+            branch: branch.into(),
+        },
+        worktree: Worktree::Own,
+    };
+    fixture.forge.set(merged(open(20, CheckStatus::Passed)));
+    fixture.forge.set_branch(&target(20), "finished");
+    fixture.forge.set(open(30, CheckStatus::Passed));
+    fixture.forge.set_branch(&target(30), DEFAULT_BRANCH);
+    let mut closed = edited(open(12, CheckStatus::Passed));
+    closed.summary.state = PrState::Closed;
+    // Each step the branch has `number` as `detail` says, read as a client
+    // lists every session, one list's cadence after the last.
+    let steps = [
+        (12, open(12, CheckStatus::Passed)),
+        (12, closed),
+        (13, open(13, CheckStatus::Passed)),
+        (13, merged(open(13, CheckStatus::Passed))),
+        (14, open(14, CheckStatus::Passed)),
+        (14, merged(open(14, CheckStatus::Passed))),
+    ];
+    let mut told = Vec::new();
+    for (step, (number, detail)) in (0..).zip(steps) {
+        let now = NOW + step * millis(LISTED_POLL);
+        fixture.forge.set(detail);
+        fixture.forge.set_branch(&target(number), "feature");
+        fixture.service.list(&worked_on, checkout("feature"), now);
+        fixture.service.list(&finished, checkout("finished"), now);
+        fixture
+            .service
+            .list(&on_default, checkout(DEFAULT_BRANCH), now);
+        fixture.service.tick(now).await;
+        told.push(std::iter::from_fn(|| merges.try_recv().ok()).collect::<Vec<_>>());
+    }
+
+    let linked = |session: &SessionId| -> Vec<(u32, LinkOrigin)> {
+        let listed = fixture.inbox(session).list(NOW);
+        listed
+            .into_iter()
+            .map(|listed| (listed.pr.number, listed.origin))
+            .collect()
+    };
+    let merged_at = |step: u64| {
+        vec![AllMerged {
+            session: worked_on.clone(),
+            at: NOW + step * millis(LISTED_POLL),
+        }]
+    };
+    assert_eq!(
+        (
+            told,
+            linked(&worked_on),
+            linked(&finished),
+            linked(&on_default)
+        ),
+        (
+            vec![vec![], vec![], vec![], merged_at(3), vec![], merged_at(5)],
+            vec![
+                (12, LinkOrigin::Branch),
+                (13, LinkOrigin::Branch),
+                (14, LinkOrigin::Branch),
+            ],
+            Vec::new(),
             Vec::new(),
         )
     );

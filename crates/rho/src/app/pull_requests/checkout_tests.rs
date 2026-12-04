@@ -3,7 +3,7 @@ use std::{path::Path, process::Command};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{resolve, Checkout};
+use super::{resolve, Checkout, Worktree};
 use crate::app::pull_requests::model::{BranchId, RepoId};
 
 /// Runs `git args` in `dir`, isolated from the caller's repository and
@@ -85,14 +85,17 @@ async fn a_workspace_names_its_checkout() {
             Given::OnFeature {
                 origin: Some("git@github.com:acme/widgets.git"),
             },
-            Checkout::Branch(BranchId {
-                repo: RepoId {
-                    host: "github.com".to_owned(),
-                    owner: "acme".to_owned(),
-                    name: "widgets".to_owned(),
+            Checkout::Branch {
+                branch: BranchId {
+                    repo: RepoId {
+                        host: "github.com".to_owned(),
+                        owner: "acme".to_owned(),
+                        name: "widgets".to_owned(),
+                    },
+                    branch: feature(),
                 },
-                branch: feature(),
-            }),
+                worktree: Worktree::Shared,
+            },
         ),
         (
             "a detached head",
@@ -129,6 +132,10 @@ async fn a_workspace_names_its_checkout() {
             *commit = head;
         }
 
-        assert_eq!(resolve(dir.path()).await, expected, "{name}");
+        assert_eq!(
+            resolve(dir.path(), Worktree::Shared).await,
+            expected,
+            "{name}"
+        );
     }
 }

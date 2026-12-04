@@ -15,7 +15,9 @@
 //! With no client asking, a PR linked and not watched is still read, at
 //! [`LINKED_POLL`], until a read finds it merged or closed: the session
 //! whose linked pull requests have all merged is told to the daemon, which
-//! marks it done.
+//! marks it done. The pull request of the branch a session's own worktree
+//! has counts once a lookup finds it open: the tick links it
+//! ([`link_branch_pull_requests`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,12 +25,15 @@ use std::{
     time::Duration,
 };
 
+use rho_sdk::SessionId;
+
 use super::{
+    checkout::{Checkout, Worktree},
     due::{self, Due},
     gh::{Forge, ReadError},
     model::{Batch, BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
     reads::{keep, read_into, Read, Reads},
-    record::{SessionRecord, Stood, NEWS_PER_SESSION},
+    record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
     service::{AllMerged, Applied, Detailed, Shared, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
@@ -347,6 +352,7 @@ impl Shared {
     /// tick included. Returns what to tell.
     fn apply(&self, state: &mut State, reads: &Reads, now: u64) -> Applied {
         keep(state, reads, now);
+        link_branch_pull_requests(state, now);
         let shown = due::shown(state, now);
         let State {
             sessions,
@@ -418,6 +424,51 @@ impl Shared {
             true
         });
         applied
+    }
+}
+
+/// Links to each session in a worktree of its own ([`Worktree::Own`]) the
+/// open pull request a lookup of its branch at `now` (this tick's) found,
+/// as [`LinkOrigin::Branch`]. Its merge then settles the session as any
+/// link's does (see [`SessionRecord::all_merged`]), also once the worktree
+/// is gone and its branch no longer looked up. A session in a shared
+/// checkout gets none: another session's, or a person's, branch may be
+/// checked out there for a while. Only this tick's own lookup counts,
+/// which runs only while a client lists or shows the session: an older
+/// one, or one shared with a session listed since, may show open a pull
+/// request that has merged, and none linked after it merged is a merge
+/// found. A default branch's pull request is not the session's own. The
+/// same tick's [`SessionRecord::keep_standing`] keeps the link as open,
+/// which saves the record.
+fn link_branch_pull_requests(state: &mut State, now: u64) {
+    let open: Vec<(SessionId, PrId, String)> = state
+        .interest
+        .sessions()
+        .filter_map(|(session, interest)| {
+            let Checkout::Branch {
+                branch,
+                worktree: Worktree::Own,
+            } = interest.checkout()
+            else {
+                return None;
+            };
+            let read = state.branches.get(branch)?;
+            if read.asked_at != Some(now) || read.trouble.is_some() || state.is_default(branch) {
+                return None;
+            }
+            let Some(Found::Pr(summary)) = &read.found else {
+                return None;
+            };
+            let open = match Stood::from(summary.state) {
+                Stood::Open => true,
+                Stood::Closed | Stood::Merged => false,
+            };
+            open.then(|| (session.clone(), summary.id.clone(), summary.url.clone()))
+        })
+        .collect();
+    for (session, pr, url) in open {
+        let record = &mut state.entry(&session).record;
+        record.link(pr, url, LinkOrigin::Branch, now / 1000);
     }
 }
 
