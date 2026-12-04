@@ -19,7 +19,8 @@ updates:
       include: scope
     open-pull-requests-limit: 10
     # These releases need a newer rustc than rho-sdk's MSRV (1.86) and would
-    # fail the MSRV job on every group PR. Drop when that MSRV is raised.
+    # fail the rho-sdk MSRV test on every group PR. Drop when that MSRV is
+    # raised.
     ignore:
       - dependency-name: uuid
         versions: [">=1.27"] # rust-version 1.89

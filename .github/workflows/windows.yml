@@ -2,10 +2,12 @@ name: Windows
 
 # The Windows workspace tests, in their own workflow so a pull request's path
 # filter can skip them without a gate job. A gate job sat on the Windows
-# critical path and, under the account's concurrent-job cap, queued for up to
-# 6 min before the Windows build could even be created.
+# critical path and, under the account's concurrent-job cap, queued for p90
+# 6 min, max 9 min, in 40 pull request runs before the Windows build could
+# even be created.
 on:
   push:
+    # ci.yml lists the same branches; keep them in sync.
     branches:
       - main
       - daemon-v3
