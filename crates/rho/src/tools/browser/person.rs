@@ -2,24 +2,36 @@
 //! their input, navigation and tab actions act on the same tabs the agent's
 //! calls use, and the session's view follows what their driving does.
 
-use super::tabs::{Held, Loading, SessionTabs};
+use super::tabs::{answer, Held, Loading, SessionTabs};
 use super::text::{self, Destination};
 use super::{keys, schema::NAVIGATION_LIMIT};
 use crate::browser::drive::{PersonTabs, Refused};
-use crate::browser::view::{BrowserState, Driver};
+use crate::browser::view::{BrowserState, BrowserView, Driver, ViewTab};
 use crate::browser::{navigation, SessionBrowser};
 use futures_util::future::BoxFuture;
 use rho_browser::cdp::input::{
     DispatchKeyEvent, DispatchMouseEvent, InsertText, KeyEventKind, Modifiers, MouseButton,
     MouseEventKind,
 };
-use rho_browser::cdp::target::{SetDiscoverTargets, TargetCreated, TargetInfoChanged};
-use rho_browser::cdp::BrowserContextId;
+use rho_browser::cdp::target::{
+    GetTargets, SetDiscoverTargets, TargetCreated, TargetInfo, TargetInfoChanged,
+};
+use rho_browser::cdp::{BrowserContextId, TargetId};
 use rho_browser::tab::{Step, Tab};
 use rho_protocol::{
     BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
     BrowserMouseButton, BrowserTabAction,
 };
+use std::time::Duration;
+
+/// How often the tabs' titles are read again while a person drives. The
+/// browser tells of a new URL, but not of a title the page sets, as it does
+/// once loaded or from a script: chrome-headless-shell 158 sends no
+/// `Target.targetInfoChanged` for it (Linux). A read of five tabs' titles
+/// took the browser p50 0.06 ms, p90 0.42 ms (n = 300), so a chip lags its
+/// page's title by at most a quarter second for about 0.25 ms of the
+/// browser's time a second.
+const TITLES_EVERY: Duration = Duration::from_millis(250);
 
 impl PersonTabs for SessionTabs {
     fn input(&self, tab: String, input: BrowserInput) -> BoxFuture<'_, Result<(), Refused>> {
@@ -134,6 +146,8 @@ impl PersonTabs for SessionTabs {
             {
                 return;
             }
+            let mut titles = tokio::time::interval(TITLES_EVERY);
+            titles.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
                     event = events.recv() => {
@@ -142,7 +156,7 @@ impl PersonTabs for SessionTabs {
                         if let Some(Ok(changed)) = event.parse::<TargetInfoChanged>() {
                             let info = changed.target_info;
                             browser.show_in(&context, |view| {
-                                if let Some(tab) = view.tabs.iter_mut().find(|tab| tab.target == info.target_id) {
+                                if let Some(tab) = shown(view, &info.target_id) {
                                     tab.title = info.title;
                                     tab.url = info.url;
                                 }
@@ -152,6 +166,13 @@ impl PersonTabs for SessionTabs {
                             if info.kind == "page" && info.browser_context_id.as_ref() == Some(&context) {
                                 self.take_in_pages().await;
                             }
+                        }
+                    }
+                    _ = titles.tick() => {
+                        // A closed browser ends the events; a failed read
+                        // tries again next tick.
+                        if let Ok(targets) = answer(connection.call(&GetTargets {})).await {
+                            show_titles(browser, &context, targets.target_infos);
                         }
                     }
                     () = agent_drives(&mut view) => return,
@@ -180,6 +201,25 @@ impl SessionTabs {
             held.show_tabs().await;
         }
     }
+}
+
+/// Shows the titles of `targets` on the tabs of `context` that are them.
+/// Not their URLs: a loading tab shows where it goes, while its target
+/// still has the URL it leaves until the new page commits, which
+/// [`TargetInfoChanged`] tells.
+fn show_titles(browser: &SessionBrowser, context: &BrowserContextId, targets: Vec<TargetInfo>) {
+    browser.show_in(context, |view| {
+        for info in targets {
+            if let Some(tab) = shown(view, &info.target_id) {
+                tab.title = info.title;
+            }
+        }
+    });
+}
+
+/// The tab of `view` that is `target`.
+fn shown<'a>(view: &'a mut BrowserView, target: &TargetId) -> Option<&'a mut ViewTab> {
+    view.tabs.iter_mut().find(|tab| tab.target == *target)
 }
 
 /// Resolves once the agent drives the browser again, or the session's
@@ -213,10 +253,10 @@ async fn load(
     let info = tab.info().await.ok();
     let target = tab.page().target_id().clone();
     browser.show_in(&context, |view| {
-        if let Some(shown) = view.tabs.iter_mut().find(|shown| shown.target == target) {
+        if let Some(tab) = shown(view, &target) {
             if let Some(info) = info {
-                shown.title = info.title;
-                shown.url = info.url;
+                tab.title = info.title;
+                tab.url = info.url;
             }
         }
     });

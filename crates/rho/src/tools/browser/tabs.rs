@@ -729,7 +729,7 @@ impl Node<'_> {
 
 /// `call`, or a timeout error when the browser does not answer within
 /// [`CALL_LIMIT`].
-async fn answer<T>(
+pub(super) async fn answer<T>(
     call: impl std::future::Future<Output = Result<T, CdpError>>,
 ) -> Result<T, String> {
     within_limit(call).await.map_err(|error| error.to_string())

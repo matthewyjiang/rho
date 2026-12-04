@@ -22,10 +22,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// Bounds each wait on the browser; never the way the test syncs.
 const BUDGET: Duration = Duration::from_secs(10);
 
-/// A link that opens a popup across the page's top left, and a field.
+/// A link that opens a popup across the page's top left, and a field whose
+/// text the page makes its title.
 const PAGE: &str = r#"<title>drive</title>
 <a href="/popup" target="_blank" style="position:absolute;left:0;top:0;width:400px;height:200px">open</a>
-<input id="field" style="position:absolute;left:500px;top:20px;width:200px;height:30px">"#;
+<input id="field" oninput="document.title=this.value" style="position:absolute;left:500px;top:20px;width:200px;height:30px">"#;
 
 /// Serves [`PAGE`] at every path.
 async fn serve() -> std::net::SocketAddr {
@@ -88,12 +89,13 @@ async fn until(
 }
 
 // Covers: a person who took a session's browser over opens a tab, loads a
-// page in it, clicks and types into it, and a popup their click opens
-// joins the session's tabs, all in the tabs the agent uses; an agent's call
-// meanwhile waits, and goes on once the person's connection leaves, seeing
-// what the person typed and learning a person drove. Without it, a
-// person's driving would act on tabs the agent never sees, or under the
-// agent's hands.
+// page in it, clicks and types into it, the title the page sets from it
+// shows on the tab, and a popup their click opens joins the session's
+// tabs, all in the tabs the agent uses; an agent's call meanwhile waits,
+// and goes on once the person's connection leaves, seeing what the person
+// typed and learning a person drove. Without it, a person's driving would
+// act on tabs the agent never sees, or under the agent's hands, or a tab
+// would keep a title its page replaced.
 // Owner: person driving the session's tabs
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
@@ -141,6 +143,16 @@ async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
     for input in typing {
         browser.person_input("tab-1".into(), input).await.unwrap();
     }
+    until(
+        &mut view,
+        "the tab should show the title the page set",
+        |view| {
+            view.tabs
+                .iter()
+                .any(|tab| tab.id == "tab-1" && tab.title == "hi!")
+        },
+    )
+    .await;
     let agent = tokio::spawn({
         let tabs = Arc::clone(&tabs);
         async move {
