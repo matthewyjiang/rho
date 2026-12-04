@@ -59,6 +59,11 @@ fn a_prompt_shows_as_plain_text_until_titled() {
             Some("Fix __init__.py and crates/*/Cargo.toml, not this"),
         ),
         (
+            "Fix the **parser**. See _the note_.",
+            Some("Fix the parser. See the note."),
+            Some("Fix the parser. See the note."),
+        ),
+        (
             "Fix \u{1b}]0;owned\u{7} the build",
             Some("Fix ]0;owned the build"),
             Some("Fix ]0;owned the build"),

@@ -172,14 +172,20 @@ pub(crate) fn label(text: &str) -> Option<String> {
 }
 
 /// The `width` characters that open the emphasis `range` of `text` spans,
-/// when it is joined to the text outside it: a word character, or one of a
-/// path's or file name's, right before or after it.
+/// when it is joined to the text outside it: a word character right before
+/// or after it, or a path's or file name's `.`, `/` or `-` with a word
+/// character beyond, as in `__init__.py`; not a sentence's `**word**.`.
 fn kept_delimiter(text: &str, range: std::ops::Range<usize>, width: usize) -> Option<&str> {
-    let joined = |ch: Option<char>| {
-        ch.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '/' | '_' | '*' | '-'))
+    let joins = |next: Option<char>, beyond: Option<char>| match next {
+        Some('.' | '/' | '-') => beyond.is_some_and(char::is_alphanumeric),
+        Some(next) => next.is_alphanumeric() || matches!(next, '_' | '*'),
+        None => false,
     };
-    let joined =
-        joined(text[..range.start].chars().next_back()) || joined(text[range.end..].chars().next());
+    let mut before = text[..range.start].chars().rev();
+    let mut after = text[range.end..].chars();
+    let (before, beyond_before) = (before.next(), before.next());
+    let (after, beyond_after) = (after.next(), after.next());
+    let joined = joins(before, beyond_before) || joins(after, beyond_after);
     joined
         .then(|| text.get(range.start..range.start + width))
         .flatten()
