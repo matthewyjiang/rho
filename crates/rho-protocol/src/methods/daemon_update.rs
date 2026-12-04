@@ -1,7 +1,10 @@
 //! A person's frontend updating the rho on the daemon's machine
 //! ([`DAEMON_UPDATE`]) as `rho update` would, and moving the daemon onto
 //! it. A daemon that serves it names
-//! [`super::DaemonFeature::DaemonUpdate`].
+//! [`super::DaemonFeature::DaemonUpdate`]. [`DAEMON_UPDATE_CHECK`] asks,
+//! as `rho update --check` would, whether there is a newer rho to update
+//! to, installing nothing; a daemon that serves it names
+//! [`super::DaemonFeature::DaemonUpdateCheck`].
 //!
 //! [`DAEMON_UPDATE`] answers at once with the stream of the updater's
 //! output, which the client reads while the update runs, and
@@ -10,7 +13,7 @@
 //! hears it before the connection closes, or once the connection that
 //! asked closes without asking.
 //!
-//! They are host calls ([`super::host`]): they need
+//! All three are host calls ([`super::host`]): they need
 //! [`super::ClientCapability::Answer`], and the daemon logs them with who
 //! made them, never the updater's output. Besides [`super::DAEMON_RESTART`]
 //! and the stream reads, they are what a daemon serves on a connection whose
@@ -29,6 +32,81 @@ use super::{HostPath, HostStreamId};
 pub const DAEMON_UPDATE: &str = "rho/daemon/update";
 /// Wait for the update to end, then move the daemon onto the new rho.
 pub const DAEMON_UPDATE_RESULT: &str = "rho/daemon/update/result";
+/// Look up whether a newer rho is available, and how it would install.
+pub const DAEMON_UPDATE_CHECK: &str = "rho/daemon/update/check";
+
+/// Params of [`DAEMON_UPDATE_CHECK`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DaemonUpdateCheckParams {}
+
+/// Result of [`DAEMON_UPDATE_CHECK`]: what `rho update --check --json`
+/// prints on the daemon's machine, in its field names, for the rho the
+/// daemon runs. A failed lookup, of the latest release or of how rho was
+/// installed, or a `command` it cannot resolve, gets
+/// [`crate::ErrorCode::HostCallFailed`] saying why. Protocol minors may add
+/// optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DaemonUpdateCheck {
+    /// The rho version the daemon runs.
+    pub current: String,
+    /// The latest release's version.
+    pub latest: String,
+    /// `latest` is newer than `current`.
+    pub update_available: bool,
+    /// How rho was installed there, which says how it updates.
+    pub method: UpdateMethod,
+    /// The command that installs `latest` for `method`, as `rho update`
+    /// names it; with `needs_terminal`, a person runs it at a terminal
+    /// there. Absent without an update, where `rho update --check --json`
+    /// prints `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Only a person at a terminal can install an update, as when the
+    /// package manager asks for `sudo`'s password: [`DAEMON_UPDATE`] would
+    /// answer [`UpdateOutcome::NeedsTerminal`] rather than install it.
+    pub needs_terminal: bool,
+}
+
+impl DaemonUpdateCheck {
+    /// A daemon running rho `current`, installed by `method`, with nothing
+    /// newer than it: the latest release is `latest`.
+    pub fn up_to_date(
+        current: impl Into<String>,
+        latest: impl Into<String>,
+        method: UpdateMethod,
+        needs_terminal: bool,
+    ) -> Self {
+        Self {
+            current: current.into(),
+            latest: latest.into(),
+            update_available: false,
+            method,
+            command: None,
+            needs_terminal,
+        }
+    }
+
+    /// A daemon running rho `current`, installed by `method`, which
+    /// `command` updates to the newer `latest`.
+    pub fn available(
+        current: impl Into<String>,
+        latest: impl Into<String>,
+        method: UpdateMethod,
+        command: impl Into<String>,
+        needs_terminal: bool,
+    ) -> Self {
+        Self {
+            current: current.into(),
+            latest: latest.into(),
+            update_available: true,
+            method,
+            command: Some(command.into()),
+            needs_terminal,
+        }
+    }
+}
 
 /// Params of [`DAEMON_UPDATE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

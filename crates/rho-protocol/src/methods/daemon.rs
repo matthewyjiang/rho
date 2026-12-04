@@ -306,6 +306,13 @@ pub enum DaemonFeature {
     /// one, which may answer it, with [`super::InputRequest::told_starter`].
     /// An earlier daemon leaves every request a person's.
     ToldStarter,
+    /// It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that
+    /// declared [`ClientCapability::Answer`], also one whose hello it
+    /// refused for its version, where [`crate::RefusedConnection`] says so.
+    /// A daemon that does not name it answers it with
+    /// [`crate::ErrorCode::MethodNotFound`], or, on a refused connection,
+    /// [`crate::ErrorCode::HandshakeRequired`].
+    DaemonUpdateCheck,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

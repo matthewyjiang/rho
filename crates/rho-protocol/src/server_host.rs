@@ -200,6 +200,17 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_UPDATE_RESULT)
     }
 
+    /// Answers `rho/daemon/update/check`: whether a newer rho is available
+    /// on the machine, and how it would install, installing nothing.
+    fn update_check(
+        &self,
+        caller: Caller,
+        params: DaemonUpdateCheckParams,
+    ) -> impl Future<Output = Result<DaemonUpdateCheck, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_UPDATE_CHECK)
+    }
+
     /// What answers `rho/forge/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn forge(&self) -> &impl ForgeService {
@@ -226,6 +237,7 @@ pub(crate) enum HostCall {
     Close(HostStreamCloseParams),
     Update(DaemonUpdateParams),
     UpdateResult(DaemonUpdateResultParams),
+    UpdateCheck(DaemonUpdateCheckParams),
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
@@ -236,7 +248,7 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 2] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT];
+    const ELSEWHERE: [&str; 3] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT, DAEMON_UPDATE_CHECK];
 
     /// Whether `method` is a host call, of any area, by its prefix, or one
     /// of [`Self::ELSEWHERE`]: the one test both dispatch and the `answer`
@@ -273,6 +285,9 @@ impl HostCall {
             DAEMON_UPDATE_RESULT => {
                 decode_params::<DaemonUpdateResultMethod>(params).map(Self::UpdateResult)
             }
+            DAEMON_UPDATE_CHECK => {
+                decode_params::<DaemonUpdateCheckMethod>(params).map(Self::UpdateCheck)
+            }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
             }
@@ -307,6 +322,9 @@ impl HostCall {
             Self::UpdateResult(params) => encode_result::<DaemonUpdateResultMethod>(
                 &host.update_result(caller, params).await?,
             ),
+            Self::UpdateCheck(params) => {
+                encode_result::<DaemonUpdateCheckMethod>(&host.update_check(caller, params).await?)
+            }
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Forge(call) => call.run(host.forge(), caller).await,

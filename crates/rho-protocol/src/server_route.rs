@@ -40,15 +40,17 @@ enum Handshake {
 }
 
 /// What a [`Handshake::Refused`] connection serves besides another hello: updating
-/// and restarting the daemon, and the streams the update opens. Each is
-/// made, as every host call is, only by a person's frontend that declared
-/// `answer`, and each speaks a shape that only ever gains optional fields,
+/// and restarting the daemon, checking for an update, and the streams the
+/// update opens. Each is made, as every host call is, only by a person's
+/// frontend that declared `answer`, and each speaks a shape that only ever
+/// gains optional fields,
 /// since the two sides' protocols differ: the schema lists them
 /// (`x-rho-refused-methods`), and `scripts/check_protocol_compat.py` holds
 /// them to that with the handshake.
-pub(crate) const REFUSED_METHODS: [&str; 5] = [
+pub(crate) const REFUSED_METHODS: [&str; 6] = [
     DAEMON_RESTART,
     DAEMON_UPDATE,
+    DAEMON_UPDATE_CHECK,
     DAEMON_UPDATE_RESULT,
     HOST_STREAM_CLOSE,
     HOST_STREAM_READ,
@@ -200,10 +202,9 @@ impl Connection {
             let connection = refused.map(|client| {
                 let caller = Caller::with_streams(self.this, client, self.streams.clone());
                 self.state = Handshake::Refused(caller);
-                RefusedConnection::new(
-                    service.features().contains(&DaemonFeature::DaemonUpdate),
-                    true,
-                )
+                let features = service.features();
+                RefusedConnection::new(features.contains(&DaemonFeature::DaemonUpdate), true)
+                    .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
             });
             let mismatch = VersionRefusal::new(
                 VersionMismatch {

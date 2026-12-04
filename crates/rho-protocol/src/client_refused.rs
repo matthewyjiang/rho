@@ -43,6 +43,15 @@ impl RefusedClient {
             .await
     }
 
+    /// [`DAEMON_UPDATE_CHECK`]: whether a newer rho is available, where the
+    /// refusal's [`crate::RefusedConnection::update_check`] says the
+    /// connection serves it.
+    pub async fn update_check(&self) -> Result<DaemonUpdateCheck, ClientError> {
+        self.client
+            .request::<DaemonUpdateCheckMethod>(&DaemonUpdateCheckParams {})
+            .await
+    }
+
     /// [`HOST_STREAM_READ`] of the update's output.
     pub async fn read_stream(
         &self,

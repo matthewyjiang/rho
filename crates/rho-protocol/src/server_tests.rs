@@ -580,6 +580,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE_CHECK, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
             ],
         ),
@@ -918,6 +919,13 @@ impl Service for HostingService {
 
     hosts_no_sessions!();
 
+    fn features(&self) -> BTreeSet<DaemonFeature> {
+        BTreeSet::from([
+            DaemonFeature::DaemonUpdate,
+            DaemonFeature::DaemonUpdateCheck,
+        ])
+    }
+
     fn host(&self) -> &impl HostService {
         self
     }
@@ -956,6 +964,20 @@ impl HostService for HostingService {
             stream.finish();
         });
         Ok(DaemonUpdateResponse::new(progress, "0.0.1"))
+    }
+
+    async fn update_check(
+        &self,
+        _: Caller,
+        _: DaemonUpdateCheckParams,
+    ) -> Result<DaemonUpdateCheck, RpcError> {
+        Ok(DaemonUpdateCheck::available(
+            "0.0.1",
+            "0.0.2",
+            UpdateMethod::Pacman,
+            "sudo pacman -Sy rho",
+            /*needs_terminal*/ true,
+        ))
     }
 }
 
@@ -1159,6 +1181,63 @@ async fn a_refused_frontend_reads_the_progress_of_the_update_it_started() {
     assert_eq!(
         outcome.unwrap(),
         serde_json::json!({"data": "dXBkYXRpbmc=", "end": {"kind": "done"}})
+    );
+}
+
+// Covers: a daemon naming `daemon_update_check` tells a person's frontend
+// it refused for its version that the connection serves checking for an
+// update, and answers the check there with the host's report, in the field
+// names `rho update --check --json` prints.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_refused_frontend_checks_for_an_update() {
+    let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        let service = Arc::new(HostingService::default());
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, incompatible),
+            request_line(2, DAEMON_UPDATE_CHECK),
+        ],
+    )
+    .await;
+    let mut outcomes = Vec::new();
+    for _ in 0..2 {
+        let line = tokio::time::timeout(RESPONSE_DEADLINE, reader.read_line())
+            .await
+            .expect("the daemon answers within RESPONSE_DEADLINE")
+            .unwrap()
+            .unwrap();
+        let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+            panic!("expected a response");
+        };
+        outcomes.push(outcome);
+    }
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    let refusal: VersionRefusal =
+        serde_json::from_value(outcomes[0].clone().unwrap_err().data.unwrap()).unwrap();
+    assert_eq!(
+        refusal.connection,
+        Some(RefusedConnection::new(true, true).with_update_check(true))
+    );
+    assert_eq!(
+        outcomes[1].clone().unwrap(),
+        serde_json::json!({
+            "current": "0.0.1",
+            "latest": "0.0.2",
+            "update_available": true,
+            "method": "pacman",
+            "command": "sudo pacman -Sy rho",
+            "needs_terminal": true,
+        })
     );
 }
 
