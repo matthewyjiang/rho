@@ -1,4 +1,6 @@
-//! HTTP/1.1 + WebSocket server for `rho daemon serve --http`.
+//! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`,
+//! and `POST /pair`, where a new device redeems a pairing code
+//! ([`super::redeem`]).
 
 use std::{
     convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
@@ -9,7 +11,7 @@ use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rho_protocol::ClientEnvironment;
+use rho_protocol::{ClientEnvironment, PairResponse};
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -22,6 +24,7 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     bridge::{close_frame, relay_websocket},
+    redeem::{self, RedeemRefused, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
@@ -61,7 +64,7 @@ pub(crate) struct HttpOptions {
     pub(crate) upgrade: Option<Upgrade>,
 }
 
-type Body = BoxBody<Bytes, Infallible>;
+pub(super) type Body = BoxBody<Bytes, Infallible>;
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// How the HTTP server opens a fresh raw stream to the local daemon for each
@@ -74,12 +77,22 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
 
 /// How the HTTP server loads the active bearer token set: on each upgrade,
 /// once more when its WebSocket starts relaying, and again whenever the set
-/// may have changed, so a revoked or rotated token's WebSockets close.
+/// may have changed, so a revoked or rotated token's WebSockets close. It
+/// also redeems pairing codes, which add a token to the set.
 pub(super) trait TokenLoader: Send + Sync + 'static {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>>;
 
     /// Resolves once the set may have changed since this was called.
     fn changed(&self) -> BoxFuture<()>;
+
+    /// Takes pairing code `code`, which is spent whatever follows, and
+    /// gives the device it pairs, which calls itself `device_name`, a token
+    /// ([`redeem::pair_device`]).
+    fn redeem(
+        &self,
+        code: String,
+        device_name: String,
+    ) -> BoxFuture<Result<PairResponse, RedeemRefused>>;
 }
 
 /// How often each open WebSocket reads the token set again, which bounds
@@ -104,6 +117,14 @@ impl TokenLoader for StoreTokenLoader {
 
     fn changed(&self) -> BoxFuture<()> {
         Box::pin(tokio::time::sleep(RECHECK_INTERVAL))
+    }
+
+    fn redeem(
+        &self,
+        code: String,
+        device_name: String,
+    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
+        Box::pin(redeem::redeem_in_store(code, device_name))
     }
 }
 
@@ -183,7 +204,8 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
 }
 
 /// Binds `options.address` (or adopts `options.inherited_listener`) and serves
-/// `rho-protocol` over WebSocket (`GET /ws`) until `shutdown` resolves or the
+/// `rho-protocol` over WebSocket (`GET /ws`), and pairing codes' redeems
+/// (`POST /pair`), until `shutdown` resolves or the
 /// executable is replaced and upgraded in place.
 pub(crate) async fn serve_http(
     options: HttpOptions,
@@ -278,10 +300,10 @@ where
 {
     tokio::pin!(until);
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             ended = &mut until => return Ok(ended),
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(accepted) => accepted,
                 Err(error) if is_transient_accept_error(&error) => {
                     tracing::debug!(%error, "daemon HTTP accept failed");
                     continue;
@@ -300,7 +322,7 @@ where
         tokio::spawn(async move {
             let handler = hyper::service::service_fn(move |request| {
                 let state = Arc::clone(&state);
-                async move { Ok::<_, Infallible>(handle(state, request).await) }
+                async move { Ok::<_, Infallible>(handle(state, request, peer).await) }
             });
             let connection = hyper::server::conn::http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), handler)
@@ -323,14 +345,23 @@ where
 async fn handle<C: DaemonConnector, T: TokenLoader>(
     state: Arc<ServerState<C, T>>,
     request: Request<Incoming>,
+    peer: SocketAddr,
 ) -> Response<Body> {
-    if request.uri().path() != ENDPOINT {
+    let path = request.uri().path();
+    if path != ENDPOINT && path != PAIR_ENDPOINT {
         return refusal(StatusCode::NOT_FOUND, "not found");
     }
     if let Err(Refusal { status, reason }) = check_host(&request, &state.allowed_hosts)
         .and_then(|()| check_origin(&request, &state.allowed_origins))
     {
+        if path == PAIR_ENDPOINT {
+            eprintln!("rho daemon serve: refused a pairing from {peer}: {reason}");
+        }
         return refusal(status, reason);
+    }
+    // The one request served without a token: the device has none yet.
+    if path == PAIR_ENDPOINT {
+        return redeem::serve(&state.tokens, request, peer).await;
     }
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");
@@ -467,7 +498,7 @@ fn unauthorized(message: &str) -> Response<Body> {
     response
 }
 
-fn refusal(status: StatusCode, message: &str) -> Response<Body> {
+pub(super) fn refusal(status: StatusCode, message: &str) -> Response<Body> {
     let mut response = Response::new(Full::new(Bytes::from(message.to_owned())).boxed());
     *response.status_mut() = status;
     response
