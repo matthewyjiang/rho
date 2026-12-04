@@ -321,7 +321,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         continue;
                     }
                     v2::SessionUpdate::SessionMessage(message) => {
-                        if let Err(notice) = children.messaged(&message, &session_id) {
+                        if let Err(notice) = children.messaged(&message, &session_id).await {
                             render(renderer, sink, AgentEvent::Notice(notice));
                         }
                         continue;

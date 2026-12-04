@@ -12,7 +12,7 @@
 //! host only shows it (`rho_protocol::ChildRole::Runtime`). Over ACP v1 an
 //! agent reports no children.
 
-use std::path::PathBuf;
+use std::{future::Future, path::PathBuf, pin::Pin};
 
 use tokio::sync::watch;
 
@@ -24,14 +24,18 @@ use crate::{
 
 /// A host that records the children a run's agent starts on its own.
 ///
-/// Implementors must return promptly: the run calls them on the task that
-/// reads the agent's updates.
+/// Implementors must answer promptly: the run awaits them on the task that
+/// reads the agent's updates, so a child's work is not read before its run
+/// is recorded.
 pub(crate) trait RuntimeChildren: Send + Sync {
-    /// Child `child` got its task. Returns where and as what its run is
-    /// recorded, which the run opens now, marks running, and ends as the
+    /// Child `child` got its task. Answers where and as what its run is
+    /// recorded, which the run opens then, marks running, and ends as the
     /// child does; `None` leaves the child unrecorded.
-    fn started(&self, child: RuntimeChild) -> Option<ChildRecord>;
+    fn started(&self, child: RuntimeChild) -> StartedChild<'_>;
 }
+
+/// What [`RuntimeChildren::started`] answers.
+pub(crate) type StartedChild<'a> = Pin<Box<dyn Future<Output = Option<ChildRecord>> + Send + 'a>>;
 
 /// A child the agent started, as it got its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +54,8 @@ pub(crate) struct RuntimeChild {
 
 /// Where a child's run is recorded, as a run's own is: its status file,
 /// beside which its attach journal goes, what it runs as, and who follows
-/// it.
+/// it. The run records no session of the agent's for it: the child's
+/// conversation is the agent's, which nobody resumes.
 pub(crate) struct ChildRecord {
     pub(crate) output_file: PathBuf,
     pub(crate) identity: RunArtifactIdentity,

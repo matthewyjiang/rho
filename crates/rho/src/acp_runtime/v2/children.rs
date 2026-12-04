@@ -107,7 +107,7 @@ impl<'a> Children<'a> {
     /// The root sent a message: a task, when it went to a child, which
     /// starts the child's run. Fails with the notice the root's run shows
     /// when the host could not record it.
-    pub(super) fn messaged(
+    pub(super) async fn messaged(
         &mut self,
         message: &v2::SessionMessage,
         root: &str,
@@ -133,7 +133,10 @@ impl<'a> Children<'a> {
             description: child.description.clone(),
             task: task.clone(),
         };
-        let Some(record) = self.host.and_then(|host| host.started(started)) else {
+        let Some(host) = self.host else {
+            return Ok(());
+        };
+        let Some(record) = host.started(started).await else {
             return Ok(());
         };
         let ChildRecord {
@@ -195,7 +198,7 @@ impl<'a> Children<'a> {
     /// stopped, as the agent's process goes with it, and every child's
     /// last status is written.
     pub(super) async fn end(self) {
-        for (id, child) in self.known {
+        for child in self.known.into_values() {
             if let Some(mut run) = child.run {
                 render(
                     &mut run.renderer,
@@ -203,7 +206,7 @@ impl<'a> Children<'a> {
                     AgentEvent::Notice(OUTLIVED.into()),
                 );
                 run_ended(&mut run.renderer, &mut run.sink);
-                let outcome = DriverOutcome::stopped(&run.renderer, Some(id));
+                let outcome = DriverOutcome::stopped(&run.renderer, /*session_id*/ None);
                 settle(run.sink, Ok(outcome)).await;
             }
         }
@@ -238,7 +241,10 @@ impl<'a> Children<'a> {
             AgentEvent::TurnEnded(end.reason),
         );
         run_ended(&mut run.renderer, &mut run.sink);
-        let outcome = DriverOutcome::ended(end.classification, &run.renderer, id.into());
+        let outcome = DriverOutcome {
+            classification: end.classification,
+            ..DriverOutcome::stopped(&run.renderer, /*session_id*/ None)
+        };
         self.ending
             .push(tokio::spawn(settle(run.sink, Ok(outcome))));
     }
