@@ -105,10 +105,15 @@ pub(super) enum Ending {
     Closed,
 }
 
-/// Where what is typed into one shell, and its resizes, go.
+/// The calls' handle on one running shell: where what is typed into it,
+/// and its resizes, go, and what runs in its foreground.
 #[derive(Clone)]
-pub(super) struct Input {
+pub(super) struct Handle {
     requests: mpsc::Sender<Request>,
+    /// The terminal, shared with the shell's task and its writer: where
+    /// [`Self::foreground`] finds the foreground job.
+    #[cfg(unix)]
+    master: Shared,
     /// A permit per typed byte the writer has not written, of
     /// [`HOST_SHELL_INPUT_MAX_BYTES`]; each write's permits go back as it
     /// is written, or dropped with a writer that stopped.
@@ -128,7 +133,7 @@ enum Request {
     Resize { columns: u16, rows: u16 },
 }
 
-impl Input {
+impl Handle {
     /// Queues `bytes` for the shell, unless that would hold more than
     /// [`HOST_SHELL_INPUT_MAX_BYTES`] of its input unwritten. Never blocks.
     pub(super) fn write(&self, bytes: Vec<u8>) -> Result<(), InputFull> {
@@ -146,6 +151,19 @@ impl Input {
 
     pub(super) fn resize(&self, columns: u16, rows: u16) {
         self.send(Request::Resize { columns, rows });
+    }
+
+    /// The name of the program in the foreground of the shell's terminal,
+    /// where the machine says: its process group's leader's.
+    pub(super) fn foreground(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            let leader = lock(&self.master).as_ref()?.process_group_leader()?;
+            program_name(leader)
+        }
+        // A console has no foreground job.
+        #[cfg(not(unix))]
+        None
     }
 
     /// Hands `request` to the writer, which drops it once the shell is
@@ -188,7 +206,7 @@ impl Terminal {
     /// Starts `spawn`'s program under a pseudo-terminal, and the threads
     /// that read, write and wait for it. Blocks: call it off the runtime's
     /// threads.
-    pub(super) fn start(spawn: Spawn) -> Result<(Self, Input)> {
+    pub(super) fn start(spawn: Spawn) -> Result<(Self, Handle)> {
         let Spawn {
             program,
             args,
@@ -247,7 +265,13 @@ impl Terminal {
             _stop: stop,
             master,
         };
-        Ok((terminal, Input { requests, room }))
+        let handle = Handle {
+            requests,
+            #[cfg(unix)]
+            master: Arc::clone(&terminal.master),
+            room,
+        };
+        Ok((terminal, handle))
     }
 
     /// Relays what the shell prints to `output`, a read at a time as the
@@ -357,6 +381,38 @@ impl Terminal {
     async fn hang_up(mut self) {
         let _ = self.killer.kill();
         close_console(&self.master);
+    }
+}
+
+/// The name of process `pid`, as `ps` shows it: on Linux its `comm`, cut
+/// to 15 bytes; on macOS its name, cut to 32. `None` for a process gone,
+/// or elsewhere.
+#[cfg(unix)]
+fn program_name(pid: libc::pid_t) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        // Read as bytes: the cut at 15 may split a character.
+        let comm = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+        let comm = String::from_utf8_lossy(&comm);
+        Some(comm.trim_end_matches('\n').to_owned()).filter(|name| !name.is_empty())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut name = [0_u8; 64];
+        // SAFETY: proc_name copies the process's 32-byte name into the
+        // buffer, which is longer and zeroed, so the name it measures with
+        // strlen ends inside it; it answers that length, or 0 for a
+        // process gone.
+        let written = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        let written = usize::try_from(written)
+            .ok()
+            .filter(|written| *written > 0)?;
+        Some(String::from_utf8_lossy(name.get(..written)?).into_owned())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
     }
 }
 

@@ -2,7 +2,10 @@
 //! the daemon, as it would through ssh: the user's shell under a
 //! pseudo-terminal there ([`HOST_SHELL_OPEN`]), what is typed into it
 //! ([`HOST_SHELL_INPUT`]), and its terminal's size ([`HOST_SHELL_RESIZE`]).
-//! A daemon that serves them names [`super::DaemonFeature::HostShell`].
+//! A daemon that serves them names [`super::DaemonFeature::HostShell`]; one
+//! that also names the program in a shell's foreground
+//! ([`HOST_SHELL_FOREGROUND`]) names
+//! [`super::DaemonFeature::HostShellForeground`].
 //!
 //! A shell is named by the host stream of what it prints, which the client
 //! reads as any other ([`super::HOST_STREAM_READ`]). That stream ends
@@ -30,6 +33,8 @@ pub const HOST_SHELL_OPEN: &str = "rho/host/shell/open";
 pub const HOST_SHELL_INPUT: &str = "rho/host/shell/input";
 /// Tell a shell its terminal's new size.
 pub const HOST_SHELL_RESIZE: &str = "rho/host/shell/resize";
+/// Name the program in the foreground of a shell's terminal.
+pub const HOST_SHELL_FOREGROUND: &str = "rho/host/shell/foreground";
 
 /// The most bytes of a shell's input the daemon holds that the shell has
 /// not read; [`HOST_SHELL_INPUT`] past it gets
@@ -191,6 +196,43 @@ impl HostShellResizeParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HostShellResizeResponse {}
+
+/// Params of [`HOST_SHELL_FOREGROUND`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellForegroundParams {
+    pub shell: HostStreamId,
+}
+
+impl HostShellForegroundParams {
+    /// Asks which program runs in the foreground of `shell`'s terminal.
+    pub fn new(shell: HostStreamId) -> Self {
+        Self { shell }
+    }
+}
+
+/// Result of [`HOST_SHELL_FOREGROUND`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellForegroundResponse {
+    /// The name of the program leading the foreground job of the shell's
+    /// terminal (a pipeline's first), as the machine names its processes,
+    /// such as `vim` or `sleep`, or the shell's own (`zsh`) at its prompt.
+    /// Absent where the machine does not say: on Windows, whose consoles
+    /// have no foreground job, once the shell ended, or while a job runs
+    /// whose leader exited; a client keeps the name it had. Linux cuts a
+    /// name to 15 bytes. The program chose it, so a client shows it as
+    /// text, without control characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+}
+
+impl HostShellForegroundResponse {
+    /// Names `program`, if known.
+    pub fn new(program: Option<String>) -> Self {
+        Self { program }
+    }
+}
 
 #[cfg(test)]
 #[path = "shell_tests.rs"]

@@ -167,8 +167,8 @@ impl Caller {
 /// The protocol lets only connections that declared
 /// [`ClientCapability::Answer`] make host calls, before their params are
 /// read. Each call runs in its own task, as a [`crate::Service`] call does,
-/// but a shell's input and resizes, which the connection answers in place
-/// ([`crate::ShellService`]).
+/// but a shell's input, resizes and foreground, which the connection
+/// answers in place ([`crate::ShellService`]).
 /// A call that reads more than fits one answer opens a stream with
 /// [`Caller::open_stream`], answers with its id, and writes it from a task
 /// of its own; the connection answers `rho/host/stream/read` and
@@ -305,7 +305,7 @@ impl HostCall {
 
     /// Whether the connection answers the call in place, before it reads
     /// the next request: a shell's input and resizes, which must reach the
-    /// shell in the order they came and never wait.
+    /// shell in the order they came, and its foreground; none waits.
     pub(crate) fn in_place(&self) -> bool {
         match self {
             Self::Shell(call) => call.in_place(),

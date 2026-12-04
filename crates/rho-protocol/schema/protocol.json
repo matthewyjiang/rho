@@ -3628,6 +3628,11 @@
           "type": "string"
         },
         {
+          "const": "host_shell_foreground",
+          "description": "It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not\nname it answers it with [`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6676,6 +6681,31 @@
     "HostPath": {
       "description": "A path on the daemon's machine, spelled as that machine spells it\n([`PathStyle`]): a client joins and splits it by that style, never its\nown, since a Windows machine's paths reach a Unix client and the other\nway round. A path that is not UTF-8 cannot travel as one.",
       "type": "string"
+    },
+    "HostShellForegroundParams": {
+      "description": "Params of [`HOST_SHELL_FOREGROUND`].",
+      "properties": {
+        "shell": {
+          "$ref": "#/$defs/HostStreamId"
+        }
+      },
+      "required": [
+        "shell"
+      ],
+      "type": "object"
+    },
+    "HostShellForegroundResponse": {
+      "description": "Result of [`HOST_SHELL_FOREGROUND`].",
+      "properties": {
+        "program": {
+          "description": "The name of the program leading the foreground job of the shell's\nterminal (a pipeline's first), as the machine names its processes,\nsuch as `vim` or `sleep`, or the shell's own (`zsh`) at its prompt.\nAbsent where the machine does not say: on Windows, whose consoles\nhave no foreground job, once the shell ended, or while a job runs\nwhose leader exited; a client keeps the name it had. Linux cuts a\nname to 15 bytes. The program chose it, so a client shows it as\ntext, without control characters.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "HostShellInputParams": {
       "description": "Params of [`HOST_SHELL_INPUT`]. Its `Debug` shows how many bytes it\ncarries, not which: they may be a password typed at a prompt.",
@@ -20828,6 +20858,14 @@
       },
       "result": {
         "$ref": "#/$defs/HostInfo"
+      }
+    },
+    "rho/host/shell/foreground": {
+      "params": {
+        "$ref": "#/$defs/HostShellForegroundParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellForegroundResponse"
       }
     },
     "rho/host/shell/input": {

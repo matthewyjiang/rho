@@ -2,6 +2,8 @@ use std::{num::NonZeroU16, num::NonZeroU32, path::Path, time::Duration};
 
 use base64::Engine as _;
 use pretty_assertions::assert_eq;
+#[cfg(target_os = "linux")]
+use rho_protocol::methods::HostShellForegroundParams;
 #[cfg(unix)]
 use rho_protocol::methods::{HostShellResizeParams, ShellInputLimit, HOST_SHELL_INPUT_MAX_BYTES};
 use rho_protocol::{
@@ -258,6 +260,60 @@ async fn a_shell_that_ended_lets_go_of_the_terminal_a_job_it_left_holds() {
     }
 
     assert_eq!(end, HostStreamEnd::exited(4));
+}
+
+#[cfg(target_os = "linux")]
+impl Shell<'_> {
+    fn foreground(&self) -> Option<String> {
+        self.machine
+            .foreground(
+                &self.caller,
+                HostShellForegroundParams::new(self.id.clone()),
+            )
+            .unwrap()
+            .program
+    }
+
+    /// Asks for the shell's foreground program until it is `wanted`.
+    async fn wait_for_foreground(&self, wanted: &str) {
+        let deadline = tokio::time::Instant::now() + DEADLINE;
+        loop {
+            let program = self.foreground();
+            if program.as_deref() == Some(wanted) {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the foreground is {program:?}, not {wanted}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+// Covers: the daemon names the program in a shell's foreground as it
+// changes, a silent one included, and the shell's own at its prompt, and
+// names none once the shell ended.
+// Owner: daemon host shell.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_daemon_names_the_program_in_a_shells_foreground() {
+    let home = tempfile::tempdir().unwrap();
+    let machine = shell_machine(home.path());
+    let mut shell = Shell::open(&machine, caller(), home.path()).await;
+    shell.type_in("echo \"ready$((6*7))\"\r");
+    shell.wait_for("ready42").await;
+
+    shell.wait_for_foreground("sh").await;
+    shell.type_in("sleep 1000\r");
+    shell.wait_for_foreground("sleep").await;
+    shell.type_in("\x03");
+    shell.wait_for_foreground("sh").await;
+    shell.type_in("exit 0\r");
+    let end = shell.ending().await;
+
+    assert_eq!(end, HostStreamEnd::exited(0));
+    assert_eq!(shell.foreground(), None);
 }
 
 /// Whether process `pid` runs; on Linux, a zombie not counted.

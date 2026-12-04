@@ -29,13 +29,14 @@ use crate::{
 /// ([`crate::HostStreamWriter::closed`]), because the client closed it or
 /// left, the implementor hangs up on the shell and kills what it started.
 ///
-/// The connection answers [`Self::input`] and [`Self::resize`] in place,
+/// The connection answers [`Self::input`], [`Self::resize`] and
+/// [`Self::foreground`] in place,
 /// one after another as it read them and before it reads on, so they
 /// reach the shell in order, and only for a `shell` that is one of the
 /// caller's connection's open streams: another gets
 /// [`ErrorCode::InvalidParams`] before the service hears it. They must
 /// return without waiting: queue the bytes or size for the shell's own
-/// task, and answer.
+/// task, or look the foreground up, and answer.
 pub trait ShellService: Send + Sync {
     /// Answers `rho/host/shell/open`.
     fn open(
@@ -66,6 +67,17 @@ pub trait ShellService: Send + Sync {
         let _ = (caller, params);
         unsupported(HOST_SHELL_RESIZE).into_inner()
     }
+
+    /// Answers `rho/host/shell/foreground`, in place: it may look the
+    /// program up, as in the machine's process table, but not wait.
+    fn foreground(
+        &self,
+        caller: &Caller,
+        params: HostShellForegroundParams,
+    ) -> Result<HostShellForegroundResponse, RpcError> {
+        let _ = (caller, params);
+        unsupported(HOST_SHELL_FOREGROUND).into_inner()
+    }
 }
 
 /// An `rho/host/shell/*` call whose params decoded.
@@ -73,6 +85,7 @@ pub(crate) enum ShellCall {
     Open(HostShellOpenParams),
     Input(HostShellInputParams),
     Resize(HostShellResizeParams),
+    Foreground(HostShellForegroundParams),
 }
 
 impl ShellCall {
@@ -86,6 +99,9 @@ impl ShellCall {
             HOST_SHELL_OPEN => decode_params::<HostShellOpen>(params).map(Self::Open),
             HOST_SHELL_INPUT => decode_params::<HostShellInput>(params).map(Self::Input),
             HOST_SHELL_RESIZE => decode_params::<HostShellResize>(params).map(Self::Resize),
+            HOST_SHELL_FOREGROUND => {
+                decode_params::<HostShellForeground>(params).map(Self::Foreground)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -96,7 +112,7 @@ impl ShellCall {
     /// Whether the connection answers it in place ([`ShellService`]).
     pub(crate) fn in_place(&self) -> bool {
         match self {
-            Self::Input(_) | Self::Resize(_) => true,
+            Self::Input(_) | Self::Resize(_) | Self::Foreground(_) => true,
             Self::Open(_) => false,
         }
     }
@@ -119,6 +135,10 @@ impl ShellCall {
             Self::Resize(params) => {
                 caller.own_stream(&params.shell)?;
                 caller.answer::<HostShellResize>(shell.resize(&caller, params))
+            }
+            Self::Foreground(params) => {
+                caller.own_stream(&params.shell)?;
+                caller.answer::<HostShellForeground>(shell.foreground(&caller, params))
             }
         }
     }

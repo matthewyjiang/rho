@@ -585,6 +585,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_FOREGROUND, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -1349,6 +1350,15 @@ impl ShellService for ShellRecorder {
         self.record(format!("resize {}x{}", params.columns, params.rows));
         Ok(HostShellResizeResponse {})
     }
+
+    fn foreground(
+        &self,
+        _: &Caller,
+        _: HostShellForegroundParams,
+    ) -> Result<HostShellForegroundResponse, RpcError> {
+        self.record("foreground".to_owned());
+        Ok(HostShellForegroundResponse::new(Some("vim".to_owned())))
+    }
 }
 
 // Covers: a shell's input and resizes reach the shell service in the order
@@ -1356,7 +1366,7 @@ impl ShellService for ShellRecorder {
 // threads to run the next at once, so keys and sizes never reorder; and
 // input naming a stream the connection has not open, as another
 // connection's shell, which has the same ids, is refused before the
-// service hears it.
+// service hears it, as is a foreground asked of one.
 // Owner: protocol server dispatch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
@@ -1401,11 +1411,13 @@ async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
             ),
             input(5, "1", b"b"),
             input(6, "2", b"elsewhere"),
+            request_with_params(7, HOST_SHELL_FOREGROUND, serde_json::json!({"shell": "1"})),
+            request_with_params(8, HOST_SHELL_FOREGROUND, serde_json::json!({"shell": "2"})),
         ],
     )
     .await;
     let mut outcomes = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         outcomes.push(next_outcome(&mut reader).await);
     }
     write.shutdown().await.unwrap();
@@ -1419,11 +1431,13 @@ async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
             Some((id(4), Ok(()))),
             Some((id(5), Ok(()))),
             Some((id(6), Err(Some(ErrorCode::InvalidParams)))),
+            Some((id(7), Ok(()))),
+            Some((id(8), Err(Some(ErrorCode::InvalidParams)))),
         ]
     );
     assert_eq!(
         *service.seen.lock().unwrap(),
-        ["input a", "resize 100x30", "input b"]
+        ["input a", "resize 100x30", "input b", "foreground"]
     );
 }
 
