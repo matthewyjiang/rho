@@ -5,13 +5,12 @@
 //! sessions its choosing session starts (see `configure.rs`): its runtime,
 //! unless the `new` names its own runtime, agent or model, and its
 //! permission mode and model, before anything else can reach it, kept as
-//! its own settings, and, on rho's loop, a copy of the choice itself, kept
-//! as its own, so the sessions it starts take it too; a session on another
-//! runtime keeps none yet, so the sessions it starts take the config's. The
-//! choosing session is the nearest session a person or session control
-//! opened: the parent itself, or, for a subagent's or workflow node's
-//! session, the session whose turn runs that, found as the grant of a
-//! session it starts is, through the job writing it or, once that run
+//! its own settings, and a copy of the choice itself, kept as its own, in
+//! its folder on another runtime than rho's, so the sessions it starts take
+//! it too. The choosing session is the nearest session a person or session
+//! control opened: the parent itself, or, for a subagent's or workflow
+//! node's session, the session whose turn runs that, found as the grant of
+//! a session it starts is, through the job writing it or, once that run
 //! ended, the latest run that wrote it. A parent this daemon has no job
 //! record of, such as a subagent whose job was never recorded or one an
 //! in-process rho runs, is found through its file instead: a subagent's
@@ -19,11 +18,12 @@
 //! workspace, followed up to the first session that is no subagent's. Its
 //! choice is read before the session opens, for the runtime and model it
 //! opens on, and again just before it applies: from its feed while it is
-//! loaded, as it is while its turn runs, else from its file. A runtime the
-//! choice decided that changed between the two reads fails the `new` rather
-//! than run the session on one nobody chose now. A choice that cannot be
-//! read or taken, or a recorded owner whose file cannot be read, fails the
-//! `new` rather than open the session on the config's, which may be looser.
+//! loaded, as it is while its turn runs, else from its file, or its folder
+//! for a session an agent runs. A runtime the choice decided that changed
+//! between the two reads fails the `new` rather than run the session on one
+//! nobody chose now. A choice that cannot be read or taken, or a recorded
+//! owner whose file cannot be read, fails the `new` rather than open the
+//! session on the config's, which may be looser.
 //!
 //! One gap remains, reached only when this daemon has no job record of the
 //! parent: a parent whose file records no owner to follow, a workflow
@@ -39,6 +39,7 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{
+    acp_turns,
     configure::{set_up_new_session, set_up_started_agent_session},
     engine::Engine,
     grant,
@@ -48,10 +49,7 @@ use super::{
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
-    app::{
-        daemon_host::{runtimes, wire::session_to_wire},
-        session_runtime::StartedSessions,
-    },
+    app::daemon_host::{runtimes, wire::session_to_wire},
     session::{Session as StoredSession, SessionTarget},
 };
 
@@ -356,8 +354,9 @@ impl Sessions {
 
     /// What `choosing` chose for the sessions it starts, as it is now: from
     /// its feed while it is loaded, as it is while its turn or that of one
-    /// of its subagents runs, else from its file, in the workspace the walk
-    /// found it in, if it did. A session nothing is saved under chose
+    /// of its subagents runs, else from its file, or, for a session an agent
+    /// runs, its folder, in the workspace the walk found it in, if it did.
+    /// A session nothing is saved under chose
     /// nothing. A choice its file keeps but this rho cannot read is a mode
     /// this rho does not know, which the new session refuses to open in: it
     /// may be stricter than the config.
@@ -378,7 +377,7 @@ impl Sessions {
                     None => return Ok(None),
                 },
             };
-            StartedSessions::saved_by_id(&cwd, id.as_str()).map(Some)
+            acp_turns::started::saved_by_id(&cwd, id.as_str()).map(Some)
         })
         .await?;
         Ok(saved

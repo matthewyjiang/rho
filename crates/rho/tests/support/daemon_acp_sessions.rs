@@ -1174,6 +1174,95 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
     );
 }
 
+// Covers: a Claude Code session that a person's choice opened keeps a copy
+// of that choice, so a session it starts, as its served `sessions` tool
+// does by naming it as the parent, opens on the chosen runtime, model and
+// mode too, also after a daemon restart, from the copy its folder keeps,
+// whether the session is loaded again or not.
+// Owner: daemon sessions other sessions start (acp_turns/started.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_session_hands_its_choice_to_the_sessions_it_starts() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let parent = sandbox.new_session(&client).await;
+    let opus = ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    };
+    for change in [
+        SessionChange::StartedSessionRuntime {
+            runtime: AgentRuntime::ClaudeCli,
+            model: Some(opus.clone()),
+        },
+        SessionChange::StartedSessionPermissionMode {
+            mode: Some(PermissionMode::Plan),
+        },
+    ] {
+        client
+            .request::<SessionConfigure>(&SessionConfigureParams {
+                session: parent.clone(),
+                change,
+            })
+            .await
+            .expect("the daemon takes the choice");
+    }
+    let (on_claude, ..) = open_started(&sandbox, &client, &environment, &parent).await;
+    let (_, model, mode) = open_started(&sandbox, &client, &environment, &on_claude).await;
+    let loaded = (model, mode);
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let (_, model, mode) = open_started(&sandbox, &client, &environment, &on_claude).await;
+    let unloaded = (model, mode);
+    // As its agent would, during a turn of the session reopened.
+    prompt(&client, &on_claude, "Hello", &environment).await;
+    settled_job(&sandbox, &client, &on_claude).await;
+    let (_, model, mode) = open_started(&sandbox, &client, &environment, &on_claude).await;
+    let reloaded = (model, mode);
+
+    let chosen = (opus, PermissionMode::Plan);
+    assert_eq!(
+        (loaded, unloaded, reloaded),
+        (chosen.clone(), chosen.clone(), chosen),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Opens a session `parent` starts, from `environment`, naming nothing:
+/// the session, and the model and mode it opened on.
+async fn open_started(
+    sandbox: &Sandbox,
+    client: &Client,
+    environment: &ClientEnvironment,
+    parent: &SessionId,
+) -> (SessionId, ModelRef, PermissionMode) {
+    let query = SessionNewQuery::new(
+        SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: environment.clone(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: Some(parent.clone()),
+            grant: None,
+            worktree: false,
+        },
+        /*runtime*/ None,
+    );
+    let opened = client
+        .request::<SessionNewQueried>(&query)
+        .await
+        .expect("the started session opens");
+    (
+        opened.session,
+        opened.options.model.current,
+        opened.options.permission_mode.current,
+    )
+}
+
 // Covers: a Claude Code session, whose agent names none, is titled from
 // its first prompt by rho's title agent, as a session of rho's is: its
 // attached clients hear `title_changed`, and a later attach reports it.

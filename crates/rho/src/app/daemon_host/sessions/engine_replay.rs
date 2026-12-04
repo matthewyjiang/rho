@@ -14,7 +14,9 @@ use rho_protocol::{
 };
 use rho_sdk::SessionId;
 
-use super::{attach_response, child_feeds::turn_end, feed::Feed, store::store_blocking};
+use super::{
+    acp_turns, attach_response, child_feeds::turn_end, feed::Feed, options, store::store_blocking,
+};
 use crate::{
     app::{
         daemon_host::{
@@ -51,15 +53,17 @@ pub(super) async fn read(
     after: Option<&Cursor>,
     run: Option<&JobRecord>,
 ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-    let (artifacts, permission_mode) = match engine {
+    // A daemon session an agent runs keeps a copy of the choice for the
+    // sessions it starts, which a client sees as it would once it loads.
+    let (artifacts, permission_mode, keeps_choice) = match engine {
         SessionEngine::Acp {
             artifacts,
             permission_mode,
-        }
-        | SessionEngine::AcpSession {
+        } => (artifacts, permission_mode, false),
+        SessionEngine::AcpSession {
             artifacts,
             permission_mode,
-        } => (artifacts, permission_mode),
+        } => (artifacts, permission_mode, true),
         SessionEngine::Unknown => {
             return Err(RpcError::new(
                 ErrorCode::SessionOpenFailed,
@@ -67,8 +71,11 @@ pub(super) async fn read(
             ));
         }
     };
-    let (status, events) = store_blocking("read the run's events", move || {
-        read_run(&artifacts.directory(&crate::paths::rho_dir()?))
+    let (status, events, started) = store_blocking("read the run's events", move || {
+        let directory = artifacts.directory(&crate::paths::rho_dir()?);
+        let started = keeps_choice.then(|| acp_turns::started::read(&directory));
+        let (status, events) = read_run(&directory)?;
+        Ok((status, events, started))
     })
     .await?;
     let ended = run.and_then(|job| match &job.state {
@@ -80,6 +87,9 @@ pub(super) async fn read(
         | JobState::WaitingForInput => None,
     });
     let feed = replay(&status, &events, permission_mode, ended);
+    if let Some(started) = started {
+        feed.seed_started_session_defaults(options::started_session_defaults(&started));
+    }
     feed.close(DetachReason::NotLoaded);
     Ok(attach_response(
         workspace,

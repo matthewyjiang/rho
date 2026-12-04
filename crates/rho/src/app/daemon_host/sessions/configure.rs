@@ -49,7 +49,7 @@ use crate::{
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
             AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
-            StartedModel,
+            StartedMode, StartedModel, StartedSessionDefaults,
         },
         workspace_rewind::rewind_audit_text,
     },
@@ -614,10 +614,12 @@ impl Change {
 /// Applies to `turns`, a new session on `engine`, another runtime than
 /// rho's, that `choosing`'s choice applies to, what `chosen` holds, as a
 /// person's changes would: its model, when chosen for `engine` (a model of
-/// another runtime is not the agent's), then its permission mode. A part the
-/// agent's runtime refuses, as Supervised in a session nobody attends, fails
-/// the open rather than run looser or on another model. The agent checks
-/// the model as its first turn starts.
+/// another runtime is not the agent's), then its permission mode, and the
+/// choice itself, which the session keeps, so the sessions its agent starts
+/// open with it too. A part the agent's runtime refuses, as Supervised in a
+/// session nobody attends, or one this rho cannot read, fails the open
+/// rather than run looser or on another model. The agent checks the model
+/// as its first turn starts.
 pub(super) fn set_up_started_agent_session(
     turns: &mut AcpTurns,
     engine: AgentRuntime,
@@ -632,24 +634,50 @@ pub(super) fn set_up_started_agent_session(
             ),
         )
     };
-    if let Some(model) = chosen
-        .model
-        .filter(|_| chosen.runtime == Some(engine.into()))
-    {
+    let (mode, chosen_runtime) =
+        decode_choice(&chosen).map_err(|part| refused(part, UNREADABLE_CHOICE.to_owned()))?;
+    if let Some(model) = chosen.model.as_ref().filter(|_| chosen_runtime == engine) {
         let part = format!("on the model {}/{}", model.provider, model.model);
         turns
-            .set_model(model.model)
+            .set_model(model.model.clone())
             .map_err(|error| refused(&part, format!("{error:#}")))?;
     }
-    let Some(mode) = chosen.permission_mode else {
-        return Ok(());
-    };
-    let part = "in the permission mode";
-    let mode = PermissionMode::try_from(mode)
-        .map_err(|_| refused(part, "this rho could not read the saved choice".to_owned()))?;
+    if let Some(mode) = mode {
+        turns
+            .set_permission_mode(mode)
+            .map_err(|error| refused("in the permission mode", format!("{error:#}")))?;
+    }
     turns
-        .set_permission_mode(mode)
-        .map_err(|error| refused(part, format!("{error:#}")))
+        .keep_started_sessions(StartedSessionDefaults {
+            permission_mode: mode.map(StartedMode::Known),
+            runtime: chosen_runtime,
+            model: chosen.model.map(Into::into),
+        })
+        .map_err(|error| refused("with the copy of the choice", format!("{error:#}")))
+}
+
+/// Why a choice [`decode_choice`] refuses does not open the session.
+const UNREADABLE_CHOICE: &str =
+    "this rho could not read the saved choice, as when a newer rho saved it";
+
+/// The permission mode and runtime of `chosen`, a choice for the sessions
+/// a session starts; for one this rho cannot read, the part of the session
+/// it would open, for the refusal to name.
+fn decode_choice(
+    chosen: &wire::StartedSessionDefaults,
+) -> Result<(Option<PermissionMode>, AgentRuntime), &'static str /*part*/> {
+    let mode = chosen
+        .permission_mode
+        .map(PermissionMode::try_from)
+        .transpose()
+        .map_err(|_| "in the permission mode")?;
+    let runtime = chosen
+        .runtime
+        .map(AgentRuntime::try_from)
+        .transpose()
+        .map_err(|_| "on the runtime")?
+        .unwrap_or_default();
+    Ok((mode, runtime))
 }
 
 /// Who chose a change a new session opens with, which its refusal names.
@@ -689,11 +717,6 @@ pub(super) async fn set_up_new_session(
     if chosen == wire::StartedSessionDefaults::default() && asked.is_none() {
         return Ok(());
     }
-    let wire::StartedSessionDefaults {
-        permission_mode,
-        runtime: chosen_runtime,
-        model,
-    } = chosen;
     // A part the starting session chose fails the open naming that choice;
     // the model the client asked for keeps its refusal's code.
     let refused = |part: &str, by: ChosenBy, error: RpcError| match (by, choosing) {
@@ -709,33 +732,14 @@ pub(super) async fn set_up_new_session(
             ..error
         },
     };
-    let unreadable = |part: &str, message: &str| {
+    let (mode, chosen_runtime) = decode_choice(&chosen).map_err(|part| {
         refused(
             part,
             ChosenBy::Starter,
-            RpcError::new(ErrorCode::SessionOpenFailed, message),
+            RpcError::new(ErrorCode::SessionOpenFailed, UNREADABLE_CHOICE),
         )
-    };
-    let mode = permission_mode
-        .map(|mode| {
-            PermissionMode::try_from(mode).map_err(|_| {
-                unreadable(
-                    "in the permission mode",
-                    "this rho could not read the saved choice, as when a newer rho saved it; setting the permission mode of the sessions it starts again there replaces it",
-                )
-            })
-        })
-        .transpose()?;
-    let chosen_runtime = chosen_runtime
-        .map(AgentRuntime::try_from)
-        .transpose()
-        .map_err(|_| {
-            unreadable(
-                "on the runtime",
-                "this rho does not know the runtime of the saved choice",
-            )
-        })?
-        .unwrap_or_default();
+    })?;
+    let model = chosen.model;
     let mut changes = Vec::new();
     // Kept as the choosing session checked it, for the sessions this one
     // starts, but not applied here: a choice of another runtime, as this
