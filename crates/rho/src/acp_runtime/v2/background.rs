@@ -11,12 +11,23 @@
 //!   (`running`, its reply, `idle`), also for an item that ended while a
 //!   turn ran. Its `running` came 0.49 to 0.75 s after the list emptied
 //!   (Haiku, Sonnet, Opus; n=4), with that turn's first output, so nothing
-//!   earlier announces it. A model that read the result itself starts none.
+//!   earlier announces it.
+//! - Claude Code hands an ended background command to the turn's next model
+//!   step: one that ended before a tool call of the same turn finished was
+//!   folded into it, and no turn reports it (7 of 7 probed turns: a
+//!   foreground command, or a read of the output, after it ended). One that
+//!   ended during the turn's last step, or after the turn, is reported by a
+//!   turn of its own (6 of 6). Every call opens `pending`; a background
+//!   command's own call finishes before its terminal is listed; a listed
+//!   tool call (Monitor, Workflow) finishes as its work ends (adapter
+//!   source, `endToolCall`).
 //!
 //! So the run waits while work is listed, up to [`BACKGROUND_BUDGET`], and
 //! once an item ended, [`FOLLOW_UP_WAIT`] for the turn that reports it. A
-//! turn that starts settles what was owed. Both are tripwires: real use that
-//! hits them means remeasuring.
+//! turn that starts settles what was owed, and a call of the turn that
+//! finishes settles the commands that ended before it; no probe showed
+//! other ended work folded, so it stays owed. Both limits are tripwires:
+//! real use that hits them means remeasuring.
 
 use agent_client_protocol::v2::schema as v2;
 use std::time::Duration;
@@ -42,9 +53,11 @@ pub(super) struct Background {
     listed: Vec<Item>,
     /// The session's latest state is foreground work.
     running: bool,
-    /// An item ended since the last turn started: the agent may start a
-    /// turn to report it.
-    owed: bool,
+    /// What ended since the last turn started, less the commands a later
+    /// step of a turn took in: the agent may start a turn to report it.
+    ended: Vec<Item>,
+    /// Calls the running turn opened that have not finished.
+    open: Vec<String>,
     budget: Option<Instant>,
     follow_up: Option<Instant>,
 }
@@ -79,7 +92,8 @@ impl Background {
         );
         // A turn that starts takes what was owed.
         if running && !self.running {
-            self.owed = false;
+            self.ended.clear();
+            self.open.clear();
             self.follow_up = None;
         }
         self.running = running;
@@ -90,16 +104,44 @@ impl Background {
             .iter()
             .map(item)
             .collect();
-        if self.listed.iter().any(|item| !listed.contains(item)) {
-            self.owed = true;
-        }
+        let gone = self.listed.iter().filter(|item| !listed.contains(item));
+        self.ended.extend(gone.cloned());
         self.listed = listed;
+    }
+
+    /// Reads a tool call of the root session. One the running turn opened
+    /// that finishes (`completed` or `failed`) was a step of the turn: the
+    /// next one takes in the commands that ended before it. A call first
+    /// heard finished opened no step. A listed tool call that finishes is
+    /// its work ending, which stays owed like any work but a command.
+    pub(super) fn tool_call(&mut self, call: &v2::ToolCallUpdate) {
+        if !self.running {
+            return;
+        }
+        let id = call.tool_call_id.to_string();
+        match call.status.value() {
+            Some(v2::ToolCallStatus::Pending | v2::ToolCallStatus::InProgress) => {
+                if !self.open.contains(&id) {
+                    self.open.push(id);
+                }
+            }
+            Some(v2::ToolCallStatus::Completed | v2::ToolCallStatus::Failed) => {
+                let Some(at) = self.open.iter().position(|open| *open == id) else {
+                    return;
+                };
+                self.open.swap_remove(at);
+                self.ended.retain(|item| !matches!(item, Item::Command(_)));
+            }
+            // An update that leaves the status, or one this client does not
+            // know (`ToolCallStatus` is non-exhaustive), says nothing of a step.
+            _ => {}
+        }
     }
 
     /// The session is idle with no prompt of the run's outstanding: until
     /// when the run keeps the agent, or `None` when it is done.
     pub(super) fn idle(&mut self, now: Instant) -> Option<Instant> {
-        if self.listed.is_empty() && !self.owed {
+        if self.listed.is_empty() && self.ended.is_empty() {
             return None;
         }
         self.budget.get_or_insert(now + BACKGROUND_BUDGET);
