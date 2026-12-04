@@ -933,6 +933,7 @@ impl Service for HostingService {
         BTreeSet::from([
             DaemonFeature::DaemonUpdate,
             DaemonFeature::DaemonUpdateCheck,
+            DaemonFeature::Host,
         ])
     }
 
@@ -947,15 +948,14 @@ impl HostService for HostingService {
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         let mut stream = caller.open_stream()?;
         tokio::spawn(async move {
-            stream.write(b"hello".to_vec()).await.unwrap();
-            stream.finish();
+            // A test that never reads the stream may close the connection
+            // first.
+            if stream.write(b"hello".to_vec()).await.is_ok() {
+                stream.finish();
+            }
         });
         self.callers.lock().unwrap().push(caller.client);
-        Ok(HostInfo::new(
-            HostPath::new("/home/me"),
-            HostPath::new("/home/me/.rho"),
-            ClientEnvironment::default(),
-        ))
+        Ok(hosting_machine())
     }
 
     fn fs(&self) -> &impl FsService {
@@ -989,6 +989,15 @@ impl HostService for HostingService {
             /*needs_terminal*/ true,
         ))
     }
+}
+
+/// The machine [`HostingService`] answers `rho/host/info` with.
+fn hosting_machine() -> HostInfo {
+    HostInfo::new(
+        HostPath::new("/home/me"),
+        HostPath::new("/home/me/.rho"),
+        ClientEnvironment::default(),
+    )
 }
 
 impl FsService for HostingService {
@@ -1439,6 +1448,200 @@ async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
         *service.seen.lock().unwrap(),
         ["input a", "resize 100x30", "input b", "foreground"]
     );
+}
+
+/// The `host_info` of what `service` answers a hello of `params`, if any.
+async fn hello_host_info(
+    service: Arc<impl Service + 'static>,
+    params: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    send_lines(&mut write, &[request_with_params(1, HELLO, params)]).await;
+    write.shutdown().await.unwrap();
+    let line = tokio::time::timeout(RESPONSE_DEADLINE, MessageReader::new(read).read_line())
+        .await
+        .expect("the daemon answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .expect("an answer to the hello");
+    server.await.unwrap().unwrap();
+    let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+        panic!("expected a response");
+    };
+    outcome
+        .expect("the hello is accepted")
+        .get("host_info")
+        .cloned()
+}
+
+// Covers: a hello that asks for `host_info` is answered with what
+// `rho/host/info` answers, read by the host as that connection's caller,
+// only from a person's frontend that declared `answer`, to a daemon that
+// serves host calls; any other hello, and one that does not ask, is
+// answered without it, and the host never reads the machine for it.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_hello_that_asks_is_answered_with_the_daemons_machine() {
+    let hello = |role: &str, capabilities: &[&str], asks: bool| {
+        let mut hello = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "client": {"name": "test", "version": "0"},
+            "role": role,
+            "capabilities": capabilities,
+        });
+        if asks {
+            hello["host_info"] = serde_json::Value::Bool(true);
+        }
+        hello
+    };
+    let machine = serde_json::to_value(hosting_machine()).unwrap();
+    let cases = [
+        (
+            "a frontend declaring answer that asks",
+            hello("frontend", &["answer"], true),
+            Some(machine),
+            1,
+        ),
+        (
+            "a frontend declaring answer that does not ask",
+            hello("frontend", &["answer"], false),
+            None,
+            0,
+        ),
+        (
+            "a frontend that declared no answer",
+            hello("frontend", &[], true),
+            None,
+            0,
+        ),
+        ("an agent", hello("agent", &[], true), None, 0),
+    ];
+    for (case, hello, expected, reads) in cases {
+        let service = Arc::new(HostingService::default());
+        let answered = hello_host_info(Arc::clone(&service), hello).await;
+        assert_eq!(
+            (answered, service.callers.lock().unwrap().len()),
+            (expected, reads),
+            "{case}"
+        );
+    }
+    assert_eq!(
+        hello_host_info(
+            Arc::new(FakeService::costing(UNUSED)),
+            hello("frontend", &["answer"], true),
+        )
+        .await,
+        None,
+        "a daemon whose host could not read the machine"
+    );
+}
+
+/// A daemon whose host never finishes reading the machine, and says when
+/// it started.
+#[derive(Default)]
+struct StuckHost {
+    reading: Notify,
+}
+
+impl Service for StuckHost {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn host(&self) -> &impl HostService {
+        self
+    }
+}
+
+impl SettingsService for StuckHost {}
+
+impl HostService for StuckHost {
+    async fn host_info(&self, _: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
+        self.reading.notify_one();
+        std::future::pending().await
+    }
+}
+
+// Covers: a daemon that stops while a hello waits for the daemon's machine
+// still answers the hello, without it, rather than closing on a hello it
+// never answered. Owner: protocol server handshake.
+#[tokio::test]
+async fn a_daemon_that_stops_while_reading_the_machine_answers_the_hello() {
+    let (stop, stopped) = oneshot::channel::<()>();
+    let service = Arc::new(StuckHost::default());
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move {
+            let shutdown = async {
+                let _ = stopped.await;
+            };
+            serve_connection(server, &test_info(), service, shutdown).await
+        }
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut hello = serde_json::json!({
+        "protocol": PROTOCOL_VERSION,
+        "client": {"name": "test", "version": "0"},
+        "role": "frontend",
+        "capabilities": ["answer"],
+        "host_info": true,
+    });
+    send_lines(&mut write, &[request_with_params(1, HELLO, hello.take())]).await;
+    service.reading.notified().await;
+    stop.send(()).unwrap();
+    let line = tokio::time::timeout(RESPONSE_DEADLINE, MessageReader::new(read).read_line())
+        .await
+        .expect("the daemon answers within RESPONSE_DEADLINE")
+        .unwrap()
+        .expect("an answer to the hello");
+    server.await.unwrap().unwrap();
+    let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+        panic!("expected a response");
+    };
+    assert_eq!(
+        outcome.expect("the hello is accepted").get("host_info"),
+        None
+    );
+}
+
+// Covers: a Rust client whose handshake asks for the daemon's machine
+// keeps what the hello's answer carried, and one that does not ask has
+// none. Owner: protocol client handshake.
+#[tokio::test]
+async fn the_client_keeps_the_machine_its_hello_asked_for() {
+    for (options, expected) in [
+        (
+            crate::HandshakeOptions::default().with_host_info(),
+            Some(hosting_machine()),
+        ),
+        (crate::HandshakeOptions::default(), None),
+    ] {
+        let (client, server) = duplex(64 * 1024);
+        let server = tokio::spawn(async move {
+            let service = Arc::new(HostingService::default());
+            serve_connection(server, &test_info(), service, std::future::pending()).await
+        });
+        let hello = crate::ClientHello::frontend(ClientInfo {
+            name: "test".into(),
+            version: "0".into(),
+        });
+        let (client, _notifications, _) = Client::handshake_with_options(client, hello, options)
+            .await
+            .unwrap();
+        assert_eq!(client.host_info(), expected.as_ref());
+        drop(client);
+        server.await.unwrap().unwrap();
+    }
 }
 
 /// What a daemon whose restart costs `restart` answers the hello of a client

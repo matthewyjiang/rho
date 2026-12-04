@@ -84,6 +84,7 @@ async fn a_client_that_offers_zstd_reads_the_daemons_stream_compressed() {
     let daemon_compresses = Switch::from_env() == Switch::On;
     let offer_zstd = HandshakeOptions {
         compression: vec![Compression::Zstd],
+        ..HandshakeOptions::default()
     };
     for (options, compressed) in [
         (offer_zstd, daemon_compresses),

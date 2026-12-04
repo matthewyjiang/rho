@@ -53,7 +53,7 @@ pub enum Compression {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -72,6 +72,15 @@ pub struct HelloQuery {
     /// as past its cap of compressed connections, and logs why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compression: Vec<Compression>,
+    /// Asks the daemon to answer with what [`super::HOST_INFO`] would, as
+    /// [`super::HelloAnswer::host_info`], saving that round trip. Only a
+    /// person's frontend that declares [`super::ClientCapability::Answer`]
+    /// gets it, from a daemon that serves host calls
+    /// ([`super::DaemonFeature::Host`]); the answer waits for it as long as
+    /// [`super::HOST_INFO`] would, holding up what the client sent after
+    /// the hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_info: bool,
 }
 
 impl From<HelloParams> for HelloQuery {
@@ -86,7 +95,14 @@ impl HelloQuery {
         Self {
             params,
             compression: Vec::new(),
+            host_info: false,
         }
+    }
+
+    /// Asks for the daemon's machine in the answer ([`Self::host_info`]).
+    pub fn with_host_info(mut self) -> Self {
+        self.host_info = true;
+        self
     }
 
     /// Offers `compression`, the preferred first.

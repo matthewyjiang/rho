@@ -40,6 +40,8 @@ pub struct Client {
     next_id: AtomicI64,
     /// What the daemon's hello answer named it does.
     features: BTreeSet<DaemonFeature>,
+    /// The daemon's machine, as the hello's answer carried it.
+    host_info: Option<HostInfo>,
 }
 
 /// The daemon's notifications on one connection, in the order it sent them.
@@ -193,7 +195,7 @@ type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
+/// NEXT_MAJOR(rho-protocol): add compression and host_info to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
 ///
 /// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change.
@@ -203,6 +205,9 @@ pub struct HandshakeOptions {
     /// The codecs this client reads the daemon's messages in, preferred
     /// first ([`HelloQuery::compression`]).
     pub compression: Vec<Compression>,
+    /// Asks for the daemon's machine in the hello's answer
+    /// ([`HelloQuery::host_info`]), which [`Client::host_info`] then holds.
+    pub host_info: bool,
 }
 
 impl HandshakeOptions {
@@ -217,7 +222,17 @@ impl HandshakeOptions {
             Switch::On => vec![Compression::Zstd],
             Switch::Off => Vec::new(),
         };
-        Self { compression }
+        Self {
+            compression,
+            host_info: false,
+        }
+    }
+
+    /// These options, also asking for the daemon's machine in the hello's
+    /// answer ([`Self::host_info`]).
+    pub fn with_host_info(mut self) -> Self {
+        self.host_info = true;
+        self
     }
 }
 
@@ -288,7 +303,10 @@ impl Client {
     {
         let (this, receiver, io) = Self::open(stream, Vec::new());
         tokio::spawn(io);
-        match this.hello(hello, Vec::new(), receiver).await {
+        match this
+            .hello(hello, HandshakeOptions::default(), receiver)
+            .await
+        {
             Hello::Accepted(client, notifications, response) => {
                 Ok(Handshaken::Accepted(client, notifications, response))
             }
@@ -333,10 +351,9 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + 'static,
     {
-        let offer = options.compression;
-        let (this, receiver, io) = Self::open(stream, offer.clone());
+        let (this, receiver, io) = Self::open(stream, options.compression.clone());
         let handshake = async move {
-            match this.hello(hello, offer, receiver).await {
+            match this.hello(hello, options, receiver).await {
                 Hello::Accepted(client, notifications, response) => {
                     Ok((client, notifications, response))
                 }
@@ -385,16 +402,17 @@ impl Client {
             writes,
             next_id: AtomicI64::new(1),
             features: BTreeSet::new(),
+            host_info: None,
         };
         (this, receiver, io)
     }
 
-    /// Sends `rho/hello` on this connection, whose I/O already runs, and
-    /// checks the daemon's answer.
+    /// Sends `rho/hello` on this connection, whose I/O already runs, asking
+    /// for what `options` name, and checks the daemon's answer.
     async fn hello(
         mut self,
         hello: ClientHello,
-        offer: Vec<Compression>,
+        options: HandshakeOptions,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     ) -> Hello {
         let ClientHello {
@@ -409,15 +427,24 @@ impl Client {
             capabilities,
             build: Some(BuildId::of_this_crate()),
         };
-        let query = HelloQuery::new(params).with_compression(offer);
+        let HandshakeOptions {
+            compression,
+            host_info,
+        } = options;
+        let mut query = HelloQuery::new(params).with_compression(compression);
+        if host_info {
+            query = query.with_host_info();
+        }
         let hello = match self.request::<HelloQueried>(&query).await {
             // The reader switched to the codec it names, if any.
             Ok(HelloAnswer {
                 response,
                 features,
                 compression: _,
+                host_info,
             }) => {
                 self.features = features;
+                self.host_info = host_info;
                 response
             }
             Err(ClientError::Rpc { method, error })
@@ -453,9 +480,21 @@ impl Client {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+    /// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
     pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
         &self.features
+    }
+
+    /// The daemon's machine, as [`crate::methods::HOST_INFO`] answers it,
+    /// when the handshake asked for it ([`HandshakeOptions::host_info`]) and
+    /// the daemon's answer carried it; otherwise ask
+    /// [`crate::methods::HOST_INFO`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+    pub fn host_info(&self) -> Option<&HostInfo> {
+        self.host_info.as_ref()
     }
 
     /// Sends one request and waits for its response. Requests may overlap;
