@@ -43,7 +43,9 @@ use rho_sdk::{model::Message, ReasoningLevel};
 use super::{acp_turns::AcpTurns, capabilities, engine::Engine, LoadedSession};
 use super::{being_deleted, options::available_auths, queued::Queued, stopping, Held, Sessions};
 use crate::{
+    agent::AgentRuntime,
     app::{
+        daemon_host::runtimes,
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
             AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
@@ -70,8 +72,13 @@ enum Change {
     PermissionMode(PermissionMode),
     /// What the sessions this one starts open in; `None` clears it.
     StartedSessionPermissionMode(Option<PermissionMode>),
-    /// What the sessions this one starts open on; `None` clears it.
-    StartedSessionModel(Option<wire::ModelRef>),
+    /// What the sessions this one starts open on: `runtime`, and `model`,
+    /// that runtime's default when `None`. Rho's loop with no model clears
+    /// the choice. Both wire changes that choose them parse to it.
+    StartedSessionRuntime {
+        runtime: AgentRuntime,
+        model: Option<wire::ModelRef>,
+    },
     Context {
         text: String,
         display: String,
@@ -330,7 +337,7 @@ fn agent_change(
         | Change::Reasoning(_)
         | Change::FastMode { .. }
         | Change::StartedSessionPermissionMode(_)
-        | Change::StartedSessionModel(_)
+        | Change::StartedSessionRuntime { .. }
         | Change::Context { .. }
         | Change::AgentCatalog
         | Change::AddDirectory(_)
@@ -383,19 +390,17 @@ enum Applied {
 impl Change {
     /// What a session `engine` runs must be able to do to take the change:
     /// a model of another runtime is a switch of runtime.
-    fn capability(&self, engine: crate::agent::AgentRuntime) -> wire::SessionCapability {
+    fn capability(&self, engine: AgentRuntime) -> wire::SessionCapability {
         use wire::SessionCapability as Needs;
         match self {
-            Self::Model { model, .. }
-                if crate::app::daemon_host::runtimes::model_runtime(model) != engine =>
-            {
+            Self::Model { model, .. } if runtimes::model_runtime(model) != engine => {
                 Needs::SwitchRuntime
             }
             Self::Model { .. } => Needs::SwitchModel,
             Self::Reasoning(_) | Self::FastMode { .. } | Self::ModelCatalog => Needs::ModelSettings,
             Self::PermissionMode(_) => Needs::PermissionMode,
             Self::StartedSessionPermissionMode(_)
-            | Self::StartedSessionModel(_)
+            | Self::StartedSessionRuntime { .. }
             | Self::AgentCatalog => Needs::Delegation,
             Self::Context { .. } => Needs::AddContext,
             Self::AddDirectory(_) => Needs::AddDirectory,
@@ -426,8 +431,14 @@ impl Change {
                 .transpose()
                 .map(Self::StartedSessionPermissionMode)
                 .map_err(|_| invalid("unknown permission mode")),
-            wire::SessionChange::StartedSessionModel { model } => {
-                Ok(Self::StartedSessionModel(model))
+            wire::SessionChange::StartedSessionModel { model } => Ok(Self::StartedSessionRuntime {
+                runtime: AgentRuntime::Rho,
+                model,
+            }),
+            wire::SessionChange::StartedSessionRuntime { runtime, model } => {
+                AgentRuntime::try_from(runtime)
+                    .map(|runtime| Self::StartedSessionRuntime { runtime, model })
+                    .map_err(|_| invalid("unknown runtime"))
             }
             wire::SessionChange::Context { text, .. } if text.trim().is_empty() => {
                 Err(invalid("context to add must not be empty"))
@@ -449,9 +460,7 @@ impl Change {
                 })
                 .map_err(|error| invalid(format!("{error:#}"))),
             // A change of a later protocol minor fails to decode before it
-            // gets here, and one this daemon does not apply yet, such as
-            // `StartedSessionRuntime`, is refused here; the arm keeps the
-            // match open to new variants.
+            // gets here; the arm keeps the match open to new variants.
             _ => Err(invalid("unknown change")),
         }
     }
@@ -571,18 +580,27 @@ impl Change {
                     .map(|()| Applied::StartedSessionDefaults)
                     .map_err(setting_error);
             }
-            Self::StartedSessionModel(model) => {
-                // As this session would switch to it: a model it cannot
-                // run is refused now rather than in each session it starts.
-                let model = model
-                    .map(|model| model_selection(runtime, &model, /*auth*/ None, auths))
-                    .transpose()?
-                    .map(|selection| StartedModel {
-                        provider: selection.provider,
-                        model: selection.model,
-                    });
+            Self::StartedSessionRuntime { runtime: on, model } => {
+                // Refused now rather than in each session it starts: on
+                // rho's loop a model this session could not switch to, on
+                // another runtime one its list does not carry.
+                let model = match (on, model) {
+                    (_, None) => None,
+                    (AgentRuntime::Rho, Some(model)) => {
+                        let selection =
+                            model_selection(runtime, &model, /*auth*/ None, auths)?;
+                        Some(StartedModel {
+                            provider: selection.provider,
+                            model: selection.model,
+                        })
+                    }
+                    (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), Some(model)) => {
+                        runtimes::check_listed_model(on, &model).map_err(invalid)?;
+                        Some(model.into())
+                    }
+                };
                 return runtime
-                    .set_started_session_model(model)
+                    .set_started_session_runtime(on, model)
                     .map(|()| Applied::StartedSessionDefaults)
                     .map_err(setting_error);
             }
@@ -593,32 +611,45 @@ impl Change {
     }
 }
 
-/// Applies to `turns`, a new agent's session that `choosing`'s choice
-/// applies to, the permission mode in `chosen`, as a person's change
-/// would; one the agent's runtime refuses, as Supervised in a session
-/// nobody attends, fails the open rather than run looser. The agent runs
-/// its own runtime's model, so a chosen model, which is rho's, is not its.
+/// Applies to `turns`, a new session on `engine`, another runtime than
+/// rho's, that `choosing`'s choice applies to, what `chosen` holds, as a
+/// person's changes would: its model, when chosen for `engine` (a model of
+/// another runtime is not the agent's), then its permission mode. A part the
+/// agent's runtime refuses, as Supervised in a session nobody attends, fails
+/// the open rather than run looser or on another model. The agent checks
+/// the model as its first turn starts.
 pub(super) fn set_up_started_agent_session(
     turns: &mut AcpTurns,
+    engine: AgentRuntime,
     choosing: &rho_sdk::SessionId,
     chosen: wire::StartedSessionDefaults,
 ) -> Result<(), RpcError> {
-    let Some(mode) = chosen.permission_mode else {
-        return Ok(());
-    };
-    let refused = |message: String| {
+    let refused = |part: &str, message: String| {
         RpcError::new(
             ErrorCode::SessionOpenFailed,
             format!(
-                "could not open the session in the permission mode chosen for the sessions {choosing} starts: {message}"
+                "could not open the session {part} chosen for the sessions {choosing} starts: {message}"
             ),
         )
     };
+    if let Some(model) = chosen
+        .model
+        .filter(|_| chosen.runtime == Some(engine.into()))
+    {
+        let part = format!("on the model {}/{}", model.provider, model.model);
+        turns
+            .set_model(model.model)
+            .map_err(|error| refused(&part, format!("{error:#}")))?;
+    }
+    let Some(mode) = chosen.permission_mode else {
+        return Ok(());
+    };
+    let part = "in the permission mode";
     let mode = PermissionMode::try_from(mode)
-        .map_err(|_| refused("this rho could not read the saved choice".to_owned()))?;
+        .map_err(|_| refused(part, "this rho could not read the saved choice".to_owned()))?;
     turns
         .set_permission_mode(mode)
-        .map_err(|error| refused(format!("{error:#}")))
+        .map_err(|error| refused(part, format!("{error:#}")))
 }
 
 /// Who chose a change a new session opens with, which its refusal names.
@@ -636,8 +667,9 @@ enum ChosenBy {
 /// choice: its model, as a setup [`Change::Model`], unless its agent names
 /// its own, then its permission mode, and the choice itself, which the
 /// session keeps, so the sessions it starts in turn open with it too. A
-/// model its agent replaces is kept for those sessions without resolving it
-/// here. `asked` is the model its client named in
+/// model its agent replaces, or a choice of another runtime, which its
+/// `new` replaced with rho's loop, is kept for those sessions without
+/// resolving it here. `asked` is the model its client named in
 /// [`wire::SessionSetup::model`], which replaces a chosen one. When a part
 /// changed its own settings, it keeps them, so a reopen restores them. A
 /// part it cannot take fails the open, naming it, rather than leave the
@@ -657,10 +689,9 @@ pub(super) async fn set_up_new_session(
     if chosen == wire::StartedSessionDefaults::default() && asked.is_none() {
         return Ok(());
     }
-    // No daemon sets a runtime for the sessions a session starts yet.
     let wire::StartedSessionDefaults {
         permission_mode,
-        runtime: _,
+        runtime: chosen_runtime,
         model,
     } = chosen;
     // A part the starting session chose fails the open naming that choice;
@@ -695,37 +726,54 @@ pub(super) async fn set_up_new_session(
             })
         })
         .transpose()?;
+    let chosen_runtime = chosen_runtime
+        .map(AgentRuntime::try_from)
+        .transpose()
+        .map_err(|_| {
+            unreadable(
+                "on the runtime",
+                "this rho does not know the runtime of the saved choice",
+            )
+        })?
+        .unwrap_or_default();
     let mut changes = Vec::new();
-    if let Some(model) = model {
-        let part = format!("on the model {}/{}", model.provider, model.model);
-        if runtime.agent_pins_model() {
-            // Kept as the choosing session resolved it, for the sessions
-            // this one starts, but not resolved here: the session runs its
-            // agent's model, so a choice that no longer resolves must not
-            // fail it.
-            let model = StartedModel {
-                provider: model.provider,
-                model: model.model,
-            };
-            runtime
-                .set_started_session_model(Some(model))
-                .map_err(|error| refused(&part, ChosenBy::Starter, setting_error(error)))?;
-        } else {
-            // The client's own pick replaces the starting session's.
-            if asked.is_none() {
-                let switch = Change::Model {
-                    model: model.clone(),
-                    auth: None,
-                    setup: true,
-                };
-                changes.push((part.clone(), ChosenBy::Starter, switch));
-            }
-            changes.push((
-                part,
-                ChosenBy::Starter,
-                Change::StartedSessionModel(Some(model)),
-            ));
+    // Kept as the choosing session checked it, for the sessions this one
+    // starts, but not applied here: a choice of another runtime, as this
+    // session runs on rho's loop because its `new` named its own runtime,
+    // agent or model (see `new.rs`), or a model its agent replaces with its
+    // own, which therefore must not fail it when it no longer resolves.
+    let kept = match (chosen_runtime, &model) {
+        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), _) => {
+            Some(format!("on {}", on.display_name()))
         }
+        (AgentRuntime::Rho, Some(model)) if runtime.agent_pins_model() => {
+            Some(format!("on the model {}/{}", model.provider, model.model))
+        }
+        (AgentRuntime::Rho, _) => None,
+    };
+    if let Some(part) = kept {
+        runtime
+            .set_started_session_runtime(chosen_runtime, model.map(Into::into))
+            .map_err(|error| refused(&part, ChosenBy::Starter, setting_error(error)))?;
+    } else if let Some(model) = model {
+        let part = format!("on the model {}/{}", model.provider, model.model);
+        // The client's own pick replaces the starting session's.
+        if asked.is_none() {
+            let switch = Change::Model {
+                model: model.clone(),
+                auth: None,
+                setup: true,
+            };
+            changes.push((part.clone(), ChosenBy::Starter, switch));
+        }
+        changes.push((
+            part,
+            ChosenBy::Starter,
+            Change::StartedSessionRuntime {
+                runtime: AgentRuntime::Rho,
+                model: Some(model),
+            },
+        ));
     }
     if let Some(mode) = mode {
         let part = format!("in the permission mode {}", mode.as_str());
@@ -755,8 +803,9 @@ pub(super) async fn set_up_new_session(
         changes.insert(0, (part, ChosenBy::Client, switch));
     }
     if changes.is_empty() {
-        // Only a model its agent replaces was chosen: none of the session's
-        // own settings changed, so it goes on following the config.
+        // Only what it keeps without applying was chosen: none of the
+        // session's own settings changed, so it goes on following the
+        // config.
         return Ok(());
     }
     let auths = available_auths(runtime.credentials()).await;

@@ -31,6 +31,13 @@ impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
     }
 }
 
+/// A model chosen for the sessions a session starts, as its file keeps it.
+impl From<wire::ModelRef> for crate::app::session_runtime::StartedModel {
+    fn from(wire::ModelRef { provider, model }: wire::ModelRef) -> Self {
+        Self { provider, model }
+    }
+}
+
 /// A runtime this daemon knows; a wire value it does not is the error.
 impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
     type Error = wire::AgentRuntime;

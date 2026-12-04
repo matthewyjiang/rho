@@ -112,6 +112,38 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
     futures_util::future::join_all(refreshes).await;
 }
 
+/// Checks that `model` is one a person may choose for sessions on
+/// `runtime`, another than rho's: one its list carries, as
+/// `rho/runtime/list` shows it. A runtime whose models the daemon does not
+/// know yet takes none, so its sessions open on its own default.
+pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Result<(), String> {
+    if model_runtime(model) != runtime {
+        return Err(format!(
+            "{}/{} is not a model of {}",
+            model.provider,
+            model.model,
+            runtime.display_name()
+        ));
+    }
+    let listed = match models(runtime) {
+        wire::RuntimeModels::Static { models, .. }
+        | wire::RuntimeModels::LastSeen { models, .. } => models,
+        wire::RuntimeModels::ModelList | wire::RuntimeModels::Unlisted => Vec::new(),
+        // `RuntimeModels` is non-exhaustive; a source this rho does not
+        // build lists nothing.
+        _ => Vec::new(),
+    };
+    if listed.iter().any(|choice| choice.model == *model) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} does not list the model {}/{}; choose one rho/runtime/list shows for it",
+        runtime.display_name(),
+        model.provider,
+        model.model
+    ))
+}
+
 /// `model` of `runtime` as a session on it names it.
 fn runtime_ref(runtime: AgentRuntime, model: &str) -> ModelRef {
     ModelRef {

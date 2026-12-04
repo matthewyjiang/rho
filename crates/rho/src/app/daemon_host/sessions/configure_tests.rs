@@ -312,8 +312,11 @@ async fn a_model_change_after_compaction_waits_for_the_last_turn_to_compact() {
 // starts is set and cleared on its own, each change told to clients, and
 // clearing it again tells nothing; an unknown mode, and auto while the
 // config has no classifier model, which every session started in it would
-// fail to open with, are refused and leave the choice as it was. None of it
-// changes the session's own settings, which go on following the config.
+// fail to open with, are refused and leave the choice as it was. Another
+// runtime is chosen with one of the models it lists, a model it does not
+// list or of another runtime is refused, and rho's runtime is reported as
+// no runtime. None of it changes the session's own settings, which go on
+// following the config.
 // Owner: daemon session settings.
 #[tokio::test]
 async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
@@ -334,19 +337,47 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         change,
     };
     let mode = |mode| configure(SessionChange::StartedSessionPermissionMode { mode });
+    let on = |runtime, model| configure(SessionChange::StartedSessionRuntime { runtime, model });
+    let claude = |model: &str| wire::ModelRef {
+        provider: "claude-code".to_owned(),
+        model: model.to_owned(),
+    };
+    let invalid = Err(wire::ErrorCode::InvalidParams.code());
+    // Each change, with how the daemon answers it.
     let changes = [
-        mode(Some(wire::PermissionMode::Plan)),
-        configure(SessionChange::StartedSessionModel {
-            model: Some(model.clone()),
-        }),
-        mode(Some(wire::PermissionMode::Unknown)),
-        mode(Some(wire::PermissionMode::Auto)),
-        mode(None),
-        mode(None),
+        (mode(Some(wire::PermissionMode::Plan)), Ok(())),
+        (
+            configure(SessionChange::StartedSessionModel {
+                model: Some(model.clone()),
+            }),
+            Ok(()),
+        ),
+        (
+            on(wire::AgentRuntime::ClaudeCli, Some(claude("opus"))),
+            Ok(()),
+        ),
+        (
+            on(
+                wire::AgentRuntime::ClaudeCli,
+                Some(claude("claude-unlisted")),
+            ),
+            invalid,
+        ),
+        (
+            on(wire::AgentRuntime::ClaudeCli, Some(model.clone())),
+            invalid,
+        ),
+        (on(wire::AgentRuntime::Unknown, None), invalid),
+        (on(wire::AgentRuntime::Rho, Some(model.clone())), Ok(())),
+        (mode(Some(wire::PermissionMode::Unknown)), invalid),
+        (mode(Some(wire::PermissionMode::Auto)), invalid),
+        (mode(None), Ok(())),
+        (mode(None), Ok(())),
     ];
+    let expected: Vec<_> = changes.iter().map(|(_, answer)| *answer).collect();
 
     let mut answered = Vec::new();
-    for change in changes {
+    for (change, _) in changes {
         let answer = sessions.configure(change).await;
         answered.push(answer.map(|_| ()).map_err(|error| error.code));
     }
@@ -368,21 +399,23 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         .as_rho()
         .unwrap()
         .keeps_settings_for_tests();
-    let invalid = Err(wire::ErrorCode::InvalidParams.code());
-    let chosen = |permission_mode, model| wire::StartedSessionDefaults {
+    let chosen = |permission_mode, runtime, model| wire::StartedSessionDefaults {
         permission_mode,
-        runtime: None,
+        runtime,
         model,
     };
     let plan = Some(wire::PermissionMode::Plan);
+    let claude_code = Some(wire::AgentRuntime::ClaudeCli);
     assert_eq!(
         (answered, told, follows_config),
         (
-            vec![Ok(()), Ok(()), invalid, invalid, Ok(()), Ok(())],
+            expected,
             vec![
-                chosen(plan, None),
-                chosen(plan, Some(model.clone())),
-                chosen(None, Some(model)),
+                chosen(plan, None, None),
+                chosen(plan, None, Some(model.clone())),
+                chosen(plan, claude_code, Some(claude("opus"))),
+                chosen(plan, None, Some(model.clone())),
+                chosen(None, None, Some(model)),
             ],
             true,
         )

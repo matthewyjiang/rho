@@ -18,7 +18,7 @@ use rho_protocol::{
     SessionChange, SessionConfigureParams, SessionEvent, SessionForkParams,
     SessionHooksReloadParams, SessionId, SessionInspectParams, SessionMcpReloadParams,
     SessionNewParams, SessionNewQuery, SessionPromptParams, SessionReport, SessionSetup,
-    SessionSteerParams, SessionTreeParams, ToolCallId, TurnErrorKind, TurnOutcome,
+    SessionSteerParams, SessionTreeParams, SetupModel, ToolCallId, TurnErrorKind, TurnOutcome,
 };
 
 use super::sessions::{
@@ -1066,6 +1066,108 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
             // Each turn asks for v2 first, in a process of its own that the
             // v1 fake answers with v1.
             vec!["", "", "claude-next", "claude-next"]
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a person's choice of Claude Code and one of its models for the
+// sessions a session starts opens such a session, whose `new` names no
+// runtime, on Claude Code and that model; a `new` naming rho's runtime, or
+// a model of rho's, still opens on rho's loop, and the session it opens
+// keeps the choice, so one it starts runs on Claude Code; and on a client
+// whose machine lacks the Claude adapter the start is refused rather than
+// opened on rho's loop.
+// Owner: daemon sessions other sessions start (sessions/new.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_session_runs_on_the_runtime_a_person_chose() {
+    let sandbox = Sandbox::new();
+    let found_claude = fake_claude_playing(&sandbox, "session_replies.json");
+    let empty_bin = sandbox.workspace.parent().unwrap().join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).unwrap();
+    let no_claude: ClientEnvironment = sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), empty_bin.display().to_string())])
+        .collect();
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let opus = ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    };
+    let parents_model = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::ClaudeCli,
+                model: Some(opus.clone()),
+            },
+        })
+        .await
+        .expect("the daemon takes Claude Code's listed model")
+        .options
+        .model
+        .current;
+    // Opens a session `parent` starts, from `environment`, naming
+    // `runtime` and `model`: the session and the model it opened on.
+    let started = |parent: &SessionId,
+                   environment: &ClientEnvironment,
+                   runtime: Option<AgentRuntime>,
+                   model: Option<&ModelRef>| {
+        let query = SessionNewQuery::new(
+            SessionNewParams {
+                cwd: sandbox.workspace.clone(),
+                environment: environment.clone(),
+                agent: None,
+                setup: SessionSetup {
+                    model: model.cloned().map(SetupModel::new),
+                    ..SessionSetup::default()
+                },
+                parent: Some(parent.clone()),
+                grant: None,
+                worktree: false,
+            },
+            runtime,
+        );
+        let client = &client;
+        async move {
+            client
+                .request::<SessionNewQueried>(&query)
+                .await
+                .map(|opened| (opened.session, opened.options.model.current))
+                .map_err(|error| match error {
+                    ClientError::Rpc { error, .. } => error.error_code(),
+                    error => panic!("the open failed outside the protocol: {error}"),
+                })
+        }
+    };
+    let model_of = |opened: Result<(SessionId, ModelRef), _>| opened.map(|(_, model)| model);
+
+    let on_chosen = started(&parent, &found_claude, None, None).await;
+    let (on_rho, on_rhos_model) = started(&parent, &found_claude, Some(AgentRuntime::Rho), None)
+        .await
+        .expect("a session on rho's loop opens");
+    let started_by_rho = started(&on_rho, &found_claude, None, None).await;
+    let named_model = started(&parent, &found_claude, None, Some(&parents_model)).await;
+    let without_claude = started(&parent, &no_claude, None, None).await;
+
+    assert_eq!(
+        (
+            model_of(on_chosen),
+            on_rhos_model,
+            model_of(started_by_rho),
+            model_of(named_model),
+            model_of(without_claude),
+        ),
+        (
+            Ok(opus.clone()),
+            parents_model.clone(),
+            Ok(opus),
+            Ok(parents_model),
+            Err(Some(ErrorCode::SessionOpenFailed))
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

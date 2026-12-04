@@ -359,10 +359,11 @@ pub enum SessionEvent {
     /// [`super::SessionChange::StartedSessionModel`] and
     /// [`super::SessionChange::StartedSessionRuntime`], for the sessions this
     /// session starts through session control (the `sessions` tool's `new`):
-    /// the permission mode, runtime and model they open with, as a flat object
-    /// beside `type`. An absent part was not chosen, and such a session takes
-    /// the config's mode, rho's own loop, and the runtime's default model. Every reset replay sends it right after [`Self::Agent`],
-    /// and every change to the choice sends it again.
+    /// the permission mode, runtime and model they open with, as a flat
+    /// object beside `type`. An absent part was not chosen, and such a
+    /// session takes the config's mode, rho's own loop, and the runtime's
+    /// default model. Every reset replay sends it right after
+    /// [`Self::Agent`], and every change to the choice sends it again.
     ///
     /// # Next major
     ///

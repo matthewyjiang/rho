@@ -176,6 +176,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
         DaemonFeature::SetupModels,
+        DaemonFeature::StartedSessionRuntimes,
         DaemonFeature::SteerAttachments,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SystemPrompts,
