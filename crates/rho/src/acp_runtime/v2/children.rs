@@ -4,16 +4,25 @@
 //! claude-agent-acp 0.114.0 announces a Task subagent on the root session
 //! (`subagent_update`, with its title, description and state), hands it its
 //! task there (`session_message` from the root to the child), streams its
-//! work under the child's session id, mirrors its `idle` onto the root's
+//! work under the child's session id, mirrors its states onto the root's
 //! announcement, and hands its reply back (`session_message` from the child,
 //! which the root's own reply carries on). The child's run starts with its
-//! task and ends with its first `idle`, from either side; a later task to
-//! the same child starts another run. Its reply is what it said, as a
-//! run's is: the hand-back repeats it, so it is not read.
+//! task and ends with the first `idle` after it went `running`, from either
+//! side, so a stale `idle` ends no later run; a later task to the same child
+//! starts another run. Its reply is what it said, as a run's is: the
+//! hand-back repeats it, so it is not read.
+//!
+//! A child's run ends on a task of its own, so writing its last status
+//! holds up nothing the root's turn reads; the root's run waits for those
+//! as it ends ([`Children::end`]).
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
-use agent_client_protocol::{schema::MaybeUndefined, v2::schema as v2};
+use agent_client_protocol::{schema::MaybeUndefined, v1::schema::ToolCallId, v2::schema as v2};
+use tokio::task::JoinHandle;
 
 use super::{
     tool_calls::ToolCalls,
@@ -21,26 +30,31 @@ use super::{
 };
 use crate::{
     acp_runtime::{
+        connection,
+        deciders::mark_rejected,
         driver::{render, DriverOutcome},
-        runtime_children::{RuntimeChild, RuntimeChildren},
-        session::settle,
-        turn::TurnClassification,
+        runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren},
+        session::{run_ended, settle},
     },
     cli_runtime::{
         agent_event::{render::EventRenderer, AgentEvent},
-        status_sink::StatusSink,
-        CliPrompt, PromptBlock,
+        status_sink::{RuntimeLabel, StatusSink},
+        CliPrompt,
     },
 };
 
-/// What a child's run says if the agent's process ends while it works.
-const OUTLIVED: &str = "acp: the agent's process ended before this subagent did";
+/// What a child's run says if the root's run ends while it works.
+pub(super) const OUTLIVED: &str = "acp: the run ended before this subagent did";
 
 /// The run's children, by the agent's id for each.
 pub(super) struct Children<'a> {
     host: Option<&'a dyn RuntimeChildren>,
     cwd: &'a Path,
+    /// What a child's run shows as it starts: the run's own label.
+    label: RuntimeLabel,
     known: HashMap<String, Child>,
+    /// The ends of the runs that ended, still writing their last status.
+    ending: Vec<JoinHandle<()>>,
 }
 
 /// A child the agent announced.
@@ -48,6 +62,8 @@ pub(super) struct Children<'a> {
 struct Child {
     title: Option<String>,
     description: Option<String>,
+    /// Whether it went `running` since its last `idle`.
+    working: bool,
     /// Its run, from its task until it goes `idle`, while the host
     /// records it.
     run: Option<ChildRun>,
@@ -61,86 +77,123 @@ struct ChildRun {
 }
 
 impl<'a> Children<'a> {
-    /// The children of a run whose host records them as `host` asks, if it
-    /// does, working in `cwd`.
-    pub(super) fn new(host: Option<&'a dyn RuntimeChildren>, cwd: &'a Path) -> Self {
+    /// The children of a run working in `cwd`, labelled `label`, which
+    /// `host` records, if anyone does.
+    pub(super) fn new(
+        host: Option<&'a dyn RuntimeChildren>,
+        cwd: &'a Path,
+        label: RuntimeLabel,
+    ) -> Self {
         Self {
             host,
             cwd,
+            label,
             known: HashMap::new(),
+            ending: Vec::new(),
         }
     }
 
     /// The root announced a child, or changed what it says of one.
-    pub(super) async fn announced(&mut self, update: v2::SubagentUpdate) {
+    pub(super) fn announced(&mut self, update: v2::SubagentUpdate) {
         let id = update.session_id.to_string();
         let child = self.known.entry(id.clone()).or_default();
         patch(&mut child.title, update.title);
         patch(&mut child.description, update.description);
-        if let MaybeUndefined::Value(v2::StateUpdate::Idle(idle)) = update.state {
-            self.idle(&id, idle.stop_reason.as_ref()).await;
+        if let MaybeUndefined::Value(state) = &update.state {
+            self.state(&id, state);
         }
     }
 
     /// The root sent a message: a task, when it went to a child, which
-    /// starts the child's run.
-    pub(super) fn messaged(&mut self, message: &v2::SessionMessage, root: &str) {
+    /// starts the child's run. Fails with the notice the root's run shows
+    /// when the host could not record it.
+    pub(super) fn messaged(
+        &mut self,
+        message: &v2::SessionMessage,
+        root: &str,
+    ) -> Result<(), String> {
         let (MaybeUndefined::Value(sender), MaybeUndefined::Value(recipient)) =
             (&message.sender_session_id, &message.recipient_session_id)
         else {
-            return;
+            return Ok(());
         };
         let Some(child) = self.known.get_mut(&recipient.to_string()) else {
-            return;
+            return Ok(());
         };
         if sender.to_string() != root || child.run.is_some() {
-            return;
+            return Ok(());
         }
         let task = match &message.content {
-            MaybeUndefined::Value(content) => prompt(content),
+            MaybeUndefined::Value(content) => connection::v2_prompt(content),
             MaybeUndefined::Undefined | MaybeUndefined::Null => CliPrompt::text(""),
         };
         let started = RuntimeChild {
             id: recipient.to_string(),
             title: child.title.clone(),
             description: child.description.clone(),
-            task,
+            task: task.clone(),
         };
-        let Some(mut sink) = self.host.and_then(|host| host.started(started)) else {
-            return;
+        let Some(record) = self.host.and_then(|host| host.started(started)) else {
+            return Ok(());
         };
+        let ChildRecord {
+            output_file,
+            identity,
+            status_tx,
+            observer,
+        } = record;
+        // A child's usage is its root's, whose run reports rate limits.
+        let mut sink = StatusSink::new(
+            output_file,
+            &identity,
+            &task,
+            status_tx,
+            /*rate_limits*/ None,
+            self.label,
+        )
+        .map_err(|error| format!("acp: could not record a subagent's run: {error:#}"))?;
+        if let Some(observer) = observer {
+            sink.observed_by(observer);
+        }
         sink.mark_running();
         child.run = Some(ChildRun {
             sink,
             renderer: EventRenderer::new(self.cwd.to_path_buf()),
             tool_calls: ToolCalls::default(),
         });
+        Ok(())
     }
 
     /// An update of a session other than the root's: a child's, rendered
-    /// into its run, if it has one.
-    pub(super) async fn update(&mut self, notification: v2::UpdateSessionNotification) {
+    /// into its run, if it has one. A call the run `rejected` stays failed,
+    /// as the root's do.
+    pub(super) fn updated(
+        &mut self,
+        notification: v2::UpdateSessionNotification,
+        rejected: &HashSet<ToolCallId>,
+    ) {
         let id = notification.session_id.to_string();
-        if let v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)) = &notification.update {
-            self.idle(&id, idle.stop_reason.as_ref()).await;
+        if let v2::SessionUpdate::StateUpdate(state) = &notification.update {
+            self.state(&id, state);
             return;
         }
         let Some(run) = self.known.get_mut(&id).and_then(|child| child.run.as_mut()) else {
             return;
         };
-        match updates::rendered(&notification.update, &mut run.tool_calls) {
-            None => {}
-            Some(Ok(update)) => render(&mut run.renderer, &mut run.sink, update.into()),
-            Some(Err(source)) => render(
-                &mut run.renderer,
-                &mut run.sink,
-                AgentEvent::Notice(source.to_string()),
-            ),
-        }
+        let event = match updates::rendered(&notification.update, &mut run.tool_calls) {
+            None => return,
+            Some(Ok(mut update)) => {
+                mark_rejected(&mut update, rejected);
+                update.into()
+            }
+            Some(Err(source)) => AgentEvent::Notice(source.to_string()),
+        };
+        render(&mut run.renderer, &mut run.sink, event);
     }
 
-    /// The agent's process ends: the runs of children still working end
-    /// stopped, as the process takes them with it.
+    /// The root's run ends: the runs of children still working end
+    /// stopped, as the agent's process goes with it, and every child's
+    /// last status is written.
     pub(super) async fn end(self) {
         for (id, child) in self.known {
             if let Some(mut run) = child.run {
@@ -149,31 +202,45 @@ impl<'a> Children<'a> {
                     &mut run.sink,
                     AgentEvent::Notice(OUTLIVED.into()),
                 );
+                run_ended(&mut run.renderer, &mut run.sink);
                 let outcome = DriverOutcome::stopped(&run.renderer, Some(id));
                 settle(run.sink, Ok(outcome)).await;
             }
         }
+        for ending in self.ending {
+            // A run that panicked writing its status left it to its sink.
+            let _ = ending.await;
+        }
     }
 
-    /// Child `id` went `idle`, as `stop` says: its run ends.
-    async fn idle(&mut self, id: &str, stop: Option<&v2::StopReason>) {
-        let Some(mut run) = self.known.get_mut(id).and_then(|child| child.run.take()) else {
+    /// Child `id` reported `state`: an `idle` after it went `running` ends
+    /// its run, as the idle's stop reason says.
+    fn state(&mut self, id: &str, state: &v2::StateUpdate) {
+        let Some(child) = self.known.get_mut(id) else {
             return;
         };
-        // A child's cancel is its parent agent stopping it, not a failure
-        // of its own, as a root's cancel Rho did not ask for is.
-        let stopped = matches!(stop, Some(v2::StopReason::Cancelled));
-        let end = TurnEnd::of(stop, /*cancelled_by_us*/ stopped);
+        let stop = match state {
+            v2::StateUpdate::Running(_) | v2::StateUpdate::RequiresAction(_) => {
+                child.working = true;
+                return;
+            }
+            v2::StateUpdate::Idle(idle) if child.working => idle.stop_reason.as_ref(),
+            _ => return,
+        };
+        child.working = false;
+        let Some(mut run) = child.run.take() else {
+            return;
+        };
+        let end = TurnEnd::of_child(stop);
         render(
             &mut run.renderer,
             &mut run.sink,
             AgentEvent::TurnEnded(end.reason),
         );
-        let outcome = match end.classification {
-            TurnClassification::Stopped => DriverOutcome::stopped(&run.renderer, Some(id.into())),
-            classification => DriverOutcome::ended(classification, &run.renderer, id.into()),
-        };
-        settle(run.sink, Ok(outcome)).await;
+        run_ended(&mut run.renderer, &mut run.sink);
+        let outcome = DriverOutcome::ended(end.classification, &run.renderer, id.into());
+        self.ending
+            .push(tokio::spawn(settle(run.sink, Ok(outcome))));
     }
 }
 
@@ -184,26 +251,6 @@ fn patch(field: &mut Option<String>, value: MaybeUndefined<String>) {
         MaybeUndefined::Null => *field = None,
         MaybeUndefined::Value(value) => *field = Some(value),
     }
-}
-
-/// A task's content as a prompt: its text and images, in order; other
-/// blocks are not a prompt's.
-fn prompt(content: &[v2::ContentBlock]) -> CliPrompt {
-    CliPrompt::from_blocks(
-        content
-            .iter()
-            .filter_map(|block| match block {
-                v2::ContentBlock::Text(text) => Some(PromptBlock::Text {
-                    text: text.text.clone(),
-                }),
-                v2::ContentBlock::Image(image) => Some(PromptBlock::Image {
-                    mime_type: image.mime_type.to_string(),
-                    data: image.data.clone(),
-                }),
-                _ => None,
-            })
-            .collect(),
-    )
 }
 
 #[cfg(test)]

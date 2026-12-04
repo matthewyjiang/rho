@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -6,15 +7,16 @@ use std::{
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
+use super::OUTLIVED;
 use crate::{
     acp_runtime::{
-        policy::{AcpAgentPolicy, AcpProtocol},
-        runtime_children::{RuntimeChild, RuntimeChildren},
+        policy::AcpProtocol,
+        runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren},
         scripted_agent::{Script, ScriptedAgent, V2Script, V2Step},
         session::run_on_channel,
         test_support::{read_artifacts, request, TestPolicy, TEST_BUDGET},
     },
-    cli_runtime::{status_sink::StatusSink, CliPrompt},
+    cli_runtime::CliPrompt,
     run_artifacts::AttachmentEvent,
     subagent::{RunState, RunStatus},
 };
@@ -30,22 +32,16 @@ struct Recorded {
 }
 
 impl RuntimeChildren for Recorded {
-    fn started(&self, child: RuntimeChild) -> Option<StatusSink> {
+    fn started(&self, child: RuntimeChild) -> Option<ChildRecord> {
         let dir = self.dir.join(&child.id);
         std::fs::create_dir_all(&dir).unwrap();
-        let label = TestPolicy::new(&self.dir).label();
-        let identity = request(&dir, None).identity;
-        let sink = StatusSink::new(
-            dir.join("result.json"),
-            &identity,
-            &child.task,
-            /*status_tx*/ None,
-            /*rate_limits*/ None,
-            label,
-        )
-        .unwrap();
         self.started.lock().unwrap().push(child);
-        Some(sink)
+        Some(ChildRecord {
+            output_file: dir.join("result.json"),
+            identity: request(&dir, None).identity,
+            status_tx: None,
+            observer: None,
+        })
     }
 }
 
@@ -76,13 +72,28 @@ fn announced(state: Value) -> V2Step {
     )
 }
 
-/// What the child's run recorded, when it has one: its state, and the text
-/// it recorded for its task, what it said, and how it ended.
-fn child_run(dir: &Path) -> Option<(RunState, Vec<AttachmentEvent>)> {
+/// What a child's run recorded: its state, its reply, the calls it showed,
+/// and the text it recorded for its task, its notices, and how it ended.
+type ChildRun = (
+    RunState,
+    Option<String>,
+    BTreeSet<String>,
+    Vec<AttachmentEvent>,
+);
+
+/// What the child's run recorded, when it has one.
+fn child_run(dir: &Path) -> Option<ChildRun> {
     if !dir.join("result.json").exists() {
         return None;
     }
-    let (RunStatus { state, .. }, events) = read_artifacts(dir);
+    let (RunStatus { state, result, .. }, events) = read_artifacts(dir);
+    let calls = events
+        .iter()
+        .filter_map(|event| match event {
+            AttachmentEvent::ToolStarted { key: Some(key), .. } => Some(key.clone()),
+            _ => None,
+        })
+        .collect();
     let shown = events
         .into_iter()
         .filter(|event| {
@@ -96,20 +107,20 @@ fn child_run(dir: &Path) -> Option<(RunState, Vec<AttachmentEvent>)> {
             )
         })
         .collect();
-    Some((state, shown))
+    Some((state, result, calls, shown))
 }
 
 // Covers: a subagent a v2 agent starts is recorded as a run of its own from
 // the task it got: what it says goes into its run, not the root's, and its
 // run ends as it goes idle, from its own state or its root's mirror of it
-// (cancelled), or stopped with a notice when the agent's process ends
-// first; the root's turn ends as before, with its own reply.
+// (cancelled, a stop), or stopped with a notice when the root's run ends
+// first; the hand-back of its reply starts
+// nothing, and the root's turn ends as before, with its own reply.
 // Owner: v2 runtime children (acp_runtime/v2/children.rs).
 #[tokio::test]
 async fn a_subagent_is_recorded_as_a_run_of_its_own() {
     let idle = |stop: &str| json!({"state": "idle", "stopReason": stop, "background": []});
-    let outlived =
-        AttachmentEvent::Notice("acp: the agent's process ended before this subagent did".into());
+    let outlived = AttachmentEvent::Notice(OUTLIVED.into());
     // How the child ends, and how its run did.
     let cases = [
         (
@@ -128,7 +139,7 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
             vec![AttachmentEvent::Cancelled],
         ),
         (
-            "the agent's process ends first",
+            "the root's run ends first",
             vec![],
             RunState::Stopped,
             vec![outlived, AttachmentEvent::Cancelled],
@@ -149,12 +160,28 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                     "content": [{"type": "text", "text": "Reply pong"}],
                 }),
             ),
+            update(
+                Some(CHILD),
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "toolu_c1", "name": "Bash", "title": "ls", "kind": "execute", "status": "in_progress"}),
+            ),
             said(Some(CHILD), "pong"),
         ];
         turn.extend(ends);
         turn.extend([
+            update(
+                None,
+                json!({
+                    "sessionUpdate": "session_message",
+                    "messageId": "toolu_1:reply",
+                    "senderSessionId": CHILD,
+                    "recipientSessionId": ROOT,
+                    "content": [{"type": "text", "text": "pong"}],
+                }),
+            ),
             said(None, "done"),
-            serde_json::from_value(json!({"step": "idle"})).unwrap(),
+            V2Step::Idle {
+                stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
+            },
         ]);
         let script = Script {
             v2: Some(V2Script {
@@ -198,6 +225,8 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                 }],
                 Some((
                     state,
+                    Some("pong".into()),
+                    BTreeSet::from(["toolu_c1".to_owned()]),
                     [vec![AttachmentEvent::Prompt("Reply pong".into())], end].concat()
                 )),
                 Some("done".into()),

@@ -81,6 +81,26 @@ pub(super) fn v1_blocks(blocks: Vec<PromptBlock>) -> Vec<v1::ContentBlock> {
         .collect()
 }
 
+/// ACP v2 `content` as a prompt: its text and images, in order; other
+/// blocks are not a prompt's. The inverse of [`v2_blocks`].
+pub(super) fn v2_prompt(content: &[v2::ContentBlock]) -> CliPrompt {
+    CliPrompt::from_blocks(
+        content
+            .iter()
+            .filter_map(|block| match block {
+                v2::ContentBlock::Text(text) => Some(PromptBlock::Text {
+                    text: text.text.clone(),
+                }),
+                v2::ContentBlock::Image(image) => Some(PromptBlock::Image {
+                    mime_type: image.mime_type.to_string(),
+                    data: image.data.clone(),
+                }),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
 /// Converts `blocks` into ACP v2 prompt content blocks.
 pub(super) fn v2_blocks(blocks: Vec<PromptBlock>) -> Vec<v2::ContentBlock> {
     blocks

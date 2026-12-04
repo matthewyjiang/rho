@@ -224,11 +224,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work, cwd, runtime_children };
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
-            turns::run(&session, &policy, context, incoming)
-                .await
-                .map(Driven::Ran)
+            // The runs of subagents still working end with the run's.
+            let label = policy.lock().expect("ACP policy").label();
+            let mut children = children::Children::new(runtime_children, cwd, label);
+            let ran = turns::run(&session, &policy, context, incoming, &mut children).await;
+            children.end().await;
+            ran.map(Driven::Ran)
         })
         .await;
     connection::ended(outcome, cancellation, renderer, sink, Driven::Ran)

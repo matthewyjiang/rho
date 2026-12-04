@@ -46,7 +46,6 @@ use crate::acp_runtime::{
     handshake::error,
     person::Person,
     policy::AcpAgentPolicy,
-    runtime_children::RuntimeChildren,
     turn::TurnClassification,
 };
 use crate::cli_runtime::{
@@ -122,10 +121,6 @@ pub(super) struct Turns<'a> {
     /// attends the run.
     pub(super) person: Option<&'a Person>,
     pub(super) background_work: BackgroundWork,
-    /// Where the run works, as its children do.
-    pub(super) cwd: &'a std::path::Path,
-    /// Who records the agent's own children, if anyone does.
-    pub(super) runtime_children: Option<&'a dyn RuntimeChildren>,
 }
 
 /// The channels the connection's handlers feed a session's turns.
@@ -135,21 +130,9 @@ pub(super) struct Incoming<'a> {
     pub(super) events: &'a mut mpsc::UnboundedReceiver<AgentEvent>,
 }
 
-/// Runs the session's turns until the run ends; the runs of the agent's
-/// children still working end with it.
+/// Runs the session's turns until the run ends, recording the agent's own
+/// subagents into `children`, which the caller ends with the run.
 pub(super) async fn run<P: AcpAgentPolicy>(
-    session: &ActiveSession<Agent>,
-    policy: &Mutex<P>,
-    context: Turns<'_>,
-    incoming: Incoming<'_>,
-) -> Result<DriverOutcome, Error> {
-    let mut children = Children::new(context.runtime_children, context.cwd);
-    let outcome = drive(session, policy, context, incoming, &mut children).await;
-    children.end().await;
-    outcome
-}
-
-async fn drive<P: AcpAgentPolicy>(
     session: &ActiveSession<Agent>,
     policy: &Mutex<P>,
     context: Turns<'_>,
@@ -166,8 +149,6 @@ async fn drive<P: AcpAgentPolicy>(
         served,
         person,
         background_work,
-        cwd: _,
-        runtime_children: _,
     } = context;
     let Incoming {
         updates,
@@ -302,7 +283,7 @@ async fn drive<P: AcpAgentPolicy>(
                     }
                 };
                 if notification.session_id.to_string() != session_id {
-                    children.update(notification).await;
+                    children.updated(notification, &rejected);
                     continue;
                 }
                 // What a served call drew goes first, as on v1.
@@ -336,11 +317,13 @@ async fn drive<P: AcpAgentPolicy>(
                         continue;
                     }
                     v2::SessionUpdate::SubagentUpdate(update) => {
-                        children.announced(update).await;
+                        children.announced(update);
                         continue;
                     }
                     v2::SessionUpdate::SessionMessage(message) => {
-                        children.messaged(&message, &session_id);
+                        if let Err(notice) = children.messaged(&message, &session_id) {
+                            render(renderer, sink, AgentEvent::Notice(notice));
+                        }
                         continue;
                     }
                     v2::SessionUpdate::ConfigOptionUpdate(update) => {

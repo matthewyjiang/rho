@@ -94,7 +94,7 @@ impl<'p, P: AcpAgentPolicy> Deciders<'p, P> {
 
 /// A tool call the run rejected stays failed: a later snapshot that reports
 /// it completed must not turn its card successful.
-fn mark_rejected(update: &mut SessionUpdate, rejected: &HashSet<ToolCallId>) {
+pub(super) fn mark_rejected(update: &mut SessionUpdate, rejected: &HashSet<ToolCallId>) {
     if let SessionUpdate::ToolCallUpdate(call) = update {
         if call.fields.status == Some(ToolCallStatus::Completed)
             && rejected.contains(&call.tool_call_id)

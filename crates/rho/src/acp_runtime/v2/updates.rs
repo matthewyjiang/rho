@@ -7,8 +7,9 @@
 //! A checklist plan (`plan_update` with items, as claude-agent-acp 0.114.0
 //! sends TodoWrite's) becomes v1's `plan`, and its removal an empty one; v1
 //! has no shape for a markdown plan. The rest are not rendered on v2: the session's state ends turns
-//! ([`TurnEnd`]), and its config options are checked against the mode fence
-//! ([`super::setup::check_mode`]).
+//! ([`TurnEnd`]), its config options are checked against the mode fence
+//! ([`super::setup::check_mode`]), and the agent's own subagents are
+//! recorded as runs of their own ([`super::children`]).
 
 use super::{bridge, tool_calls::ToolCalls};
 use crate::acp_runtime::turn::{classify_stop, TurnClassification};
@@ -48,6 +49,14 @@ pub(super) struct TurnEnd {
 }
 
 impl TurnEnd {
+    /// How a subagent's run ended, as its `idle` says: a cancel is its
+    /// parent agent stopping it, not a failure of its own, as a root's
+    /// cancel Rho did not ask for is.
+    pub(super) fn of_child(stop: Option<&v2::StopReason>) -> Self {
+        let stopped = matches!(stop, Some(v2::StopReason::Cancelled));
+        Self::of(stop, /*cancelled_by_us*/ stopped)
+    }
+
     /// An agent may leave the stop reason out (v2 makes it optional); a turn
     /// that ended without one ended as the agent meant it to. Once Rho sent
     /// `session/cancel`, the turn is stopped whatever the agent reports.
