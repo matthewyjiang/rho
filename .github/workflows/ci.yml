@@ -7,6 +7,9 @@ on:
       - main
       - daemon-v3
   pull_request:
+  # Runs CI, macOS included, on a branch on demand:
+  # `gh workflow run ci.yml --ref <branch>`.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -156,15 +159,17 @@ jobs:
       shards: '[1, 2, 3]'
       docs-proof-plate: true
 
-  # macOS runs only on pushes: GitHub allows an account 5 concurrent macOS
-  # jobs, shared with rho-ui, and its arm64 runner shortage dropped pull
-  # request macOS jobs. A macOS-only break turns main red and gets a fix PR.
+  # macOS runs only on pushes and on demand (workflow_dispatch): GitHub
+  # allows an account 5 concurrent macOS jobs, shared with rho-ui, and its
+  # arm64 runner shortage dropped pull request macOS jobs. A macOS-only break
+  # turns main red and gets a fix PR, which proves its fix by dispatching CI
+  # on its branch.
   # One job rather than build-then-shards: shards need three macOS runners
   # per push instead of one, and nobody waits on this job in a pull request.
   # The shards of main run 46925289744 waited 15 min and never got a runner.
   macos:
     name: macOS workspace
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
