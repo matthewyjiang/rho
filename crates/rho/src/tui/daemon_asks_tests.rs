@@ -21,6 +21,7 @@ fn plan_request(modes: Vec<WireMode>) -> InputRequest {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     }
 }
 

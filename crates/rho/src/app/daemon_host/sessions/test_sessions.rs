@@ -58,7 +58,10 @@ pub(super) async fn load_on(
     load: Load,
     provider: Arc<dyn ModelProvider>,
 ) -> Arc<LoadedSession> {
-    insert(sessions, opened(sessions, root, load, provider).await)
+    insert(
+        sessions,
+        opened(sessions, root, load, provider, /*parent*/ None).await,
+    )
 }
 
 /// A saved session loaded in `sessions` as [`load`] loads it, whose
@@ -69,7 +72,14 @@ pub(super) async fn load_waiting_on(
     root: &TempDir,
     background: impl FnOnce(&str) -> SessionBackground,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     let background = background(session.id.as_str());
     insert(
         sessions,
@@ -87,7 +97,14 @@ pub(super) async fn load_owned(
     root: &TempDir,
     owner: Owner,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     insert(
         sessions,
         LoadedSession {
@@ -105,7 +122,14 @@ pub(super) async fn load_browsing(
     root: &TempDir,
     browser: crate::browser::SessionBrowser,
 ) -> Arc<LoadedSession> {
-    let session = opened(sessions, root, Load::Saved, Arc::new(HangUntilCancel)).await;
+    let session = opened(
+        sessions,
+        root,
+        Load::Saved,
+        Arc::new(HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
     insert(
         sessions,
         LoadedSession {
@@ -113,6 +137,18 @@ pub(super) async fn load_browsing(
             ..session
         },
     )
+}
+
+/// A saved session loaded in `sessions` as [`load`] loads it, whose job
+/// `starter`'s started, as session control's `new` opens one.
+pub(super) async fn load_started(
+    sessions: &Sessions,
+    root: &TempDir,
+    starter: &LoadedSession,
+) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let session = opened(sessions, root, Load::Saved, provider, Some(&starter.job)).await;
+    insert(sessions, session)
 }
 
 fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
@@ -128,6 +164,7 @@ async fn opened(
     root: &TempDir,
     load: Load,
     provider: Arc<dyn ModelProvider>,
+    parent: Option<&JobId>,
 ) -> LoadedSession {
     let config = Config::with_test_model();
     let sdk = rho_sdk::Rho::builder()
@@ -147,7 +184,10 @@ async fn opened(
         Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
     };
     let id = runtime.session_id().clone();
-    let mut record = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id);
+    let mut record = JobRecord {
+        parent: parent.cloned(),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
+    };
     match load {
         Load::WakingInOwnWorktree => {
             record.worktree = Some(wire::SessionWorktree {

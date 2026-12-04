@@ -3608,6 +3608,11 @@
           "type": "string"
         },
         {
+          "const": "told_starter",
+          "description": "It marks a question it gave the session that started the asking\none, which may answer it, with [`super::InputRequest::told_starter`].\nAn earlier daemon leaves every request a person's.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -7068,6 +7073,10 @@
             }
           ],
           "description": "When the daemon answers the request itself, if it will; absent once\nthe request is held."
+        },
+        "told_starter": {
+          "description": "Whether the daemon gave this question to the session that started\nthe asking one's turn, which may answer it\n([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as\nasking that session ([`super::JobSummary::parent`]) rather than as\nneeding the user, still answerable. Once a turn of that session ends\nwith the question still open, or that session is deleted, the\nquestion is the person's again: [`super::JOB_LIST`] lists it with\nthis cleared, though no event tells attached clients. Absent when it\nwas not told, and from a daemon without\n[`super::DaemonFeature::ToldStarter`].",
+          "type": "boolean"
         },
         "tool_call": {
           "anyOf": [

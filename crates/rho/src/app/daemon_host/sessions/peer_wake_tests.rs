@@ -11,7 +11,7 @@ use tokio::{sync::mpsc, time::timeout};
 use super::super::{
     inputs::Asker,
     test_events::{approval, elicitation, plan, question},
-    test_sessions::{load, prompts_shown, seen, until, Load, Seen, TEST_BUDGET},
+    test_sessions::{load, load_started, prompts_shown, seen, until, Load, Seen, TEST_BUDGET},
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -21,7 +21,7 @@ use crate::app::{
     },
     peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
     pull_requests::ScriptedForge,
-    session_runtime::SessionEvent,
+    session_runtime::{SessionEvent, TurnControl},
 };
 
 /// What every prompt of these tests asks.
@@ -96,6 +96,50 @@ fn cards(session: &LoadedSession) -> Vec<Option<String>> {
         .collect()
 }
 
+/// Each input request a session's clients were shown open, and whether it
+/// was told to its starter.
+fn told_starter(session: &LoadedSession) -> Vec<(u64, bool)> {
+    session
+        .feed
+        .buffered_for_tests()
+        .into_iter()
+        .filter_map(|event| match event {
+            wire::SessionEvent::InputRequested { request } => {
+                Some((request.id.0, request.told_starter))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether each request open on a session, as `rho/job/list` lists it, was
+/// told to its starter.
+fn listed_told(session: &LoadedSession) -> Vec<bool> {
+    session
+        .feed
+        .live()
+        .inputs
+        .iter()
+        .map(|request| request.told_starter)
+        .collect()
+}
+
+/// A session the fixture's starter started, asking it a question it is
+/// told of.
+async fn asking_starter(
+    fixture: &Fixture,
+) -> (Arc<LoadedSession>, mpsc::UnboundedReceiver<TurnControl>) {
+    let child = fixture.session().await;
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (control, answers) = mpsc::unbounded_channel();
+    child.change_inputs(|inputs| {
+        inputs.note(Asker::Turn, &control, &question("pick"), SystemTime::now());
+    });
+    (child, answers)
+}
+
 fn ended(session: &LoadedSession) -> PeerNotice {
     PeerNotice {
         session: session.id.to_string(),
@@ -152,9 +196,9 @@ impl Fixture {
         }
     }
 
-    /// Another session, as session control's `new` opens one.
+    /// A session the starter started, as session control's `new` opens one.
     async fn session(&self) -> Arc<LoadedSession> {
-        load(&self.sessions, &self.root, Load::Saved).await
+        load_started(&self.sessions, &self.root, &self.starter).await
     }
 
     fn inbox(&self) -> &PeerInbox {
@@ -430,6 +474,96 @@ async fn a_started_turn_tells_its_starter_of_each_question_once() {
             vec![ended(&child)],
         ]
     );
+}
+
+// Covers: a question the starter may answer is told to it and marked
+// `told_starter`, so clients show it as asking the starter, not the user;
+// a starter that prompted a session it did not start is told of no
+// question and none is marked, though it still hears of the turn's end; a
+// question for the user alone is never marked. A miss marks a question as
+// the starter's that the starter never hears of, so it waits unseen, or
+// wakes a starter for a question it would be refused on.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn only_a_starter_that_may_answer_is_told_of_a_question_and_it_is_marked() {
+    for started_by_starter in [true, false] {
+        let fixture = Fixture::unwatched().await;
+        let child = if started_by_starter {
+            fixture.session().await
+        } else {
+            load(&fixture.sessions, &fixture.root, Load::Saved).await
+        };
+        prompt_from(&fixture.sessions, fixture.inbox(), &child)
+            .await
+            .expect("the prompt starts a turn");
+        let (control, _answers) = mpsc::unbounded_channel();
+        for event in [question("pick"), elicitation("server")] {
+            child.change_inputs(|inputs| {
+                inputs.note(Asker::Turn, &control, &event, SystemTime::now());
+            });
+        }
+        let asked = fixture.inbox().take().notices;
+        cancel(&fixture.sessions, &child).await;
+        let turn_ended = fixture.inbox().take().notices;
+
+        let expected = if started_by_starter {
+            (vec![(0, true), (1, false)], vec![asking(&child, 0)])
+        } else {
+            (vec![(0, false), (1, false)], Vec::new())
+        };
+        assert_eq!(
+            (told_starter(&child), asked, turn_ended),
+            (expected.0, expected.1, vec![ended(&child)]),
+            "started by the starter: {started_by_starter}"
+        );
+    }
+}
+
+// Covers: a question told to the starter is the person's again once a turn
+// of the starter ends without answering it, as `rho/job/list` lists it. A
+// miss leaves a question its starter left unanswered showing as the
+// starter's for good, which nobody answers when it has no fallback.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_person() {
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let told = listed_told(&child);
+    prompt(&fixture.sessions, &fixture.starter, /*key*/ None)
+        .await
+        .expect("the prompt starts a turn");
+    cancel(&fixture.sessions, &fixture.starter).await;
+
+    assert_eq!((told, listed_told(&child)), (vec![true], vec![false]));
+}
+
+// Covers: a question told to the starter is the person's again once the
+// starter is deleted. A miss leaves it showing as asking a session that is
+// gone.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let told = listed_told(&child);
+    let Fixture {
+        sessions, starter, ..
+    } = fixture;
+    let id = session_to_wire(starter.id.clone());
+    drop(starter);
+    timeout(
+        TEST_BUDGET,
+        sessions.delete(wire::SessionDeleteParams {
+            session: id,
+            unless_attached: false,
+            work: wire::DeleteWork::Stop,
+        }),
+    )
+    .await
+    .expect("the daemon answers the delete")
+    .expect("the starter is deleted");
+
+    assert_eq!((told, listed_told(&child)), (vec![true], vec![false]));
 }
 
 // Covers: a notice that arrives while the starter's own turn is under way

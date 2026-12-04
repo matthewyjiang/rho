@@ -345,6 +345,7 @@ impl Inputs {
                 timeout: wire_timeout,
                 asker: wire_asker,
                 subagent,
+                told_starter: false,
             }),
         });
     }
@@ -581,11 +582,20 @@ impl LoadedSession {
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
         inputs.start_front_clock(SystemTime::now());
-        let events = inputs.take_events();
+        let mut events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);
         // The starter could not answer a question for the user alone, so
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
+        let owed = self.peer_wake.owed();
+        // Nor one it may not answer: it did not start this session, or may
+        // not act on sessions.
+        let told = owed.as_ref().filter(|owed| {
+            !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
+        });
+        if told.is_some() {
+            super::peer_wake::mark_told(&mut events, &questions);
+        }
         self.feed.publish(events);
         match (was_waiting, inputs.waiting()) {
             (false, true) => self.record(JobEvent::InputOpened),
@@ -594,7 +604,11 @@ impl LoadedSession {
         }
         // Once the job follows, so a starter that looks once told finds the
         // session waiting.
-        self.peer_wake.tell_questions(self.feed.name(), questions);
+        if let Some(owed) = told {
+            owed.tell_questions(self.feed.name(), questions);
+            owed.note_told(self);
+        }
+        drop(owed);
         inputs.send_answers();
         for (id, after) in inputs.take_timeouts() {
             tokio::spawn(super::time_out(Arc::downgrade(self), id, after));
