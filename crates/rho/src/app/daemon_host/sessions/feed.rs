@@ -71,6 +71,7 @@ use crate::{
 };
 
 use self::replay::{Replayed, ReplayedFrom};
+use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
 /// subscription; it then reattaches with its cursor.
@@ -145,9 +146,7 @@ struct FeedState {
     started_session_defaults: wire::StartedSessionDefaults,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
-    engine: Option<crate::agent::AgentRuntime>,
-    /// What the session's ACP adapter said, which the engine event carries.
-    adapter: Option<crate::acp_runtime::adapters::AdapterFacts>,
+    engine: Option<SessionEngine>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -322,7 +321,6 @@ impl Feed {
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
                 engine: None,
-                adapter: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
@@ -362,21 +360,14 @@ impl Feed {
         result
     }
 
-    /// Tells attached clients what the session's ACP adapter said,
-    /// `adapter`, in a fresh engine event, unless they know it: what the
-    /// session can do may change with it, as when the adapter takes no
-    /// images.
-    pub(super) fn update_adapter(
-        &self,
-        adapter: Option<crate::acp_runtime::adapters::AdapterFacts>,
-    ) {
+    /// Tells attached clients what runs the session is now `engine`, in a
+    /// fresh engine event, unless they know it: what the session can do
+    /// changes with what its ACP adapter said, as when it takes no images.
+    pub(super) fn update_engine(&self, engine: SessionEngine) {
         let mut state = self.state();
-        if state.adapter == adapter {
-            return;
-        }
-        state.adapter = adapter;
-        if let Some(engine) = state.engine {
-            state.push(super::capabilities::engine_event(engine, adapter));
+        if state.engine != Some(engine) {
+            state.engine = Some(engine);
+            state.push(super::capabilities::engine_event(engine));
         }
     }
 
@@ -639,9 +630,10 @@ impl Feed {
         self.state().started_session_defaults = defaults;
     }
 
-    /// Starts the feed knowing what runs the session, `engine`, which
-    /// never changes while it is loaded.
-    pub(super) fn seed_engine(&self, engine: crate::agent::AgentRuntime) {
+    /// Starts the feed knowing what runs the session, `engine`, whose
+    /// runtime never changes while it is loaded
+    /// ([`Self::update_engine`]).
+    pub(super) fn seed_engine(&self, engine: SessionEngine) {
         self.state().engine = Some(engine);
     }
 
@@ -741,7 +733,7 @@ impl FeedState {
     /// its items once it unloads.
     fn defers(&self) -> bool {
         self.engine
-            .is_none_or(|engine| engine == crate::agent::AgentRuntime::Rho)
+            .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }
 
     /// The tool output a client that asks `asked` gets left out.

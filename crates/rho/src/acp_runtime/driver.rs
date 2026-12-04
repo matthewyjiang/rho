@@ -248,7 +248,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, adapter: None }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, /* initialized already */ adapter: None }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }

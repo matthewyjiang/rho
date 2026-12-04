@@ -31,7 +31,7 @@ use super::{
     driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
     person::Attendance,
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, AcpProtocol},
 };
 use agent_client_protocol::{
     v1::schema as v1,
@@ -227,9 +227,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
             let (mcp_over_acp, image) = match initialized {
-                Initialized::SpeaksV1 => {
+                Initialized::SpeaksV1 { version, image } => {
                     if let Some(adapter) = adapter {
-                        adapter.spoke_v1();
+                        adapter.initialized(AcpProtocol::V2, AcpProtocol::V1, version, image);
                     }
                     return Ok(Driven::AgentSpeaksV1);
                 }
@@ -239,7 +239,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     image,
                 } => {
                     if let Some(adapter) = adapter {
-                        adapter.initialized(super::policy::AcpProtocol::V2, Some(version), image);
+                        adapter.initialized(AcpProtocol::V2, AcpProtocol::V2, Some(version), image);
                     }
                     (mcp_over_acp, image)
                 }

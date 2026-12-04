@@ -554,8 +554,9 @@ async fn what_a_session_advertises_off_is_refused_typed() {
 }
 
 // Covers: a session whose ACP adapter turns out to take no images stops
-// advertising attachments once a turn ran it, and refuses an image prompt
-// typed before a turn starts, where it offered them before it knew.
+// advertising attachments once a turn ran it, live to a client attached
+// across the turn and on a fresh attach, and refuses an image prompt typed
+// before a turn starts, where it offered them before it knew.
 // Owner: daemon session capabilities (capabilities.rs, the adapter cache).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_whose_adapter_takes_no_images_stops_offering_them() {
@@ -566,8 +567,18 @@ async fn a_session_whose_adapter_takes_no_images_stops_offering_them() {
     let session = new_agent_session(&sandbox, &client, environment.clone()).await;
     let offers = |off: Vec<SessionCapability>| !off.contains(&SessionCapability::Attachments);
     let before = offers(advertised_off(&sandbox, &session).await);
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     prompt(&client, &session, "Remember ZEBRA.", &environment).await;
     settled_job(&sandbox, &client, &session).await;
+    // The client attached across the turn hears it live.
+    live.read_until(|event| match event {
+        SessionEvent::Engine { capabilities, .. } => capabilities.iter().any(|status| {
+            status.capability == SessionCapability::Attachments && status.unavailable.is_some()
+        }),
+        _ => false,
+    })
+    .await;
+    live.leave().await;
     let after = offers(advertised_off(&sandbox, &session).await);
     let image = ask(
         &sandbox,

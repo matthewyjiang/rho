@@ -130,20 +130,29 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
         "initialize",
         cx.send_request(initialize_request(attendance)).block_task(),
     )
-    .await?;
-    if response.protocol_version != ProtocolVersion::V1 {
-        return Err(error(format!(
-            "acp: initialize: unsupported protocol version {}",
-            response.protocol_version
-        )));
-    }
+    .await
+    .and_then(|response| match response.protocol_version {
+        ProtocolVersion::V1 => Ok(response),
+        other => Err(error(format!(
+            "acp: initialize: unsupported protocol version {other}"
+        ))),
+    });
+    let response = match response {
+        Ok(response) => response,
+        Err(failed) => {
+            if let Some(adapter) = adapter {
+                adapter.v1_failed();
+            }
+            return Err(failed);
+        }
+    };
     let image = response.agent_capabilities.prompt_capabilities.image;
     if let Some(adapter) = adapter {
         let version = response
             .agent_info
             .as_ref()
             .map(|info| info.version.clone());
-        adapter.initialized(AcpProtocol::V1, version, image);
+        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version, image);
     }
     let method = policy
         .lock()

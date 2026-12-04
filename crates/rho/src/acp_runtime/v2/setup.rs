@@ -19,7 +19,7 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema as v1,
     v2::{schema as v2, ConnectionTo, InitializeOutcome},
-    Agent, Error,
+    Agent, Error, SelectedInitializeResponse,
 };
 use std::sync::Mutex;
 
@@ -32,8 +32,12 @@ pub(super) enum Initialized {
         mcp_over_acp: bool,
         image: bool,
     },
-    /// The agent answered v1: this connection cannot carry it.
-    SpeaksV1,
+    /// The agent answered v1, at `version` (`agentInfo.version`), taking
+    /// images or not: this connection cannot carry it.
+    SpeaksV1 {
+        version: Option<String>,
+        image: bool,
+    },
 }
 
 /// The `initialize` Rho sends as a v2 client: it names Rho, as the v1 one
@@ -79,7 +83,14 @@ pub(super) async fn initialize(
                 .and_then(|session| session.prompt.as_ref())
                 .is_some_and(|prompt| prompt.image.is_some()),
         }),
-        InitializeOutcome::LowerVersion(_) => Ok(Initialized::SpeaksV1),
+        InitializeOutcome::LowerVersion(mismatch) => match mismatch.response {
+            SelectedInitializeResponse::V1(response) => Ok(Initialized::SpeaksV1 {
+                version: response.agent_info.map(|info| info.version),
+                image: response.agent_capabilities.prompt_capabilities.image,
+            }),
+            // `SelectedInitializeResponse` is non-exhaustive.
+            _ => Err(error("acp: initialize: unknown lower protocol version")),
+        },
         // `InitializeOutcome` is non-exhaustive.
         _ => Err(error("acp: initialize: unknown negotiation outcome")),
     }

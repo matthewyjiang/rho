@@ -58,7 +58,7 @@ async fn open_session<P: AcpAgentPolicy>(
         .v1()
         .name("rho")
         .connect_with(transport, async |cx| {
-            handshake::initialize(&cx, &policy, Attendance::Unattended, None).await?;
+            handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None).await?;
             let meta = policy.lock().expect("ACP policy").session_meta();
             handshake::new_session(
                 &cx,

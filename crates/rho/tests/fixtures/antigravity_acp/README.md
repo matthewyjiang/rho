@@ -17,8 +17,8 @@ stdio.
   process per turn. It advertises `sessionCapabilities.resume`. A process that
   opens with `session/new` replies `rho-antigravity-session-first`; one that
   resumes `scripted-session` replies `rho-antigravity-session-resumed`.
-- `session_no_images.json`: `session.json` without
-  `promptCapabilities.image`, as an adapter that takes no images.
+- `session_no_images.json`: `session.json` with `image_prompts: false`, so
+  its `initialize` advertises no images, as an adapter that takes none.
 - `session_hang.json`: the same session, whose every turn waits for
   `session/cancel`.
 - `session_unresumable.json`: `session.json` without `resumed_turns`, so it

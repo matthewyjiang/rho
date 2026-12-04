@@ -16,6 +16,23 @@ use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
 use crate::{acp_runtime::adapters::AdapterFacts, agent::AgentRuntime};
 
+/// What runs a session: its runtime, and for an ACP runtime what its
+/// adapter said, once this daemon ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SessionEngine {
+    pub(super) runtime: AgentRuntime,
+    pub(super) adapter: Option<AdapterFacts>,
+}
+
+impl From<AgentRuntime> for SessionEngine {
+    fn from(runtime: AgentRuntime) -> Self {
+        Self {
+            runtime,
+            adapter: None,
+        }
+    }
+}
+
 /// Every capability the daemon knows, in the order clients get them.
 const ALL: [SessionCapability; 16] = [
     SessionCapability::Rewind,
@@ -38,17 +55,13 @@ const ALL: [SessionCapability; 16] = [
 
 /// Why a session `engine` runs cannot do `capability`, for a person;
 /// `None` when it can. One row per runtime and capability, so a runtime
-/// that comes to do one changes its row alone. `adapter` is what the
-/// session's ACP adapter said, once this daemon ran it.
-pub(super) fn unavailable(
-    engine: AgentRuntime,
-    adapter: Option<AdapterFacts>,
-    capability: SessionCapability,
-) -> Option<String> {
+/// that comes to do one changes its row alone.
+pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) -> Option<String> {
     use AgentRuntime::{Antigravity, ClaudeCli, Rho};
     use SessionCapability as Can;
-    let agent = engine.display_name();
-    let reason = match (engine, capability) {
+    let SessionEngine { runtime, adapter } = engine;
+    let agent = runtime.display_name();
+    let reason = match (runtime, capability) {
         // No session switches runtime.
         (_, Can::SwitchRuntime) => "a session's runtime is fixed once it opens".to_owned(),
         (Rho, _) => return None,
@@ -98,39 +111,15 @@ pub(super) fn unavailable(
     Some(reason)
 }
 
-/// What the ACP adapter a session `runtime` runs, found on the `PATH` of
-/// `environment` as its turns find it, said once this daemon ran it; `None`
-/// for rho's own loop.
-pub(super) fn adapter(
-    runtime: AgentRuntime,
-    environment: &crate::session_environment::SessionEnvironment,
-) -> Option<AdapterFacts> {
-    let ambient = environment.current();
-    let executable = match runtime {
-        AgentRuntime::Rho => return None,
-        AgentRuntime::ClaudeCli => crate::claude_runtime::executable::resolve(&ambient).ok()?,
-        AgentRuntime::Antigravity => {
-            crate::antigravity_runtime::executable::resolve(&ambient).ok()?
-        }
-    };
-    crate::acp_runtime::adapters::ADAPTERS.known(executable.path())
-}
-
 /// What a session `engine` runs tells its clients it can do: every
 /// capability, each it cannot with why.
-pub(super) fn engine_event(
-    engine: AgentRuntime,
-    adapter: Option<AdapterFacts>,
-) -> wire::SessionEvent {
+pub(super) fn engine_event(engine: SessionEngine) -> wire::SessionEvent {
     wire::SessionEvent::Engine {
-        engine: engine.into(),
+        engine: engine.runtime.into(),
         capabilities: ALL
             .into_iter()
             .map(|capability| {
-                wire::SessionCapabilityStatus::new(
-                    capability,
-                    unavailable(engine, adapter, capability),
-                )
+                wire::SessionCapabilityStatus::new(capability, unavailable(engine, capability))
             })
             .collect(),
     }
@@ -139,20 +128,19 @@ pub(super) fn engine_event(
 /// `Ok` when a session `engine` runs can do `capability`, else the typed
 /// refusal, which names the capability and says why.
 pub(super) fn require(
-    engine: AgentRuntime,
-    adapter: Option<AdapterFacts>,
+    engine: SessionEngine,
     capability: SessionCapability,
 ) -> Result<(), RpcError> {
-    match unavailable(engine, adapter, capability) {
+    match unavailable(engine, capability) {
         None => Ok(()),
-        Some(reason) => Err(refusal(engine, capability, reason)),
+        Some(reason) => Err(refusal(engine.runtime, capability, reason)),
     }
 }
 
 /// The refusal of `capability` for a session `engine` runs, which only
 /// Rho's own loop serves: the table's reason, which it must have.
 pub(super) fn rho_only(engine: AgentRuntime, capability: SessionCapability) -> RpcError {
-    let reason = unavailable(engine, /*adapter*/ None, capability);
+    let reason = unavailable(engine.into(), capability);
     debug_assert!(
         reason.is_some(),
         "{capability:?} is advertised for a {} session, yet only rho's loop serves it",

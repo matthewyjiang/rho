@@ -1,7 +1,7 @@
 //! Supervise one ACP process and funnel every outcome through one terminal write.
 
 use super::{
-    adapters::{Adapter, Adapters, ADAPTERS},
+    adapters::{Adapter, ADAPTERS},
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
     transport::child_transport,
@@ -121,27 +121,28 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     }
     prepare(request, &mut policy)?;
     let mut prompt = sent_prompt(request);
-    let executable = match request.overrides.executable.take() {
-        Some(executable) => executable,
-        None => policy.resolve_executable(&request.environment)?,
+    // A frozen launch's executable is a handle whose path (`/proc/self/fd/N`)
+    // names no adapter, so it has no place in the adapter cache.
+    let (executable, cached) = match request.overrides.executable.take() {
+        Some(executable) => (executable, false),
+        None => (policy.resolve_executable(&request.environment)?, true),
     };
     let log_path = policy.log_path(&request.output_file);
     let asked = policy.protocol();
     // Shared with the connection after setup; callers keep no mutable
     // policy while the agent is running.
     let policy = Arc::new(Mutex::new(policy));
-    let adapter = Adapter {
-        cache: &ADAPTERS,
-        path: executable.path(),
-    };
     let mut run = Run {
         request,
         prompt: &mut prompt,
         renderer,
         sink,
-        adapter: Some(adapter),
+        adapter: cached.then(|| Adapter {
+            cache: &ADAPTERS,
+            path: executable.path(),
+        }),
     };
-    let mut protocol = start_on(&ADAPTERS, adapter.path, asked, &mut run);
+    let mut protocol = start_on(asked, &mut run);
     loop {
         let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
         match after_process(protocol, driven, &mut run) {
@@ -265,16 +266,11 @@ fn on_v1_notice(run: &mut Run<'_>) {
     );
 }
 
-/// The protocol a run of the agent at `path` starts on, its policy asking
-/// `asked`: v1 for one `adapters` knows to answer v1 to v2, so the run
-/// starts one process, and says so as a fallback would.
-fn start_on(
-    adapters: &Adapters,
-    path: &std::path::Path,
-    asked: AcpProtocol,
-    run: &mut Run<'_>,
-) -> AcpProtocol {
-    let protocol = adapters.start_on(path, asked);
+/// The protocol a run starts on, its policy asking `asked`: v1 for an
+/// agent its adapter cache knows to answer v1 to v2, so the run starts one
+/// process, and says so as a fallback would.
+fn start_on(asked: AcpProtocol, run: &mut Run<'_>) -> AcpProtocol {
+    let protocol = run.adapter.map_or(asked, |adapter| adapter.start_on(asked));
     if protocol != asked {
         on_v1_notice(run);
     }
@@ -436,10 +432,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                 sink: &mut sink,
                 adapter,
             };
-            let mut protocol = match adapter {
-                Some(adapter) => start_on(adapter.cache, adapter.path, asked, &mut run),
-                None => asked,
-            };
+            let mut protocol = start_on(asked, &mut run);
             loop {
                 let driven = match drive(protocol, connect(), &policy, &mut run).await {
                     Ok(driven) => driven,

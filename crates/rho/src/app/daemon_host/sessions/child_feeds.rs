@@ -161,7 +161,7 @@ impl ChildStream {
             // replay says the runtime, as a loaded session of it does; a
             // rho run's stream stays as a loaded rho session's.
             if runtime != crate::agent::AgentRuntime::Rho {
-                opened.seed_engine(runtime);
+                opened.seed_engine(runtime.into());
             }
             *feed = Some(Arc::new(opened));
             true

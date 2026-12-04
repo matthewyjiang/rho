@@ -181,9 +181,7 @@ impl FeedState {
         });
         let started =
             wire::SessionEvent::StartedSessionDefaults(self.started_session_defaults.clone());
-        let engine = self
-            .engine
-            .map(|engine| super::super::capabilities::engine_event(engine, self.adapter));
+        let engine = self.engine.map(super::super::capabilities::engine_event);
         let usage = self.saved_usage.map(usage_event);
         let state = 2 + usize::from(engine.is_some());
         // The boundary at the transcript's end goes on the event after it.

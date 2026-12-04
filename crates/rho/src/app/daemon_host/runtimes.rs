@@ -13,8 +13,12 @@ use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListPar
 
 use super::sessions::session_environment;
 use crate::{
-    agent::AgentRuntime, app::session_events::runtime_model,
-    claude_runtime::models::offered_models, session_environment::Ambient,
+    acp_runtime::adapters::{AdapterFacts, ADAPTERS},
+    agent::AgentRuntime,
+    app::session_events::runtime_model,
+    claude_runtime::models::offered_models,
+    cli_runtime::CliExecutable,
+    session_environment::Ambient,
 };
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
@@ -38,15 +42,29 @@ pub(super) fn list(params: RuntimeListParams) -> Result<wire::RuntimeListRespons
 /// is not on the `PATH`. Signed out is not a reason: the agent signs in
 /// itself, and its first turn says so.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
-    match runtime {
-        AgentRuntime::Rho => None,
+    executable(runtime, ambient)?.err()
+}
+
+/// What the ACP adapter a session on `runtime` runs from `ambient` said,
+/// once this process ran it; `None` for rho's own loop.
+pub(in crate::app::daemon_host) fn adapter(
+    runtime: AgentRuntime,
+    ambient: &Ambient,
+) -> Option<AdapterFacts> {
+    ADAPTERS.known(executable(runtime, ambient)?.ok()?.path())
+}
+
+/// The program a session on `runtime` runs, found on `ambient`'s `PATH` as
+/// its turns find it, or why it is missing; `None` for rho's own loop.
+fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, String>> {
+    let found = match runtime {
+        AgentRuntime::Rho => return None,
         AgentRuntime::ClaudeCli => crate::claude_runtime::executable::resolve(ambient)
-            .err()
-            .map(|missing| missing.to_string()),
+            .map_err(|missing| missing.to_string()),
         AgentRuntime::Antigravity => crate::antigravity_runtime::executable::resolve(ambient)
-            .err()
-            .map(|missing| missing.to_string()),
-    }
+            .map_err(|missing| missing.to_string()),
+    };
+    Some(found)
 }
 
 /// The models a session on `runtime` may run, as the daemon knows them
