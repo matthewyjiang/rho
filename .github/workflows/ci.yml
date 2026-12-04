@@ -1,209 +1,37 @@
 name: CI
 
+# PROBE ONLY - never merge. Is the macOS first-build penalty (21-22 min, then
+# 10-17 min for the same rebuild on the same runner) Spotlight indexing the
+# restored cache and the build output? One job turns indexing off before the
+# cache restore, the other leaves it on; both sample the top CPU processes.
 on:
-  push:
-    branches:
-      - main
-      - daemon-v3
   pull_request:
 
 permissions:
   contents: read
 
-# A new push cancels a pull request's running CI. On main, the running CI
-# finishes and only the newest pending one waits behind it. Cancelling there
-# cancelled 41 of the 51 main runs that ended on Dec 2 before 19:55Z, and
-# none went green after 15:34Z.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
-# CI never attaches a debugger, and a failing test still prints its panic
-# location without debuginfo. The checked-in profiles keep `debug = 1` for
-# local work; in CI it made the debug rho binary and its biggest test binary
-# about 1 GB each, and linking them dominated the test build.
-# workspace-tests.yml repeats this: called workflows do not inherit env.
 env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
+  WS: -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser -p rho-coding-agent -p rho-providers -p rho-agent-tools
 
 jobs:
-  changes:
-    name: platform-relevant changes
-    runs-on: ubuntu-latest
-    outputs:
-      platform: ${{ steps.paths.outputs.platform }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
-        with:
-          # The merge commit and its first parent, the base. The diff needs
-          # only their trees; the sparse path just keeps the checkout small.
-          fetch-depth: 2
-          filter: blob:none
-          sparse-checkout: .github
-      - name: Skip the platform jobs for docs-only pull requests
-        id: paths
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        # Nothing under docs/, no top-level Markdown file and neither npm
-        # manifest (the docs site's) is compiled into a crate. The docs
-        # workflow and the Linux workspace job's docs proof plate still run.
-        # The list goes through a file: piped into `grep -q`, a long one can
-        # kill git with SIGPIPE, which pipefail would read as docs-only. A
-        # failing git diff fails the job instead. --no-renames lists a moved
-        # file's old path too.
-        run: |
-          platform=true
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-            if ! grep -qvE '^(docs/|[^/]+\.md$|package(-lock)?\.json$)' "$RUNNER_TEMP/changed"; then
-              platform=false
-            fi
-          fi
-          echo "platform=$platform" >> "$GITHUB_OUTPUT"
-
-  quality:
-    name: quality
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # The commit before this change, to hold an unstable protocol to.
-          # A pull request is checked out as its merge into the base, whose
-          # first parent is the base.
-          fetch-depth: 2
-      - name: Check architecture guardrails
-        run: python3 scripts/check_architecture.py
-      - name: Test architecture guardrails
-        run: python3 scripts/check_architecture.py --self-test
-      - name: Check release version consistency
-        run: python3 scripts/check_release_versions.py
-      - name: Check SDK compatibility metadata
-        run: python3 scripts/check_sdk_compatibility.py
-      - name: Test SDK redaction evidence schema
-        run: python3 scripts/audit_sdk_redaction_tests.py
-      - name: Test shell installer release parsing
-        run: sh scripts/install_tests.sh
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          # For the step that checks rho-protocol for the browser.
-          targets: wasm32-unknown-unknown
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Test validation scripts
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - name: Check protocol compatibility with the last release
-        run: python3 scripts/check_protocol_compat.py
-      - name: Check an unstable protocol's version against the commit before
-        run: python3 scripts/check_protocol_compat.py --baseline-ref HEAD^1 --unstable-only
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Check rho-protocol for the browser
-        # rho-ui's web build runs the protocol client in wasm, on the
-        # browser's executor (Client::handshake_with_io).
-        run: cargo clippy -p rho-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: Run documentation tests
-        run: cargo test --workspace --doc --all-features --locked
-      - name: Check rho-tools document features independently
-        run: |
-          cargo check -p rho-agent-tools --no-default-features --features document-docx --locked
-          cargo check -p rho-agent-tools --no-default-features --features document-pdf --locked
-      - name: Check rho without the browser feature
-        run: cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite --locked -- -D warnings
-
-  sdk-features:
-    name: SDK feature and downstream contracts
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: sdk-features
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Test SDK feature modes
-        run: python3 scripts/check_sdk_compatibility.py --test-features
-      - name: Compile downstream-only fixtures
-        run: python3 scripts/check_sdk_compatibility.py --test-downstream
-
-  msrv:
-    name: MSRV ${{ matrix.package }}
-    runs-on: ubuntu-latest
+  macos:
+    name: probe macos spotlight ${{ matrix.spotlight }}
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - package: rho-sdk
-            manifest: crates/rho-sdk/Cargo.toml
-            command: cargo nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
-          - package: rho-coding-agent
-            manifest: crates/rho/Cargo.toml
-            command: cargo check --workspace --all-targets --locked
+        spotlight: ['off', 'on']
     steps:
-      - uses: actions/checkout@v7
-      - name: Read MSRV from Cargo metadata
-        id: msrv
-        shell: bash
+      - name: Spotlight
         run: |
-          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' '${{ matrix.manifest }}')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Install Rust ${{ steps.msrv.outputs.version }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: msrv-${{ matrix.package }}-${{ steps.msrv.outputs.version }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Validate MSRV
-        run: ${{ matrix.command }}
-
-  # The Linux and Windows workspace tests, one build-then-shards chain per
-  # OS (workspace-tests.yml).
-  linux:
-    name: Linux workspace
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: ubuntu-latest
-      shards: '[1, 2, 3]'
-      docs-proof-plate: true
-
-  windows:
-    name: Windows workspace
-    needs: changes
-    if: needs.changes.outputs.platform == 'true'
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: windows-latest
-      shards: '[1, 2, 3]'
-      all-targets: true
-
-  # macOS runs only on pushes: GitHub allows an account 5 concurrent macOS
-  # jobs, shared with rho-ui, and its arm64 runner shortage dropped pull
-  # request macOS jobs. A macOS-only break turns main red and gets a fix PR.
-  # One job rather than build-then-shards: shards need three macOS runners
-  # per push instead of one, and nobody waits on this job in a pull request.
-  # The shards of main run 46925289744 waited 15 min and never got a runner.
-  macos:
-    name: macOS workspace
-    needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.platform == 'true'
-    runs-on: macos-latest
-    steps:
+          if [ "${{ matrix.spotlight }}" = off ]; then sudo mdutil -a -i off; fi
+          mdutil -a -s
       - uses: actions/checkout@v7
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -211,79 +39,30 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: workspace-tests-macos-latest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: false
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Run Clippy
-        # Lints the macOS-only code Linux's Clippy never compiles.
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Compile and test the workspace
-        # A Clippy failure still leaves the tests running.
-        if: ${{ !cancelled() }}
-        env:
-          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-fail-fast
-      - name: Upload native PTY failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-pty-macos-latest-artifacts
-          path: ${{ runner.temp }}/rho-pty-native-artifacts/
-          if-no-files-found: ignore
-
-  package:
-    name: release package checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: package
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check the release binary compiles
-        run: cargo check --release --locked --bin rho
-      - name: Test crate publish prep fixture
-        run: python3 scripts/crate_publish_prep.py --self-test
-      - name: Verify crate publish preparation
-        run: ./scripts/check_crate_publish_prep.sh
-      - name: Check package file lists
+      - name: Timed builds
         shell: bash
         run: |
           set -euo pipefail
-          cargo package --list -p rho-sdk > /tmp/rho-sdk-package-files
-          cargo package --list -p rho-providers > /tmp/rho-providers-package-files
-          cargo package --list -p rho-agent-tools > /tmp/rho-agent-tools-package-files
-          cargo package --list -p rho-coding-agent > /tmp/rho-application-package-files
-          cargo package --list -p rho-a2ui > /tmp/rho-a2ui-package-files
-          cargo package --list -p rho-browser > /tmp/rho-browser-package-files
-          grep -Fxq Cargo.toml /tmp/rho-sdk-package-files
-          grep -Fxq README.md /tmp/rho-sdk-package-files
-          grep -Fxq src/lib.rs /tmp/rho-sdk-package-files
-          grep -Fxq examples/simple_completion.rs /tmp/rho-sdk-package-files
-          grep -Fxq Cargo.toml /tmp/rho-providers-package-files
-          grep -Fxq src/lib.rs /tmp/rho-providers-package-files
-          grep -Fxq Cargo.toml /tmp/rho-agent-tools-package-files
-          grep -Fxq src/lib.rs /tmp/rho-agent-tools-package-files
-          grep -Fxq Cargo.toml /tmp/rho-application-package-files
-          grep -Fxq src/main.rs /tmp/rho-application-package-files
-          grep -Fxq tests/automation_cli.rs /tmp/rho-application-package-files
-          grep -Fxq build.rs /tmp/rho-application-package-files
-          # The vendored A2UI files are compiled in and run as the tests, and
-          # their Apache-2.0 license ships with them.
-          grep -Fxq src/lib.rs /tmp/rho-a2ui-package-files
-          grep -Fxq LICENSE /tmp/rho-a2ui-package-files
-          grep -Fxq vendor/a2ui/LICENSE /tmp/rho-a2ui-package-files
-          grep -Fxq vendor/a2ui/specification/v1_0/json/common_types.json /tmp/rho-a2ui-package-files
-          grep -Fxq vendor/a2ui/conformance/core/message_processor_v1_0.yaml /tmp/rho-a2ui-package-files
-          grep -Fxq tests/conformance.rs /tmp/rho-a2ui-package-files
-          grep -Fxq src/lib.rs /tmp/rho-browser-package-files
-          grep -Fxq LICENSE /tmp/rho-browser-package-files
-          if grep -Eq '^(\.github|docs|fixtures)/' /tmp/rho-application-package-files; then
-            echo "application crate contains repository-only files" >&2
-            exit 1
-          fi
+          sample() {
+            while sleep 30; do
+              echo "SAMPLE $(date +%s)"
+              top -l 2 -s 5 -o cpu -n 6 -stats command,cpu,rsize | tail -7
+            done
+          }
+          for pass in first second; do
+            [ "$pass" = second ] && cargo clean $WS
+            sample & sampler=$!
+            start=$(date +%s)
+            cargo nextest archive --workspace --all-targets --locked --build-jobs 8 \
+              --archive-file nextest-archive.tar.zst > "$RUNNER_TEMP/build-$pass.log" 2>&1
+            end=$(date +%s)
+            kill "$sampler"
+            echo "PROBE pass=$pass seconds=$((end - start))"
+            grep -E 'Finished' "$RUNNER_TEMP/build-$pass.log"
+            rm nextest-archive.tar.zst
+          done
