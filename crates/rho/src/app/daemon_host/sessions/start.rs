@@ -186,6 +186,7 @@ impl Sessions {
                 Entered::BehindWakeWait => drop(session.engine.lock().await),
             }
         };
+        super::line::took_place(&params.session);
         self.answer_prompt(sent, sent_again).await
     }
 

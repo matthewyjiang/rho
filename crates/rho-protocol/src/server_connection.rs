@@ -68,7 +68,9 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 ///
 /// Requests also *run* concurrently, so a client that needs one request to
 /// take effect before another sends the second only after the first's
-/// response arrives.
+/// response arrives. The exception is the prompts, changes, and rewinds of a
+/// session, which take it in the order they were read when the service lines
+/// them up ([`Service::session_order`]).
 ///
 /// `rho/auth/login` likewise answers, then forwards the login's prompt and
 /// end as `rho/auth/login_prompt` and `rho/auth/login_finished`; the
@@ -78,9 +80,11 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 /// `rho/session/attach` and `rho/session/observe` answer, then forward the
 /// session's events as `rho/session/event` notifications, and
 /// `rho/session/detached` when the publisher closes with a reason. Attaching
-/// or observing a session again replaces its forwarder; `rho/session/detach`
-/// stops it. Events a forwarder queued come before the response that
-/// replaced or stopped it, and none come after.
+/// or observing a session again replaces its forwarder; `rho/session/detach`,
+/// which has no [`Service`] method, stops it by dropping that session's
+/// [`crate::Subscription`], which the publisher sees as
+/// [`crate::Published::Gone`]. Events a forwarder queued come before the
+/// response that replaced or stopped it, and none come after.
 ///
 /// When the peer stops sending, a write fails, or `shutdown` resolves, the
 /// connection stops reading, lets every request it has already read run to

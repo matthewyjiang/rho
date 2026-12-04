@@ -111,6 +111,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod line;
 mod locate;
 mod marks;
 mod mcp;
@@ -234,6 +235,13 @@ pub(super) struct Sessions {
     browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
+    /// The calls each session has yet to take in turn, in the order the
+    /// daemon read them (see [`line`]).
+    lines: line::Lines,
+    /// Write-held by a test to hold each change before it joins its
+    /// session's queue, as a change slow to get there would be.
+    #[cfg(test)]
+    hold_changes: tokio::sync::RwLock<()>,
 }
 
 /// A session this daemon loaded.
@@ -638,6 +646,9 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
             browsers,
             index_build: search::IndexBuild::default(),
+            lines: line::Lines::default(),
+            #[cfg(test)]
+            hold_changes: tokio::sync::RwLock::new(()),
         })
     }
 

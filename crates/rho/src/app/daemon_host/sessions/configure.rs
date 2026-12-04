@@ -166,6 +166,8 @@ impl Sessions {
         }
         let needs = change.capability(session.runtime);
         session.require(needs)?;
+        #[cfg(test)]
+        drop(self.hold_changes.read().await);
         let (held, queued, plan_switches, prompt) = {
             // `None` once the idle unload took the session after the lookup.
             let mut turn = session.enter().ok_or_else(not_loaded)?;
@@ -181,6 +183,7 @@ impl Sessions {
                 turn.prompts,
             )
         };
+        super::line::took_place(id);
         // Behind the turn under way and the changes queued before this one.
         // The stop first: a turn that outlives the stop's drain must not
         // keep this request, and so the daemon, from exiting.

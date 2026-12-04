@@ -10,6 +10,7 @@ use crate::{
     login_relay::LoginStream,
     server_codec::unsupported,
     server_host::{HostService, NoHost},
+    server_session_order::SessionOrder,
     server_settings::SettingsService,
     subscription::Subscription,
     BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
@@ -22,14 +23,11 @@ use crate::{
 /// version checks, params decoding, and concurrency. Implementors supply
 /// only daemon behavior.
 ///
-/// Each call runs in its own task, so calls overlap within a connection and
-/// across connections; implementors synchronize their own state. Every call
-/// the connection has read runs to completion, even after the peer leaves or
-/// a write fails; only its answer may go unheard. A call should resolve once
-/// its answer is known. Work that outlives a request belongs in a task the
-/// implementor owns: a connection waits for its calls before it closes, even
-/// at shutdown, so a call that never resolves keeps its connection, and a
-/// stopping daemon, open.
+/// Calls overlap within and across connections, save those
+/// [`Self::session_order`] lines up, so implementors synchronize their own
+/// state. A call should resolve once its answer is known: a connection waits
+/// for its calls before it closes, even at shutdown, so work that outlives a
+/// request belongs in a task the implementor owns.
 ///
 /// A fallible method's error is sent to the client as is; use the
 /// [`crate::ErrorCode`] that names the failure.
@@ -39,10 +37,6 @@ use crate::{
 /// part of the protocol, such as a test double, implements only what it
 /// serves. The handshake hooks, status, stop, restart, and the job list
 /// cannot fail, so every implementor answers them.
-///
-/// `rho/session/detach` has no method: the connection answers it by
-/// dropping that session's [`Subscription`], which the publisher sees as
-/// [`crate::Published::Gone`].
 ///
 /// NEXT_MAJOR(rho-protocol Service): split Service into supertraits and accessors by feature group.
 pub trait Service: SettingsService + Send + Sync {
@@ -991,6 +985,12 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// What hears of the compression clients ask for; an accessor, as [`Self::host`] is.
     fn compression(&self) -> &impl CompressionHooks {
+        &()
+    }
+
+    /// What lines up the calls that take a session in turn
+    /// ([`SessionOrder`]); an accessor, as [`Self::host`] is.
+    fn session_order(&self) -> &impl SessionOrder {
         &()
     }
 }

@@ -453,6 +453,10 @@ impl Service for DaemonHost {
         self
     }
 
+    fn session_order(&self) -> &impl rho_protocol::SessionOrder {
+        &*self.sessions
+    }
+
     async fn stop(&self) {
         tracing::info!("stop requested");
         self.begin_stop();
