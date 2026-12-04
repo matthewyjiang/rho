@@ -63,8 +63,9 @@ fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     }
 }
 
-/// `session`'s first and last messages, each whole as plain text, which a
-/// row shows by their first line alone, so a filter finds the rest too.
+/// `session`'s first and last messages as plain text across their lines,
+/// each cut to a label's 80 characters as the row was before it showed
+/// their first line alone, so a filter still finds what it found then.
 pub(super) fn message_search_terms(session: &SessionSummary) -> Vec<String> {
     [&session.first_user_message, &session.last_user_message]
         .into_iter()
