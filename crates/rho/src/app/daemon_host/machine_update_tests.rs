@@ -7,7 +7,10 @@ use rho_protocol::{HostStreamEnd, HostStreamReadParams};
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::daemon::Ending;
+use crate::{
+    daemon::Ending,
+    update::{Lookups, UpdateInfo},
+};
 
 /// What the stand-in installer does next.
 enum Step {
@@ -638,4 +641,47 @@ async fn unread_progress_past_the_buffer_ends_truncated_without_holding_the_upda
 
     assert_eq!(answer.outcome, UpdateOutcome::UpToDate);
     assert_eq!((text.len(), end), (1 << 20, HostStreamEnd::Truncated));
+}
+
+// Covers: `rho/daemon/update/check` answers what `rho update --check
+// --json` prints for the same report, with `command` left out rather than
+// `null`, for an up-to-date install, a newer release that installs
+// unattended, and one that needs a terminal; a failed check answers
+// `HostCallFailed`.
+// Owner: daemon update host calls.
+#[test]
+fn a_check_answers_as_rho_update_check_json() {
+    let report = |current: &str, method| {
+        let update = UpdateInfo {
+            latest_tag: "rho-coding-agent-v3.12.0".to_owned(),
+            latest_version: "3.12.0".to_owned(),
+            current_version: current.to_owned(),
+        };
+        let lookups = Lookups::Found {
+            cargo_root: None,
+            mise_tool: Err("not looked up".to_owned()),
+        };
+        UpdateCheck::new(update, method, &lookups).expect("the command needs no lookup")
+    };
+    let cases = [
+        ("3.12.0", InstallMethod::Script),
+        ("3.11.0", InstallMethod::Script),
+        ("3.11.0", InstallMethod::Pacman),
+    ];
+    for (current, method) in cases {
+        let check = report(current, method);
+        let mut printed = serde_json::to_value(&check).expect("it serializes");
+        printed
+            .as_object_mut()
+            .expect("an object")
+            .retain(|_, value| !value.is_null());
+        assert_eq!(
+            serde_json::to_value(DaemonUpdateCheck::from(check)).expect("it serializes"),
+            printed,
+            "{current} {method:?}"
+        );
+    }
+
+    let failed = check_failed(anyhow::anyhow!("offline"));
+    assert_eq!(failed.error_code(), Some(ErrorCode::HostCallFailed));
 }

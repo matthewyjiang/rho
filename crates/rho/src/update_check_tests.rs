@@ -1,7 +1,9 @@
+use std::path::PathBuf;
+
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::{InstallMethod, UpdateCheck, UpdateInfo};
+use super::{InstallMethod, Lookups, UpdateCheck, UpdateInfo};
 
 // Covers: the `rho update --check --json` object rho-ui parses: field and
 // method names, `update_available` from the version order, the command
@@ -73,11 +75,69 @@ fn check_report_is_the_client_contract() {
         ),
     ];
     for (update, method, expected) in cases {
-        let check = UpdateCheck::new(update, method).expect("the command needs no lookup");
+        let check = UpdateCheck::new(update, method, &Lookups::OfThisProcess)
+            .expect("the command needs no lookup");
         assert_eq!(
             serde_json::to_value(&check).expect("the report serializes"),
             expected,
             "{method:?}"
+        );
+    }
+}
+
+// Covers: the command names what lookups found, as the daemon finds them in
+// the login environment, and a lookup that failed fails only a check whose
+// update needs its command, as `rho update --check` resolves the command
+// only then.
+// Owner: update check report
+#[test]
+fn check_command_names_what_the_lookups_found() {
+    let update = |current: &str| UpdateInfo {
+        latest_tag: "rho-coding-agent-v3.1.1".into(),
+        latest_version: "3.1.1".into(),
+        current_version: current.into(),
+    };
+    let found = |cargo_root: Option<&str>, mise_tool: Result<&str, &str>| Lookups::Found {
+        cargo_root: cargo_root.map(PathBuf::from),
+        mise_tool: mise_tool.map(str::to_owned).map_err(str::to_owned),
+    };
+    let not_found = Err("`mise` is not on PATH");
+    let cases = [
+        (
+            update("3.1.0"),
+            InstallMethod::Cargo,
+            found(Some("/opt/cargo"), not_found),
+            Some(Some(
+                "cargo install rho-coding-agent --locked --root /opt/cargo",
+            )),
+        ),
+        (
+            update("3.1.0"),
+            InstallMethod::Mise,
+            found(None, Ok("rho")),
+            Some(Some("mise upgrade --global rho")),
+        ),
+        (
+            update("3.1.1"),
+            InstallMethod::Mise,
+            found(None, not_found),
+            Some(None),
+        ),
+        (
+            update("3.1.0"),
+            InstallMethod::Mise,
+            found(None, not_found),
+            None,
+        ),
+    ];
+    for (update, method, lookups, expected) in cases {
+        let command = UpdateCheck::new(update, method, &lookups)
+            .ok()
+            .map(|check| check.command);
+        assert_eq!(
+            command,
+            expected.map(|command| command.map(str::to_owned)),
+            "{method:?} {lookups:?}"
         );
     }
 }

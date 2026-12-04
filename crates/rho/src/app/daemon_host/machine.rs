@@ -13,16 +13,20 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_RESULT, HOST_INFO},
-    Caller, ClientEnvironment, DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult,
-    DaemonUpdateResultParams, ErrorCode, ForgeService, FsService, GitService, HostInfo,
-    HostInfoParams, HostPath, HostService, HostStreamWriter, RpcError,
+    methods::{
+        HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
+        HOST_INFO,
+    },
+    Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
+    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, ForgeService,
+    FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService, HostStreamWriter,
+    RpcError,
 };
 use tokio::sync::OnceCell;
 
 use super::{
     machine_forge::Web,
-    machine_update::{Daemon, RhoInstall, Updates},
+    machine_update::{self, Daemon, RhoInstall, Updates},
 };
 
 /// How long the login shell may take to print its environment.
@@ -270,6 +274,17 @@ impl HostService for Machine {
     ) -> Result<DaemonUpdateResult, RpcError> {
         log_call(&caller, DAEMON_UPDATE_RESULT, []);
         self.updates.result(&caller, params).await
+    }
+
+    async fn update_check(
+        &self,
+        caller: Caller,
+        _: DaemonUpdateCheckParams,
+    ) -> Result<DaemonUpdateCheck, RpcError> {
+        log_call(&caller, DAEMON_UPDATE_CHECK, []);
+        // How rho was installed is found as the update finds it.
+        let environment = self.login_environment().await;
+        machine_update::check(environment).await
     }
 
     /// Answered in `machine_fs/`.
