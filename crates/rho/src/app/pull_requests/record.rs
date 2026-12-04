@@ -121,8 +121,8 @@ pub(crate) enum LinkOrigin {
     /// The session's agent, through a tool.
     Agent,
     /// The daemon, for the pull request a lookup of the branch of the
-    /// session's own worktree found open (see
-    /// `poller::link_branch_pull_requests`).
+    /// session's own worktree found open, or merged when it opened after
+    /// the worktree was added (see `poller::link_branch_pull_requests`).
     Branch,
 }
 
@@ -142,6 +142,36 @@ impl SessionRecord {
             told_head: None,
             stood: None,
         });
+        true
+    }
+
+    /// Links `pr` as the pull request of the session's own branch that a
+    /// lookup first found already merged: the session's own work, which
+    /// merged before any read found it open. Its merge then counts as one
+    /// found, as no other link first read as merged does (see
+    /// [`StandingKept::found_merge`]). Whether it was new.
+    pub(crate) fn link_merged_branch(&mut self, pr: PrId, url: String, now: u64) -> bool {
+        if !self.link(pr.clone(), url, LinkOrigin::Branch, now) {
+            return false;
+        }
+        if let Some(link) = self.link_mut(&pr) {
+            link.stood = Some(Stood::Merged);
+        }
+        true
+    }
+
+    /// Links `pr` as the pull request of the session's own branch that a
+    /// lookup outside a tick just read open, as a session-control turn's end
+    /// does: its merge then counts as one found, though no tick read it open
+    /// before it merged (see [`StandingKept::found_merge`]). Whether it was
+    /// new.
+    pub(crate) fn link_open_branch(&mut self, pr: PrId, url: String, now: u64) -> bool {
+        if !self.link(pr.clone(), url, LinkOrigin::Branch, now) {
+            return false;
+        }
+        if let Some(link) = self.link_mut(&pr) {
+            link.stood = Some(Stood::Open);
+        }
         true
     }
 

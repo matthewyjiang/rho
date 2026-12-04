@@ -38,6 +38,11 @@ pub(super) enum Load {
     /// As [`Self::Waking`], its workspace the root of a git worktree the
     /// daemon added for it alone (#1673), as a worker a lead started has.
     WakingInOwnWorktree,
+    /// As [`Self::Saved`], in a worktree of its own as
+    /// [`Self::WakingInOwnWorktree`] is: a worker a lead opened through
+    /// session control, which asks for no idle wake, so its tools hold no
+    /// pull request inbox.
+    InOwnWorktree,
     /// Saved, with its turn under way.
     Busy,
     /// Never saved, as a new session before its first prompt.
@@ -172,7 +177,7 @@ async fn opened(
         .build()
         .unwrap();
     let runtime = match load {
-        Load::Saved | Load::Busy => {
+        Load::Saved | Load::InOwnWorktree | Load::Busy => {
             let questions = QuestionSupport::Unavailable;
             unattended_runtime_on(root.path(), &config, questions, sdk, provider).await
         }
@@ -189,7 +194,7 @@ async fn opened(
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
     };
     match load {
-        Load::WakingInOwnWorktree => {
+        Load::WakingInOwnWorktree | Load::InOwnWorktree => {
             record.worktree = Some(wire::SessionWorktree {
                 branch: "feature".into(),
                 path: root.path().to_owned(),
@@ -211,7 +216,11 @@ async fn opened(
                 )
                 .unwrap();
         }
-        Load::Saved | Load::Waking | Load::WakingInOwnWorktree | Load::Unsaved => {}
+        Load::Saved
+        | Load::Waking
+        | Load::WakingInOwnWorktree
+        | Load::InOwnWorktree
+        | Load::Unsaved => {}
     }
     LoadedSession::new(
         &sessions.jobs.get(&job).unwrap(),

@@ -191,6 +191,12 @@ pub(crate) struct PrSummary {
     pub(crate) url: String,
     pub(crate) state: PrState,
     pub(crate) change: ChangeKey,
+    /// When it was opened, in unix seconds; `None` when the answer did not
+    /// say.
+    pub(crate) opened_at: Option<i64>,
+    /// When it merged, in unix seconds; `None` while it has not, or when
+    /// the answer did not say.
+    pub(crate) merged_at: Option<i64>,
 }
 
 /// Whether a PR's reviews let it merge.
@@ -397,7 +403,9 @@ pub(crate) struct Batch {
 /// What a lookup found: a branch's PR, or a linked one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
-    Pr(PrSummary),
+    // Boxed: a summary is far larger than the other variants
+    // (`clippy::large_enum_variant`).
+    Pr(Box<PrSummary>),
     None,
     /// The newest PRs it read, this many, all came from forks' branches of
     /// the same name: the repository's own may be older.

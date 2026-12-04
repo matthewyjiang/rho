@@ -412,6 +412,24 @@ impl SessionRuntime {
             .transpose()
     }
 
+    /// The saved session's `updated_at` as its index row lists it, as
+    /// [`crate::session::Session::listed_updated_at`] reads it; `None` for a
+    /// session with no file.
+    pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
+        self.storage
+            .file()
+            .map_or(Ok(None), crate::session::Session::listed_updated_at)
+    }
+
+    /// The saved session's mark as its index row lists it, as
+    /// [`crate::session::Session::listed_mark`] reads it; `None` for a
+    /// session with no file.
+    pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<crate::session::SessionMark>> {
+        self.storage
+            .file()
+            .map_or(Ok(None), crate::session::Session::listed_mark)
+    }
+
     /// Tells the session's hooks what it does, for a host that reports
     /// what happens outside a prompt.
     pub(crate) fn hooks(&self) -> rho_sdk::hooks::HookDispatcher {

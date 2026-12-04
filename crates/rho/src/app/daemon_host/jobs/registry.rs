@@ -353,26 +353,31 @@ impl JobRegistry {
     }
 
     /// The root of the git worktree the daemon added for each of
-    /// `sessions` (#1673), in order, as a job of its turns records it;
-    /// `None` for a session in a workspace of its own choosing. One pass
-    /// over the jobs, however many sessions are asked.
+    /// `sessions` (#1673), in order, with when it was added (the job's
+    /// creation, in unix seconds), as a job of its turns records it; `None`
+    /// for a session in a workspace of its own choosing. One pass over the
+    /// jobs, however many sessions are asked.
     pub(in crate::app::daemon_host) fn session_worktrees(
         &self,
         sessions: &[rho_sdk::SessionId],
-    ) -> Vec<Option<PathBuf>> {
+    ) -> Vec<Option<(PathBuf, u64)>> {
         let jobs = self.lock();
-        let mut worktrees: HashMap<&rho_sdk::SessionId, &Path> = HashMap::new();
+        let mut worktrees: HashMap<&rho_sdk::SessionId, (&Path, u64)> = HashMap::new();
         for record in jobs.values() {
             let (JobSubject::Session { session }, Some(worktree)) =
                 (&record.subject, &record.worktree)
             else {
                 continue;
             };
-            worktrees.insert(session, &worktree.path);
+            worktrees.insert(session, (&worktree.path, record.created_at));
         }
         sessions
             .iter()
-            .map(|session| worktrees.get(session).map(|path| path.to_path_buf()))
+            .map(|session| {
+                worktrees
+                    .get(session)
+                    .map(|(path, added_at)| (path.to_path_buf(), *added_at))
+            })
             .collect()
     }
 

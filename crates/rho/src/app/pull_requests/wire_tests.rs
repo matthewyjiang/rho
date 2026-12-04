@@ -59,6 +59,8 @@ fn summary(number: u32, updated_at: &str) -> PrSummary {
             head_oid: "1a2b3c4d5e6f".into(),
             rollup: Rollup::Passing,
         },
+        opened_at: None,
+        merged_at: None,
     }
 }
 
@@ -249,7 +251,7 @@ fn a_view_says_what_was_found_and_why_not() {
             |state| {
                 list(state, shared(branch("feature")));
                 let read = BranchRead {
-                    found: Some(Found::Pr(summary(7, "2026-11-22T00:00:00Z"))),
+                    found: Some(Found::Pr(Box::new(summary(7, "2026-11-22T00:00:00Z")))),
                     asked_at: Some(NOW),
                     trouble: None,
                 };

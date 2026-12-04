@@ -24,6 +24,7 @@ use crate::{
             jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
             sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
         },
+        pull_requests::{PullRequests, ScriptedForge},
         session_runtime::{
             host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
             QuestionSupport, SessionEvent, TurnKeys,
@@ -79,6 +80,11 @@ fn view_of(session: Arc<LoadedSession>) -> (DaemonView, watch::Receiver<PromptSt
 
 /// The turn `session` has under way, as a prompt starts it, which `cancel`
 /// cancels, and where it tells how it began.
+/// A pull request service over `home`'s state that reads no forge.
+fn test_pull_requests(home: &Path) -> PullRequests {
+    PullRequests::open(&home.join("daemon"), ScriptedForge::new())
+}
+
 fn started_turn(
     session: &LoadedSession,
     cancel: rho_sdk::CancellationToken,
@@ -440,8 +446,13 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
         session: Arc::clone(&session),
         turn,
         stopping: rho_sdk::CancellationToken::new(),
+        pull_requests: test_pull_requests(home.path()),
     }
-    .spawn(text_prompt("hello"), rho_protocol::PromptAuthor::Person);
+    .spawn(
+        text_prompt("hello"),
+        rho_protocol::PromptAuthor::Person,
+        super::marks::Sender::Person,
+    );
     let start = began(start).await;
     // Released once the turn recorded its end.
     let messages = session
@@ -488,8 +499,13 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
             session: Arc::clone(&session),
             turn,
             stopping: rho_sdk::CancellationToken::new(),
+            pull_requests: test_pull_requests(home.path()),
         }
-        .spawn(text_prompt(&prompt), rho_protocol::PromptAuthor::Client);
+        .spawn(
+            text_prompt(&prompt),
+            rho_protocol::PromptAuthor::Client,
+            super::marks::Sender::Person,
+        );
         let start = began(start).await;
         // Released once the turn recorded its end.
         let messages = session
@@ -594,8 +610,13 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             session: Arc::clone(&session),
             turn,
             stopping: rho_sdk::CancellationToken::new(),
+            pull_requests: test_pull_requests(home.path()),
         }
-        .spawn(text_prompt("hello"), rho_protocol::PromptAuthor::Person);
+        .spawn(
+            text_prompt("hello"),
+            rho_protocol::PromptAuthor::Person,
+            super::marks::Sender::Person,
+        );
         if case.cancelled_first {
             session.cancel_turn();
         }

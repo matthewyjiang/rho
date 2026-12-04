@@ -96,7 +96,7 @@ impl Sessions {
             .zip(workspaces.into_iter().zip(worktrees))
             .filter_map(|(named, (workspace, own))| {
                 let workspace = workspace?;
-                let worktree = worktree_of(&workspace, own.as_deref());
+                let worktree = worktree_of(&workspace, own.as_ref());
                 Some((named, (workspace, worktree)))
             })
             .unzip();
@@ -145,7 +145,7 @@ impl Sessions {
             .session_worktrees(std::slice::from_ref(&id))
             .pop()
             .flatten();
-        let checkout = checkout::resolve(&workspace, worktree_of(&workspace, own.as_deref())).await;
+        let checkout = checkout::resolve(&workspace, worktree_of(&workspace, own.as_ref())).await;
         let detail = self
             .pull_requests
             .service()
@@ -307,10 +307,12 @@ impl Sessions {
 }
 
 /// Whose worktree `workspace` is, given the root of the worktree the
-/// daemon added for its session, if it did.
-fn worktree_of(workspace: &Path, own: Option<&Path>) -> Worktree {
+/// daemon added for its session and when, if it did.
+pub(super) fn worktree_of(workspace: &Path, own: Option<&(PathBuf, u64)>) -> Worktree {
     match own {
-        Some(own) if workspace.starts_with(own) => Worktree::Own,
+        Some((root, added_at)) if workspace.starts_with(root) => Worktree::Own {
+            added_at: *added_at,
+        },
         Some(_) | None => Worktree::Shared,
     }
 }

@@ -15,7 +15,7 @@ use std::{
 use rho_sdk::SessionId;
 
 use super::{
-    checkout::origin,
+    checkout::{self, origin, Checkout, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState, GITHUB},
     news,
@@ -277,6 +277,35 @@ impl PullRequestInbox {
         let entry = state.sessions.get_mut(&self.session)?;
         let told = entry.merge_told.take()?;
         entry.record.all_merged().then_some(told)
+    }
+
+    /// Whether every linked pull request the session's work waits on has
+    /// merged, and one has, as the daemon marks a session done when they
+    /// have ([`super::record::SessionRecord::all_merged`]).
+    pub(crate) fn all_merged(&self) -> bool {
+        self.shared
+            .state()
+            .sessions
+            .get(&self.session)
+            .is_some_and(|entry| entry.record.all_merged())
+    }
+
+    /// Looks the branch the session's workspace has checked out up at
+    /// `now` (unix milliseconds), when `worktree` says that workspace is
+    /// the session's own, and links the pull request it finds as a tick's
+    /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
+    /// a shared checkout, or one on no branch of a github.com repository.
+    pub(crate) async fn look_up_own_branch(&self, worktree: Worktree, now: u64) {
+        let Checkout::Branch {
+            branch,
+            worktree: Worktree::Own { added_at },
+        } = checkout::resolve(&self.cwd, worktree).await
+        else {
+            return;
+        };
+        self.shared
+            .look_up_own_branch(&self.session, &branch, added_at, now)
+            .await;
     }
 
     /// Watches `target` for the session, linking it first, at `now` (unix

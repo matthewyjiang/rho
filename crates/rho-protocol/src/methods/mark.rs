@@ -31,7 +31,9 @@ pub enum SessionMark {
     /// marks a session done itself when the last of the pull requests
     /// linked to it merges: as it reads the merge, and, when the agent
     /// watched that pull request, again at or after the last save of the
-    /// turn that told it.
+    /// turn that told it. A turn a prompt sent through session control
+    /// started marks a finished session done again as it ends, while its
+    /// linked pull requests are all still merged.
     Done { at: u64 },
     /// Hide the session until `until`, which the client chose.
     Snoozed { until: u64 },

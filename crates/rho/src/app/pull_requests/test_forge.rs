@@ -84,6 +84,8 @@ impl ScriptedForge {
                     head_oid: "1a2b3c4d5e6f".into(),
                     rollup,
                 },
+                opened_at: None,
+                merged_at: None,
             },
             author: "me".into(),
             head: "feature".into(),
@@ -164,10 +166,9 @@ impl ScriptedForge {
             return Err(error);
         }
         let summary = |pr: &PrId| {
-            world
-                .prs
-                .get(pr)
-                .map_or(Found::None, |detail| Found::Pr(detail.summary.clone()))
+            world.prs.get(pr).map_or(Found::None, |detail| {
+                Found::Pr(Box::new(detail.summary.clone()))
+            })
         };
         let branches = plan
             .branches

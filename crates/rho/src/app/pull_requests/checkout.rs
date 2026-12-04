@@ -45,9 +45,9 @@ pub(crate) enum Checkout {
 /// checked out, and so that branch's pull request, is the session's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Worktree {
-    /// One the daemon added for the session alone (#1673), whose branch
-    /// only the session's own work moves.
-    Own,
+    /// One the daemon added for the session alone (#1673) at `added_at`
+    /// (unix seconds), whose branch only the session's own work moves.
+    Own { added_at: u64 },
     /// Any other, such as a clone other sessions or a person also work in
     /// and switch branches in.
     Shared,

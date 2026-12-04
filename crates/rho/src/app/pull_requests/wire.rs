@@ -178,6 +178,8 @@ impl From<&PrSummary> for wire::PullRequestSummary {
                     head_oid,
                     rollup,
                 },
+            opened_at: _,
+            merged_at: _,
         } = summary;
         Self::new(
             id.into(),

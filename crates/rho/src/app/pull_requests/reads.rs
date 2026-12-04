@@ -164,14 +164,14 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         if let Ok(Found::Pr(summary)) = &answered {
             reads
                 .prs
-                .insert(summary.id.clone(), Read::Summary(summary.clone()));
+                .insert(summary.id.clone(), Read::Summary((**summary).clone()));
         }
         reads.branches.insert(branch.clone(), answered);
     }
     let mut answered: HashMap<PrId, Read> = HashMap::new();
     for (pr, found) in links {
         let read = match found {
-            Found::Pr(summary) => Read::Summary(summary),
+            Found::Pr(summary) => Read::Summary(*summary),
             Found::None | Found::OnlyForks(_) => Read::Refused(no_such(&pr)),
         };
         answered.insert(pr, read);

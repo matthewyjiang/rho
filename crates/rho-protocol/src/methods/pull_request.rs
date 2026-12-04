@@ -420,7 +420,8 @@ pub enum PullRequestLinkOrigin {
     /// The session's agent, through its tools.
     Agent,
     /// The daemon, for the pull request its lookup of the branch of a
-    /// worktree it added for the session found open, so that its merge
+    /// worktree it added for the session found open, or merged when it
+    /// opened after the worktree was added, so that its merge
     /// settles the session as a link's does, also once the branch is no
     /// longer checked out.
     Branch,
