@@ -20,12 +20,13 @@ use rho_protocol::{
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, ForgeService,
     FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService, HostStreamWriter,
-    RpcError,
+    RpcError, ShellService,
 };
 use tokio::sync::OnceCell;
 
 use super::{
     machine_forge::Web,
+    machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
 };
 
@@ -67,6 +68,8 @@ pub(super) struct Machine {
     /// fetch.
     forge_web: Web,
     updates: Updates,
+    /// The shells `rho/host/shell/*` runs, by connection.
+    shells: Shells,
 }
 
 /// Where the environment a machine's calls run programs with comes from.
@@ -161,6 +164,7 @@ impl Machine {
             environment,
             forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
+            shells: Shells::default(),
         }
     }
 
@@ -175,6 +179,17 @@ impl Machine {
             Environment::Login(login, _) => Some(login),
             _ => None,
         }
+    }
+
+    /// The shells `rho/host/shell/*` runs.
+    pub(super) fn shells(&self) -> &Shells {
+        &self.shells
+    }
+
+    /// The user's login shell, as the passwd database names it, if the
+    /// daemon knows it.
+    pub(super) fn login_shell(&self) -> Option<PathBuf> {
+        Some(self.login()?.shell.clone())
     }
 
     /// How `rho/forge/fetch` reaches the web.
@@ -301,6 +316,11 @@ impl HostService for Machine {
     fn forge(&self) -> &impl ForgeService {
         self
     }
+
+    /// Answered in `machine_shell/`.
+    fn shell(&self) -> &impl ShellService {
+        self
+    }
 }
 
 /// Logs a host call: which, who made it, and the `paths` it names, if
@@ -381,12 +401,20 @@ where
 /// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
 #[cfg(unix)]
 pub(super) fn kill_group(leader: Option<u32>) {
-    if let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) {
-        // SAFETY: killpg takes no pointers. The group is the child's: no
-        // process takes its id while the group has members, and once it
-        // has none, killpg finds nothing to kill.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
-    }
+    signal_group(leader, libc::SIGKILL);
+}
+
+/// Sends `signal` to the process group `leader` leads, as [`kill_group`]
+/// does; signal 0 sends none. Answers whether the group had a member.
+#[cfg(unix)]
+pub(super) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
+    let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) else {
+        return false;
+    };
+    // SAFETY: killpg takes no pointers. The group is the child's: no
+    // process takes its id while the group has members, and once it has
+    // none, killpg finds nothing to signal.
+    unsafe { libc::killpg(group, signal) == 0 }
 }
 
 /// `path` as a path, refusing a relative one, which would name a file in

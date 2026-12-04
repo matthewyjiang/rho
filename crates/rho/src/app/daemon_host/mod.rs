@@ -54,6 +54,7 @@ mod machine;
 mod machine_forge;
 mod machine_fs;
 mod machine_git;
+mod machine_shell;
 #[cfg(test)]
 mod machine_test_support;
 mod machine_update;
@@ -185,6 +186,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,
         DaemonFeature::HostGit,
+        DaemonFeature::HostShell,
         DaemonFeature::JobChanges,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
