@@ -13,7 +13,7 @@ use rho_protocol::{BrowserCursor, BrowserDestination, BrowserInput, BrowserTabAc
 /// [`super::view::BrowserView`] showing its tabs as they are after it.
 pub(crate) trait PersonTabs: Send + Sync {
     /// Sends `input` to tab `tab`, answering the page's cursor under the
-    /// pointer after mouse and wheel input, if the page could say.
+    /// pointer after mouse input, if the page could say.
     fn input(
         &self,
         tab: String,

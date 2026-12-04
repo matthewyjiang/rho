@@ -177,8 +177,8 @@ pub(crate) struct SessionBrowser {
     /// A person's input on its way to the tabs, their moves merged.
     moves: Arc<Moves>,
     /// The page's cursor under the person's pointer, which the watches of
-    /// its tab send: none until the person's mouse or wheel input of their
-    /// turn to drive, so every turn sends its first cursor.
+    /// its tab send: none until the person's mouse input of their turn to
+    /// drive, so every turn sends its first cursor.
     pointer: Arc<watch::Sender<Option<Pointer>>>,
 }
 

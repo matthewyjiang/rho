@@ -138,8 +138,8 @@ impl Watch {
                     Err(_) => break,
                 },
                 // Off once the session is gone; the frames go on. The same
-            // cursor goes again only when the pointer came back from
-            // another tab, which costs the client nothing.
+                // cursor goes again only when the pointer came back from
+                // another tab, which costs the client nothing.
                 Ok(()) = self.pointer.changed() => {
                     self.point();
                     continue;
