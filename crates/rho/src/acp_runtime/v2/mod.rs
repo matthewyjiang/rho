@@ -33,7 +33,7 @@ use super::{
     driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
     person::Attendance,
-    policy::{AcpAgentPolicy, AcpProtocol},
+    policy::{AcpAgentPolicy, AcpProtocol, NestedAgents},
 };
 use agent_client_protocol::{
     v1::schema as v1,
@@ -168,7 +168,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise session.prompt.image",
                 ));
             }
-            let session_meta = policy.lock().expect("ACP policy").session_meta();
+            // A child the agent starts is seen only through a host that
+            // records it.
+            let nested = match runtime_children {
+                Some(_) => NestedAgents::Recorded,
+                None => NestedAgents::Off,
+            };
+            let session_meta = policy.lock().expect("ACP policy").session_meta(nested);
             let served = connection::serve(served.as_deref(), mcp_over_acp, "session.mcp.acp", renderer, sink);
             let mcp_servers = served
                 .iter()

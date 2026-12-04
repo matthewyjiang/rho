@@ -48,8 +48,9 @@ use crate::{
 /// Claude's tool that asks to leave plan mode with a plan.
 const PLAN_EXIT_TOOL: &str = "ExitPlanMode";
 
-/// Nested Claude agents stay off: Rho owns delegation.
-pub(crate) const DISALLOWED_NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+/// Claude's tools that start agents of its own: off unless the run records
+/// the agents they start (`NestedAgents`); else Rho owns delegation.
+pub(crate) const NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ClaudeFenceError {
@@ -348,7 +349,7 @@ pub(crate) fn allowed_tool_entries(tools: &[String]) -> Vec<String> {
 }
 
 fn is_nested_agent_tool(base: &str) -> bool {
-    DISALLOWED_NESTED_AGENT_TOOLS
+    NESTED_AGENT_TOOLS
         .iter()
         .any(|nested| base.eq_ignore_ascii_case(nested))
 }

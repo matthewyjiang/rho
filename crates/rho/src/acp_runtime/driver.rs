@@ -7,7 +7,7 @@ use super::{
     deciders::Deciders,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
     person::{Attendance, Person},
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, NestedAgents},
     steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
@@ -204,7 +204,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
                 ));
             }
-            let session_meta = policy.lock().expect("ACP policy").session_meta();
+            // A v1 agent reports no children it starts.
+            let session_meta = policy
+                .lock()
+                .expect("ACP policy")
+                .session_meta(NestedAgents::Off);
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have

@@ -23,7 +23,8 @@ use crate::{
     acp_runtime::{
         agent_tools::{McpToolNaming, SERVER_NAME},
         permission::PermissionDecision,
-        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, SessionConfigChoice,
+        AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
+        SessionConfigChoice,
     },
     agent::{AntigravityTool, PromptPolicy},
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
@@ -164,7 +165,10 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         None
     }
 
-    fn session_meta(&self) -> Option<agent_client_protocol::v1::schema::Meta> {
+    fn session_meta(
+        &self,
+        _nested: NestedAgents,
+    ) -> Option<agent_client_protocol::v1::schema::Meta> {
         match &self.system_prompt {
             PromptPolicy::Extend(text) if !text.trim().is_empty() => {
                 json!({"antigravity": {"systemPrompt": {"append": text}}})

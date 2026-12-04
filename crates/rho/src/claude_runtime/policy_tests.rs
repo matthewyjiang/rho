@@ -17,9 +17,37 @@ fn shape(system_prompt: PromptPolicy, persistence: SessionPersistence) -> Claude
 
 // Covers: a delegated run carries identity, the turn cap, tools, the settings fence,
 // and the extended system prompt in `session/new` `_meta`, under the mode the
-// fence picked. Owner: Claude ACP policy (the whole session contract).
+// fence picked; Claude's own subagent tools are on only in a run that records
+// the subagents they start. Owner: Claude ACP policy (the whole session contract).
 #[test]
 fn delegated_session_carries_identity_and_fence_in_meta() {
+    let options = |nested: Value| {
+        let mut options = json!({
+            "tools": ["Read", "Bash"],
+            "allowedTools": ["Read", "Bash(git *)"],
+            "settingSources": ["project"],
+            "strictMcpConfig": true,
+            "maxTurns": 40,
+            "promptSuggestions": false,
+            "model": "opus",
+            "effort": "high",
+        });
+        let options_map = options.as_object_mut().unwrap();
+        for (key, value) in nested.as_object().unwrap() {
+            options_map.insert(key.clone(), value.clone());
+        }
+        options
+    };
+    let cases = [
+        (
+            NestedAgents::Off,
+            options(json!({"disallowedTools": ["Task", "Agent"]})),
+        ),
+        (
+            NestedAgents::Recorded,
+            options(json!({"tools": ["Read", "Bash", "Task", "Agent"]})),
+        ),
+    ];
     let dir = tempfile::tempdir().unwrap();
     let policy = ClaudeAcpPolicy::delegated(
         shape(
@@ -36,23 +64,16 @@ fn delegated_session_carries_identity_and_fence_in_meta() {
         policy.session_mode(),
         Some(SessionModeId::new("bypassPermissions"))
     );
-    assert_eq!(
-        Value::Object(policy.session_meta().unwrap()),
-        json!({
-            "systemPrompt": {"append": "be brief"},
-            "claudeCode": {"options": {
-                "tools": ["Read", "Bash"],
-                "allowedTools": ["Read", "Bash(git *)"],
-                "disallowedTools": ["Task", "Agent"],
-                "settingSources": ["project"],
-                "strictMcpConfig": true,
-                "maxTurns": 40,
-                "promptSuggestions": false,
-                "model": "opus",
-                "effort": "high",
-            }},
-        })
-    );
+    for (nested, options) in cases {
+        assert_eq!(
+            Value::Object(policy.session_meta(nested).unwrap()),
+            json!({
+                "systemPrompt": {"append": "be brief"},
+                "claudeCode": {"options": options},
+            }),
+            "{nested:?}"
+        );
+    }
 }
 
 // Covers: Rho's own one-shot replaces Claude's system prompt, loads no
@@ -71,7 +92,7 @@ fn headless_one_shot_replaces_the_prompt_and_discards_the_session() {
     assert_eq!(
         (
             policy.session_mode(),
-            Value::Object(policy.session_meta().unwrap())
+            Value::Object(policy.session_meta(NestedAgents::Off).unwrap())
         ),
         (
             Some(SessionModeId::new("default")),

@@ -24,7 +24,7 @@ mod turn;
 mod v2;
 
 pub(crate) use policy::{
-    AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer,
+    AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
     SessionConfigChoice,
 };
 pub(crate) use session::AcpSessionRequest;
