@@ -7,8 +7,9 @@
 //!   (16 MiB); a larger message closes with `Size` (1009).
 //! - Binary frames from the client are refused with Close code
 //!   `Unsupported` (1003).
-//! - Once the daemon answers a `rho/hello` that offered compression with a
-//!   codec, everything it sends after that answer reaches the client as
+//! - Once the daemon answers a `rho/hello` naming a codec, which it does only
+//!   for a hello that offered one, everything it sends after that answer
+//!   reaches the client as
 //!   **binary frames**: its compressed stream, split wherever a read ends.
 //!   The client joins the payloads back into the stream. The daemon keeps
 //!   its cap on compressed connections and its separate frames for
@@ -26,6 +27,8 @@
 //! sends it last.
 
 use std::{
+    borrow::Cow,
+    collections::VecDeque,
     future::Future,
     io,
     pin::Pin,
@@ -34,6 +37,7 @@ use std::{
     time::Duration,
 };
 
+use bytes::{BufMut, BytesMut};
 use futures_util::{
     stream::{SplitSink, SplitStream},
     SinkExt, StreamExt,
@@ -45,7 +49,7 @@ use rho_protocol::{
         PLUGINS_SET_ENABLED, PLUGINS_UPDATE, RUNTIME_LIST, SESSION_ATTACH, SESSION_FORK,
         SESSION_NEW, SESSION_PROMPT,
     },
-    FrameError, MessageReader, MAX_LINE_BYTES,
+    FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
 use serde_json::{Map, Value};
 use tokio::{
@@ -160,7 +164,7 @@ pub(super) async fn relay_websocket<S, D>(
     let (ws_sink, ws_stream) = ws.split();
     let (daemon_read, daemon_write) = tokio::io::split(daemon);
     let (frames, outgoing) = mpsc::channel::<WsMessage>(OUTGOING_QUEUE);
-    let hello = PendingHello::default();
+    let hello = PendingHellos::default();
     let hello = &hello;
     let relay = async move {
         let outbound = daemon_to_client(daemon_read, frames.clone(), hello);
@@ -232,35 +236,44 @@ async fn write_frames<S>(
     let _ = sink.close().await;
 }
 
-/// The id of the last `rho/hello` that offered the daemon a codec, until
-/// the daemon answers it: an answer naming one switches what follows to
-/// the daemon's compressed stream.
+/// The ids of the `rho/hello`s forwarded to the daemon that it has not
+/// answered yet, oldest first, as it answers them. An answer naming a
+/// codec switches what follows to the daemon's compressed stream; the
+/// daemon names one only for a hello that offered it.
+///
+/// Both relay directions run in one task, so the lock never waits; it is
+/// there for the relay to be `Send`.
 #[derive(Default)]
-struct PendingHello(Mutex<Option<Value>>);
+struct PendingHellos(Mutex<VecDeque<RequestId>>);
 
-impl PendingHello {
-    fn offered(&self, id: Value) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
+impl PendingHellos {
+    fn forwarded(&self, id: RequestId) {
+        self.lock().push_back(id);
     }
 
-    /// Whether the daemon's `line` answers the pending hello naming a
-    /// codec. Reads a line only while a hello is pending.
+    /// Whether the daemon's `line` answers the oldest pending hello naming
+    /// a codec. Parses a line only while a hello is pending.
     fn switched_by(&self, line: &[u8]) -> bool {
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(id) = pending.as_ref() else {
+        let mut pending = self.lock();
+        let Some(oldest) = pending.front() else {
             return false;
         };
-        let Ok(answer) = serde_json::from_slice::<Value>(line) else {
+        let Ok(Message::Response(Response {
+            id: Some(id),
+            outcome,
+        })) = Message::parse(line)
+        else {
             return false;
         };
-        if answer.get("id") != Some(id) {
+        if id != *oldest {
             return false;
         }
-        *pending = None;
-        answer
-            .get("result")
-            .and_then(|result| result.get("compression"))
-            .is_some_and(|codec| !codec.is_null())
+        pending.pop_front();
+        outcome.is_ok_and(|result| result.get("compression").is_some())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<RequestId>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -272,7 +285,7 @@ async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
     host_env: &Map<String, Value>,
-    hello: &PendingHello,
+    hello: &PendingHellos,
     draining: impl Future<Output = ()>,
     cut_off: impl Future<Output = CloseFrame>,
 ) -> Inbound
@@ -305,8 +318,10 @@ where
         match message {
             WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), host_env) {
                 Ok(line) => {
-                    if let Some(id) = line.offering_hello {
-                        hello.offered(id);
+                    // Before the write: the daemon's answer may be read
+                    // while the write still waits.
+                    if let Some(id) = line.hello {
+                        hello.forwarded(id);
                     }
                     let bytes = &line.bytes;
                     if daemon.write_all(bytes).await.is_err() || daemon.flush().await.is_err() {
@@ -437,7 +452,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
 async fn daemon_to_client<R>(
     daemon: R,
     frames: mpsc::Sender<WsMessage>,
-    hello: &PendingHello,
+    hello: &PendingHellos,
 ) -> CloseFrame
 where
     R: AsyncRead + Unpin,
@@ -446,16 +461,11 @@ where
     loop {
         let line = match reader.read_line().await {
             Ok(Some(line)) => line,
-            Ok(None) => {
-                return close_frame(CloseCode::Normal, "daemon closed the connection".to_owned())
-            }
+            Ok(None) => return daemon_closed(),
             Err(FrameError::LineTooLong { .. }) => {
                 return too_large("a daemon message");
             }
-            Err(error) => {
-                tracing::debug!(%error, "daemon read failed");
-                return close_frame(CloseCode::Error, "daemon stream failed".to_owned());
-            }
+            Err(error) => return daemon_failed(&error),
         };
         let switched = hello.switched_by(&line);
         let text = match String::from_utf8(line) {
@@ -486,28 +496,42 @@ async fn daemon_stream_to_client<R>(
 where
     R: AsyncRead + Unpin,
 {
-    let mut payload = buffered;
-    let mut read = vec![0; STREAM_FRAME_BYTES];
+    if !buffered.is_empty()
+        && frames
+            .send(WsMessage::Binary(buffered.into()))
+            .await
+            .is_err()
+    {
+        return client_gone();
+    }
+    let mut read = BytesMut::with_capacity(STREAM_FRAME_BYTES);
     loop {
-        if !payload.is_empty()
-            && frames
-                .send(WsMessage::Binary(payload.into()))
-                .await
-                .is_err()
+        match daemon
+            .read_buf(&mut (&mut read).limit(STREAM_FRAME_BYTES))
+            .await
+        {
+            Ok(0) => return daemon_closed(),
+            Ok(_) => {}
+            Err(error) => return daemon_failed(&error),
+        }
+        if frames
+            .send(WsMessage::Binary(read.split().freeze()))
+            .await
+            .is_err()
         {
             return client_gone();
         }
-        payload = match daemon.read(&mut read).await {
-            Ok(0) => {
-                return close_frame(CloseCode::Normal, "daemon closed the connection".to_owned())
-            }
-            Ok(bytes) => read[..bytes].to_vec(),
-            Err(error) => {
-                tracing::debug!(%error, "daemon read failed");
-                return close_frame(CloseCode::Error, "daemon stream failed".to_owned());
-            }
-        };
+        read.reserve(STREAM_FRAME_BYTES);
     }
+}
+
+fn daemon_closed() -> CloseFrame {
+    close_frame(CloseCode::Normal, "daemon closed the connection".to_owned())
+}
+
+fn daemon_failed(error: &dyn std::fmt::Display) -> CloseFrame {
+    tracing::debug!(%error, "daemon read failed");
+    close_frame(CloseCode::Error, "daemon stream failed".to_owned())
 }
 
 /// The writer is gone, so no close frame can reach the client.
@@ -535,8 +559,9 @@ fn too_large(what: &str) -> CloseFrame {
 pub(super) struct DaemonLine {
     /// One compact NDJSON line, `\n` included.
     pub(super) bytes: Vec<u8>,
-    /// The id of a `rho/hello` that offers the daemon a codec.
-    pub(super) offering_hello: Option<Value>,
+    /// The id of a `rho/hello`, whose answer may switch the daemon's side
+    /// to a codec.
+    pub(super) hello: Option<RequestId>,
 }
 
 /// A daemon line over [`MAX_LINE_BYTES`] once the host environment was
@@ -556,38 +581,38 @@ pub(super) struct TooLarge {
 /// - Invalid JSON has raw `\r`/`\n` replaced by spaces so one WebSocket frame
 ///   can never smuggle multiple lines; the daemon still answers with a normal
 ///   JSON-RPC `ParseError`.
-/// - A hello that offers compression names its id, so the bridge knows the
-///   answer that may switch the daemon's side to a codec.
+/// - A hello names its id, so the bridge knows the answer that may switch
+///   the daemon's side to a codec.
 pub(super) fn prepare_daemon_line(
     frame: &str,
     host_env: &Map<String, Value>,
 ) -> Result<DaemonLine, TooLarge> {
-    let mut offering_hello = None;
-    let mut bytes = match serde_json::from_str::<Value>(frame) {
+    // Raw CR and LF are whitespace between JSON tokens and invalid inside
+    // strings, so flattening them first changes no valid frame, and the
+    // daemon parses exactly the line the bridge parsed.
+    let frame = if frame.contains(['\r', '\n']) {
+        Cow::Owned(frame.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(frame)
+    };
+    let mut hello = None;
+    let mut bytes = match serde_json::from_str::<Value>(&frame) {
         Ok(mut value) => {
             apply_host_environment(&mut value, host_env);
-            offering_hello = hello_offering_codec(&value);
-            serde_json::to_vec(&value).expect("a serde_json::Value always serializes")
+            let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
+            let bytes = serde_json::to_vec(&value).expect("a serde_json::Value always serializes");
+            if is_hello {
+                hello = hello_id(&bytes);
+            }
+            bytes
         }
-        Err(_) => frame
-            .bytes()
-            .map(|byte| {
-                if matches!(byte, b'\r' | b'\n') {
-                    b' '
-                } else {
-                    byte
-                }
-            })
-            .collect(),
+        Err(_) => frame.into_owned().into_bytes(),
     };
     if bytes.len() > MAX_LINE_BYTES {
         return Err(TooLarge { bytes: bytes.len() });
     }
     bytes.push(b'\n');
-    Ok(DaemonLine {
-        bytes,
-        offering_hello,
-    })
+    Ok(DaemonLine { bytes, hello })
 }
 
 /// For environment-bearing protocol requests, overlays client-provided
@@ -620,16 +645,13 @@ fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
     params.insert("environment".to_owned(), environment);
 }
 
-/// The id of `message` when it is a `rho/hello` that offers a codec.
-fn hello_offering_codec(message: &Value) -> Option<Value> {
-    if message.get("method").and_then(Value::as_str) != Some(HELLO) {
-        return None;
+/// The id of the hello `line` as the daemon reads it, which its answer
+/// echoes; none when the daemon cannot read it as a request.
+fn hello_id(line: &[u8]) -> Option<RequestId> {
+    match Message::parse(line) {
+        Ok(Message::Request(request)) => Some(request.id),
+        _ => None,
     }
-    let offer = message.get("params")?.get("compression")?.as_array()?;
-    if offer.is_empty() {
-        return None;
-    }
-    message.get("id").cloned()
 }
 
 #[cfg(test)]

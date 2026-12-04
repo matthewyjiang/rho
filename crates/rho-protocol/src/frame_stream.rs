@@ -46,8 +46,9 @@ pub fn frame_channel() -> (FrameStream, FrameSender, FrameReceiver) {
     )
 }
 
-/// Pushes incoming JSON-RPC text frames from a message-framed transport (such
-/// as a WebSocket) into a [`FrameStream`].
+/// Pushes incoming frames from a message-framed transport (such as a
+/// WebSocket) into a [`FrameStream`]: JSON-RPC text frames, and the binary
+/// frames of a compressed stream.
 ///
 /// Dropping the sender signals end-of-stream to the [`crate::Client`].
 #[derive(Clone, Debug)]

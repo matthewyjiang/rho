@@ -366,9 +366,13 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
     /// untouched, as the WebSocket bridge does once a hello answer names a
     /// codec. Outside this crate a reader never decompresses, so nothing
     /// decoded is lost.
+    ///
+    /// # Panics
+    ///
+    /// On a reader that decompresses, which only this crate can make.
     pub fn into_parts(self) -> (R, Vec<u8>) {
         #[cfg(not(target_family = "wasm"))]
-        debug_assert!(self.zstd.is_none(), "a decompressing reader's parts");
+        assert!(self.zstd.is_none(), "a decompressing reader's parts");
         let buffered = self.inner.buffer().to_vec();
         (self.inner.into_inner(), buffered)
     }

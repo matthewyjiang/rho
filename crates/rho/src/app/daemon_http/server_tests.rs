@@ -487,15 +487,15 @@ async fn http_guards_enforce_auth_host_origin_and_upgrade_rules() {
 // Owner: daemon_http server + bridge + rho-protocol frame_stream.
 #[tokio::test]
 async fn rho_protocol_client_runs_rpc_and_notifications_over_websocket() {
-    for (options, compressed) in [
-        (HandshakeOptions::default(), false),
-        (HandshakeOptions::compressed(), true),
-    ] {
-        runs_rpc_and_notifications_over_websocket(options, compressed).await;
+    for options in [HandshakeOptions::default(), HandshakeOptions::compressed()] {
+        runs_rpc_and_notifications_over_websocket(options).await;
     }
 }
 
-async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions, compressed: bool) {
+async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions) {
+    // The client and the daemon read one process environment, so a shell
+    // that turned compression off turns off both the offer and the answer.
+    let compressed = !options.compression.is_empty();
     let harness = TestHarness::start().await;
     let mut request = authorized_request(harness.addr, &harness.secret);
     request.headers_mut().insert(

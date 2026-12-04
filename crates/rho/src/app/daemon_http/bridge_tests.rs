@@ -6,11 +6,14 @@ use serde_json::{json, Map, Value};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
     time::Instant,
 };
 use tokio_tungstenite::{
-    tungstenite::{protocol::Role, Message as WsMessage},
+    tungstenite::{
+        protocol::{frame::coding::CloseCode, Role},
+        Message as WsMessage,
+    },
     WebSocketStream,
 };
 
@@ -207,74 +210,124 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
     );
 }
 
-// Covers: a hello offering a codec reaches the daemon whole, and once the
-// daemon answers it naming one, what follows reaches the client as binary
-// frames that join into exactly the bytes the daemon sent, including bytes
-// that arrived with the answer; an answer naming none keeps text frames.
+/// A `rho/hello` with `id`, offering zstd.
+fn offering_hello(id: i64) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "rho/hello",
+        "params": {"protocol": {"major": 0, "minor": 1}, "compression": ["zstd"]},
+    })
+}
+
+/// The daemon's success answer to request `id`, naming `codec` if any.
+fn answer(id: i64, codec: Option<&str>) -> Vec<u8> {
+    let mut result = json!({"protocol": {"major": 0, "minor": 1}});
+    if let Some(codec) = codec {
+        result["compression"] = json!(codec);
+    }
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+        .to_string()
+        .into_bytes()
+}
+
+/// `line` and its newline.
+fn sent(line: &[u8]) -> Vec<u8> {
+    [line, b"\n"].concat()
+}
+
+// Covers: requests reach the daemon whole, compression offers included; only
+// the daemon's answer to a forwarded hello, in order, naming a codec switches
+// what follows to binary frames that join into exactly the bytes it sent,
+// including bytes that arrived with the answer; an answer naming none, an
+// error answer, or another request's answer keeps text frames; and the
+// daemon closing ends either mode with `Normal`.
 // Owner: daemon_http::bridge.
 #[tokio::test]
-async fn an_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
+async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
     struct Case {
-        compression: Option<&'static str>,
-        /// What the daemon sends after the answer: the first part in the
-        /// same read as the answer, the rest in reads of their own.
-        follows: Vec<Vec<u8>>,
-        relayed: Relayed,
+        name: &'static str,
+        requests: Vec<Value>,
+        /// What the daemon sends, one write each.
+        writes: Vec<Vec<u8>>,
+        relayed: Vec<Relayed>,
     }
     let stream = vec![0x28, 0xb5, 0x2f, 0xfd, 0xff, b'\n', 0x00];
     let line = br#"{"jsonrpc":"2.0","method":"rho/job/changed","params":{}}"#.to_vec();
+    let refused = br#"{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"no"}}"#.to_vec();
+    let status = json!({"jsonrpc": "2.0", "id": 8, "method": "rho/daemon/status"});
     let cases = [
         Case {
-            compression: Some("zstd"),
-            follows: vec![stream.clone(), stream.clone()],
-            relayed: Relayed::Binary([&stream[..], &stream[..]].concat()),
+            name: "a codec named",
+            requests: vec![offering_hello(7)],
+            writes: vec![
+                [sent(&answer(7, Some("zstd"))), stream.clone()].concat(),
+                stream.clone(),
+            ],
+            relayed: vec![
+                Relayed::Text(answer(7, Some("zstd"))),
+                Relayed::Binary([&stream[..], &stream[..]].concat()),
+            ],
         },
         Case {
-            compression: None,
-            follows: vec![[&line[..], b"\n"].concat()],
-            relayed: Relayed::Text(line.clone()),
+            name: "no codec named",
+            requests: vec![offering_hello(7)],
+            writes: vec![[sent(&answer(7, None)), sent(&line)].concat()],
+            relayed: vec![Relayed::Text(answer(7, None)), Relayed::Text(line.clone())],
+        },
+        Case {
+            name: "another request's answer",
+            requests: vec![offering_hello(7), status],
+            writes: vec![[sent(&answer(8, Some("zstd"))), sent(&line)].concat()],
+            relayed: vec![
+                Relayed::Text(answer(8, Some("zstd"))),
+                Relayed::Text(line.clone()),
+            ],
+        },
+        Case {
+            name: "an error answer, then a retry",
+            requests: vec![offering_hello(7), offering_hello(8)],
+            writes: vec![[
+                sent(&refused),
+                sent(&answer(8, Some("zstd"))),
+                stream.clone(),
+            ]
+            .concat()],
+            relayed: vec![
+                Relayed::Text(refused.clone()),
+                Relayed::Text(answer(8, Some("zstd"))),
+                Relayed::Binary(stream.clone()),
+            ],
         },
     ];
     for case in cases {
         let (client, socket) = tokio::io::duplex(64 * 1024);
-        let (mut daemon, daemon_side) = tokio::io::duplex(64 * 1024);
+        let (daemon, daemon_side) = tokio::io::duplex(64 * 1024);
         let relay = tokio::spawn(async move {
             let (draining, cut_off) = (std::future::pending(), std::future::pending());
             relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
         });
         let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
-        let hello = json!({
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": "rho/hello",
-            "params": {"protocol": {"major": 0, "minor": 1}, "compression": ["zstd"]},
-        });
-        client
-            .send(WsMessage::text(hello.to_string()))
-            .await
-            .unwrap();
-        let mut forwarded = Vec::new();
-        while !forwarded.ends_with(b"\n") {
-            forwarded.push(daemon.read_u8().await.unwrap());
+        for request in &case.requests {
+            client
+                .send(WsMessage::text(request.to_string()))
+                .await
+                .unwrap();
         }
-        assert_eq!(serde_json::from_slice::<Value>(&forwarded).unwrap(), hello);
-
-        let mut result = json!({"protocol": {"major": 0, "minor": 1}});
-        if let Some(codec) = case.compression {
-            result["compression"] = json!(codec);
+        let mut daemon = tokio::io::BufReader::new(daemon);
+        for request in &case.requests {
+            let mut forwarded = String::new();
+            daemon.read_line(&mut forwarded).await.unwrap();
+            let forwarded: Value = serde_json::from_str(&forwarded).unwrap();
+            assert_eq!(&forwarded, request, "{}", case.name);
         }
-        let answer = json!({"jsonrpc": "2.0", "id": 7, "result": result}).to_string();
-        let (first, rest) = case.follows.split_first().unwrap();
-        daemon
-            .write_all(&[answer.as_bytes(), b"\n", first].concat())
-            .await
-            .unwrap();
-        for part in rest {
-            daemon.write_all(part).await.unwrap();
+        for write in &case.writes {
+            daemon.get_mut().write_all(write).await.unwrap();
         }
         drop(daemon);
 
         let mut relayed = Vec::new();
+        let mut close = None;
         while let Some(Ok(message)) = client.next().await {
             match (message, relayed.last_mut()) {
                 (WsMessage::Text(text), _) => relayed.push(Relayed::Text(text.as_bytes().to_vec())),
@@ -282,11 +335,15 @@ async fn an_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
                     joined.extend_from_slice(&payload);
                 }
                 (WsMessage::Binary(payload), _) => relayed.push(Relayed::Binary(payload.to_vec())),
-                (WsMessage::Close(_), _) => break,
+                (WsMessage::Close(frame), _) => {
+                    close = frame.map(|frame| frame.code);
+                    break;
+                }
                 _ => {}
             }
         }
-        assert_eq!(relayed, [Relayed::Text(answer.into_bytes()), case.relayed]);
+        assert_eq!(relayed, case.relayed, "{}", case.name);
+        assert_eq!(close, Some(CloseCode::Normal), "{}", case.name);
         relay.await.unwrap();
     }
 }
