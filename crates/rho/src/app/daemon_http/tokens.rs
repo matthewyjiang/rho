@@ -6,6 +6,8 @@
 //! and stopping/restarting the daemon), daemon HTTP tokens are completely
 //! distinct from workspace-scoped `rho mcp token` credentials.
 
+use anyhow::Context as _;
+use rho_protocol::BridgeToken;
 use rho_providers::credentials::CredentialStore;
 use serde::{Deserialize, Serialize};
 
@@ -19,10 +21,6 @@ pub(crate) const ACCOUNT: &str = "daemon-http-tokens";
 
 /// Cross-process lock file for daemon HTTP token updates.
 const LOCK_FILE: &str = ".rho-daemon-tokens.lock";
-
-/// Prefix of every daemon HTTP bearer secret so leaks are immediately
-/// recognizable and distinct from `rho_mcp_` tokens.
-const SECRET_PREFIX: &str = "rho_daemon_";
 
 /// Every bearer token `rho daemon serve --http` accepts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,10 +50,15 @@ impl DaemonTokenSet {
 
     /// Gives token `name` a fresh 256-bit secret, creating it if needed, and
     /// returns the secret once. Any previous secret stops working immediately.
-    pub(crate) fn rotate(&mut self, name: &str) -> anyhow::Result<String> {
+    /// The secret is a [`BridgeToken`], the shape a pairing string carries,
+    /// whose `rho_daemon_` prefix makes a leak recognizable and distinct
+    /// from `rho_mcp_` tokens.
+    pub(crate) fn rotate(&mut self, name: &str) -> anyhow::Result<BridgeToken> {
         validate_name("token", name)?;
-        let secret = new_secret(SECRET_PREFIX);
-        let sha256 = sha256_hex(&secret);
+        let secret: BridgeToken = new_secret(BridgeToken::PREFIX)
+            .parse()
+            .context("minted a daemon token clients would refuse")?;
+        let sha256 = sha256_hex(secret.secret());
         match self.tokens.iter_mut().find(|token| token.name == name) {
             Some(token) => token.sha256 = sha256,
             None => self.tokens.push(DaemonTokenRecord {

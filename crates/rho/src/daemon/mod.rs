@@ -65,6 +65,9 @@ pub(crate) use platform::{
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
 pub(crate) use server::{bind, rebind, take_handoff, Served};
+// Lingering, for `rho daemon bridge setup`, which installs a service.
+#[cfg(unix)]
+pub(crate) use platform::keep_user_services_running;
 pub(crate) use service::{find_services, ServiceFiles, ServiceManager};
 #[cfg(test)]
 pub(crate) use service::{

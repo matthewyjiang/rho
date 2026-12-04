@@ -23,4 +23,10 @@
 mod bridge;
 pub(super) mod cli;
 mod server;
+#[cfg(unix)]
+pub(super) mod setup;
+#[cfg(unix)]
+mod setup_overlay;
+#[cfg(unix)]
+mod setup_service;
 mod tokens;

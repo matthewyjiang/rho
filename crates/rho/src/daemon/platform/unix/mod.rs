@@ -27,7 +27,8 @@ pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
-pub(in crate::daemon) use service::stop_service;
+pub(crate) use service::keep_user_services_running;
+pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]
 pub(crate) mod test_support;
