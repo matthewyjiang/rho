@@ -142,11 +142,18 @@ fn print_session_list(
         .max(8);
 
     for session in sessions {
+        // An untitled session by its first message as plain text, as the
+        // TUI and the job list show it; `--json` keeps the message as saved.
         let title = session
             .title
             .as_deref()
-            .or(session.first_user_message.as_deref())
             .map(one_line)
+            .or_else(|| {
+                session
+                    .first_user_message
+                    .as_deref()
+                    .and_then(crate::title::placeholder)
+            })
             .unwrap_or_else(|| "(untitled)".into());
         let updated = format_updated_ago(session.updated_at, now);
         if all_projects {

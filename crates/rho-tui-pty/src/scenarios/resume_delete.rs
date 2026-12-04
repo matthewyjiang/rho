@@ -5,7 +5,8 @@ const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
 
-/// Create a saved session, open the resume picker from a fresh session, cancel
+/// Create a saved session from a Markdown prompt, open the resume picker
+/// from a fresh session and find it by the prompt as plain text, cancel
 /// delete, then confirm delete.
 pub(super) const RESUME_PICKER_DELETE_STEPS: &[Step] = &[
     Step::Phase("create_saved_session"),
@@ -13,7 +14,9 @@ pub(super) const RESUME_PICKER_DELETE_STEPS: &[Step] = &[
         text: "gpt-5.5",
         timeout: STARTUP,
     },
-    Step::SubmitText("resume delete target"),
+    // Markdown, which the picker shows as plain text, as `fixture response`
+    // renders it.
+    Step::SubmitText("resume **delete** `target`"),
     Step::WaitText {
         text: "fixture response: resume delete target",
         timeout: STREAM,

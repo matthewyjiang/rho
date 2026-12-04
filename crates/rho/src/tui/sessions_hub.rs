@@ -148,18 +148,24 @@ fn session_row(
     let target = session.target();
     let is_current = current_session == Some(&target);
     let short_id = session_picker::short_session_id(&session.id);
+    // A message as plain text on one line, as `/resume` shows it.
     let title = session
         .title
         .as_deref()
-        .or(session.first_user_message.as_deref())
         .map(session_picker::preview_text)
+        .or_else(|| {
+            session
+                .first_user_message
+                .as_deref()
+                .and_then(crate::title::placeholder)
+        })
         .unwrap_or_else(|| format!("session {short_id}"));
     // Row preview: age, then the latest prompt when it adds something new.
     let updated = session_picker::format_updated_ago(session.updated_at, now);
     let preview = match session
         .last_user_message
         .as_deref()
-        .map(session_picker::preview_text)
+        .and_then(crate::title::placeholder)
         .filter(|last_user| last_user != &title)
     {
         Some(last_user) => format!("{updated} · last: {last_user}"),

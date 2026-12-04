@@ -30,7 +30,8 @@ pub(super) fn setup_sessions_hub(home: &IsolatedHome) -> Result<()> {
         &foreign_cwd,
         &foreign_cwd,
         "11111111-0000-4000-8000-000000000001",
-        &["foreign workspace target"],
+        // Untitled, so its row is named by this message as plain text.
+        &["# Fix the **foreign** `workspace` target\n\nIn [the docs](https://x.test)."],
     )?;
 
     let launch_cwd = std::env::current_dir().context("read launch workspace")?;
@@ -115,6 +116,28 @@ pub(super) fn workspace_key(cwd: &Path) -> String {
     format!("{encoded}-{hash:016x}")
 }
 
+/// Open the hub over [`setup_sessions_hub`]'s sessions: the untitled
+/// foreign session's row names it by its Markdown first message's first
+/// line, as plain text.
+pub(super) const SESSIONS_HUB_LABELS_STEPS: &[Step] = &[
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("/sessions"),
+    Step::WaitText {
+        text: "All sessions",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "Fix the foreign workspace target",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    QUIET,
+    Step::ExitCommand,
+];
+
 /// Reject direct and hub-based resume of a foreign session, then browse and
 /// resume a local session. Exercise directory-wide delete by cancelling,
 /// confirming, and verifying the current session survives. Finally, clean up
@@ -162,7 +185,7 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "foreign workspace target",
+        text: "Fix the foreign workspace target",
         timeout: SETTLE,
     },
     Step::Phase("reject_cross_directory_resume"),

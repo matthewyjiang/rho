@@ -27,9 +27,15 @@ pub(super) fn session_picker(
     .with_restore_status("select session")
 }
 
+/// A session's row: its title, else its first message, each message as
+/// plain text on one line (`title::placeholder`), as a job lists an
+/// untitled child.
 fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     let short_id = short_session_id(&session.id);
-    let first_user_preview = session.first_user_message.as_deref().map(preview_text);
+    let first_user_preview = session
+        .first_user_message
+        .as_deref()
+        .and_then(crate::title::placeholder);
     let title = session
         .title
         .as_deref()
@@ -41,7 +47,10 @@ fn session_item(session: SessionSummary, now: u64) -> PickerItem {
         .as_ref()
         .and(first_user_preview)
         .filter(|preview| preview != &title);
-    let last_user = session.last_user_message.as_deref().map(preview_text);
+    let last_user = session
+        .last_user_message
+        .as_deref()
+        .and_then(crate::title::placeholder);
     let updated = format_updated_ago(session.updated_at, now);
     let detail = match last_user {
         Some(last_user) if last_user != title => {
@@ -60,6 +69,7 @@ pub(super) fn short_session_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// A session's `text` title on one line, cut to fit a row.
 pub(super) fn preview_text(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 80 {

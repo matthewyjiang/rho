@@ -1102,10 +1102,11 @@ fn replays_end_with_the_browser_then_the_activity() {
     );
 }
 
-// Covers: an untitled session is named by its first message as a listing
-// previews it, on one line, saved or in the turn under way, an image alone
-// naming none, until a title replaces it: what names a started
-// session in its starter's notices, which named it by its id before.
+// Covers: an untitled session is named by its first message's first line
+// as plain text, as the job list shows an untitled child, saved or in the
+// turn under way, an image alone naming none, until a title replaces it:
+// what names a started session in its starter's notices, which named it by
+// its id before, then by its raw Markdown.
 // Owner: daemon session feed.
 #[test]
 fn a_session_is_named_by_its_title_else_its_first_message() {
@@ -1122,7 +1123,7 @@ fn a_session_is_named_by_its_title_else_its_first_message() {
             mime_type: "image/png".into(),
             data: String::new(),
         }]),
-        user(vec![text("\n  fix the\nlogin bug  ")]),
+        user(vec![text("\n  # Fix the **login** bug  \nin `auth.rs`")]),
         user(vec![text("then asked")]),
     ]);
     let in_turn = live.name();
@@ -1137,7 +1138,7 @@ fn a_session_is_named_by_its_title_else_its_first_message() {
         (before, in_turn, titled, reopened.name()),
         (
             None,
-            Some("fix the login bug".to_owned()),
+            Some("Fix the login bug".to_owned()),
             Some("Titled".to_owned()),
             Some("first saved".to_owned()),
         )

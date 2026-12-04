@@ -1497,6 +1497,22 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
+// Covers: `/resume` lists a session by its Markdown prompt as plain text,
+// and deletes it after a cancelled confirm.
+// Owner: interactive TUI resume picker
+#[test]
+fn resume_picker_shows_plain_prompts_and_deletes() {
+    assert_pass("resume_picker_delete");
+}
+
+// Covers: the sessions hub names an untitled session by its Markdown first
+// message's first line as plain text, not raw Markdown.
+// Owner: interactive TUI sessions hub
+#[test]
+fn sessions_hub_names_untitled_sessions_in_plain_text() {
+    assert_pass("sessions_hub_labels");
+}
+
 // Covers: a pre-1.11 session file is refused naming rho 2.x when resumed, and
 // leaves the resume picker working.
 // Owner: session persistence, through the TUI

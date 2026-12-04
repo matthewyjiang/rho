@@ -130,7 +130,7 @@ struct FeedState {
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
-    /// The session's first message as a listing previews it, once the
+    /// The session's first message as it names the session, once the
     /// feed has seen it: in the transcript the session saved, or in a turn.
     /// Kept though the buffer evicts it.
     first_message: Option<String>,
@@ -629,8 +629,9 @@ impl Feed {
         self.state().title.clone()
     }
 
-    /// What names the session: its title, else its first message as a
-    /// listing previews it; `None` before its first message.
+    /// What names the session: its title, else its first message's first
+    /// line, as plain text (see [`message_name`]); `None` before its first
+    /// message.
     pub(super) fn name(&self) -> Option<String> {
         let state = self.state();
         state.title.clone().or_else(|| state.first_message.clone())
@@ -686,11 +687,12 @@ fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> 
     })
 }
 
-/// A user message of `content`, as a listing labels it
-/// ([`crate::title::label`]): its text, as plain text on one line and cut
-/// short; `None` when it has none, as an image alone.
+/// What a user message of `content` names an untitled session as: its
+/// first line, as plain text, as the job list shows an untitled child
+/// ([`crate::title::placeholder`]); `None` when it has no text, as an
+/// image alone.
 fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
-    crate::title::label(&message_text(content))
+    crate::title::placeholder(&message_text(content))
 }
 
 /// The text of a user message of `content`: its text blocks, a line apart.
