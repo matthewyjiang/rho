@@ -7,34 +7,77 @@ use std::{
     io,
     path::Path,
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use crate::daemon::service::ServiceManager;
 
-/// Stops the saved service `unit` and keeps its manager from starting it again.
-/// The error carries what the manager printed, as when no user manager
-/// answers in this login or the service was never loaded.
+/// How long a stop waits for launchd to finish tearing down an agent that
+/// `launchctl bootout` already returned for.
+//
+// Tripwire, not measured (no macOS here): a teardown takes as long as the
+// agent's exit, which for the bridge is its drain of open WebSockets.
+const BOOTOUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+const BOOTOUT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Stops the saved service `unit` and keeps its manager from starting it
+/// again. Returns once the manager has let go of it, so its port is free
+/// and it can be loaded again. The error carries what the manager printed,
+/// as when no user manager answers in this login or the service was never
+/// loaded.
 pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io::Result<()> {
-    let (program, args) = match manager {
-        ServiceManager::Systemd => (
-            "systemctl",
-            vec![
-                "--user".to_owned(),
-                "disable".to_owned(),
-                "--now".to_owned(),
-                unit.to_owned(),
-            ],
-        ),
-        ServiceManager::Launchd => (
-            "launchctl",
-            vec!["bootout".to_owned(), format!("{}/{unit}", launchd_domain())],
-        ),
-    };
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_manager_command(program, &args)
+    match manager {
+        ServiceManager::Systemd => {
+            // `disable --now` waits for the stop job.
+            run_manager_command("systemctl", &["--user", "disable", "--now", unit])
+        }
+        ServiceManager::Launchd => {
+            let target = format!("{}/{unit}", launchd_domain());
+            run_manager_command("launchctl", &["bootout", &target])?;
+            // `bootout` returns before launchd has torn the agent down; until
+            // then its port is taken and `bootstrap` fails ("5: Input/output
+            // error"). `print` fails once the agent is gone.
+            wait_until_gone(
+                || run_manager_command("launchctl", &["print", &target]).is_err(),
+                BOOTOUT_TIMEOUT,
+                BOOTOUT_POLL_INTERVAL,
+            )
+            .map_err(|waited| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "launchd still had {target} after BOOTOUT_TIMEOUT ({BOOTOUT_TIMEOUT:?}; waited {waited:?})"
+                    ),
+                )
+            })
+        }
+    }
 }
 
-/// Has the manager read its definitions again, after one was written.
+/// Polls `gone` every `interval` until it holds, or fails with how long it
+/// waited once `timeout` has passed.
+fn wait_until_gone(
+    mut gone: impl FnMut() -> bool,
+    timeout: Duration,
+    interval: Duration,
+) -> Result<(), Duration> {
+    let started = Instant::now();
+    loop {
+        if gone() {
+            return Ok(());
+        }
+        let waited = started.elapsed();
+        if waited >= timeout {
+            return Err(waited);
+        }
+        std::thread::sleep(interval);
+    }
+}
+
+/// Has the manager read its definitions again, after one was written or
+/// deleted, so it neither runs a stale copy nor lists a deleted one as
+/// `not-found`.
 pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<()> {
     match manager {
         ServiceManager::Systemd => run_manager_command("systemctl", &["--user", "daemon-reload"]),
@@ -115,3 +158,7 @@ pub(super) fn run_manager_command(program: &str, args: &[&str]) -> io::Result<()
         String::from_utf8_lossy(&output.stderr).trim()
     )))
 }
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

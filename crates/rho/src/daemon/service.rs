@@ -167,6 +167,13 @@ impl ServiceFiles {
         platform::stop_service(self.manager, self.unit)
     }
 
+    /// Has the manager forget the service once its files are deleted, so it
+    /// is not left listed as `not-found`.
+    #[cfg(unix)]
+    pub(crate) fn forget(&self) -> io::Result<()> {
+        platform::reload_services(self.manager)
+    }
+
     /// Deletes the service's files. One already gone is not an error: the
     /// manager removes the links itself as it disables the unit.
     pub(crate) fn delete(&self) -> io::Result<()> {

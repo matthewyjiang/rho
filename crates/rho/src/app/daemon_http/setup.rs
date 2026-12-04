@@ -383,6 +383,12 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
             eprintln!("could not stop {}: {error}", service.unit);
         }
         service.delete()?;
+        if let Err(error) = service.forget() {
+            eprintln!(
+                "could not have the service manager forget {}: {error}",
+                service.unit
+            );
+        }
         println!("removed {}", service.unit);
     }
     let revoked = token_store::update(|tokens: &mut DaemonTokenSet| Ok(tokens.revoke(token)))?;
