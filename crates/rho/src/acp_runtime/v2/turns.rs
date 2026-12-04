@@ -283,7 +283,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                 };
                 if notification.session_id.to_string() != session_id {
-                    children.updated(notification, &rejected);
+                    if let Err(notice) = children.updated(notification, &rejected, &session_id).await {
+                        render(renderer, sink, AgentEvent::Notice(notice));
+                    }
                     continue;
                 }
                 // What a served call drew goes first, as on v1.
@@ -321,7 +323,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         continue;
                     }
                     v2::SessionUpdate::SessionMessage(message) => {
-                        if let Err(notice) = children.messaged(&message, &session_id).await {
+                        if let Err(notice) = children.messaged(&message, &session_id, &session_id).await {
                             render(renderer, sink, AgentEvent::Notice(notice));
                         }
                         continue;

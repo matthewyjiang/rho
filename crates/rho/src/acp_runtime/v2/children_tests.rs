@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use pretty_assertions::assert_eq;
@@ -25,10 +25,22 @@ use crate::{
 const CHILD: &str = "child-1";
 const ROOT: &str = "scripted-session";
 
-/// A host that records each child it hears of under `dir`, a folder each.
+/// A host that records each child it hears of under `dir`, a folder each,
+/// and names `nested` as the host of the children each starts in turn.
 struct Recorded {
     dir: PathBuf,
     started: Mutex<Vec<RuntimeChild>>,
+    nested: Option<Arc<Recorded>>,
+}
+
+impl Recorded {
+    fn new(dir: PathBuf, nested: Option<Arc<Recorded>>) -> Arc<Self> {
+        Arc::new(Self {
+            dir,
+            started: Mutex::new(Vec::new()),
+            nested,
+        })
+    }
 }
 
 impl RuntimeChildren for Recorded {
@@ -42,6 +54,10 @@ impl RuntimeChildren for Recorded {
             identity: request(&dir, None).identity,
             status_tx: None,
             observer: None,
+            children: self
+                .nested
+                .clone()
+                .map(|nested| nested as Arc<dyn RuntimeChildren>),
         })))
     }
 }
@@ -71,6 +87,31 @@ fn announced(state: Value) -> V2Step {
             "state": state,
         }),
     )
+}
+
+/// Runs the root's one v2 `turn` in `dir`, with `host` recording its
+/// children.
+async fn run(dir: &Path, turn: Vec<V2Step>, host: Arc<Recorded>) {
+    let script = Script {
+        v2: Some(V2Script {
+            turns: vec![turn],
+            ..V2Script::default()
+        }),
+        ..Script::default()
+    };
+    let mut policy = TestPolicy::new(dir);
+    policy.protocol = AcpProtocol::V2;
+    let mut asked = request(dir, None);
+    asked.overrides.runtime_children = Some(host);
+    let (client, agent) = agent_client_protocol::Channel::duplex();
+    let (fake, _record, _signals) = ScriptedAgent::new(script);
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (client, agent) = tokio::join!(run_on_channel(asked, policy, client), fake.run(agent));
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
 }
 
 /// What a child's run recorded.
@@ -215,31 +256,8 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                 stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
             },
         ]);
-        let script = Script {
-            v2: Some(V2Script {
-                turns: vec![turn],
-                ..V2Script::default()
-            }),
-            ..Script::default()
-        };
-        let host = std::sync::Arc::new(Recorded {
-            dir: dir.path().join("children"),
-            started: Mutex::new(Vec::new()),
-        });
-        let mut policy = TestPolicy::new(dir.path());
-        policy.protocol = AcpProtocol::V2;
-        let mut asked = request(dir.path(), None);
-        asked.overrides.runtime_children = Some(host.clone());
-        let (client, agent) = agent_client_protocol::Channel::duplex();
-        let (fake, _record, _signals) = ScriptedAgent::new(script);
-        tokio::time::timeout(TEST_BUDGET, async {
-            let (client, agent) =
-                tokio::join!(run_on_channel(asked, policy, client), fake.run(agent));
-            client.unwrap();
-            agent.unwrap();
-        })
-        .await
-        .expect("ACP runtime/agent finished");
+        let host = Recorded::new(dir.path().join("children"), None);
+        run(dir.path(), turn, host.clone()).await;
         let (root, _) = read_artifacts(dir.path());
 
         assert_eq!(
@@ -269,4 +287,87 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
             "{name}"
         );
     }
+}
+
+/// `parent`'s announcement of its child `child`, running.
+fn announces(parent: Option<&str>, child: &str, title: &str) -> V2Step {
+    update(
+        parent,
+        json!({
+            "sessionUpdate": "subagent_update",
+            "sessionId": child,
+            "title": title,
+            "capabilities": {"cancel": {}},
+            "state": {"state": "running", "background": []},
+        }),
+    )
+}
+
+/// `from`'s task for its child `to`, sent on `from`'s session.
+fn tasks(from: &str, to: &str, text: &str) -> V2Step {
+    update(
+        (from != ROOT).then_some(from),
+        json!({
+            "sessionUpdate": "session_message",
+            "messageId": format!("{from}-{to}"),
+            "senderSessionId": from,
+            "recipientSessionId": to,
+            "content": [{"type": "text", "text": text}],
+        }),
+    )
+}
+
+fn goes_idle(session: &str) -> V2Step {
+    update(
+        Some(session),
+        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []}),
+    )
+}
+
+// Covers: a subagent's own subagent, which the agent announces and tasks on
+// its parent's session, not the root's, is recorded by the host its parent's
+// record named, as a run of its own.
+// Owner: v2 runtime children (acp_runtime/v2/children.rs).
+#[tokio::test]
+async fn a_subagents_own_subagent_is_recorded_by_its_parents_host() {
+    const GRANDCHILD: &str = "child-2";
+    let dir = tempfile::tempdir().unwrap();
+    let turn = vec![
+        V2Step::Running,
+        announces(None, CHILD, "Ask a helper"),
+        tasks(ROOT, CHILD, "Ask a helper"),
+        announces(Some(CHILD), GRANDCHILD, "Reply ping"),
+        tasks(CHILD, GRANDCHILD, "Reply ping"),
+        said(Some(GRANDCHILD), "ping"),
+        goes_idle(GRANDCHILD),
+        said(Some(CHILD), "pong"),
+        goes_idle(CHILD),
+        said(None, "done"),
+        V2Step::Idle {
+            stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
+        },
+    ];
+    let nested = Recorded::new(dir.path().join("grandchildren"), None);
+    let host = Recorded::new(dir.path().join("children"), Some(nested.clone()));
+    run(dir.path(), turn, host.clone()).await;
+    let started = |host: &Recorded| -> Vec<String> {
+        let started = host.started.lock().unwrap();
+        started.iter().map(|child| child.id.clone()).collect()
+    };
+    let reply = |dir: PathBuf| child_run(&dir).map(|run| (run.state, run.reply));
+
+    assert_eq!(
+        (
+            started(&host),
+            started(&nested),
+            reply(dir.path().join("children").join(CHILD)),
+            reply(dir.path().join("grandchildren").join(GRANDCHILD)),
+        ),
+        (
+            vec![CHILD.to_owned()],
+            vec![GRANDCHILD.to_owned()],
+            Some((RunState::Ok, Some("pong".into()))),
+            Some((RunState::Ok, Some("ping".into()))),
+        )
+    );
 }

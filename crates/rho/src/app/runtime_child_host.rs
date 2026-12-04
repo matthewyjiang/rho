@@ -6,7 +6,9 @@
 //!
 //! Each child's run is reserved where the session's subagents' runs go, so
 //! it is listed, attached to and deleted as theirs are, and clients follow
-//! its session's events as a subagent's. Rho did not start the child and
+//! its session's events as a subagent's. A child's own children are
+//! recorded the same way, as children of its job, which hears of them on
+//! the child's event channel. Rho did not start the child and
 //! its conversation is the agent's, so nobody prompts, cancels or resumes
 //! it: its session is not saved and shows only while it runs; its status
 //! and attach journal stay.
@@ -102,9 +104,10 @@ impl Host {
     fn record(&self, child: RuntimeChild, run: String, directory: PathBuf) -> ChildRecord {
         let RecordedChildren {
             works_for,
+            placement,
             workspace,
+            listed_in,
             announce,
-            ..
         } = &self.children;
         let RuntimeChild {
             title,
@@ -122,6 +125,14 @@ impl Host {
             parent: works_for.clone(),
             parent_workspace: Some(workspace.clone()),
         };
+        let grandchildren = RecordedChildren {
+            works_for: works_for.clone(),
+            placement: placement.clone(),
+            workspace: workspace.clone(),
+            listed_in: listed_in.clone(),
+            announce: Announce::Events(events.clone()),
+        }
+        .host(&self.identity, self.mode);
         let observer = ExternalRun {
             events,
             session: shown_as.clone(),
@@ -165,6 +176,7 @@ impl Host {
             identity: self.identity.clone(),
             status_tx: Some(status_tx),
             observer: Some(observer),
+            children: Some(grandchildren),
         }
     }
 }

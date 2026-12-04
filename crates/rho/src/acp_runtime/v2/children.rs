@@ -1,12 +1,14 @@
 //! The children a v2 agent starts on its own, recorded as its run's host
 //! asks ([`RuntimeChildren`]).
 //!
-//! claude-agent-acp 0.114.0 announces a Task subagent on the root session
-//! (`subagent_update`, with its title, description and state), hands it its
-//! task there (`session_message` from the root to the child), streams its
-//! work under the child's session id, mirrors its states onto the root's
-//! announcement, and hands its reply back (`session_message` from the child,
-//! which the root's own reply carries on). The child's run starts with its
+//! claude-agent-acp 0.114.0 announces a Task subagent on the session that
+//! started it, the root's or another subagent's (`subagent_update`, with its
+//! title, description and state), hands it its task there
+//! (`session_message` from that session to the child), streams its work
+//! under the child's session id, mirrors its states onto the announcement,
+//! and hands its reply back (`session_message` from the child, which its
+//! parent's own reply carries on). A subagent's own subagent is recorded
+//! by the host its parent's record names ([`ChildRecord::children`]). The child's run starts with its
 //! task and ends with the first `idle` after it went `running`, from either
 //! side, so a stale `idle` ends no later run; a later task to the same child
 //! starts another run. Its reply is what it said, as a run's is: the
@@ -19,6 +21,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    sync::Arc,
 };
 
 use agent_client_protocol::{
@@ -72,6 +75,9 @@ struct Child {
     /// Its run, from its task until it goes `idle`, while the host
     /// records it.
     run: Option<ChildRun>,
+    /// What records the children it starts, once its first run is
+    /// recorded.
+    host: Option<Arc<dyn RuntimeChildren>>,
 }
 
 /// One task's run of a child, rendered as the run renders its own work.
@@ -98,7 +104,8 @@ impl<'a> Children<'a> {
         }
     }
 
-    /// The root announced a child, or changed what it says of one.
+    /// The root, or a child, announced a child, or changed what it says of
+    /// one.
     pub(super) fn announced(&mut self, update: v2::SubagentUpdate) {
         let id = update.session_id.to_string();
         let child = self.known.entry(id.clone()).or_default();
@@ -109,12 +116,14 @@ impl<'a> Children<'a> {
         }
     }
 
-    /// The root sent a message: a task, when it went to a child, which
-    /// starts the child's run. Fails with the notice the root's run shows
-    /// when the host could not record it.
+    /// Session `on`, the root (`root`) or a child, sent a message: a task,
+    /// when it went to a child it announced, which starts the child's run.
+    /// Fails with the notice the root's run shows when the host could not
+    /// record it.
     pub(super) async fn messaged(
         &mut self,
         message: &v2::SessionMessage,
+        on: &str,
         root: &str,
     ) -> Result<(), String> {
         let (MaybeUndefined::Value(sender), MaybeUndefined::Value(recipient)) =
@@ -122,10 +131,22 @@ impl<'a> Children<'a> {
         else {
             return Ok(());
         };
+        if sender.to_string() != on {
+            return Ok(());
+        }
+        // The root's children are its host's; a child's, the host its
+        // record named.
+        let parent_host = match on == root {
+            true => None,
+            false => match self.known.get(on).and_then(|parent| parent.host.clone()) {
+                Some(host) => Some(host),
+                None => return Ok(()),
+            },
+        };
         let Some(child) = self.known.get_mut(&recipient.to_string()) else {
             return Ok(());
         };
-        if sender.to_string() != root || child.run.is_some() {
+        if child.run.is_some() {
             return Ok(());
         }
         let task = match &message.content {
@@ -138,11 +159,12 @@ impl<'a> Children<'a> {
             description: child.description.clone(),
             task: task.clone(),
         };
-        let Some(host) = self.host else {
-            return Ok(());
+        let started = match (&parent_host, self.host) {
+            (Some(host), _) => host.started(started),
+            (None, Some(host)) => host.started(started),
+            (None, None) => return Ok(()),
         };
-        let record = host
-            .started(started)
+        let record = started
             .await
             .map_err(|error| format!("acp: could not record a subagent's run: {error}"))?;
         let ChildRecord {
@@ -151,7 +173,9 @@ impl<'a> Children<'a> {
             identity,
             status_tx,
             observer,
+            children,
         } = record;
+        child.host = children;
         // A child's rate limits are its root's, whose run reports them.
         let mut sink = StatusSink::new(
             output_file,
@@ -175,24 +199,40 @@ impl<'a> Children<'a> {
         Ok(())
     }
 
-    /// An update of a session other than the root's: a child's, rendered
-    /// into its run, if it has one. A call the run `rejected` stays failed,
-    /// as the root's do.
-    pub(super) fn updated(
+    /// An update of a session other than the root's (`root`): a child's,
+    /// rendered into its run, if it has one, or its own children's
+    /// announcements and tasks. A call the run `rejected` stays failed, as
+    /// the root's do. Fails with the notice the root's run shows when the
+    /// host could not record a child.
+    pub(super) async fn updated(
         &mut self,
         notification: v2::UpdateSessionNotification,
         rejected: &HashSet<ToolCallId>,
-    ) {
+        root: &str,
+    ) -> Result<(), String> {
         let id = notification.session_id.to_string();
-        if let v2::SessionUpdate::StateUpdate(state) = &notification.update {
-            self.state(&id, state);
-            return;
+        if !self.known.contains_key(&id) {
+            return Ok(());
+        }
+        match notification.update {
+            v2::SessionUpdate::StateUpdate(state) => {
+                self.state(&id, &state);
+                return Ok(());
+            }
+            v2::SessionUpdate::SubagentUpdate(update) => {
+                self.announced(update);
+                return Ok(());
+            }
+            v2::SessionUpdate::SessionMessage(message) => {
+                return self.messaged(&message, &id, root).await;
+            }
+            _ => {}
         }
         let Some(run) = self.known.get_mut(&id).and_then(|child| child.run.as_mut()) else {
-            return;
+            return Ok(());
         };
         let event = match updates::rendered(&notification.update, &mut run.tool_calls) {
-            None => return,
+            None => return Ok(()),
             Some(Ok(mut update)) => {
                 mark_rejected(&mut update, rejected);
                 // A child's spend is its root's, which counts it.
@@ -204,6 +244,7 @@ impl<'a> Children<'a> {
             Some(Err(source)) => AgentEvent::Notice(source.to_string()),
         };
         render(&mut run.renderer, &mut run.sink, event);
+        Ok(())
     }
 
     /// The root's run ends: the runs of children still working end
