@@ -24,6 +24,10 @@
 //! Plan loads no settings, so no rule approves a tool after the switch
 //! either.
 //!
+//! Claude's own subagent tools (`Task`, `Agent`) stay off unless the run
+//! records the subagents they start, and even then only where no settings
+//! load or Claude runs `bypassPermissions` ([`ClaudeFence::nested_agents`]).
+//!
 //! Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
 //! tools and `allowedTools` entries without asking and asks Rho for anything
 //! else, which Rho rejects. Claude also auto-approves read-only Bash, so those
@@ -41,6 +45,7 @@ use crate::{
     acp_runtime::{
         permission::{Asking, PermissionDecision},
         person::Attendance,
+        NestedAgents,
     },
     permission::PermissionMode,
 };
@@ -48,8 +53,9 @@ use crate::{
 /// Claude's tool that asks to leave plan mode with a plan.
 const PLAN_EXIT_TOOL: &str = "ExitPlanMode";
 
-/// Nested Claude agents stay off: Rho owns delegation.
-pub(crate) const DISALLOWED_NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+/// Claude's tools that start agents of its own: off unless the run records
+/// the agents they start (`NestedAgents`); else Rho owns delegation.
+pub(crate) const NESTED_AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ClaudeFenceError {
@@ -177,6 +183,23 @@ impl ClaudeFence {
         }
     }
 
+    /// Whether Claude's subagent tools are on, for a run that asks for them
+    /// as `requested`: only where Claude loads no settings, whose agent
+    /// definitions could give a subagent a looser permission mode than the
+    /// run's, or runs `bypassPermissions`, which its subagents keep.
+    pub(crate) fn nested_agents(&self, requested: NestedAgents) -> NestedAgents {
+        match (requested, self.settings, self.mode) {
+            (NestedAgents::Off, _, _) => NestedAgents::Off,
+            (NestedAgents::Recorded, SettingSources::None, _)
+            | (NestedAgents::Recorded, _, ClaudeMode::BypassPermissions) => NestedAgents::Recorded,
+            (
+                NestedAgents::Recorded,
+                SettingSources::Inherited | SettingSources::Project,
+                ClaudeMode::Plan | ClaudeMode::Default,
+            ) => NestedAgents::Off,
+        }
+    }
+
     /// Whether the declared tools run without asking (`allowedTools`).
     /// Never where a person answers: Claude would run them before asking.
     pub(crate) fn allows_declared_tools(&self) -> bool {
@@ -284,7 +307,8 @@ fn preserves_bound_set(
 fn tool_preserves_bound_set(mode: PermissionMode, tool: &str) -> bool {
     let base = tool_base_name(tool);
     if is_nested_agent_tool(base) {
-        // Nested agents are always denied separately.
+        // Declared nested agents are never what turns them on: see
+        // `ClaudeFence::nested_agents`.
         return true;
     }
     // Specifiers expose a broader base tool through `tools`.
@@ -348,7 +372,7 @@ pub(crate) fn allowed_tool_entries(tools: &[String]) -> Vec<String> {
 }
 
 fn is_nested_agent_tool(base: &str) -> bool {
-    DISALLOWED_NESTED_AGENT_TOOLS
+    NESTED_AGENT_TOOLS
         .iter()
         .any(|nested| base.eq_ignore_ascii_case(nested))
 }

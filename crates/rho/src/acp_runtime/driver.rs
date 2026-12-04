@@ -7,7 +7,7 @@ use super::{
     deciders::Deciders,
     handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
     person::{Attendance, Person},
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, NestedAgents},
     steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
@@ -65,6 +65,18 @@ impl DriverOutcome {
         Self {
             classification,
             session_id: Some(session_id),
+            result_text: renderer.result_text().to_owned(),
+            turns: renderer.turns(),
+        }
+    }
+
+    /// A run of a child the agent started on its own, ended as
+    /// `classification`: it names no session, since the child's
+    /// conversation is the agent's, which nobody resumes.
+    pub(super) fn of_child(classification: TurnClassification, renderer: &EventRenderer) -> Self {
+        Self {
+            classification,
+            session_id: None,
             result_text: renderer.result_text().to_owned(),
             turns: renderer.turns(),
         }
@@ -204,7 +216,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
                 ));
             }
-            let session_meta = policy.lock().expect("ACP policy").session_meta();
+            // A v1 agent reports no children it starts.
+            let session_meta = policy
+                .lock()
+                .expect("ACP policy")
+                .session_meta(NestedAgents::Off);
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have

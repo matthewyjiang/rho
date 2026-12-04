@@ -11,7 +11,7 @@ use super::OUTLIVED;
 use crate::{
     acp_runtime::{
         policy::AcpProtocol,
-        runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren},
+        runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren, StartedChild},
         scripted_agent::{Script, ScriptedAgent, V2Script, V2Step},
         session::run_on_channel,
         test_support::{read_artifacts, request, TestPolicy, TEST_BUDGET},
@@ -32,16 +32,17 @@ struct Recorded {
 }
 
 impl RuntimeChildren for Recorded {
-    fn started(&self, child: RuntimeChild) -> Option<ChildRecord> {
+    fn started(&self, child: RuntimeChild) -> StartedChild<'_> {
         let dir = self.dir.join(&child.id);
         std::fs::create_dir_all(&dir).unwrap();
         self.started.lock().unwrap().push(child);
-        Some(ChildRecord {
+        Box::pin(std::future::ready(Ok(ChildRecord {
             output_file: dir.join("result.json"),
+            works_for: Some(ROOT.into()),
             identity: request(&dir, None).identity,
             status_tx: None,
             observer: None,
-        })
+        })))
     }
 }
 
@@ -72,21 +73,39 @@ fn announced(state: Value) -> V2Step {
     )
 }
 
-/// What a child's run recorded: its state, its reply, the calls it showed,
-/// and the text it recorded for its task, its notices, and how it ended.
-type ChildRun = (
-    RunState,
-    Option<String>,
-    BTreeSet<String>,
-    Vec<AttachmentEvent>,
-);
+/// What a child's run recorded.
+#[derive(Debug, PartialEq)]
+struct ChildRun {
+    state: RunState,
+    reply: Option<String>,
+    /// The agent's session it names, which a resume would take.
+    agent_session: Option<String>,
+    /// The session it works for.
+    works_for: Option<String>,
+    /// What it says it cost, which its root's counts already.
+    cost: Option<f64>,
+    /// The calls it showed.
+    calls: BTreeSet<String>,
+    /// The text it recorded for its task, its notices, and how it ended.
+    shown: Vec<AttachmentEvent>,
+}
 
 /// What the child's run recorded, when it has one.
 fn child_run(dir: &Path) -> Option<ChildRun> {
     if !dir.join("result.json").exists() {
         return None;
     }
-    let (RunStatus { state, result, .. }, events) = read_artifacts(dir);
+    let (
+        RunStatus {
+            state,
+            result,
+            runtime_session_id,
+            parent_session_id,
+            total_cost_usd,
+            ..
+        },
+        events,
+    ) = read_artifacts(dir);
     let calls = events
         .iter()
         .filter_map(|event| match event {
@@ -107,15 +126,24 @@ fn child_run(dir: &Path) -> Option<ChildRun> {
             )
         })
         .collect();
-    Some((state, result, calls, shown))
+    Some(ChildRun {
+        state,
+        reply: result,
+        agent_session: runtime_session_id,
+        works_for: parent_session_id,
+        cost: total_cost_usd,
+        calls,
+        shown,
+    })
 }
 
 // Covers: a subagent a v2 agent starts is recorded as a run of its own from
 // the task it got: what it says goes into its run, not the root's, and its
 // run ends as it goes idle, from its own state or its root's mirror of it
 // (cancelled, a stop), or stopped with a notice when the root's run ends
-// first; the hand-back of its reply starts
-// nothing, and the root's turn ends as before, with its own reply.
+// first. It names the session it works for, no session of the agent's to
+// resume, and no cost, which its root's counts; the hand-back of its
+// reply starts nothing, and the root's turn ends as before, with its own reply.
 // Owner: v2 runtime children (acp_runtime/v2/children.rs).
 #[tokio::test]
 async fn a_subagent_is_recorded_as_a_run_of_its_own() {
@@ -165,6 +193,10 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                 json!({"sessionUpdate": "tool_call_update", "toolCallId": "toolu_c1", "name": "Bash", "title": "ls", "kind": "execute", "status": "in_progress"}),
             ),
             said(Some(CHILD), "pong"),
+            update(
+                Some(CHILD),
+                json!({"sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": {"amount": 0.25, "currency": "USD"}}),
+            ),
         ];
         turn.extend(ends);
         turn.extend([
@@ -223,12 +255,15 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                     description: Some("general-purpose".into()),
                     task: CliPrompt::text("Reply pong"),
                 }],
-                Some((
+                Some(ChildRun {
                     state,
-                    Some("pong".into()),
-                    BTreeSet::from(["toolu_c1".to_owned()]),
-                    [vec![AttachmentEvent::Prompt("Reply pong".into())], end].concat()
-                )),
+                    reply: Some("pong".into()),
+                    agent_session: None,
+                    works_for: Some(ROOT.into()),
+                    cost: None,
+                    calls: BTreeSet::from(["toolu_c1".to_owned()]),
+                    shown: [vec![AttachmentEvent::Prompt("Reply pong".into())], end].concat(),
+                }),
                 Some("done".into()),
             ),
             "{name}"

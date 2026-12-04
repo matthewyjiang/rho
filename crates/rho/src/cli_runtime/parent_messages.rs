@@ -114,14 +114,7 @@ impl ParentMessage {
         match &self.0 {
             MessageKind::Parent(text) => frame_parent_message(text),
             MessageKind::Hosted { framed, .. } => framed.clone(),
-            MessageKind::Steer { content, .. } => content
-                .iter()
-                .filter_map(|block| match block {
-                    PromptBlock::Text { text } => Some(text.as_str()),
-                    PromptBlock::Image { .. } => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n"),
+            MessageKind::Steer { content, .. } => super::prompt::text_of(content),
         }
     }
 

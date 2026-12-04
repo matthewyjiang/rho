@@ -90,6 +90,11 @@ impl CliPrompt {
         Self { blocks }
     }
 
+    /// The prompt's text blocks, as an agent that takes text alone reads it.
+    pub(crate) fn text_content(&self) -> String {
+        text_of(&self.blocks)
+    }
+
     /// The prompt as daemon wire content blocks. Empty text blocks are omitted
     /// when other blocks are present, matching Rho's own user-message events.
     pub(crate) fn to_wire_blocks(&self) -> Vec<wire::ContentBlock> {
@@ -125,6 +130,19 @@ impl CliPrompt {
             _ => AttachmentEvent::PromptContent(self.to_wire_blocks()),
         }
     }
+}
+
+/// The text of `blocks`, without their images: each text block, a blank
+/// line between them.
+pub(crate) fn text_of(blocks: &[PromptBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            PromptBlock::Text { text } => Some(text.as_str()),
+            PromptBlock::Image { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 impl From<String> for CliPrompt {

@@ -12,7 +12,7 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{Budget, QueuePlace, QueueWatch},
         daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
-        subagent_pool::{RunSession, StartedSubagent, SubagentPool},
+        subagent_pool::{RunSession, RunStarter, StartedSubagent, SubagentPool},
     },
     subagent::{RunState, RunStatus},
 };
@@ -146,6 +146,7 @@ async fn a_child_job_shows_as_its_task_until_its_run_is_titled() {
         queue: QueueWatch::default(),
         events: None,
         task: Some("Look around.".into()),
+        started_by: RunStarter::Rho,
     });
     let job = registry.list().pop().expect("the run's job");
 
@@ -205,6 +206,7 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
         queue: queued.watch(),
         events: None,
         task: None,
+        started_by: RunStarter::Rho,
     });
     let job = registry.list().pop().expect("the run's job").id;
     assert_eq!(
@@ -278,6 +280,7 @@ async fn a_followed_run_lists_its_model_and_title() {
         queue: queued.watch(),
         events: Some(followed),
         task: None,
+        started_by: RunStarter::Rho,
     });
     let listed = |title: Option<&'static str>| {
         let (feeds, session) = (subagents.feeds().clone(), session.clone());

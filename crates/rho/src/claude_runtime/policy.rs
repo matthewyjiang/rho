@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use crate::{
     acp_runtime::{
         agent_tools::McpToolNaming, permission::PermissionDecision, person::Attendance,
-        AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer,
+        AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
     },
     agent::PromptPolicy,
     cli_runtime::{
@@ -126,12 +126,18 @@ impl ClaudeAcpPolicy {
         self.fence.as_ref().ok()
     }
 
-    /// `_meta` for `session/new`; requires a fence.
-    fn meta(&self, fence: &ClaudeFence) -> Meta {
+    /// `_meta` for `session/new`; requires a fence. Claude's own subagent
+    /// tools are on only where the run records the children they start.
+    fn meta(&self, fence: &ClaudeFence, nested: NestedAgents) -> Meta {
         let shape = &self.shape;
         let mut options = Map::new();
         let mut tools = fence::tool_base_names(&shape.tools);
-        for &added in fence.added_tools() {
+        // Claude's subagent tools: off, or on with the run recording them.
+        let (nested_tools, nested_off) = match fence.nested_agents(nested) {
+            NestedAgents::Off => (&[][..], Some(fence::NESTED_AGENT_TOOLS)),
+            NestedAgents::Recorded => (&fence::NESTED_AGENT_TOOLS[..], None),
+        };
+        for &added in fence.added_tools().iter().chain(nested_tools) {
             if !tools.iter().any(|tool| tool == added) {
                 tools.push(added.to_owned());
             }
@@ -144,10 +150,9 @@ impl ClaudeAcpPolicy {
         if !allowed.is_empty() {
             options.insert("allowedTools".into(), json!(allowed));
         }
-        options.insert(
-            "disallowedTools".into(),
-            json!(fence::DISALLOWED_NESTED_AGENT_TOOLS),
-        );
+        if let Some(off) = nested_off {
+            options.insert("disallowedTools".into(), json!(off));
+        }
         options.insert("settingSources".into(), json!(fence.setting_sources()));
         options.insert("strictMcpConfig".into(), json!(true));
         options.insert("maxTurns".into(), json!(shape.max_turns));
@@ -236,8 +241,8 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .map(|fence| SessionModeId::new(fence.session_mode()))
     }
 
-    fn session_meta(&self) -> Option<Meta> {
-        self.fence().map(|fence| self.meta(fence))
+    fn session_meta(&self, nested: NestedAgents) -> Option<Meta> {
+        self.fence().map(|fence| self.meta(fence, nested))
     }
 
     /// Claude asks only outside its own approvals: in Plan and `default`

@@ -29,7 +29,10 @@
 //! turn the daemon starts. A failed turn does not ask again, as a session
 //! of rho's does: what failed it was the agent, not rho's model.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rho_protocol as wire;
 use rho_sdk::{
@@ -60,6 +63,7 @@ use crate::{
         session_runtime::{
             first_user_message, StartedSessionDefaults, StartedSessions, TitleJob, TitleState,
         },
+        subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
     cli_runtime::{status_sink::RunObserver, CliPrompt},
@@ -70,6 +74,7 @@ use crate::{
     subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
+mod children;
 mod daemon_turn;
 pub(super) mod started;
 mod unsent;
@@ -136,6 +141,7 @@ pub(super) fn open(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
     }?;
+    turns.children = tools.subagent_pool.child_observer();
     turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
     Ok(turns)
 }
@@ -171,6 +177,9 @@ pub(super) struct AcpTurns {
     allowed: AllowedForSession,
     /// The tools of rho's the session serves the agent, if any.
     tools: Option<ServedTools>,
+    /// What hears of the children the agent starts on its own, as of the
+    /// session's subagents (see the `children` module).
+    children: Option<Arc<dyn ChildObserver>>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
     /// What the sessions it starts open with (see `started.rs`).
@@ -207,6 +216,7 @@ impl AcpTurns {
             agent_session: None,
             allowed: AllowedForSession::default(),
             tools: None,
+            children: None,
             title: TitleState::Unasked,
             started_sessions: StartedSessions::default(),
         })
@@ -248,6 +258,7 @@ impl AcpTurns {
             agent_session,
             allowed: AllowedForSession::default(),
             tools: None,
+            children: None,
             title: TitleState::Unasked,
             started_sessions,
         })
@@ -659,6 +670,7 @@ impl AcpTurns {
             None => None,
         };
         let mode = self.agent.permission_mode();
+        let runtime_children = children::for_turn(self, mode);
         let mut served = match &mut self.tools {
             Some(tools) => Some(tools.turn(mode, search_path).await),
             None => None,
@@ -677,6 +689,7 @@ impl AcpTurns {
             overrides.prompt_record = record;
             overrides.person = person;
             overrides.agent_tools = agent_tools;
+            overrides.runtime_children = runtime_children;
             overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             mailbox.install(&mut launch);

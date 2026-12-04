@@ -50,6 +50,17 @@ impl<'a> From<&'a ToolCallUpdate> for AgentToolCallRef<'a> {
     }
 }
 
+/// Whether a run's agent may start agents of its own, as Claude Code's Task
+/// tool does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NestedAgents {
+    /// It may not: Rho owns delegation, and nobody would see such a child.
+    Off,
+    /// It may: the run records each child it starts as a run of its own
+    /// (see `runtime_children`).
+    Recorded,
+}
+
 /// What one ACP agent needs from Rho, and how Rho answers agent requests.
 /// Implementors supply synchronous policy; only executable resolution and
 /// `prepare` may perform I/O. `prepare` must only write per-run configuration
@@ -82,8 +93,9 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// fails the run.
     fn session_mode(&self) -> Option<SessionModeId>;
     /// `_meta` sent with `session/new` and `session/resume`, for vendor
-    /// session parameters such as tool filters and the system prompt.
-    fn session_meta(&self) -> Option<Meta> {
+    /// session parameters such as tool filters and the system prompt, in a
+    /// run whose agent may start agents of its own as `nested` says.
+    fn session_meta(&self, _nested: NestedAgents) -> Option<Meta> {
         None
     }
     /// Select options to set, in order, after `session/new` and the mode.

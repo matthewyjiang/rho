@@ -14,6 +14,8 @@
 
 use std::path::PathBuf;
 
+use futures_util::future::BoxFuture;
+
 use tokio::sync::watch;
 
 use crate::{
@@ -24,14 +26,18 @@ use crate::{
 
 /// A host that records the children a run's agent starts on its own.
 ///
-/// Implementors must return promptly: the run calls them on the task that
-/// reads the agent's updates.
+/// Implementors must answer promptly: the run awaits them on the task that
+/// reads the agent's updates, so a child's work is not read before its run
+/// is recorded.
 pub(crate) trait RuntimeChildren: Send + Sync {
-    /// Child `child` got its task. Returns where and as what its run is
-    /// recorded, which the run opens now, marks running, and ends as the
-    /// child does; `None` leaves the child unrecorded.
-    fn started(&self, child: RuntimeChild) -> Option<ChildRecord>;
+    /// Child `child` got its task. Answers where and as what its run is
+    /// recorded, which the run opens then, marks running, and ends as the
+    /// child does, or why the host could not record it, which the run shows.
+    fn started(&self, child: RuntimeChild) -> StartedChild<'_>;
 }
+
+/// What [`RuntimeChildren::started`] answers.
+pub(crate) type StartedChild<'a> = BoxFuture<'a, Result<ChildRecord, String>>;
 
 /// A child the agent started, as it got its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,9 +56,13 @@ pub(crate) struct RuntimeChild {
 
 /// Where a child's run is recorded, as a run's own is: its status file,
 /// beside which its attach journal goes, what it runs as, and who follows
-/// it.
+/// it. The run records no session of the agent's for it: the child's
+/// conversation is the agent's, which nobody resumes.
 pub(crate) struct ChildRecord {
     pub(crate) output_file: PathBuf,
+    /// The session the run works for, which its status names, as a
+    /// subagent's does, so deleting that session deletes the run.
+    pub(crate) works_for: Option<String>,
     pub(crate) identity: RunArtifactIdentity,
     pub(crate) status_tx: Option<watch::Sender<RunStatus>>,
     pub(crate) observer: Option<Box<dyn RunObserver>>,

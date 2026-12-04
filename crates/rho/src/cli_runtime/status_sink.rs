@@ -177,6 +177,11 @@ impl StatusSink {
         }
     }
 
+    /// Names the session the run works for, which its next status carries.
+    pub(crate) fn works_for(&mut self, parent_session_id: Option<String>) {
+        self.inner.status.parent_session_id = parent_session_id;
+    }
+
     /// Marks the run running as it sends the agent its prompt (the ACP
     /// driver calls this right before the prompt goes out), and tells the
     /// observer, if any ([`RunObserver::prompting`]).

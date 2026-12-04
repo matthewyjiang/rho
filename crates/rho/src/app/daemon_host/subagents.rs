@@ -49,7 +49,7 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{AgentConcurrency, QueuePlace, QueueWatch, QueuedRun},
         subagent_pool::{
-            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, StartedSubagent,
+            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, RunStarter, StartedSubagent,
             StartedWorkflow, SubagentPool, WorkflowEnd,
         },
     },
@@ -243,6 +243,7 @@ impl ChildObserver for ChildJobs {
             queue,
             events,
             task,
+            started_by,
         } = run;
         let workspace = listed_workspace(workspace);
         // Set before the run was handed over, as the executor's first status.
@@ -256,16 +257,26 @@ impl ChildObserver for ChildJobs {
                 status.title.clone().or(task),
             )
         };
+        let shown_as = session.as_ref().map(|session| session.id().clone());
+        let started = match started_by {
+            RunStarter::Rho => JobRecord::new_subagent(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+                worktree,
+            ),
+            RunStarter::Runtime => JobRecord::new_runtime_child(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+            ),
+        };
         let record = JobRecord {
             agent,
             title,
-            ..JobRecord::new_subagent(
-                self.parent.clone(),
-                workspace.clone(),
-                session.as_ref().map(|session| session.id().clone()),
-                run_id.clone(),
-                worktree,
-            )
+            ..started
         };
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds

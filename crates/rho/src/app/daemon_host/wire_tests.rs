@@ -37,9 +37,10 @@ fn subagent_of(parent: &JobRecord) -> JobRecord {
 // Covers: each job is described by what it is to the job that started it,
 // from that parent's kind: a session another started is started, a subagent
 // of a session or of another subagent is delegated, an agent node of a
-// workflow drive is a workflow node, and a job whose parent the daemon
-// forgot keeps its own kind's role; a client's job and a workflow drive are
-// nobody's child.
+// workflow drive is a workflow node, a subagent the session's agent runtime
+// started is the runtime's, and a job whose parent the daemon forgot keeps
+// its own kind's role; a client's job and a workflow drive are nobody's
+// child.
 // Owner: daemon job list (child roles).
 #[test]
 fn every_child_job_is_described_by_its_parent() {
@@ -52,6 +53,18 @@ fn every_child_job_is_described_by_its_parent() {
     let forgotten = session();
     let orphan_subagent = subagent_of(&forgotten);
     let orphan_session = started_by(&forgotten);
+    let runtime = JobRecord::new_runtime_child(
+        started.id.clone(),
+        workspace(),
+        Some(rho_sdk::SessionId::new()),
+        "run".into(),
+    );
+    let orphan_runtime = JobRecord::new_runtime_child(
+        forgotten.id.clone(),
+        workspace(),
+        Some(rho_sdk::SessionId::new()),
+        "run".into(),
+    );
     let records = [
         client,
         started,
@@ -61,6 +74,8 @@ fn every_child_job_is_described_by_its_parent() {
         node,
         orphan_subagent,
         orphan_session,
+        runtime,
+        orphan_runtime,
     ];
 
     let roles: Vec<_> = records
@@ -80,6 +95,8 @@ fn every_child_job_is_described_by_its_parent() {
             (ParentJob::Workflow, Some(wire::ChildRole::WorkflowNode)),
             (ParentJob::Forgotten, Some(wire::ChildRole::Delegated)),
             (ParentJob::Forgotten, Some(wire::ChildRole::Started)),
+            (ParentJob::Agent, Some(wire::ChildRole::Runtime)),
+            (ParentJob::Forgotten, Some(wire::ChildRole::Runtime)),
         ]
     );
 }

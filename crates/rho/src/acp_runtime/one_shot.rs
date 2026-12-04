@@ -12,7 +12,7 @@ use super::{
     handshake::{self, error},
     permission::choose_option,
     person::Attendance,
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, NestedAgents},
     session::spawn_agent,
     transport::child_transport,
     turn::classify_stop,
@@ -124,7 +124,10 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 () = cancellation.cancelled() => return Ok(None),
                 result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => { result?; }
             }
-            let meta = policy.lock().expect("ACP policy").session_meta();
+            let meta = policy
+                .lock()
+                .expect("ACP policy")
+                .session_meta(NestedAgents::Off);
             // Setup can be cancelled and is bounded like a delegated run's;
             // once the session exists, the loop below owns cancellation.
             let SessionSetup { mut session, response, .. } = tokio::select! {
