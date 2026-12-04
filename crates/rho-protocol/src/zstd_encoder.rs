@@ -13,7 +13,7 @@ use crate::{
 
 /// The compression level: zstd's default, which the study measured at
 /// 2.5 ms of CPU per MB and 2.7 to 7.7 times smaller on recorded streams.
-pub(crate) const LEVEL: i32 = 3;
+const LEVEL: i32 = 3;
 
 /// Compresses the messages a connection sends, each flushed whole.
 pub(crate) struct ZstdEncoder {

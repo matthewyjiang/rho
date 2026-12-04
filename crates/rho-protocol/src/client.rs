@@ -205,7 +205,10 @@ pub struct HandshakeOptions {
 impl HandshakeOptions {
     /// Asks the daemon to compress what it sends, for a slow link such as
     /// a remote daemon's; on a local socket it costs CPU and saves nothing.
-    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`.
+    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`. A browser
+    /// cannot set that variable, so there only [`Self::default`] asks
+    /// nothing. A client over a message-framed transport must then pass
+    /// the daemon's binary frames on ([`crate::FrameSender::send_binary`]).
     pub fn compressed() -> Self {
         let compression = match Switch::from_env() {
             Switch::On => vec![Compression::Zstd],

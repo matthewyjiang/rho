@@ -72,7 +72,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Check rho-protocol for the browser
         # rho-ui's web build runs the protocol client in wasm, on the
-        # browser's executor (Client::handshake_with_io).
+        # browser's executor (Client::handshake_with_io). It also compiles
+        # zstd's C for wasm32, with the runner's clang.
         run: cargo clippy -p rho-protocol --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Run documentation tests
         run: cargo test --workspace --doc --all-features --locked

@@ -7,8 +7,9 @@
 /// [`crate::HandshakeOptions::compressed`] offers nothing.
 pub const COMPRESSION_ENV: &str = "RHO_PROTOCOL_COMPRESSION";
 
-/// Whether this process compresses, by [`COMPRESSION_ENV`]. A browser
-/// has no environment, so there it always does.
+/// Whether this process compresses, or asks to, by [`COMPRESSION_ENV`].
+/// On wasm32-unknown-unknown the variable is never set, so a browser
+/// client always asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Switch {
     On,

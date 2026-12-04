@@ -90,6 +90,6 @@ impl Decoding {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 #[path = "zstd_codec_tests.rs"]
 mod tests;
