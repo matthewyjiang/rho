@@ -247,6 +247,12 @@ error_codes! {
         /// runtime than rho's, the client's machine does not have that
         /// runtime's program, as [`crate::RuntimeInfo::unavailable`] says.
         SessionOpenFailed = -32008,
+        /// [`crate::HOST_SHELL_INPUT`] would hold more of a shell's input
+        /// than the daemon keeps for it unread, so it took none of it. `data`
+        /// is a [`crate::ShellInputLimit`] naming the limit and the bytes
+        /// asked; the shell is not reading what is typed. Send it again
+        /// once the shell reads, or in smaller pieces.
+        ShellInputFull = -32065 => crate::ShellInputLimit,
         /// The daemon could not open the session because its model's auth
         /// profile has no usable credentials: none are saved or set, the
         /// store could not read them, or the provider refused them. Sign in

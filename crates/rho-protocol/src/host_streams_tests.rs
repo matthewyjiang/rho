@@ -30,7 +30,7 @@ fn code(error: &RpcError) -> Option<ErrorCode> {
 #[tokio::test]
 async fn reads_hand_over_the_bytes_in_order_then_the_ending() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     let writing = tokio::spawn(async move {
         writer.write(b"hello ".to_vec()).await.unwrap();
@@ -57,7 +57,7 @@ async fn reads_hand_over_the_bytes_in_order_then_the_ending() {
 #[tokio::test]
 async fn closing_a_stream_answers_its_waiting_read_and_stops_its_writer() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     let waiting = tokio::spawn({
         let streams = streams.clone();
@@ -87,8 +87,8 @@ async fn closing_a_stream_answers_its_waiting_read_and_stops_its_writer() {
 #[tokio::test]
 async fn a_connection_that_left_closes_its_streams_and_opens_none() {
     let streams = HostStreams::default();
-    let writer = streams.open().unwrap();
-    let idle = streams.open().unwrap();
+    let writer = streams.open(StreamPacing::Bulk).unwrap();
+    let idle = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     let waiting = tokio::spawn({
         let streams = streams.clone();
@@ -105,7 +105,11 @@ async fn a_connection_that_left_closes_its_streams_and_opens_none() {
     idle.closed().await;
     writer.closed().await;
     assert_eq!(
-        streams.open().err().as_ref().and_then(code),
+        streams
+            .open(StreamPacing::Bulk)
+            .err()
+            .as_ref()
+            .and_then(code),
         Some(ErrorCode::InvalidRequest)
     );
 }
@@ -118,10 +122,10 @@ async fn a_connection_that_left_closes_its_streams_and_opens_none() {
 async fn a_connection_holds_at_most_the_limit_of_streams() {
     let streams = HostStreams::default();
     let mut writers: Vec<_> = (0..HOST_STREAM_LIMIT)
-        .map(|_| streams.open().unwrap())
+        .map(|_| streams.open(StreamPacing::Bulk).unwrap())
         .collect();
 
-    let refused = streams.open().err().unwrap();
+    let refused = streams.open(StreamPacing::Bulk).err().unwrap();
     let ended = writers.pop().unwrap();
     let stream = ended.id().clone();
     ended.finish();
@@ -132,7 +136,7 @@ async fn a_connection_holds_at_most_the_limit_of_streams() {
         refused.data,
         Some(serde_json::json!({"limit": HOST_STREAM_LIMIT}))
     );
-    assert!(streams.open().is_ok());
+    assert!(streams.open(StreamPacing::Bulk).is_ok());
 }
 
 // Covers: a writer dropped before it ended the stream, as when the work
@@ -142,7 +146,7 @@ async fn a_connection_holds_at_most_the_limit_of_streams() {
 #[tokio::test]
 async fn a_writer_dropped_without_ending_fails_the_stream() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     writer.write(b"part".to_vec()).await.unwrap();
     drop(writer);
@@ -153,23 +157,73 @@ async fn a_writer_dropped_without_ending_fails_the_stream() {
     assert!(matches!(end, Some(HostStreamEnd::Failed { .. })), "{end:?}");
 }
 
-// Covers: a stream holds at most BUFFER_BYTES no read took, beyond which a
-// write waits, and a read's bytes give the writer that room back.
+// Covers: a stream holds at most what its pacing lets it no read took, 1
+// MiB or an interactive stream's 64 KiB, beyond which a write waits, and a
+// read's bytes give the writer that room back.
 // Owner: protocol host streams.
 #[tokio::test]
 async fn a_write_waits_for_room_that_reads_give_back() {
-    let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
-    let stream = writer.id().clone();
-    let writing = tokio::spawn(async move { writer.write(vec![7; BUFFER_BYTES + 10]).await });
-    tokio::task::yield_now().await;
-    let waited = !writing.is_finished();
+    for (pacing, buffer) in [
+        (StreamPacing::Bulk, BUFFER_BYTES),
+        (StreamPacing::Interactive, INTERACTIVE_BUFFER_BYTES),
+    ] {
+        let streams = HostStreams::default();
+        let mut writer = streams.open(pacing).unwrap();
+        let stream = writer.id().clone();
+        let writing = tokio::spawn(async move { writer.write(vec![7; buffer + 10]).await });
+        tokio::task::yield_now().await;
+        let waited = !writing.is_finished();
 
-    let (bytes, _) = answered(streams.read(read(&stream, 0, 100)).await.unwrap());
+        let (bytes, _) = answered(streams.read(read(&stream, 0, 100)).await.unwrap());
 
-    assert!(waited, "a write past the buffer went on without a read");
-    assert_eq!(bytes, vec![7; 100]);
-    assert_eq!(writing.await.unwrap(), Ok(()));
+        assert!(
+            waited,
+            "{pacing:?}: a write past the buffer went on without a read"
+        );
+        assert_eq!(bytes, vec![7; 100], "{pacing:?}");
+        assert_eq!(writing.await.unwrap(), Ok(()), "{pacing:?}");
+    }
+}
+
+// Covers: a read of an interactive stream that waited for bytes waits up
+// to INTERACTIVE_LINGER more for the rest of their burst, so a burst goes
+// in one answer, while a bulk stream's answers at once; bytes that come
+// after the linger go in the next read.
+// Owner: protocol host streams.
+#[tokio::test(start_paused = true)]
+async fn an_interactive_read_lingers_for_the_rest_of_a_burst() {
+    let within = INTERACTIVE_LINGER / 2;
+    for (pacing, first_answer) in [
+        (StreamPacing::Bulk, b"a".to_vec()),
+        (StreamPacing::Interactive, b"ab".to_vec()),
+    ] {
+        let streams = HostStreams::default();
+        let mut writer = streams.open(pacing).unwrap();
+        let stream = writer.id().clone();
+        let writing = tokio::spawn(async move {
+            writer.write(b"a".to_vec()).await.unwrap();
+            tokio::time::sleep(within).await;
+            writer.write(b"b".to_vec()).await.unwrap();
+            tokio::time::sleep(INTERACTIVE_LINGER * 2).await;
+            writer.write(b"c".to_vec()).await.unwrap();
+            writer
+        });
+
+        let first = answered(streams.read(read(&stream, 0, 100)).await.unwrap());
+        let writer = writing.await.unwrap();
+        writer.exited(0);
+        let at = first.0.len() as u64;
+        let rest = answered(streams.read(read(&stream, at, 100)).await.unwrap());
+
+        assert_eq!(first, (first_answer.clone(), None), "{pacing:?}");
+        let mut whole = first.0;
+        whole.extend(rest.0);
+        assert_eq!(
+            (whole, rest.1),
+            (b"abc".to_vec(), Some(HostStreamEnd::exited(0))),
+            "{pacing:?}"
+        );
+    }
 }
 
 // Covers: try_write never waits: it hands over bytes that fit the room
@@ -180,7 +234,7 @@ async fn a_write_waits_for_room_that_reads_give_back() {
 #[tokio::test]
 async fn try_write_hands_over_all_or_nothing_without_waiting() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
 
     let filled = writer.try_write(vec![1; BUFFER_BYTES - 1]);
@@ -212,7 +266,7 @@ async fn try_write_hands_over_all_or_nothing_without_waiting() {
 #[tokio::test]
 async fn a_read_dropped_while_waiting_hands_the_stream_back() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     tokio::select! {
         biased;
@@ -233,7 +287,7 @@ async fn a_read_dropped_while_waiting_hands_the_stream_back() {
 #[tokio::test]
 async fn a_read_woken_by_bytes_and_a_close_at_once_answers_closed() {
     let streams = HostStreams::default();
-    let mut writer = streams.open().unwrap();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
     let stream = writer.id().clone();
     let waiting = tokio::spawn({
         let streams = streams.clone();
@@ -285,5 +339,5 @@ async fn a_failed_host_call_closes_the_streams_it_opened() {
         assert_eq!(code(&failed), Some(ErrorCode::InvalidParams));
     }
 
-    assert!(streams.open().is_ok());
+    assert!(streams.open(StreamPacing::Bulk).is_ok());
 }

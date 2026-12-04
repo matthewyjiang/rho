@@ -116,6 +116,7 @@ mod server_host;
 mod server_host_forge;
 mod server_host_fs;
 mod server_host_git;
+mod server_host_shell;
 mod server_outbox;
 mod server_read;
 mod server_route;
@@ -144,7 +145,7 @@ pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
 pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
-pub use host_streams::{HostStreamClosed, HostStreamWriter, TryWriteError};
+pub use host_streams::{HostStreamClosed, HostStreamWriter, StreamPacing, TryWriteError};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
     RequestId, Response, RpcError, MAX_LINE_BYTES,
@@ -161,6 +162,7 @@ pub use server_host::{Caller, HostService};
 pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
+pub use server_host_shell::ShellService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
 pub use subscription::{

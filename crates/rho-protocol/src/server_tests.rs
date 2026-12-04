@@ -23,7 +23,7 @@ use crate::{
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
     Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher,
-    RefusedConnection, RequestId, Response, StreamEvent, VersionFix, VersionMismatch,
+    RefusedConnection, RequestId, Response, ShellService, StreamEvent, VersionFix, VersionMismatch,
     VersionRefusal, CLOSE_GRACE, PROTOCOL_VERSION,
 };
 
@@ -582,6 +582,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_CHECK, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -832,6 +835,11 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             GIT_REPOS,
             serde_json::json!({"folders": [], "icon_candidates": []}),
         ),
+        request_with_params(
+            14,
+            HOST_SHELL_OPEN,
+            serde_json::json!({"cwd": "/", "term": "xterm", "columns": 80, "rows": 24}),
+        ),
     ];
 
     let mut outcomes = exchange(DefaultsService, &lines).await;
@@ -858,6 +866,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
             (id(11), not_supported),
             (id(12), not_supported),
             (id(13), not_supported),
+            (id(14), not_supported),
         ]
     );
 }
@@ -1238,6 +1247,183 @@ async fn a_refused_frontend_checks_for_an_update() {
             "command": "sudo pacman -Sy rho",
             "needs_terminal": true,
         })
+    );
+}
+
+/// Records the shell input and resizes that reach it, in order. The first
+/// holds the thread it runs on until another call arrives, or for
+/// [`OVERTAKE_GRACE`]: a call the connection ran in a task of its own,
+/// rather than answering in place, records itself meanwhile, then wakes
+/// the first, which records itself after it.
+struct ShellRecorder {
+    /// Set by the first call as it enters.
+    first_taken: std::sync::atomic::AtomicBool,
+    seen: Mutex<Vec<String>>,
+    arrive: std::sync::mpsc::Sender<()>,
+    arrived: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// The output streams of the shells it opened, kept open.
+    shells: Mutex<Vec<crate::HostStreamWriter>>,
+}
+
+/// How long [`ShellRecorder`]'s first call waits to be overtaken. The
+/// test passes after it either way when calls keep their order.
+const OVERTAKE_GRACE: Duration = Duration::from_millis(200);
+
+impl ShellRecorder {
+    fn new() -> Self {
+        let (arrive, arrived) = std::sync::mpsc::channel();
+        Self {
+            first_taken: std::sync::atomic::AtomicBool::new(false),
+            seen: Mutex::default(),
+            arrive,
+            arrived: Mutex::new(arrived),
+            shells: Mutex::default(),
+        }
+    }
+
+    fn record(&self, call: String) {
+        let first = !self
+            .first_taken
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
+        if first {
+            let _ = self.arrived.lock().unwrap().recv_timeout(OVERTAKE_GRACE);
+            self.seen.lock().unwrap().push(call);
+        } else {
+            self.seen.lock().unwrap().push(call);
+            let _ = self.arrive.send(());
+        }
+    }
+}
+
+impl Service for ShellRecorder {
+    nobody_uses_it!();
+
+    async fn status(&self) -> DaemonStatus {
+        test_status()
+    }
+
+    async fn stop(&self) {}
+
+    hosts_no_sessions!();
+
+    fn host(&self) -> &impl HostService {
+        self
+    }
+}
+
+impl SettingsService for ShellRecorder {}
+
+impl HostService for ShellRecorder {
+    fn shell(&self) -> &impl ShellService {
+        self
+    }
+}
+
+impl ShellService for ShellRecorder {
+    async fn open(
+        &self,
+        caller: Caller,
+        _: HostShellOpenParams,
+    ) -> Result<HostShellOpenResponse, RpcError> {
+        let output = caller.open_stream_paced(crate::StreamPacing::Interactive)?;
+        let shell = output.id().clone();
+        self.shells.lock().unwrap().push(output);
+        Ok(HostShellOpenResponse::new(shell))
+    }
+
+    fn input(
+        &self,
+        _: &Caller,
+        params: HostShellInputParams,
+    ) -> Result<HostShellInputResponse, RpcError> {
+        let bytes = params.bytes().unwrap();
+        self.record(format!("input {}", String::from_utf8(bytes).unwrap()));
+        Ok(HostShellInputResponse {})
+    }
+
+    fn resize(
+        &self,
+        _: &Caller,
+        params: HostShellResizeParams,
+    ) -> Result<HostShellResizeResponse, RpcError> {
+        self.record(format!("resize {}x{}", params.columns, params.rows));
+        Ok(HostShellResizeResponse {})
+    }
+}
+
+// Covers: a shell's input and resizes reach the shell service in the order
+// the connection read them, even when one is slow and the runtime has
+// threads to run the next at once, so keys and sizes never reorder; and
+// input naming a stream the connection has not open, as another
+// connection's shell, which has the same ids, is refused before the
+// service hears it.
+// Owner: protocol server dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shells_input_and_resizes_reach_it_in_the_order_read() {
+    let service = Arc::new(ShellRecorder::new());
+    let (client, server) = duplex(64 * 1024);
+    let serving = Arc::clone(&service);
+    let server = tokio::spawn(async move {
+        serve_connection(server, &test_info(), serving, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, PROTOCOL_VERSION),
+            request_with_params(
+                2,
+                HOST_SHELL_OPEN,
+                serde_json::json!({"cwd": "/", "term": "xterm", "columns": 80, "rows": 24}),
+            ),
+        ],
+    )
+    .await;
+    let opened = [
+        next_outcome(&mut reader).await,
+        next_outcome(&mut reader).await,
+    ];
+    // The connection's first stream is the shell's.
+    let input = |id, shell: &str, bytes: &[u8]| {
+        let params = HostShellInputParams::new(HostStreamId::new(shell), bytes);
+        request_with_params(id, HOST_SHELL_INPUT, serde_json::to_value(params).unwrap())
+    };
+    send_lines(
+        &mut write,
+        &[
+            input(3, "1", b"a"),
+            request_with_params(
+                4,
+                HOST_SHELL_RESIZE,
+                serde_json::json!({"shell": "1", "columns": 100, "rows": 30}),
+            ),
+            input(5, "1", b"b"),
+            input(6, "2", b"elsewhere"),
+        ],
+    )
+    .await;
+    let mut outcomes = Vec::new();
+    for _ in 0..4 {
+        outcomes.push(next_outcome(&mut reader).await);
+    }
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(opened, [Some((id(1), Ok(()))), Some((id(2), Ok(())))]);
+    assert_eq!(
+        outcomes,
+        [
+            Some((id(3), Ok(()))),
+            Some((id(4), Ok(()))),
+            Some((id(5), Ok(()))),
+            Some((id(6), Err(Some(ErrorCode::InvalidParams)))),
+        ]
+    );
+    assert_eq!(
+        *service.seen.lock().unwrap(),
+        ["input a", "resize 100x30", "input b"]
     );
 }
 

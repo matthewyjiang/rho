@@ -105,6 +105,9 @@
 //! | [`HOST_INFO`] | [`HostInfoParams`] | [`HostInfo`] |
 //! | [`HOST_STREAM_READ`] | [`HostStreamReadParams`] | [`HostStreamReadResponse`] |
 //! | [`HOST_STREAM_CLOSE`] | [`HostStreamCloseParams`] | [`HostStreamCloseResponse`] |
+//! | [`HOST_SHELL_OPEN`] | [`HostShellOpenParams`] | [`HostShellOpenResponse`] |
+//! | [`HOST_SHELL_INPUT`] | [`HostShellInputParams`] | [`HostShellInputResponse`] |
+//! | [`HOST_SHELL_RESIZE`] | [`HostShellResizeParams`] | [`HostShellResizeResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
 //!
@@ -173,6 +176,7 @@ mod runtime;
 mod session;
 mod session_hooks;
 mod setup;
+mod shell;
 mod store;
 mod surface;
 mod sync;
@@ -224,6 +228,7 @@ pub use runtime::*;
 pub use session::*;
 pub use session_hooks::*;
 pub use setup::*;
+pub use shell::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -628,6 +633,9 @@ protocol! {
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
+        HostShellOpen = HOST_SHELL_OPEN: HostShellOpenParams => HostShellOpenResponse,
+        HostShellInput = HOST_SHELL_INPUT: HostShellInputParams => HostShellInputResponse,
+        HostShellResize = HOST_SHELL_RESIZE: HostShellResizeParams => HostShellResizeResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.

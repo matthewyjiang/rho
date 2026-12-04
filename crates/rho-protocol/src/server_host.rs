@@ -13,11 +13,12 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    host_streams::{HostStreamWriter, HostStreams},
+    host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     server_codec::{decode_params, encode_result, unsupported},
     server_host_forge::{ForgeCall, ForgeService},
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
+    server_host_shell::{ShellCall, ShellService},
     ConnectionId, ErrorCode, RpcError,
 };
 
@@ -104,7 +105,17 @@ impl Caller {
     /// A call that fails after opening one closes it; the client never
     /// learns its id.
     pub fn open_stream(&self) -> Result<HostStreamWriter, RpcError> {
-        let writer = self.streams.open()?;
+        self.open_stream_paced(StreamPacing::Bulk)
+    }
+
+    /// [`Self::open_stream`], paced as `pacing`: [`StreamPacing::Interactive`]
+    /// for what a person watches as it comes, as a shell's output.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_stream`].
+    pub fn open_stream_paced(&self, pacing: StreamPacing) -> Result<HostStreamWriter, RpcError> {
+        let writer = self.streams.open(pacing)?;
         self.opened
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -127,6 +138,20 @@ impl Caller {
         self.streams.read(params).await
     }
 
+    /// Refuses `stream` unless it is one of the caller's connection's open
+    /// streams: stream ids repeat across connections, so one a client
+    /// names must never reach another connection's.
+    pub(crate) fn own_stream(&self, stream: &HostStreamId) -> Result<(), RpcError> {
+        if self.streams.is_open(stream) {
+            Ok(())
+        } else {
+            Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("this connection has no open host stream {stream}"),
+            ))
+        }
+    }
+
     /// Closes a stream of the caller's connection, if open, as
     /// `rho/host/stream/close` does.
     pub fn close_stream(&self, stream: &HostStreamId) {
@@ -140,7 +165,9 @@ impl Caller {
 ///
 /// The protocol lets only connections that declared
 /// [`ClientCapability::Answer`] make host calls, before their params are
-/// read. Each call runs in its own task, as a [`crate::Service`] call does.
+/// read. Each call runs in its own task, as a [`crate::Service`] call does,
+/// but a shell's input and resizes, which the connection answers in place
+/// ([`crate::ShellService`]).
 /// A call that reads more than fits one answer opens a stream with
 /// [`Caller::open_stream`], answers with its id, and writes it from a task
 /// of its own; the connection answers `rho/host/stream/read` and
@@ -216,6 +243,12 @@ pub trait HostService: Send + Sync {
     fn forge(&self) -> &impl ForgeService {
         &NoHost
     }
+
+    /// What answers `rho/host/shell/*`. A host that keeps this answers each
+    /// with [`ErrorCode::MethodNotFound`].
+    fn shell(&self) -> &impl ShellService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -230,6 +263,8 @@ impl GitService for NoHost {}
 
 impl ForgeService for NoHost {}
 
+impl ShellService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     Info(HostInfoParams),
@@ -241,6 +276,7 @@ pub(crate) enum HostCall {
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
+    Shell(ShellCall),
 }
 
 impl HostCall {
@@ -264,6 +300,24 @@ impl HostCall {
             ]
             .iter()
             .any(|prefix| method.starts_with(prefix))
+    }
+
+    /// Whether the connection answers the call in place, before it reads
+    /// the next request: a shell's input and resizes, which must reach the
+    /// shell in the order they came and never wait.
+    pub(crate) fn in_place(&self) -> bool {
+        match self {
+            Self::Shell(call) => call.in_place(),
+            Self::Info(_)
+            | Self::Read(_)
+            | Self::Close(_)
+            | Self::Update(_)
+            | Self::UpdateResult(_)
+            | Self::UpdateCheck(_)
+            | Self::Fs(_)
+            | Self::Git(_)
+            | Self::Forge(_) => false,
+        }
     }
 
     /// Decodes a request for a method [`Self::handles`], or refuses another.
@@ -297,6 +351,9 @@ impl HostCall {
             method if method.starts_with(ForgeCall::PREFIX) => {
                 ForgeCall::decode(method, params).map(Self::Forge)
             }
+            method if method.starts_with(ShellCall::PREFIX) => {
+                ShellCall::decode(method, params).map(Self::Shell)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -328,6 +385,7 @@ impl HostCall {
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Forge(call) => call.run(host.forge(), caller).await,
+            Self::Shell(call) => call.run(host.shell(), caller).await,
             Self::Read(params) => {
                 encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
             }

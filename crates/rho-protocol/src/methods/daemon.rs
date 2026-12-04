@@ -313,6 +313,13 @@ pub enum DaemonFeature {
     /// [`crate::ErrorCode::MethodNotFound`], or, on a refused connection,
     /// [`crate::ErrorCode::HandshakeRequired`].
     DaemonUpdateCheck,
+    /// It serves the `rho/host/shell/*` host calls, such as
+    /// [`super::HOST_SHELL_OPEN`], and ends a shell's stream
+    /// [`super::HostStreamEnd::Exited`] or [`super::HostStreamEnd::Signaled`].
+    /// A daemon that does not name it answers [`super::HOST_SHELL_OPEN`]
+    /// with [`crate::ErrorCode::MethodNotFound`], so no shell's input or
+    /// resize reaches it.
+    HostShell,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
