@@ -26,7 +26,7 @@ The pairing string is the only thing on stdout, so a script can capture it.
    The service runs the `rho` you ran setup with, with your shell's `PATH`, so the sessions it starts find the same tools. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
-3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds.
+3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices under names of their own.
 4. **Checks the bridge.** Setup opens a WebSocket with the new token and waits until the bridge accepts it, at most 30 seconds. That also starts the daemon. If the bridge never accepts, setup fails and says where the bridge's log is.
 5. **Prints the pairing string.**
 
@@ -68,15 +68,20 @@ The service is rewritten and restarted only when what it runs changed: another a
 
 Re-run setup after you move `rho`, for example when mise or Homebrew installs an update to a new path. A plain `rho update` replaces `rho` in place, and the bridge [moves onto the new version](/daemon#over-http) by itself.
 
-### A second client
+## Pairing more devices
 
-To pair another rho-ui without ending the first one's pairing, give its token another name:
+Give each device that runs rho-ui its own token name, and pair it with:
 
 ```bash
-rho daemon bridge setup --token laptop
+rho daemon bridge pair laptop
 ```
 
-`rho daemon token list` shows the names, and `rho daemon token revoke <name>` unpairs one.
+Pair gives token `laptop` a new secret and prints a pairing string for the bridge setup installed, once. It leaves the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, or with it stopped, it refuses before rotating anything and points you to setup.
+
+- **One name per device.** Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. `rho daemon bridge pair rho-ui` re-pairs the device setup paired.
+- **See and unpair.** `rho daemon token list` shows the names, and `rho daemon token revoke <name>` unpairs one.
+
+Pair reads where clients reach the bridge from the service file setup wrote. If a bridge was set up by a rho from before pair existed, pair asks you to run setup again first.
 
 ## Undoing it
 
@@ -84,7 +89,7 @@ rho daemon bridge setup --token laptop
 rho daemon bridge remove
 ```
 
-This stops and deletes the service, then revokes the `rho-ui` token (`--token` names another). A running daemon keeps running; stop it with `rho daemon stop`. Linger stays on. Running remove again just says there's nothing left to remove.
+This stops and deletes the service, then revokes the `rho-ui` token (`--token` names another). Tokens you paired other devices with stay valid, since a bridge run by hand may use them: remove lists them, and `rho daemon token revoke <name>` unpairs each. A running daemon keeps running; stop it with `rho daemon stop`. Linger stays on. Running remove again just says there's nothing left to remove.
 
 ## By hand {#by-hand}
 

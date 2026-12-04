@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{render, ServiceSpec};
+use super::{render, Installed, PairWith, ServiceSpec, Unpairable};
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
@@ -26,6 +26,12 @@ fn spec(program: &str, environment: &[(&str, &str)]) -> ServiceSpec {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect(),
+        pair_with: PairWith {
+            url: "ws://100.101.102.103:8766/ws"
+                .parse()
+                .expect("a bridge URL"),
+            listen: "100.101.102.103:8766".parse().expect("an address"),
+        },
     }
 }
 
@@ -52,6 +58,7 @@ fn the_systemd_unit_quotes_what_systemd_would_expand() {
         )
         .expect("a unit"),
         r#"# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.
+# rho-bridge-pair {"url":"ws://100.101.102.103:8766/ws","listen":"100.101.102.103:8766"}
 [Unit]
 Description=rho daemon HTTP WebSocket bridge
 After=network.target
@@ -97,6 +104,7 @@ fn the_launchd_agent_escapes_xml() {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it. -->
+<!-- rho-bridge-pair {"url":"ws://100.101.102.103:8766/ws","listen":"100.101.102.103:8766"} -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -128,5 +136,82 @@ fn the_launchd_agent_escapes_xml() {
 </dict>
 </plist>
 "#
+    );
+}
+
+// Covers: `rho daemon bridge pair` reads back from either service file where
+// setup said clients pair, a proxy's address with `--` included, which an
+// XML comment may not hold as is, and an IPv6 bind.
+// Owner: bridge service file (pure).
+#[test]
+fn the_service_file_records_where_clients_pair() {
+    let pair_with = PairWith {
+        url: "wss://rho-dev--1.example.com/a--b/ws"
+            .parse()
+            .expect("a bridge URL"),
+        listen: "[::1]:8766".parse().expect("an address"),
+    };
+    let spec = ServiceSpec {
+        pair_with: pair_with.clone(),
+        ..spec("/usr/bin/rho", &[])
+    };
+    for manager in [ServiceManager::Systemd, ServiceManager::Launchd] {
+        let text = render(&service(manager), &spec, Path::new("/home/me")).expect("a file");
+        let comments_hold_no_double_dash = text.split("<!--").skip(1).all(|rest| {
+            !rest
+                .split_once("-->")
+                .map_or(rest, |(comment, _)| comment)
+                .contains("--")
+        });
+        assert_eq!(
+            (
+                PairWith::read(&text).expect("a record"),
+                comments_hold_no_double_dash
+            ),
+            (Some(pair_with.clone()), true),
+            "{manager:?}"
+        );
+    }
+}
+
+// Covers: pair pairs only with a bridge setup installed and recorded, and
+// tells each kind it cannot apart, since each needs another command: none
+// installed, one saved by hand, one an earlier setup wrote without the
+// record.
+// Owner: bridge service file (pure).
+#[test]
+fn pair_finds_where_clients_reach_the_installed_bridge() {
+    let spec = spec("/usr/bin/rho", &[]);
+    let text = render(
+        &service(ServiceManager::Systemd),
+        &spec,
+        Path::new("/home/me"),
+    )
+    .expect("a unit");
+    let unrecorded: String = text
+        .lines()
+        .filter(|line| !line.contains("rho-bridge-pair"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let pairs = |installed: Installed| {
+        installed.pair_with().map_err(|error| {
+            *error
+                .downcast_ref::<Unpairable>()
+                .unwrap_or_else(|| panic!("not an Unpairable: {error:#}"))
+        })
+    };
+    assert_eq!(
+        [
+            pairs(Installed::BySetup(text)),
+            pairs(Installed::Absent),
+            pairs(Installed::ByHand),
+            pairs(Installed::BySetup(unrecorded)),
+        ],
+        [
+            Ok(spec.pair_with.clone()),
+            Err(Unpairable::NotInstalled),
+            Err(Unpairable::ByHand),
+            Err(Unpairable::Unrecorded),
+        ]
     );
 }

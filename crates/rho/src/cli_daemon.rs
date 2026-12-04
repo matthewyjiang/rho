@@ -103,6 +103,18 @@ pub enum DaemonBridgeCommand {
     /// unless --http or --url says otherwise. Running it again rotates the
     /// token and prints a new pairing string; the old one stops working.
     Setup(BridgeSetupArgs),
+    /// Pair another device with the bridge setup installed: give it token
+    /// NAME and print a pairing string for it, once. Leaves the service as
+    /// it is.
+    ///
+    /// Use one name per device. Pairing a name again rotates its token, so
+    /// the device it paired before stops reaching the bridge.
+    Pair {
+        /// The device's token name, which `rho daemon token list` shows and
+        /// `rho daemon token revoke` unpairs.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
     /// Stop and delete the bridge's service, and revoke its token.
     Remove {
         /// The token to revoke.
@@ -128,7 +140,7 @@ pub struct BridgeSetupArgs {
     #[arg(long, value_name = "HOST")]
     pub allow_host: Vec<String>,
     /// The token the pairing string carries, which `rho daemon token list`
-    /// shows. Pair a second client under another name.
+    /// shows. Pair more devices with `rho daemon bridge pair`.
     #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
     pub token: String,
 }

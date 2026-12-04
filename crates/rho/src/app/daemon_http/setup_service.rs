@@ -5,10 +5,13 @@
 
 use std::{
     fmt::Write as _,
+    net::SocketAddr,
     path::{Path, PathBuf},
 };
 
 use anyhow::Context as _;
+use rho_protocol::BridgeUrl;
+use serde::{Deserialize, Serialize};
 
 use crate::daemon::{ServiceFiles, ServiceManager};
 
@@ -17,18 +20,119 @@ use crate::daemon::{ServiceFiles, ServiceManager};
 const WRITTEN_BY_SETUP: &str =
     "Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.";
 
-/// Whether `text`, a saved service file, is one setup wrote.
-pub(super) fn written_by_setup(text: &str) -> bool {
-    text.contains(WRITTEN_BY_SETUP)
+/// What is saved under the bridge's service name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Installed {
+    Absent,
+    /// A file setup did not write, which setup, pair and remove leave alone.
+    ByHand,
+    /// The file setup wrote, as saved.
+    BySetup(String),
+}
+
+impl Installed {
+    /// What is saved at `service`'s definition. A file that cannot be read
+    /// is an error, not an absent one.
+    pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
+        match std::fs::read_to_string(&service.definition) {
+            Ok(text) if text.contains(WRITTEN_BY_SETUP) => Ok(Self::BySetup(text)),
+            Ok(_) => Ok(Self::ByHand),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::Absent),
+            Err(error) => Err(error)
+                .with_context(|| format!("could not read {}", service.definition.display())),
+        }
+    }
+
+    /// Where `rho daemon bridge pair` pairs with the bridge: refused, as an
+    /// [`Unpairable`], unless setup installed it and recorded where.
+    pub(super) fn pair_with(&self) -> anyhow::Result<PairWith> {
+        match self {
+            Self::Absent => Err(Unpairable::NotInstalled.into()),
+            Self::ByHand => Err(Unpairable::ByHand.into()),
+            Self::BySetup(text) => Ok(PairWith::read(text)?.ok_or(Unpairable::Unrecorded)?),
+        }
+    }
+}
+
+/// Why `rho daemon bridge pair` cannot pair with what is installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum Unpairable {
+    #[error("no bridge is installed; set one up with `rho daemon bridge setup`")]
+    NotInstalled,
+    #[error(
+        "the bridge's service was saved by hand, so pair cannot tell where clients reach it; pair by hand with `rho daemon token rotate <name>`"
+    )]
+    ByHand,
+    #[error(
+        "the bridge was set up by an earlier rho, which did not record where clients reach it; run `rho daemon bridge setup` again"
+    )]
+    Unrecorded,
+}
+
+/// Where a client pairs with the bridge setup installed, and where the
+/// bridge listens, so `rho daemon bridge pair` can check it accepts a new
+/// token. Setup records it in the service file, which pair reads it from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PairWith {
+    pub(super) url: BridgeUrl,
+    pub(super) listen: SocketAddr,
+}
+
+/// What starts the comment that holds a [`PairWith`].
+const PAIR_WITH: &str = "rho-bridge-pair ";
+
+/// A [`PairWith`] as its comment holds it.
+#[derive(Serialize, Deserialize)]
+struct PairWithRecord {
+    url: String,
+    listen: SocketAddr,
+}
+
+impl PairWith {
+    /// The comment's text: JSON with every `-` escaped, so an XML comment,
+    /// which may not hold `--`, can carry any address.
+    fn record(&self) -> String {
+        let record = PairWithRecord {
+            url: self.url.to_string(),
+            listen: self.listen,
+        };
+        let json = serde_json::to_string(&record).expect("strings and an address encode");
+        // Only strings hold a `-`: the record has no numbers.
+        format!("{PAIR_WITH}{}", json.replace('-', "\\u002d"))
+    }
+
+    /// What setup recorded in `text`, a service file it wrote; `None` for
+    /// one written before setup recorded it.
+    pub(super) fn read(text: &str) -> anyhow::Result<Option<Self>> {
+        let Some(json) = text.lines().find_map(|line| {
+            let line = line.trim();
+            let comment = line
+                .strip_prefix('#')
+                .or_else(|| line.strip_prefix("<!--")?.strip_suffix("-->"))?;
+            comment.trim().strip_prefix(PAIR_WITH)
+        }) else {
+            return Ok(None);
+        };
+        let record: PairWithRecord = serde_json::from_str(json)
+            .context("the bridge's service file has a damaged pairing record")?;
+        Ok(Some(Self {
+            url: record
+                .url
+                .parse()
+                .context("the bridge's service file has a damaged pairing record")?,
+            listen: record.listen,
+        }))
+    }
 }
 
 /// What the service runs: the `rho` program, its arguments, and the
-/// variables it runs with.
+/// variables it runs with, and where clients pair with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ServiceSpec {
     pub(super) program: PathBuf,
     pub(super) args: Vec<String>,
     pub(super) environment: Vec<(String, String)>,
+    pub(super) pair_with: PairWith,
 }
 
 /// The text of `service`'s definition file, which runs `spec`.
@@ -76,11 +180,13 @@ fn systemd_unit(spec: &ServiceSpec) -> anyhow::Result<String> {
         .collect();
     let mut unit = format!(
         "# {WRITTEN_BY_SETUP}\n\
+         # {}\n\
          [Unit]\n\
          Description=rho daemon HTTP WebSocket bridge\n\
          After=network.target\n\
          \n\
          [Service]\n",
+        spec.pair_with.record()
     );
     let _ = writeln!(unit, "ExecStart={}", exec.join(" "));
     for (name, value) in &spec.environment {
@@ -127,8 +233,10 @@ fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <!-- {WRITTEN_BY_SETUP} -->\n\
+         <!-- {} -->\n\
          <plist version=\"1.0\">\n\
          <dict>\n",
+        spec.pair_with.record()
     );
     let _ = writeln!(plist, "  <key>Label</key>\n  <string>{label}</string>");
     plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
