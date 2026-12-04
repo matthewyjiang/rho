@@ -3239,6 +3239,7 @@ async fn an_approval_waits_for_any_client_to_answer() {
                 timeout: None,
                 asker: rho_protocol::InputAsker::Turn,
                 subagent: None,
+                told_starter: false,
             }],
             JobState::WaitingForInput,
             Ok(()),

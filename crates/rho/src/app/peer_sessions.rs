@@ -387,7 +387,8 @@ impl PeerNotice {
                 state: "waiting_for_input",
                 said: format!(
                     ", for an answer to \"{}\" (input request {request}; it may have been \
-                     answered since)",
+                     answered since; if you don't answer it this turn, it goes to the \
+                     user)",
                     detail_line(ask)
                 ),
                 label: "Waiting for an answer",

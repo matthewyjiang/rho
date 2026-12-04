@@ -549,6 +549,9 @@ impl LoadedSession {
         if let Some((owed, end)) = told {
             owed.tell_ended(self.feed.name(), end);
         }
+        // Whatever this turn left unanswered of the questions the sessions
+        // it started told it of is the person's now.
+        self.peer_wake.return_told();
         self.report_activity();
     }
 

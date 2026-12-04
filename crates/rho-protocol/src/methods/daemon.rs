@@ -302,6 +302,10 @@ pub enum DaemonFeature {
     /// [`super::FORGE_STATUS`]. A daemon that does not name it answers them
     /// with [`crate::ErrorCode::MethodNotFound`].
     HostForge,
+    /// It marks a question it gave the session that started the asking
+    /// one, which may answer it, with [`super::InputRequest::told_starter`].
+    /// An earlier daemon leaves every request a person's.
+    ToldStarter,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

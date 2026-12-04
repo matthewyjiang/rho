@@ -27,6 +27,7 @@ fn approve(id: u64, operation: Operation, reason: &str) -> InputRequest {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     }
 }
 
@@ -67,6 +68,7 @@ fn question(id: u64, default: Option<&str>) -> InputRequest {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     }
 }
 
@@ -361,6 +363,7 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     };
     let mut console = Console::new(Vec::new());
     console

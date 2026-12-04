@@ -66,6 +66,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             timeout: None,
             asker: InputAsker::Subagent,
             subagent: None,
+            told_starter: false,
         }],
         ..live(Some(9_000))
     };

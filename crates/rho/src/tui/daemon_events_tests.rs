@@ -844,6 +844,7 @@ fn approval(id: u64) -> InputRequest {
         timeout: None,
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     }
 }
 
@@ -882,6 +883,7 @@ fn timed_question(id: u64) -> InputRequest {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     }
 }
 

@@ -87,6 +87,27 @@ pub struct InputRequest {
     /// `asker` is [`InputAsker::Subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<super::SubagentRef>,
+    /// Whether the daemon gave this question to the session that started
+    /// the asking one's turn, which may answer it
+    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as
+    /// asking that session ([`super::JobSummary::parent`]) rather than as
+    /// needing the user, still answerable. Once a turn of that session ends
+    /// with the question still open, or that session is deleted, the
+    /// question is the person's again: [`super::JOB_LIST`] lists it with
+    /// this cleared, though no event tells attached clients. Absent when it
+    /// was not told, and from a daemon without
+    /// [`super::DaemonFeature::ToldStarter`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told_starter: bool,
+}
+
+impl InputRequest {
+    /// Whether the request is a person's to answer, so a client asks for
+    /// their attention: any but a question the daemon gave the starting
+    /// session ([`Self::told_starter`]).
+    pub fn for_person(&self) -> bool {
+        !self.told_starter
+    }
 }
 
 /// Who waits on an input request, which says what ends it unanswered.

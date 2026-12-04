@@ -98,6 +98,7 @@ fn a_requests_subagent_is_optional_on_the_wire() {
         timeout: None,
         asker,
         subagent,
+        told_starter: false,
     };
     let question = serde_json::to_value(Ask::Question(ask(None))).unwrap();
     let cases = [
@@ -124,5 +125,34 @@ fn a_requests_subagent_is_optional_on_the_wire() {
             serde_json::from_value::<InputRequest>(wire).unwrap(),
             request
         );
+    }
+}
+
+// Covers: a question the daemon gave the starting session says so, and is
+// not a person's; one it did not, as every request from a daemon that
+// predates the field, leaves it out and is.
+// Owner: protocol input requests
+#[test]
+fn a_question_told_to_its_starter_is_not_a_persons() {
+    let question = serde_json::to_value(Ask::Question(ask(None))).unwrap();
+    for (told_starter, wire) in [
+        (
+            true,
+            json!({"id": 4, "ask": question, "told_starter": true}),
+        ),
+        (false, json!({"id": 4, "ask": question})),
+    ] {
+        let request = InputRequest {
+            id: InputRequestId(4),
+            ask: Ask::Question(ask(None)),
+            tool_call: None,
+            timeout: None,
+            asker: InputAsker::Turn,
+            subagent: None,
+            told_starter,
+        };
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        let read = serde_json::from_value::<InputRequest>(wire).unwrap();
+        assert_eq!((read.for_person(), read), (!told_starter, request));
     }
 }

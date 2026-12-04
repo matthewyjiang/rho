@@ -185,6 +185,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::SteerAttachments,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SystemPrompts,
+        DaemonFeature::ToldStarter,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);

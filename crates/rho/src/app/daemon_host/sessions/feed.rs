@@ -650,6 +650,15 @@ impl Feed {
         state.title.clone().or_else(|| state.first_message.clone())
     }
 
+    /// Gives the person back each open question the session's starter was
+    /// told of: its `told_starter` clears. No event says so; `rho/job/list`
+    /// and a client that attaches later read it.
+    pub(super) fn return_told_questions(&self) {
+        for request in self.state().inputs.values_mut() {
+            request.told_starter = false;
+        }
+    }
+
     /// What `rho/job/list` reports of the session's job from its stream.
     pub(super) fn live(&self) -> wire::JobLive {
         let state = self.state();

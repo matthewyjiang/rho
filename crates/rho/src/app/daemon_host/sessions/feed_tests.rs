@@ -720,6 +720,7 @@ fn an_attach_reports_open_requests_as_they_stand() {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
     };
     let feed = idle_feed();
     feed.publish([
