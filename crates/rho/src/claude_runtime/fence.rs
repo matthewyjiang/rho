@@ -371,6 +371,14 @@ pub(crate) fn allowed_tool_entries(tools: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `tools`, a definition's declared ones, include Claude's subagent
+/// tools.
+pub(crate) fn declares_nested_agents(tools: &[String]) -> bool {
+    tools
+        .iter()
+        .any(|tool| is_nested_agent_tool(tool_base_name(tool)))
+}
+
 fn is_nested_agent_tool(base: &str) -> bool {
     NESTED_AGENT_TOOLS
         .iter()

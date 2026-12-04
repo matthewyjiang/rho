@@ -141,6 +141,9 @@ pub(crate) enum ChildEvent {
     },
     /// One event of the run's session, as the daemon protocol's.
     Session(WireEvent),
+    /// The run's agent started a child on its own, a run of its own the
+    /// observer lists as the run's child (see `app::runtime_children`).
+    RuntimeChild(Box<StartedSubagent>),
 }
 
 /// Where a child run sends its [`ChildEvent`]s. Unbounded: the observer

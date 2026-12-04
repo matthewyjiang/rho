@@ -286,6 +286,10 @@ impl ChildObserver for ChildJobs {
             stream: self
                 .feeds
                 .list(session.id().clone(), workspace, &record.state),
+            children: Self {
+                parent: job.clone(),
+                ..self.clone()
+            },
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");
@@ -329,6 +333,9 @@ struct Followed {
     /// What the run's child tells; `None` once the child let go of it.
     events: Option<ChildEvents>,
     stream: ChildStream,
+    /// Records the children the run's agent starts on its own as the run
+    /// job's.
+    children: ChildJobs,
 }
 
 impl Followed {
@@ -367,6 +374,7 @@ impl Followed {
                 self.show_status(status);
             }
             ChildEvent::Session(event) => self.stream.publish([event]),
+            ChildEvent::RuntimeChild(started) => self.children.subagent_started(*started),
         }
     }
 

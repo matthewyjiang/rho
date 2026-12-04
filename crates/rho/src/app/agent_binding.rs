@@ -166,6 +166,18 @@ impl BoundAgent {
         &self.definition
     }
 
+    /// Whether the definition declares Claude's own subagent tools (`Task`
+    /// or `Agent`), which a run that records the subagents they start turns
+    /// on, under the Claude fence. No other runtime has them.
+    pub(crate) fn declares_nested_agents(&self) -> bool {
+        match &self.runtime {
+            BoundRuntime::ClaudeCli { tools, .. } => {
+                crate::claude_runtime::fence::declares_nested_agents(tools)
+            }
+            BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => false,
+        }
+    }
+
     pub(crate) fn runtime(&self) -> &BoundRuntime {
         &self.runtime
     }
