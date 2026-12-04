@@ -14,9 +14,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     frame_channel, methods, BuildId, Client, ClientEnvironment, ClientHello, ClientInfo,
     CredentialStoreKind, CredentialStoreStatus, DaemonInfo, DaemonNotification, DaemonStatus,
-    DetachReason, JobListResponse, JobState, ModelChoice, ModelOptions, ModelRef, PermissionMode,
-    PermissionModeOptions, ProtocolVersion, Replay, RestartCost, RpcError, Seq, Service,
-    SessionAttachParams, SessionAttachResponse, SessionEvent, SessionId, SessionNewParams,
+    DetachReason, HandshakeOptions, JobListResponse, JobState, ModelChoice, ModelOptions, ModelRef,
+    PermissionMode, PermissionModeOptions, ProtocolVersion, Replay, RestartCost, RpcError, Seq,
+    Service, SessionAttachParams, SessionAttachResponse, SessionEvent, SessionId, SessionNewParams,
     SessionNewResponse, SessionOptions, SettingsService, StatusParams, StoreSelectedBy, StreamId,
     Subscription, PROTOCOL_VERSION,
 };
@@ -311,31 +311,53 @@ fn authorized_request(
     request
 }
 
-/// Connects a `rho_protocol::Client` over WebSocket `request`. The returned
-/// task ends with the close frame the server sent, if any.
+/// How the server's side of a WebSocket ended, and how many binary frames
+/// it sent: the daemon's compressed stream, once its hello answer named a
+/// codec.
+struct Pumped {
+    close: Option<CloseFrame>,
+    binary_frames: usize,
+}
+
+/// Connects a `rho_protocol::Client` over WebSocket `request`, asking the
+/// daemon for what `options` name. The returned task ends once the server's
+/// side does.
 async fn connect_client(
     request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    options: HandshakeOptions,
 ) -> (
     Client,
     rho_protocol::Notifications,
-    tokio::task::JoinHandle<Option<CloseFrame>>,
+    tokio::task::JoinHandle<Pumped>,
 ) {
     let (ws, _) = connect_async(request).await.unwrap();
     let (mut ws_sink, mut ws_stream) = ws.split();
     let (frame_stream, incoming, mut outgoing) = frame_channel();
     let pump_in = tokio::spawn(async move {
+        let mut binary_frames = 0;
         while let Some(Ok(message)) = ws_stream.next().await {
-            match message {
-                WsMessage::Text(text) => {
-                    if incoming.send(text.to_string()).is_err() {
-                        return None;
+            let delivered = match message {
+                WsMessage::Text(text) => incoming.send(text.to_string()),
+                WsMessage::Binary(payload) => {
+                    binary_frames += 1;
+                    incoming.send_binary(payload.to_vec())
+                }
+                WsMessage::Close(close) => {
+                    return Pumped {
+                        close,
+                        binary_frames,
                     }
                 }
-                WsMessage::Close(frame) => return frame,
-                _ => {}
+                _ => Ok(()),
+            };
+            if delivered.is_err() {
+                break;
             }
         }
-        None
+        Pumped {
+            close: None,
+            binary_frames,
+        }
     });
     tokio::spawn(async move {
         while let Some(frame) = outgoing.recv().await {
@@ -349,7 +371,10 @@ async fn connect_client(
         name: "ws-test".to_owned(),
         version: "0.1.0".to_owned(),
     });
-    let (client, notifications, hello) = Client::handshake(frame_stream, hello).await.unwrap();
+    let (client, notifications, hello) =
+        Client::handshake_with_options(frame_stream, hello, options)
+            .await
+            .unwrap();
     assert_eq!(hello.daemon.pid, 4242);
     (client, notifications, pump_in)
 }
@@ -457,17 +482,27 @@ async fn http_guards_enforce_auth_host_origin_and_upgrade_rules() {
 
 // Covers: a real rho_protocol::Client completes rho/hello, calls RPCs (with
 // host environment overlay), and receives live rho/session/event notifications
-// over WebSocket via rho_protocol::frame_channel().
+// over WebSocket via rho_protocol::frame_channel(), plain or, when it offers
+// zstd, reading the daemon's compressed stream from binary frames.
 // Owner: daemon_http server + bridge + rho-protocol frame_stream.
 #[tokio::test]
 async fn rho_protocol_client_runs_rpc_and_notifications_over_websocket() {
+    for (options, compressed) in [
+        (HandshakeOptions::default(), false),
+        (HandshakeOptions::compressed(), true),
+    ] {
+        runs_rpc_and_notifications_over_websocket(options, compressed).await;
+    }
+}
+
+async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions, compressed: bool) {
     let harness = TestHarness::start().await;
     let mut request = authorized_request(harness.addr, &harness.secret);
     request.headers_mut().insert(
         header::ORIGIN,
         HeaderValue::from_static("https://ui.example.com"),
     );
-    let (client, mut notifications, pump_in) = connect_client(request).await;
+    let (client, mut notifications, pump_in) = connect_client(request, options).await;
 
     let status = client
         .request::<methods::Status>(&StatusParams {})
@@ -530,7 +565,8 @@ async fn rho_protocol_client_runs_rpc_and_notifications_over_websocket() {
     }
 
     drop(client);
-    let _ = pump_in.await;
+    let pumped = pump_in.await.unwrap();
+    assert_eq!(pumped.binary_frames > 0, compressed);
     harness.stop().await;
 }
 
@@ -548,12 +584,13 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
             tokens.rotate("kept").unwrap(),
         )
     };
+    let plain = HandshakeOptions::default;
     let (revoked, _notifications, revoked_closed) =
-        connect_client(authorized_request(harness.addr, &harness.secret)).await;
+        connect_client(authorized_request(harness.addr, &harness.secret), plain()).await;
     let (rotated, _rotated_notifications, rotated_closed) =
-        connect_client(authorized_request(harness.addr, &rotated_secret)).await;
+        connect_client(authorized_request(harness.addr, &rotated_secret), plain()).await;
     let (kept, _kept_notifications, _) =
-        connect_client(authorized_request(harness.addr, &kept_secret)).await;
+        connect_client(authorized_request(harness.addr, &kept_secret), plain()).await;
     // A round trip each: every relay now waits on the token set's changes.
     for client in [&revoked, &rotated, &kept] {
         client
@@ -571,7 +608,7 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
 
     for closed in [revoked_closed, rotated_closed] {
         assert_eq!(
-            closed.await.unwrap().map(|frame| frame.code),
+            closed.await.unwrap().close.map(|frame| frame.code),
             Some(CloseCode::Policy)
         );
     }
@@ -739,7 +776,11 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         }
     });
 
-    let (client, _notifications, closed) = connect_client(authorized_request(addr, &secret)).await;
+    let (client, _notifications, closed) = connect_client(
+        authorized_request(addr, &secret),
+        HandshakeOptions::default(),
+    )
+    .await;
     let created = tokio::spawn(async move {
         client
             .request::<methods::SessionNew>(&session_new_params(ClientEnvironment::default()))
@@ -763,7 +804,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         SessionId::new("sess-1")
     );
     assert_eq!(
-        closed.await.unwrap().map(|frame| frame.code),
+        closed.await.unwrap().close.map(|frame| frame.code),
         Some(CloseCode::Away)
     );
     assert_eq!(settle.await, 0);
