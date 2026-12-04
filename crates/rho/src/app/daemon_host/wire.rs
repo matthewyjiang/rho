@@ -8,7 +8,7 @@ use rho_protocol as wire;
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
 use crate::app::{
     agent_concurrency::{Budget, QueuePlace},
-    subagent_pool::StartedBy,
+    subagent_pool::RunStarter,
 };
 
 /// A session id as the wire sends it.
@@ -241,15 +241,25 @@ fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole
         ) => Some(wire::ChildRole::Started),
         (
             JobSubject::Subagent {
-                started_by: StartedBy::Runtime,
+                started_by: RunStarter::Runtime,
                 ..
             },
             _,
         ) => Some(wire::ChildRole::Runtime),
-        (JobSubject::Subagent { .. }, ParentJob::Workflow) => Some(wire::ChildRole::WorkflowNode),
-        (JobSubject::Subagent { .. }, ParentJob::Forgotten | ParentJob::Agent) => {
-            Some(wire::ChildRole::Delegated)
-        }
+        (
+            JobSubject::Subagent {
+                started_by: RunStarter::Rho,
+                ..
+            },
+            ParentJob::Workflow,
+        ) => Some(wire::ChildRole::WorkflowNode),
+        (
+            JobSubject::Subagent {
+                started_by: RunStarter::Rho,
+                ..
+            },
+            ParentJob::Forgotten | ParentJob::Agent,
+        ) => Some(wire::ChildRole::Delegated),
     }
 }
 

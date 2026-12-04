@@ -38,6 +38,7 @@ impl RuntimeChildren for Recorded {
         self.started.lock().unwrap().push(child);
         Box::pin(std::future::ready(Ok(ChildRecord {
             output_file: dir.join("result.json"),
+            works_for: Some(ROOT.into()),
             identity: request(&dir, None).identity,
             status_tx: None,
             observer: None,
@@ -79,6 +80,10 @@ struct ChildRun {
     reply: Option<String>,
     /// The agent's session it names, which a resume would take.
     agent_session: Option<String>,
+    /// The session it works for.
+    works_for: Option<String>,
+    /// What it says it cost, which its root's counts already.
+    cost: Option<f64>,
     /// The calls it showed.
     calls: BTreeSet<String>,
     /// The text it recorded for its task, its notices, and how it ended.
@@ -95,6 +100,8 @@ fn child_run(dir: &Path) -> Option<ChildRun> {
             state,
             result,
             runtime_session_id,
+            parent_session_id,
+            total_cost_usd,
             ..
         },
         events,
@@ -123,6 +130,8 @@ fn child_run(dir: &Path) -> Option<ChildRun> {
         state,
         reply: result,
         agent_session: runtime_session_id,
+        works_for: parent_session_id,
+        cost: total_cost_usd,
         calls,
         shown,
     })
@@ -132,7 +141,8 @@ fn child_run(dir: &Path) -> Option<ChildRun> {
 // the task it got: what it says goes into its run, not the root's, and its
 // run ends as it goes idle, from its own state or its root's mirror of it
 // (cancelled, a stop), or stopped with a notice when the root's run ends
-// first. It names no session of the agent's to resume; the hand-back of its
+// first. It names the session it works for, no session of the agent's to
+// resume, and no cost, which its root's counts; the hand-back of its
 // reply starts nothing, and the root's turn ends as before, with its own reply.
 // Owner: v2 runtime children (acp_runtime/v2/children.rs).
 #[tokio::test]
@@ -183,6 +193,10 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                 json!({"sessionUpdate": "tool_call_update", "toolCallId": "toolu_c1", "name": "Bash", "title": "ls", "kind": "execute", "status": "in_progress"}),
             ),
             said(Some(CHILD), "pong"),
+            update(
+                Some(CHILD),
+                json!({"sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": {"amount": 0.25, "currency": "USD"}}),
+            ),
         ];
         turn.extend(ends);
         turn.extend([
@@ -245,6 +259,8 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
                     state,
                     reply: Some("pong".into()),
                     agent_session: None,
+                    works_for: Some(ROOT.into()),
+                    cost: None,
                     calls: BTreeSet::from(["toolu_c1".to_owned()]),
                     shown: [vec![AttachmentEvent::Prompt("Reply pong".into())], end].concat(),
                 }),

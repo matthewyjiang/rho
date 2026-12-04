@@ -86,7 +86,8 @@ fn unreadable_record_files_are_skipped() {
 // and not as the record's own `worktree`, which only a session job's
 // worktree is: one the daemon owns, prunes, and restores; and a run its
 // parent's agent runtime started loads back as one, so a restart keeps its
-// role.
+// role, while Rho's run, whose record leaves `started_by` out as records
+// before it did, loads back as Rho's.
 // Owner: daemon job store.
 #[test]
 fn a_subagent_runs_worktree_and_starter_load_back_as_its_own() {

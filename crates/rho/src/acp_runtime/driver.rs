@@ -70,6 +70,18 @@ impl DriverOutcome {
         }
     }
 
+    /// A run of a child the agent started on its own, ended as
+    /// `classification`: it names no session, since the child's
+    /// conversation is the agent's, which nobody resumes.
+    pub(super) fn of_child(classification: TurnClassification, renderer: &EventRenderer) -> Self {
+        Self {
+            classification,
+            session_id: None,
+            result_text: renderer.result_text().to_owned(),
+            turns: renderer.turns(),
+        }
+    }
+
     pub(super) fn stopped(renderer: &EventRenderer, session_id: Option<String>) -> Self {
         Self {
             classification: TurnClassification::Stopped,

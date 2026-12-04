@@ -14,31 +14,50 @@ use std::{path::PathBuf, sync::Arc};
 use rho_sdk::SessionId;
 use tokio::sync::{mpsc, watch};
 
+use super::AcpTurns;
 use crate::{
     acp_runtime::runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren, StartedChild},
     app::{
         agent_concurrency::QueueWatch,
-        subagent_pool::{ChildObserver, ExternalRun, RunSession, StartedBy, StartedSubagent},
+        session_runtime::SessionRole,
+        subagent_pool::{ChildObserver, ExternalRun, RunSession, RunStarter, StartedSubagent},
     },
-    cli_runtime::{CliPrompt, PromptBlock},
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
-    session::{SessionOrigin, SessionPersistence, SessionProvenance, SessionTarget},
+    session::SessionPersistence,
     subagent::{self, RunPlacement, RESULT_FILE_NAME},
 };
 
+/// What records the children the agent of `turns`'s session starts on its
+/// own in a turn in permission mode `mode`, as the session's subagents are;
+/// `None` where nothing hears of them. Built per turn: a turn runs in the
+/// mode and as the agent the session has as it starts.
+pub(super) fn for_turn(turns: &AcpTurns, mode: PermissionMode) -> Option<Arc<dyn RuntimeChildren>> {
+    Some(Arc::new(SessionChildren {
+        observer: turns.children.clone()?,
+        placement: RunPlacement::for_parent_session(
+            turns.id.to_string(),
+            turns.file.subagents_dir(),
+        ),
+        session: turns.id.clone(),
+        workspace: turns.workspace.clone(),
+        identity: turns.agent.agent().artifact_identity(),
+        mode,
+    }))
+}
+
 /// Records the children the agent of one turn of a session starts.
-pub(super) struct SessionChildren {
+struct SessionChildren {
     /// Hears of each child, as of the session's subagents.
-    pub(super) observer: Arc<dyn ChildObserver>,
-    /// The session, and the folder its subagents' runs go in.
-    pub(super) placement: RunPlacement,
-    pub(super) session: SessionId,
-    pub(super) workspace: PathBuf,
+    observer: Arc<dyn ChildObserver>,
+    /// The folder the session's subagents' runs go in.
+    placement: RunPlacement,
+    session: SessionId,
+    workspace: PathBuf,
     /// What the session's agent runs as, and in which permission mode: a
     /// child runs as its parent does.
-    pub(super) identity: RunArtifactIdentity,
-    pub(super) mode: PermissionMode,
+    identity: RunArtifactIdentity,
+    mode: PermissionMode,
 }
 
 impl RuntimeChildren for SessionChildren {
@@ -70,27 +89,25 @@ impl SessionChildren {
         let output_file = directory.join(RESULT_FILE_NAME);
         let shown_as = SessionId::new();
         let (events, followed) = mpsc::unbounded_channel();
-        let prompt = prompt_text(&task);
+        let prompt = task.text_content();
+        let role = SessionRole::Subagent {
+            parent: self.session.clone(),
+            parent_workspace: Some(self.workspace.clone()),
+        };
         let observer = ExternalRun {
             events,
             session: shown_as.clone(),
             cwd: self.workspace.clone(),
-            provenance: SessionProvenance {
-                origin: SessionOrigin::Subagent,
-                parent: Some(SessionTarget::new(
-                    self.session.to_string(),
-                    self.workspace.clone(),
-                )),
-                started_by: None,
-            },
+            provenance: role.provenance(),
             run: run.clone(),
             status: output_file.clone(),
             prompt: prompt.clone(),
             persistence: SessionPersistence::Ephemeral,
         }
         .observer(&self.identity, self.mode);
+        let works_for = Some(self.session.to_string());
         let mut status = self.identity.starting_status();
-        status.parent_session_id = self.placement.parent_session_id().map(str::to_owned);
+        status.parent_session_id.clone_from(&works_for);
         let (status_tx, status_rx) = watch::channel(status);
         // Until the run is titled, it shows as what the agent calls it.
         let shown = title
@@ -104,25 +121,14 @@ impl SessionChildren {
             queue: QueueWatch::default(),
             events: Some(followed),
             task: shown,
-            started_by: StartedBy::Runtime,
+            started_by: RunStarter::Runtime,
         });
         ChildRecord {
             output_file,
+            works_for,
             identity: self.identity.clone(),
             status_tx: Some(status_tx),
             observer: Some(observer),
         }
     }
-}
-
-/// The text of a child's task, as its session records its prompt.
-fn prompt_text(task: &CliPrompt) -> String {
-    task.blocks()
-        .iter()
-        .filter_map(|block| match block {
-            PromptBlock::Text { text } => Some(text.as_str()),
-            PromptBlock::Image { .. } => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }

@@ -12,7 +12,9 @@
 //! host only shows it (`rho_protocol::ChildRole::Runtime`). Over ACP v1 an
 //! agent reports no children.
 
-use std::{future::Future, path::PathBuf, pin::Pin};
+use std::path::PathBuf;
+
+use futures_util::future::BoxFuture;
 
 use tokio::sync::watch;
 
@@ -35,8 +37,7 @@ pub(crate) trait RuntimeChildren: Send + Sync {
 }
 
 /// What [`RuntimeChildren::started`] answers.
-pub(crate) type StartedChild<'a> =
-    Pin<Box<dyn Future<Output = Result<ChildRecord, String>> + Send + 'a>>;
+pub(crate) type StartedChild<'a> = BoxFuture<'a, Result<ChildRecord, String>>;
 
 /// A child the agent started, as it got its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +60,9 @@ pub(crate) struct RuntimeChild {
 /// conversation is the agent's, which nobody resumes.
 pub(crate) struct ChildRecord {
     pub(crate) output_file: PathBuf,
+    /// The session the run works for, which its status names, as a
+    /// subagent's does, so deleting that session deletes the run.
+    pub(crate) works_for: Option<String>,
     pub(crate) identity: RunArtifactIdentity,
     pub(crate) status_tx: Option<watch::Sender<RunStatus>>,
     pub(crate) observer: Option<Box<dyn RunObserver>>,

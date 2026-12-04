@@ -21,7 +21,11 @@ use std::{
     path::Path,
 };
 
-use agent_client_protocol::{schema::MaybeUndefined, v1::schema::ToolCallId, v2::schema as v2};
+use agent_client_protocol::{
+    schema::MaybeUndefined,
+    v1::schema::{self as v1, ToolCallId},
+    v2::schema as v2,
+};
 use tokio::task::JoinHandle;
 
 use super::{
@@ -35,6 +39,7 @@ use crate::{
         driver::{render, DriverOutcome},
         runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren},
         session::{run_ended, settle},
+        turn::TurnClassification,
     },
     cli_runtime::{
         agent_event::{render::EventRenderer, AgentEvent},
@@ -142,11 +147,12 @@ impl<'a> Children<'a> {
             .map_err(|error| format!("acp: could not record a subagent's run: {error}"))?;
         let ChildRecord {
             output_file,
+            works_for,
             identity,
             status_tx,
             observer,
         } = record;
-        // A child's usage is its root's, whose run reports rate limits.
+        // A child's rate limits are its root's, whose run reports them.
         let mut sink = StatusSink::new(
             output_file,
             &identity,
@@ -159,6 +165,7 @@ impl<'a> Children<'a> {
         if let Some(observer) = observer {
             sink.observed_by(observer);
         }
+        sink.works_for(works_for);
         sink.mark_running();
         child.run = Some(ChildRun {
             sink,
@@ -188,6 +195,10 @@ impl<'a> Children<'a> {
             None => return,
             Some(Ok(mut update)) => {
                 mark_rejected(&mut update, rejected);
+                // A child's spend is its root's, which counts it.
+                if let v1::SessionUpdate::UsageUpdate(usage) = &mut update {
+                    usage.cost = None;
+                }
                 update.into()
             }
             Some(Err(source)) => AgentEvent::Notice(source.to_string()),
@@ -207,7 +218,7 @@ impl<'a> Children<'a> {
                     AgentEvent::Notice(OUTLIVED.into()),
                 );
                 run_ended(&mut run.renderer, &mut run.sink);
-                let outcome = DriverOutcome::stopped(&run.renderer, /*session_id*/ None);
+                let outcome = DriverOutcome::of_child(TurnClassification::Stopped, &run.renderer);
                 settle(run.sink, Ok(outcome)).await;
             }
         }
@@ -242,10 +253,7 @@ impl<'a> Children<'a> {
             AgentEvent::TurnEnded(end.reason),
         );
         run_ended(&mut run.renderer, &mut run.sink);
-        let outcome = DriverOutcome {
-            classification: end.classification,
-            ..DriverOutcome::stopped(&run.renderer, /*session_id*/ None)
-        };
+        let outcome = DriverOutcome::of_child(end.classification, &run.renderer);
         self.ending
             .push(tokio::spawn(settle(run.sink, Ok(outcome))));
     }

@@ -18,7 +18,9 @@ fn shape(system_prompt: PromptPolicy, persistence: SessionPersistence) -> Claude
 // Covers: a delegated run carries identity, the turn cap, tools, the settings fence,
 // and the extended system prompt in `session/new` `_meta`, under the mode the
 // fence picked; Claude's own subagent tools are on only in a run that records
-// the subagents they start. Owner: Claude ACP policy (the whole session contract).
+// the subagents they start, and not where loaded settings could define a
+// subagent looser than an unattended Plan run. Owner: Claude ACP policy (the
+// whole session contract).
 #[test]
 fn delegated_session_carries_identity_and_fence_in_meta() {
     let options = |nested: Value| {
@@ -38,40 +40,49 @@ fn delegated_session_carries_identity_and_fence_in_meta() {
         }
         options
     };
+    let off = options(json!({"disallowedTools": ["Task", "Agent"]}));
+    let on = options(json!({"tools": ["Read", "Bash", "Task", "Agent"]}));
     let cases = [
         (
+            PermissionMode::Bypass,
             NestedAgents::Off,
-            options(json!({"disallowedTools": ["Task", "Agent"]})),
+            "bypassPermissions",
+            off.clone(),
         ),
         (
+            PermissionMode::Bypass,
             NestedAgents::Recorded,
-            options(json!({"tools": ["Read", "Bash", "Task", "Agent"]})),
+            "bypassPermissions",
+            on,
         ),
+        (PermissionMode::Plan, NestedAgents::Recorded, "plan", off),
     ];
     let dir = tempfile::tempdir().unwrap();
-    let policy = ClaudeAcpPolicy::delegated(
-        shape(
-            PromptPolicy::Extend("be brief".into()),
-            SessionPersistence::Keep,
-        ),
-        PermissionMode::Bypass,
-        /*inherit_claude_config*/ false,
-        Attendance::Unattended,
-        dir.path().into(),
-        None,
-    );
-    assert_eq!(
-        policy.session_mode(),
-        Some(SessionModeId::new("bypassPermissions"))
-    );
-    for (nested, options) in cases {
+    for (mode, nested, claude_mode, options) in cases {
+        let policy = ClaudeAcpPolicy::delegated(
+            shape(
+                PromptPolicy::Extend("be brief".into()),
+                SessionPersistence::Keep,
+            ),
+            mode,
+            /*inherit_claude_config*/ false,
+            Attendance::Unattended,
+            dir.path().into(),
+            None,
+        );
         assert_eq!(
-            Value::Object(policy.session_meta(nested).unwrap()),
-            json!({
-                "systemPrompt": {"append": "be brief"},
-                "claudeCode": {"options": options},
-            }),
-            "{nested:?}"
+            (
+                policy.session_mode(),
+                Value::Object(policy.session_meta(nested).unwrap())
+            ),
+            (
+                Some(SessionModeId::new(claude_mode)),
+                json!({
+                    "systemPrompt": {"append": "be brief"},
+                    "claudeCode": {"options": options},
+                })
+            ),
+            "{mode:?} {nested:?}"
         );
     }
 }

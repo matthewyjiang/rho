@@ -132,9 +132,10 @@ impl ClaudeAcpPolicy {
         let shape = &self.shape;
         let mut options = Map::new();
         let mut tools = fence::tool_base_names(&shape.tools);
-        let nested_tools = match nested {
-            NestedAgents::Off => &[][..],
-            NestedAgents::Recorded => &fence::NESTED_AGENT_TOOLS[..],
+        // Claude's subagent tools: off, or on with the run recording them.
+        let (nested_tools, nested_off) = match fence.nested_agents(nested) {
+            NestedAgents::Off => (&[][..], Some(fence::NESTED_AGENT_TOOLS)),
+            NestedAgents::Recorded => (&fence::NESTED_AGENT_TOOLS[..], None),
         };
         for &added in fence.added_tools().iter().chain(nested_tools) {
             if !tools.iter().any(|tool| tool == added) {
@@ -149,8 +150,8 @@ impl ClaudeAcpPolicy {
         if !allowed.is_empty() {
             options.insert("allowedTools".into(), json!(allowed));
         }
-        if nested == NestedAgents::Off {
-            options.insert("disallowedTools".into(), json!(fence::NESTED_AGENT_TOOLS));
+        if let Some(off) = nested_off {
+            options.insert("disallowedTools".into(), json!(off));
         }
         options.insert("settingSources".into(), json!(fence.setting_sources()));
         options.insert("strictMcpConfig".into(), json!(true));

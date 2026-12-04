@@ -294,13 +294,14 @@ pub(crate) struct StartedSubagent {
     /// What the run shows as until it titles itself, from the moment it
     /// queues: its task's [`crate::title::placeholder`].
     pub(crate) task: Option<String>,
-    pub(crate) started_by: StartedBy,
+    /// Who started the run: Rho, or its parent's agent runtime.
+    pub(crate) started_by: RunStarter,
 }
 
 /// What started a subagent run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum StartedBy {
+pub(crate) enum RunStarter {
     /// Rho: the `agent` tool of its parent, or the workflow run it is an
     /// agent node of.
     #[default]
@@ -311,7 +312,9 @@ pub(crate) enum StartedBy {
     Runtime,
 }
 
-impl StartedBy {
+impl RunStarter {
+    /// Whether Rho started the run: what a job record that does not say
+    /// means.
     pub(crate) fn is_rho(&self) -> bool {
         *self == Self::Rho
     }
@@ -356,7 +359,7 @@ impl StartedSubagent {
             queue: handle.queue(),
             events,
             task,
-            started_by: StartedBy::Rho,
+            started_by: RunStarter::Rho,
         }
     }
 }

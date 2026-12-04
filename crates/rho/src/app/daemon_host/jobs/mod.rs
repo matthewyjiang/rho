@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::sessions::KeyDigest;
-use crate::{app::subagent_pool::StartedBy, caller_context::CallerContext, workflow::RunId};
+use crate::{app::subagent_pool::RunStarter, caller_context::CallerContext, workflow::RunId};
 
 mod registry;
 mod retention;
@@ -115,8 +115,8 @@ pub(super) enum JobSubject {
             skip_serializing_if = "Option::is_none"
         )]
         worktree: Option<rho_protocol::SessionWorktree>,
-        #[serde(default, skip_serializing_if = "StartedBy::is_rho")]
-        started_by: StartedBy,
+        #[serde(default, skip_serializing_if = "RunStarter::is_rho")]
+        started_by: RunStarter,
     },
     /// One drive of workflow run `workflow_run`, started by the session job
     /// that is its parent. The run's agent nodes are its subagent jobs.
@@ -334,7 +334,7 @@ impl JobRecord {
                 session,
                 run: Some(run),
                 worktree,
-                started_by: StartedBy::Rho,
+                started_by: RunStarter::Rho,
             },
             JobState::Queued,
             workspace,
@@ -344,8 +344,8 @@ impl JobRecord {
 
     /// A new job for run `run` of a child that the agent runtime of job
     /// `parent`'s session started on its own in `workspace`, recorded under
-    /// `session`. It takes no capacity of its own, its parent's turn has
-    /// it, so it is queued only until its run's first status.
+    /// `session`. It takes no capacity of its own (its parent's turn holds
+    /// it), so it is queued only until its run's first status.
     pub(super) fn new_runtime_child(
         parent: JobId,
         workspace: PathBuf,
@@ -358,7 +358,7 @@ impl JobRecord {
                 session,
                 run: Some(run),
                 worktree: None,
-                started_by: StartedBy::Runtime,
+                started_by: RunStarter::Runtime,
             },
             JobState::Queued,
             workspace,

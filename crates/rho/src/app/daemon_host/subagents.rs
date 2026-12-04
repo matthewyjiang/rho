@@ -49,7 +49,7 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{AgentConcurrency, QueuePlace, QueueWatch, QueuedRun},
         subagent_pool::{
-            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, StartedBy, StartedSubagent,
+            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, RunStarter, StartedSubagent,
             StartedWorkflow, SubagentPool, WorkflowEnd,
         },
     },
@@ -259,14 +259,14 @@ impl ChildObserver for ChildJobs {
         };
         let shown_as = session.as_ref().map(|session| session.id().clone());
         let started = match started_by {
-            StartedBy::Rho => JobRecord::new_subagent(
+            RunStarter::Rho => JobRecord::new_subagent(
                 self.parent.clone(),
                 workspace.clone(),
                 shown_as,
                 run_id.clone(),
                 worktree,
             ),
-            StartedBy::Runtime => JobRecord::new_runtime_child(
+            RunStarter::Runtime => JobRecord::new_runtime_child(
                 self.parent.clone(),
                 workspace.clone(),
                 shown_as,
