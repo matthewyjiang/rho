@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.11.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.10.0...rho-protocol-v1.11.0) (2026-12-04)
+
+
+### Features
+
+* **daemon:** mark a question given to the starting session, and give it only to one that may answer ([#2283](https://github.com/matthewyjiang/rho/issues/2283)) ([78f2f3c](https://github.com/matthewyjiang/rho/commit/78f2f3c81c3914802eb1c23cc08a16f5d07e084d))
+* **daemon:** relay the daemon's zstd stream over the WebSocket bridge ([#2287](https://github.com/matthewyjiang/rho/issues/2287)) ([499019f](https://github.com/matthewyjiang/rho/commit/499019f47188f72042a2c26c0b35accf1522aaea))
+* **daemon:** settle a session when its own branch's pull request merges ([#2282](https://github.com/matthewyjiang/rho/issues/2282)) ([53e5ff6](https://github.com/matthewyjiang/rho/commit/53e5ff68ab6ed53b0d35749f27410346825b567e))
+* **daemon:** stamp saved entries and resume an attach after one ([#2237](https://github.com/matthewyjiang/rho/issues/2237)) ([29d72cf](https://github.com/matthewyjiang/rho/commit/29d72cfc8995c1b93bc816eba0442742ce6673d7))
+* **daemon:** start sessions on the runtime a person chose for them ([#2273](https://github.com/matthewyjiang/rho/issues/2273)) ([db0c9a5](https://github.com/matthewyjiang/rho/commit/db0c9a5fc882ca0a73ac17ee6fc9017263aab47d))
+* **daemon:** update rho on the daemon's machine for a person's frontend ([#2250](https://github.com/matthewyjiang/rho/issues/2250)) ([bd48006](https://github.com/matthewyjiang/rho/commit/bd4800679ace26655ee51fb25bd2566c9159da1d))
+* **protocol:** add a child role for children the agent runtime started ([#2231](https://github.com/matthewyjiang/rho/issues/2231)) ([0c363f8](https://github.com/matthewyjiang/rho/commit/0c363f86c48c71307fbc559dedfe033f3fad6db2))
+* **protocol:** compress the daemon's stream with zstd ([#2260](https://github.com/matthewyjiang/rho/issues/2260)) ([9a4c702](https://github.com/matthewyjiang/rho/commit/9a4c7028a807db8180e991fadb0553a30e6648b7))
+* **protocol:** decode the daemon's zstd stream in a browser build ([#2289](https://github.com/matthewyjiang/rho/issues/2289)) ([ffa0bb5](https://github.com/matthewyjiang/rho/commit/ffa0bb5703825ef6a3d6be75a3e19fcaa4b0c5da))
+* **protocol:** fetch tool output on demand ([#2246](https://github.com/matthewyjiang/rho/issues/2246)) ([2a1b74f](https://github.com/matthewyjiang/rho/commit/2a1b74fb86b53964081334b12c9abe8eb4d60881))
+* **protocol:** let a person choose the runtime of the sessions a session starts ([#2264](https://github.com/matthewyjiang/rho/issues/2264)) ([8d0881e](https://github.com/matthewyjiang/rho/commit/8d0881e0e77b7409164844ec8d2740ab748b8a6a))
+* **protocol:** let a person's client size the browser it drives ([#2226](https://github.com/matthewyjiang/rho/issues/2226)) ([4c177be](https://github.com/matthewyjiang/rho/commit/4c177bedc19c5488f66012eb5f16439acec7cbfe))
+* **protocol:** let a steer carry pasted images and files ([#2259](https://github.com/matthewyjiang/rho/issues/2259)) ([cbc6561](https://github.com/matthewyjiang/rho/commit/cbc656175f3264fa876a400d7f9055c0324334b9))
+* **protocol:** name saved entries; resume and window an attach by them ([#2232](https://github.com/matthewyjiang/rho/issues/2232)) ([a8840aa](https://github.com/matthewyjiang/rho/commit/a8840aadcc085f0f0356c147bf67ece26ce52ac3))
+* **protocol:** negotiate zstd compression in the hello ([#2251](https://github.com/matthewyjiang/rho/issues/2251)) ([5f08334](https://github.com/matthewyjiang/rho/commit/5f0833401d3ced06a756ee117dc88a1079dbd963))
+* **protocol:** read and clone git repositories on the daemon's machine ([#2239](https://github.com/matthewyjiang/rho/issues/2239)) ([6976d17](https://github.com/matthewyjiang/rho/commit/6976d176095629027c235be09d83eb187a2bf0f3))
+* **protocol:** read and make files on the daemon's machine ([#2238](https://github.com/matthewyjiang/rho/issues/2238)) ([52265f6](https://github.com/matthewyjiang/rho/commit/52265f69beb3530742cd959aec6d1df95cccbef9))
+* **protocol:** read the daemon's machine through host calls and their streams ([#2233](https://github.com/matthewyjiang/rho/issues/2233)) ([5b1111d](https://github.com/matthewyjiang/rho/commit/5b1111d83d79b5a6648f1b74dc389bb074bef005))
+* **protocol:** update rho on the daemon's machine, also from a refused hello ([#2243](https://github.com/matthewyjiang/rho/issues/2243)) ([7d190c6](https://github.com/matthewyjiang/rho/commit/7d190c62d8572212ea0255f539cfbc1e905f1303))
+* **protocol:** use the forge CLI on the daemon's machine ([#2240](https://github.com/matthewyjiang/rho/issues/2240)) ([d0c2dea](https://github.com/matthewyjiang/rho/commit/d0c2deaef6a1900d5e5df6af0a2851c8b9bf2595))
+* **tui:** show a question the lead will answer as asking it, and give it to the user when it's theirs ([#2285](https://github.com/matthewyjiang/rho/issues/2285)) ([890acac](https://github.com/matthewyjiang/rho/commit/890acac6b17a469ea813a9e2cf711059326799cb))
+
+
+### Bug Fixes
+
+* **acp:** remember what each adapter said: v1-only adapters start once, image-less ones stop offering attachments ([#2276](https://github.com/matthewyjiang/rho/issues/2276)) ([1054c6f](https://github.com/matthewyjiang/rho/commit/1054c6fe8753162d3567ff46797a8f5fc3c8cbc5))
+* **daemon:** start a session's prompts and changes in the order the daemon read them ([#2291](https://github.com/matthewyjiang/rho/issues/2291)) ([d7dc215](https://github.com/matthewyjiang/rho/commit/d7dc2153fb41a332ee0561f808dcb99fff4afbb3))
+* **daemon:** title started sessions and subagents by their prompt's plain first line ([#2270](https://github.com/matthewyjiang/rho/issues/2270)) ([2e7ab47](https://github.com/matthewyjiang/rho/commit/2e7ab47522eb52e328c5b161787fa9f8b29bf309))
+
 ## [1.10.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.9.0...rho-protocol-v1.10.0) (2026-12-03)
 
 
