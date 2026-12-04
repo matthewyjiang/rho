@@ -17,9 +17,10 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        HostShellInputParams, HostShellInputResponse, HostShellOpenParams, HostShellOpenResponse,
-        HostShellResizeParams, HostShellResizeResponse, HostStreamId, ShellInputLimit,
-        HOST_SHELL_INPUT_MAX_BYTES, HOST_SHELL_OPEN,
+        HostShellForegroundParams, HostShellForegroundResponse, HostShellInputParams,
+        HostShellInputResponse, HostShellOpenParams, HostShellOpenResponse, HostShellResizeParams,
+        HostShellResizeResponse, HostStreamId, ShellInputLimit, HOST_SHELL_INPUT_MAX_BYTES,
+        HOST_SHELL_OPEN,
     },
     Caller, ClientEnvironment, ConnectionId, ErrorCode, RpcError, ShellService, StreamPacing,
 };
@@ -28,7 +29,7 @@ use super::machine::{absolute, blocking, failed, log_call, Machine};
 
 mod terminal;
 
-use terminal::{Ending, Input, InputFull, Spawn, Terminal};
+use terminal::{Ending, Handle, InputFull, Spawn, Terminal};
 
 impl ShellService for Machine {
     async fn open(
@@ -65,7 +66,7 @@ impl ShellService for Machine {
             columns: columns.get(),
             rows: rows.get(),
         };
-        let (terminal, input) = blocking(move || {
+        let (terminal, handle) = blocking(move || {
             if !spawn.folder.is_dir() {
                 anyhow::bail!("it isn't a folder");
             }
@@ -76,7 +77,7 @@ impl ShellService for Machine {
         let key = (caller.connection, shell.clone());
         self.shells()
             .lock()
-            .insert(key.clone(), Shell::Running(input));
+            .insert(key.clone(), Shell::Running(handle));
         let shells = self.shells().clone();
         tokio::spawn(async move {
             let ending = terminal.run(output).await;
@@ -100,8 +101,8 @@ impl ShellService for Machine {
                 format!("`data` isn't base64: {error}"),
             )
         })?;
-        if let Some(input) = self.shells().running(caller.connection, &params.shell)? {
-            input.write(bytes).map_err(input_full)?;
+        if let Some(shell) = self.shells().running(caller.connection, &params.shell)? {
+            shell.write(bytes).map_err(input_full)?;
         }
         Ok(HostShellInputResponse::default())
     }
@@ -111,10 +112,21 @@ impl ShellService for Machine {
         caller: &Caller,
         params: HostShellResizeParams,
     ) -> Result<HostShellResizeResponse, RpcError> {
-        if let Some(input) = self.shells().running(caller.connection, &params.shell)? {
-            input.resize(params.columns.get(), params.rows.get());
+        if let Some(shell) = self.shells().running(caller.connection, &params.shell)? {
+            shell.resize(params.columns.get(), params.rows.get());
         }
         Ok(HostShellResizeResponse::default())
+    }
+
+    fn foreground(
+        &self,
+        caller: &Caller,
+        params: HostShellForegroundParams,
+    ) -> Result<HostShellForegroundResponse, RpcError> {
+        let shell = self.shells().running(caller.connection, &params.shell)?;
+        Ok(HostShellForegroundResponse::new(
+            shell.and_then(|shell| shell.foreground()),
+        ))
     }
 }
 
@@ -172,7 +184,7 @@ fn input_full(InputFull { queued, asked }: InputFull) -> RpcError {
 pub(super) struct Shells(Arc<Mutex<HashMap<(ConnectionId, HostStreamId), Shell>>>);
 
 enum Shell {
-    Running(Input),
+    Running(Handle),
     /// It ended; the protocol has its input and resizes taken and ignored.
     Ended,
 }
@@ -184,7 +196,7 @@ impl Shells {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The input of `connection`'s running `shell`: `None` for one that
+    /// The handle of `connection`'s running `shell`: `None` for one that
     /// ended.
     ///
     /// # Errors
@@ -195,9 +207,9 @@ impl Shells {
         &self,
         connection: ConnectionId,
         shell: &HostStreamId,
-    ) -> Result<Option<Input>, RpcError> {
+    ) -> Result<Option<Handle>, RpcError> {
         match self.lock().get(&(connection, shell.clone())) {
-            Some(Shell::Running(input)) => Ok(Some(input.clone())),
+            Some(Shell::Running(handle)) => Ok(Some(handle.clone())),
             Some(Shell::Ended) => Ok(None),
             None => Err(RpcError::new(
                 ErrorCode::InvalidParams,

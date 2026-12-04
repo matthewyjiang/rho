@@ -108,6 +108,7 @@
 //! | [`HOST_SHELL_OPEN`] | [`HostShellOpenParams`] | [`HostShellOpenResponse`] |
 //! | [`HOST_SHELL_INPUT`] | [`HostShellInputParams`] | [`HostShellInputResponse`] |
 //! | [`HOST_SHELL_RESIZE`] | [`HostShellResizeParams`] | [`HostShellResizeResponse`] |
+//! | [`HOST_SHELL_FOREGROUND`] | [`HostShellForegroundParams`] | [`HostShellForegroundResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
 //!
@@ -636,6 +637,7 @@ protocol! {
         HostShellOpen = HOST_SHELL_OPEN: HostShellOpenParams => HostShellOpenResponse,
         HostShellInput = HOST_SHELL_INPUT: HostShellInputParams => HostShellInputResponse,
         HostShellResize = HOST_SHELL_RESIZE: HostShellResizeParams => HostShellResizeResponse,
+        HostShellForeground = HOST_SHELL_FOREGROUND: HostShellForegroundParams => HostShellForegroundResponse,
     }
     notifications {
         // NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.

@@ -188,6 +188,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostGit,
         DaemonFeature::HostShell,
         DaemonFeature::HostStreamQueuedReads,
+        DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,

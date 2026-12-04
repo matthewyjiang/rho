@@ -585,6 +585,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
+                (HOST_SHELL_FOREGROUND, None, CAPABILITY_REQUIRED),
             ],
         ),
         (

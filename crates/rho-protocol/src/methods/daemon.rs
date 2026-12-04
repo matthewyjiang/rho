@@ -325,6 +325,9 @@ pub enum DaemonFeature {
     /// [`super::HostStreamReadResponse::offset`]. An earlier daemon refuses
     /// a second read of a stream while one waits.
     HostStreamQueuedReads,
+    /// It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not
+    /// name it answers it with [`crate::ErrorCode::MethodNotFound`].
+    HostShellForeground,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
