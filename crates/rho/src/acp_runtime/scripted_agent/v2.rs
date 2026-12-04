@@ -32,6 +32,11 @@ pub(crate) struct V2Script {
     /// them, as an agent that keeps a value it was asked to change.
     #[serde(default)]
     pub(crate) sticky_config: Vec<String>,
+    /// Right after answering `session/set_config_option`, move the mode
+    /// option to this value and report it, as an agent that changes its
+    /// own mode.
+    #[serde(default)]
+    pub(crate) mode_after_set: Option<String>,
     /// Advertise `session.mcp.acp`.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
@@ -131,6 +136,7 @@ pub(super) async fn run(
     let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
     let cancelled = RunCancellation::new();
     let sticky = script.sticky_config;
+    let mode_after_set = script.mode_after_set;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
     let steering = Arc::new(Steering {
@@ -206,7 +212,19 @@ pub(super) async fn run(
                     // claude-agent-acp 0.114.0 does.
                     cx.send_notification(options_changed(&options))?;
                 }
-                responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))
+                responder.respond(v2::SetSessionConfigOptionResponse::new(options.clone()))?;
+                if let Some(mode) = &mode_after_set {
+                    let moved = v2::SetSessionConfigOptionRequest::new(
+                        SESSION.to_owned(),
+                        "mode",
+                        v2::SessionConfigOptionValue::Id {
+                            value: mode.clone().into(),
+                        },
+                    );
+                    set_option(&mut options, &moved)?;
+                    cx.send_notification(options_changed(&options))?;
+                }
+                Ok(())
             },
             agent_client_protocol::on_receive_request!(),
         )
