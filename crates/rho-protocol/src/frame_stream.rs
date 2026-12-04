@@ -1,10 +1,13 @@
 //! Adapting message-framed transports (such as WebSockets) to the
 //! newline-delimited `AsyncRead`/`AsyncWrite` stream [`crate::Client`] expects.
 //!
-//! Each frame carried by [`FrameSender`] and [`FrameReceiver`] is one complete
-//! JSON-RPC 2.0 message with no trailing newline, matching the WebSocket wire
-//! contract (`1 text frame = 1 JSON-RPC object`). Works identically on native
-//! runtimes and `wasm32-unknown-unknown`.
+//! Each text frame carried by [`FrameSender`] and [`FrameReceiver`] is one
+//! complete JSON-RPC 2.0 message with no trailing newline, matching the
+//! WebSocket wire contract (`1 text frame = 1 JSON-RPC object`). Once a hello
+//! answer names a codec, the daemon's side arrives as binary frames instead,
+//! whose payloads join into its compressed stream
+//! ([`FrameSender::send_binary`]). Works identically on native runtimes and
+//! `wasm32-unknown-unknown`.
 
 use std::{
     io,
@@ -43,13 +46,21 @@ pub fn frame_channel() -> (FrameStream, FrameSender, FrameReceiver) {
     )
 }
 
-/// Pushes incoming JSON-RPC text frames from a message-framed transport (such
-/// as a WebSocket) into a [`FrameStream`].
+/// Pushes incoming frames from a message-framed transport (such as a
+/// WebSocket) into a [`FrameStream`]: JSON-RPC text frames, and the binary
+/// frames of a compressed stream.
 ///
 /// Dropping the sender signals end-of-stream to the [`crate::Client`].
 #[derive(Clone, Debug)]
 pub struct FrameSender {
-    sender: mpsc::UnboundedSender<String>,
+    sender: mpsc::UnboundedSender<Incoming>,
+}
+
+/// One frame from the peer: a whole message, or part of a compressed stream.
+#[derive(Debug)]
+enum Incoming {
+    Text(String),
+    Binary(Vec<u8>),
 }
 
 impl FrameSender {
@@ -61,7 +72,21 @@ impl FrameSender {
     /// dropped; the transport can then close.
     pub fn send(&self, frame: impl Into<String>) -> Result<(), FrameStreamClosed> {
         self.sender
-            .send(frame.into())
+            .send(Incoming::Text(frame.into()))
+            .map_err(|_| FrameStreamClosed)
+    }
+
+    /// Queues the payload of one binary frame received from the peer: part
+    /// of the daemon's compressed stream, which follows a hello answer that
+    /// named a codec. Payloads join in the order they arrive, wherever the
+    /// peer split them.
+    ///
+    /// # Errors
+    ///
+    /// [`FrameStreamClosed`], as [`Self::send`].
+    pub fn send_binary(&self, payload: impl Into<Vec<u8>>) -> Result<(), FrameStreamClosed> {
+        self.sender
+            .send(Incoming::Binary(payload.into()))
             .map_err(|_| FrameStreamClosed)
     }
 }
@@ -100,7 +125,7 @@ impl FrameReceiver {
 /// transports like WebSockets have no half-close.
 #[derive(Debug)]
 pub struct FrameStream {
-    incoming: mpsc::UnboundedReceiver<String>,
+    incoming: mpsc::UnboundedReceiver<Incoming>,
     read_buf: Vec<u8>,
     read_pos: usize,
     outgoing: Option<mpsc::UnboundedSender<String>>,
@@ -136,21 +161,22 @@ impl AsyncRead for FrameStream {
         if this.shut_down {
             return Poll::Ready(Ok(()));
         }
-        if this.copy_buffered(buf) {
-            return Poll::Ready(Ok(()));
-        }
-        match this.incoming.poll_recv(cx) {
-            Poll::Ready(Some(frame)) => {
-                this.read_buf = frame_to_line(frame);
-                this.read_pos = 0;
-                this.copy_buffered(buf);
-                Poll::Ready(Ok(()))
+        loop {
+            if this.copy_buffered(buf) {
+                return Poll::Ready(Ok(()));
             }
-            Poll::Ready(None) => Poll::Ready(Ok(())),
-            Poll::Pending => {
-                this.reader = Some(cx.waker().clone());
-                Poll::Pending
+            // An empty payload copies nothing, and reading nothing would
+            // say the stream ended: it waits for the next frame instead.
+            match this.incoming.poll_recv(cx) {
+                Poll::Ready(Some(Incoming::Text(frame))) => this.read_buf = frame_to_line(frame),
+                Poll::Ready(Some(Incoming::Binary(payload))) => this.read_buf = payload,
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => {
+                    this.reader = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
             }
+            this.read_pos = 0;
         }
     }
 }

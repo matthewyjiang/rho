@@ -4,9 +4,17 @@ use pretty_assertions::assert_eq;
 use rho_protocol::MAX_LINE_BYTES;
 use serde_json::{json, Map, Value};
 
+use futures_util::{SinkExt, StreamExt};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
     time::Instant,
+};
+use tokio_tungstenite::{
+    tungstenite::{
+        protocol::{frame::coding::CloseCode, Role},
+        Message as WsMessage,
+    },
+    WebSocketStream,
 };
 
 use super::{prepare_daemon_line, relay_websocket, TooLarge, ENVIRONMENT_METHODS, IDLE_TIMEOUT};
@@ -40,7 +48,7 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
         &host_env,
     )
     .unwrap();
-    let parsed: Value = serde_json::from_slice(&one_line(line)).unwrap();
+    let parsed: Value = serde_json::from_slice(&one_line(line.bytes)).unwrap();
     assert_eq!(
         parsed,
         json!({
@@ -63,7 +71,7 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
         &host_env,
     )
     .unwrap();
-    let parsed: Value = serde_json::from_slice(&line).unwrap();
+    let parsed: Value = serde_json::from_slice(&line.bytes).unwrap();
     assert_eq!(
         parsed["params"]["environment"],
         json!({
@@ -79,19 +87,19 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
         &host_env,
     )
     .unwrap();
-    let parsed: Value = serde_json::from_slice(&line).unwrap();
+    let parsed: Value = serde_json::from_slice(&line.bytes).unwrap();
     assert_eq!(parsed["params"]["environment"], json!("bad"));
 
     // 4. Pretty-printed non-environment method compacts to one line without
     // injecting an environment field.
     let pretty = "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 4,\n  \"method\": \"rho/daemon/status\",\n  \"params\": {}\n}";
     let line = prepare_daemon_line(pretty, &host_env).unwrap();
-    let parsed: Value = serde_json::from_slice(&one_line(line)).unwrap();
+    let parsed: Value = serde_json::from_slice(&one_line(line.bytes)).unwrap();
     assert_eq!(parsed["params"], json!({}));
 
     // 5. Invalid JSON with embedded newline stays one single line (no smuggling).
     let smuggled = "not json\n{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"rho/daemon/stop\"}";
-    one_line(prepare_daemon_line(smuggled, &host_env).unwrap());
+    one_line(prepare_daemon_line(smuggled, &host_env).unwrap().bytes);
 
     // 6. Oversized frame is rejected before reaching the daemon.
     let huge = "x".repeat(MAX_LINE_BYTES + 1);
@@ -202,21 +210,147 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
     );
 }
 
-// Covers: the bridge reads the daemon's lines plain, so a hello's
-// compression offer never reaches the daemon, and the rest of the hello does.
-// Owner: daemon_http::bridge.
-#[test]
-fn a_hello_reaches_the_daemon_without_its_compression_offer() {
-    let hello = json!({
+/// A `rho/hello` with `id`, offering zstd.
+fn offering_hello(id: i64) -> Value {
+    json!({
         "jsonrpc": "2.0",
-        "id": 1,
+        "id": id,
         "method": "rho/hello",
-        "params": {"protocol": {"major": 3, "minor": 0}, "compression": ["zstd"]},
-    });
-    let line = prepare_daemon_line(&hello.to_string(), &Map::new()).unwrap();
-    let parsed: Value = serde_json::from_slice(&one_line(line)).unwrap();
-    assert_eq!(
-        parsed["params"],
-        json!({"protocol": {"major": 3, "minor": 0}})
-    );
+        "params": {"protocol": {"major": 0, "minor": 1}, "compression": ["zstd"]},
+    })
+}
+
+/// The daemon's success answer to request `id`, naming `codec` if any.
+fn answer(id: i64, codec: Option<&str>) -> Vec<u8> {
+    let mut result = json!({"protocol": {"major": 0, "minor": 1}});
+    if let Some(codec) = codec {
+        result["compression"] = json!(codec);
+    }
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+        .to_string()
+        .into_bytes()
+}
+
+/// `line` and its newline.
+fn sent(line: &[u8]) -> Vec<u8> {
+    [line, b"\n"].concat()
+}
+
+// Covers: requests reach the daemon whole, compression offers included; only
+// the daemon's answer to a forwarded hello, in order, naming a codec switches
+// what follows to binary frames that join into exactly the bytes it sent,
+// including bytes that arrived with the answer; an answer naming none, an
+// error answer, or another request's answer keeps text frames; and the
+// daemon closing ends either mode with `Normal`.
+// Owner: daemon_http::bridge.
+#[tokio::test]
+async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
+    struct Case {
+        name: &'static str,
+        requests: Vec<Value>,
+        /// What the daemon sends, one write each.
+        writes: Vec<Vec<u8>>,
+        relayed: Vec<Relayed>,
+    }
+    let stream = vec![0x28, 0xb5, 0x2f, 0xfd, 0xff, b'\n', 0x00];
+    let line = br#"{"jsonrpc":"2.0","method":"rho/job/changed","params":{}}"#.to_vec();
+    let refused = br#"{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"no"}}"#.to_vec();
+    let status = json!({"jsonrpc": "2.0", "id": 8, "method": "rho/daemon/status"});
+    let cases = [
+        Case {
+            name: "a codec named",
+            requests: vec![offering_hello(7)],
+            writes: vec![
+                [sent(&answer(7, Some("zstd"))), stream.clone()].concat(),
+                stream.clone(),
+            ],
+            relayed: vec![
+                Relayed::Text(answer(7, Some("zstd"))),
+                Relayed::Binary([&stream[..], &stream[..]].concat()),
+            ],
+        },
+        Case {
+            name: "no codec named",
+            requests: vec![offering_hello(7)],
+            writes: vec![[sent(&answer(7, None)), sent(&line)].concat()],
+            relayed: vec![Relayed::Text(answer(7, None)), Relayed::Text(line.clone())],
+        },
+        Case {
+            name: "another request's answer",
+            requests: vec![offering_hello(7), status],
+            writes: vec![[sent(&answer(8, Some("zstd"))), sent(&line)].concat()],
+            relayed: vec![
+                Relayed::Text(answer(8, Some("zstd"))),
+                Relayed::Text(line.clone()),
+            ],
+        },
+        Case {
+            name: "an error answer, then a retry",
+            requests: vec![offering_hello(7), offering_hello(8)],
+            writes: vec![[
+                sent(&refused),
+                sent(&answer(8, Some("zstd"))),
+                stream.clone(),
+            ]
+            .concat()],
+            relayed: vec![
+                Relayed::Text(refused.clone()),
+                Relayed::Text(answer(8, Some("zstd"))),
+                Relayed::Binary(stream.clone()),
+            ],
+        },
+    ];
+    for case in cases {
+        let (client, socket) = tokio::io::duplex(64 * 1024);
+        let (daemon, daemon_side) = tokio::io::duplex(64 * 1024);
+        let relay = tokio::spawn(async move {
+            let (draining, cut_off) = (std::future::pending(), std::future::pending());
+            relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+        });
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        for request in &case.requests {
+            client
+                .send(WsMessage::text(request.to_string()))
+                .await
+                .unwrap();
+        }
+        let mut daemon = tokio::io::BufReader::new(daemon);
+        for request in &case.requests {
+            let mut forwarded = String::new();
+            daemon.read_line(&mut forwarded).await.unwrap();
+            let forwarded: Value = serde_json::from_str(&forwarded).unwrap();
+            assert_eq!(&forwarded, request, "{}", case.name);
+        }
+        for write in &case.writes {
+            daemon.get_mut().write_all(write).await.unwrap();
+        }
+        drop(daemon);
+
+        let mut relayed = Vec::new();
+        let mut close = None;
+        while let Some(Ok(message)) = client.next().await {
+            match (message, relayed.last_mut()) {
+                (WsMessage::Text(text), _) => relayed.push(Relayed::Text(text.as_bytes().to_vec())),
+                (WsMessage::Binary(payload), Some(Relayed::Binary(joined))) => {
+                    joined.extend_from_slice(&payload);
+                }
+                (WsMessage::Binary(payload), _) => relayed.push(Relayed::Binary(payload.to_vec())),
+                (WsMessage::Close(frame), _) => {
+                    close = frame.map(|frame| frame.code);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(relayed, case.relayed, "{}", case.name);
+        assert_eq!(close, Some(CloseCode::Normal), "{}", case.name);
+        relay.await.unwrap();
+    }
+}
+
+/// What the client got: a text frame, or consecutive binary frames joined.
+#[derive(Debug, PartialEq, Eq)]
+enum Relayed {
+    Text(Vec<u8>),
+    Binary(Vec<u8>),
 }

@@ -361,6 +361,22 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
         }
     }
 
+    /// The stream, and the bytes read from it that no line returned yet,
+    /// as they arrived: for a relay that hands the rest of the stream on
+    /// untouched, as the WebSocket bridge does once a hello answer names a
+    /// codec. Outside this crate a reader never decompresses, so nothing
+    /// decoded is lost.
+    ///
+    /// # Panics
+    ///
+    /// On a reader that decompresses, which only this crate can make.
+    pub fn into_parts(self) -> (R, Vec<u8>) {
+        #[cfg(not(target_family = "wasm"))]
+        assert!(self.zstd.is_none(), "a decompressing reader's parts");
+        let buffered = self.inner.buffer().to_vec();
+        (self.inner.into_inner(), buffered)
+    }
+
     /// The bytes of the stream read but not taken, decompressed once
     /// [`Self::decompress`] switched; empty at end of stream.
     async fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
