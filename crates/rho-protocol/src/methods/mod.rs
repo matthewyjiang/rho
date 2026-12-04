@@ -15,6 +15,8 @@
 //! | [`DAEMON_UPDATE_RESULT`] | [`DaemonUpdateResultParams`] | [`DaemonUpdateResult`] |
 //! | [`DAEMON_UPDATE_CHECK`] | [`DaemonUpdateCheckParams`] | [`DaemonUpdateCheck`] |
 //! | [`DEVICE_PAIR`] | [`DevicePairParams`] | [`DevicePairResponse`] |
+//! | [`DEVICE_LIST`] | [`DeviceListParams`] | [`DeviceListResponse`] |
+//! | [`DEVICE_REVOKE`] | [`DeviceRevokeParams`] | [`DeviceRevokeResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -522,6 +524,8 @@ protocol! {
         DaemonUpdateCheckMethod = DAEMON_UPDATE_CHECK: DaemonUpdateCheckParams => DaemonUpdateCheck,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         DevicePair = DEVICE_PAIR: DevicePairParams => DevicePairResponse,
+        DeviceList = DEVICE_LIST: DeviceListParams => DeviceListResponse,
+        DeviceRevoke = DEVICE_REVOKE: DeviceRevokeParams => DeviceRevokeResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

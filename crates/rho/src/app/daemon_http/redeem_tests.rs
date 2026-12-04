@@ -38,12 +38,13 @@ fn only_a_chosen_name_replaces_a_token() {
     tokens.rotate("phone-2").unwrap();
     tokens.rotate(&long).unwrap();
     let names: Vec<String> = [
-        pair_device(&mut tokens, DeviceName::FromDevice, "phone"),
-        pair_device(&mut tokens, DeviceName::FromDevice, &long),
+        pair_device(&mut tokens, DeviceName::FromDevice, "phone", None),
+        pair_device(&mut tokens, DeviceName::FromDevice, &long, None),
         pair_device(
             &mut tokens,
             DeviceName::chosen("phone".to_owned()).unwrap(),
             "ignored",
+            Some("ios".to_owned()),
         ),
     ]
     .into_iter()

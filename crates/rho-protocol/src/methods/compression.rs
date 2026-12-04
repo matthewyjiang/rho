@@ -54,6 +54,7 @@ pub enum Compression {
 /// # Next major
 ///
 /// NEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): move bridge_device to HelloParams with compression and host_info.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -81,6 +82,17 @@ pub struct HelloQuery {
     /// the hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_info: bool,
+    /// The bridge device whose token opened the connection: the name of
+    /// the token `rho daemon serve --http` authenticated the WebSocket
+    /// with, which the bridge sets on every hello it relays, replacing any
+    /// the client sent. A client sends none itself.
+    ///
+    /// The daemon cannot tell the bridge's connection from another of the
+    /// same user's processes, so it trusts this only as far as it trusts
+    /// that user: it marks the caller's own device
+    /// ([`crate::Caller::bridge_device`]) and grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_device: Option<String>,
 }
 
 impl From<HelloParams> for HelloQuery {
@@ -96,6 +108,7 @@ impl HelloQuery {
             params,
             compression: Vec::new(),
             host_info: false,
+            bridge_device: None,
         }
     }
 

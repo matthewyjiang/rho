@@ -23,6 +23,7 @@
 mod bridge;
 pub(super) mod cli;
 pub(super) mod device_pair;
+pub(super) mod devices;
 pub(super) mod pairing_codes;
 mod redeem;
 mod server;

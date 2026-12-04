@@ -6,13 +6,21 @@
 
 use std::process::Stdio;
 
+use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::DevicePair, AnyPairing, CodePairing, DaemonFeature, DevicePairParams, ErrorCode,
-    PairRequest, PairResponse, PAIRING_CODE_TTL_SECS,
+    frame_channel,
+    methods::{DeviceList, DevicePair, DeviceRevoke},
+    AnyPairing, Client, ClientHello, ClientInfo, CodePairing, DaemonFeature, DeviceListParams,
+    DevicePairParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse,
+    PAIRING_CODE_TTL_SECS,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio_tungstenite::tungstenite::{
+    client::IntoClientRequest, http::HeaderValue, protocol::frame::coding::CloseCode,
+    Message as WsMessage,
+};
 
 use super::{
     auth::rpc_error,
@@ -131,10 +139,68 @@ fn free_port() -> u16 {
         .port()
 }
 
-// Covers: the whole pairing through the real binaries: a connected client
-// pairs a device, which redeems the code on `rho daemon serve --http` for
-// a token of its own, answered `no-store`, that the bridge accepts on
-// `/ws`; the same code is refused the second time.
+/// A person's frontend connected to the bridge at `address` with bearer
+/// `token`, sending a hello that claims to be device `forged`, and the
+/// close code the bridge ends its WebSocket with, once it does.
+async fn connect_over_bridge(
+    address: &str,
+    token: &str,
+    forged: &str,
+) -> (Client, tokio::task::JoinHandle<Option<CloseCode>>) {
+    let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+    );
+    let (ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (mut sink, mut stream) = ws.split();
+    let (frames, incoming, mut outgoing) = frame_channel();
+    let closed = tokio::spawn(async move {
+        while let Some(Ok(message)) = stream.next().await {
+            match message {
+                WsMessage::Text(text) => {
+                    if incoming.send(text.to_string()).is_err() {
+                        break;
+                    }
+                }
+                WsMessage::Close(close) => return close.map(|frame| frame.code),
+                _ => {}
+            }
+        }
+        None
+    });
+    let forged = forged.to_owned();
+    tokio::spawn(async move {
+        while let Some(frame) = outgoing.recv().await {
+            // A client that claims a device on its hello, which the bridge
+            // must replace.
+            let frame = match serde_json::from_str::<serde_json::Value>(&frame) {
+                Ok(mut value) if value["method"] == "rho/hello" => {
+                    value["params"]["bridge_device"] = serde_json::Value::from(forged.as_str());
+                    value.to_string()
+                }
+                _ => frame,
+            };
+            if sink.send(WsMessage::Text(frame.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+    let hello = ClientHello::frontend(ClientInfo {
+        name: "devices-test".to_owned(),
+        version: "0.1.0".to_owned(),
+    });
+    let (client, _, _) = Client::handshake(frames, hello).await.unwrap();
+    (client, closed)
+}
+
+// Covers: the whole pairing and unpairing through the real binaries: a
+// connected client pairs a device, which redeems the code on `rho daemon
+// serve --http` for a token of its own, answered `no-store`; the same code
+// is refused the second time. Over the bridge, that device lists itself as
+// "this device", connected, seen and paired from its platform, even though
+// its hello claimed another device's name; ssh and local callers have no
+// device. Revoking it answers, then the bridge closes its WebSocket.
 // Owner: daemon device pairing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_device_redeems_its_code_on_the_bridge() {
@@ -194,4 +260,57 @@ async fn a_new_device_redeems_its_code_on_the_bridge() {
         [opened.status().as_u16(), again.status().as_u16()],
         [426, 403]
     );
+
+    let (phone, phone_closed) = connect_over_bridge(&address, &token.token, "rho-ui").await;
+    // The bridge records the device seen as its first token check runs,
+    // beside the relay, so the list may be asked before that write lands.
+    let listed = sandbox
+        .poll_until("the bridge to record the device seen", async || {
+            let listed = phone
+                .request::<DeviceList>(&DeviceListParams::default())
+                .await
+                .unwrap();
+            listed
+                .devices
+                .iter()
+                .all(|device| device.last_seen.is_some())
+                .then_some(listed)
+        })
+        .await;
+    assert_eq!(listed.this_device.as_deref(), Some("Test-Phone"));
+    let [device] = listed.devices.as_slice() else {
+        panic!("one paired device, not {listed:?}");
+    };
+    assert_eq!(
+        (
+            device.name.as_str(),
+            device.platform.as_deref(),
+            device.connected,
+            device.paired_at.is_some(),
+            device.last_seen.is_some(),
+        ),
+        ("Test-Phone", Some("ios"), true, true, true)
+    );
+    let local = client
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await
+        .unwrap();
+    assert_eq!(local.this_device, None);
+
+    let revoked = phone
+        .request::<DeviceRevoke>(&DeviceRevokeParams::new("Test-Phone"))
+        .await
+        .unwrap();
+    assert!(revoked.revoked);
+    // Closed at the bridge's next re-check, 5 s apart.
+    let closed = tokio::time::timeout(DEADLINE, phone_closed)
+        .await
+        .expect("the bridge closes a revoked device's WebSocket")
+        .unwrap();
+    assert_eq!(closed, Some(CloseCode::Policy));
+    let after = client
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await
+        .unwrap();
+    assert_eq!(after.devices, []);
 }

@@ -69,6 +69,8 @@ pub(crate) enum Route {
         host_reader: Option<Caller>,
         client: ClientInfo,
         compression: Result<Option<Compressing>, CompressionDeclined>,
+        /// The connection's caller, when its hello named a bridge device.
+        bridged: Option<Caller>,
     },
     /// The service answers it for this caller, in its own task or as its
     /// [`crate::server_calls::Schedule`] says. Boxed for
@@ -230,6 +232,12 @@ impl Connection {
             .and_then(|params| params.get("host_info"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        // Read leniently too: a value that is not a string names nothing.
+        let bridge_device = params
+            .as_ref()
+            .and_then(|params| params.get("bridge_device"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let hello = decode_params::<Hello>(params)?;
         let build = hello.build.clone();
         let (declared, client) = Declared::accept(hello)?;
@@ -250,14 +258,19 @@ impl Connection {
         if let Ok(Some(_)) = compression {
             answer = answer.with_compression(Compression::Zstd);
         }
-        let caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
+        let mut caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
+        if let Some(device) = bridge_device {
+            caller = caller.from_bridge_device(device);
+        }
         let host_reader = reads_host.then(|| caller.for_call());
+        let bridged = caller.bridge_device().is_some().then(|| caller.for_call());
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
             answer: Box::new(answer),
             host_reader,
             client,
             compression,
+            bridged,
         })
     }
 }

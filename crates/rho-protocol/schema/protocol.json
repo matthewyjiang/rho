@@ -4155,6 +4155,76 @@
       ],
       "type": "object"
     },
+    "Device": {
+      "description": "One device paired with the bridge, which its token stands for. Every\ndevice controls the daemon fully, so any may revoke any other.\nProtocol minors may add optional fields.",
+      "properties": {
+        "connected": {
+          "description": "The device has a connection to the daemon open through the bridge\nright now.",
+          "type": "boolean"
+        },
+        "last_seen": {
+          "description": "Unix time, in seconds, when the device last reached the bridge: when\nit opened a WebSocket, and about every minute while one stays open.\nAbsent until it first does.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The token's name, which [`DEVICE_REVOKE`] and `rho daemon token`\ntake.",
+          "type": "string"
+        },
+        "paired_at": {
+          "description": "Unix time, in seconds, when the token got its current secret: when\nthe device redeemed its code, or the token was last rotated. Absent\nfor a token made by an earlier rho.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "platform": {
+          "description": "What the device said it runs when it redeemed its code, such as\n`ios`. Absent for a token made otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "connected"
+      ],
+      "type": "object"
+    },
+    "DeviceListParams": {
+      "description": "Params of [`DEVICE_LIST`].",
+      "type": "object"
+    },
+    "DeviceListResponse": {
+      "description": "Result of [`DEVICE_LIST`]. Protocol minors may add optional fields.",
+      "properties": {
+        "devices": {
+          "description": "Every paired device, by name.",
+          "items": {
+            "$ref": "#/$defs/Device"
+          },
+          "type": "array"
+        },
+        "this_device": {
+          "description": "The caller's own device, when it reached the daemon through the\nbridge ([`crate::Caller::bridge_device`]): a client marks it as\n\"this device\". Absent over ssh or from the daemon's machine.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
     "DevicePairParams": {
       "description": "Params of [`DEVICE_PAIR`].",
       "properties": {
@@ -4185,6 +4255,32 @@
       "required": [
         "pairing",
         "expires_at"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokeParams": {
+      "description": "Params of [`DEVICE_REVOKE`].",
+      "properties": {
+        "name": {
+          "description": "The device's name, as [`DEVICE_LIST`] gives it. The caller's own\ndevice may be named: the daemon answers first, then the bridge\ncloses its connections.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokeResponse": {
+      "description": "Result of [`DEVICE_REVOKE`].",
+      "properties": {
+        "revoked": {
+          "description": "A device of that name was paired and is no longer. `false` when none\nwas, which is no error, so a revoke may be sent again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revoked"
       ],
       "type": "object"
     },
@@ -5807,8 +5903,15 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.\nNEXT_MAJOR(rho-protocol): move bridge_device to HelloParams with compression and host_info.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
+        "bridge_device": {
+          "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]) and grants nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "build": {
           "anyOf": [
             {
@@ -20883,12 +20986,28 @@
         "$ref": "#/$defs/DaemonUpdateResult"
       }
     },
+    "rho/device/list": {
+      "params": {
+        "$ref": "#/$defs/DeviceListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceListResponse"
+      }
+    },
     "rho/device/pair": {
       "params": {
         "$ref": "#/$defs/DevicePairParams"
       },
       "result": {
         "$ref": "#/$defs/DevicePairResponse"
+      }
+    },
+    "rho/device/revoke": {
+      "params": {
+        "$ref": "#/$defs/DeviceRevokeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceRevokeResponse"
       }
     },
     "rho/forge/fetch": {

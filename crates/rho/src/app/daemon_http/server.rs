@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
+    bridge::Relayed,
     bridge::{close_frame, relay_websocket},
     redeem::{self, RedeemRefused, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
@@ -92,8 +93,23 @@ pub(super) trait TokenLoader: Send + Sync + 'static {
         &self,
         code: String,
         device_name: String,
+        platform: Option<String>,
     ) -> BoxFuture<Result<PairResponse, RedeemRefused>>;
+
+    /// Records that the token whose secret is `presented` reached the
+    /// bridge now, as its record's `last_seen`.
+    fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>>;
 }
+
+/// How often an open WebSocket refreshes its token's `last_seen`: on its
+/// first token check, then on the first re-check at least this long after
+/// the last refresh. A re-check every [`RECHECK_INTERVAL`] that only reads
+/// the store does not rewrite it, so an open WebSocket writes the store
+/// about once a minute rather than every few seconds.
+//
+// `last_seen` is shown to the minute ("seen 3 minutes ago"); a write took
+// under a millisecond from the file store (one Mac, 20 writes).
+pub(super) const LAST_SEEN_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How often each open WebSocket reads the token set again, which bounds
 /// how long a revoked or rotated token's WebSockets stay open.
@@ -123,8 +139,22 @@ impl TokenLoader for StoreTokenLoader {
         &self,
         code: String,
         device_name: String,
+        platform: Option<String>,
     ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
-        Box::pin(redeem::redeem_in_store(code, device_name))
+        Box::pin(redeem::redeem_in_store(code, device_name, platform))
+    }
+
+    fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>> {
+        let presented = presented.to_owned();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                token_store::update(|tokens: &mut DaemonTokenSet| {
+                    Ok(tokens.mark_seen(&presented, super::tokens::unix_now()))
+                })
+                .map(drop)
+            })
+            .await?
+        })
     }
 }
 
@@ -135,10 +165,27 @@ impl TokenLoader for StoreTokenLoader {
 ///
 /// A set that cannot be read closes the WebSocket too: a new connection
 /// could not authenticate without it, so an open one must not outlive it.
+///
+/// While the token authenticates, it also refreshes the token's
+/// `last_seen`, at most every [`LAST_SEEN_INTERVAL`]. A failed refresh is
+/// logged and tried again at the next re-check; it never closes the
+/// WebSocket.
 async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
+    let mut refreshed: Option<tokio::time::Instant> = None;
     loop {
         match tokens.load().await {
-            Ok(set) if set.authenticate(presented).is_some() => {}
+            Ok(set) if set.authenticate(presented).is_some() => {
+                let due = refreshed.is_none_or(|at| at.elapsed() >= LAST_SEEN_INTERVAL);
+                if due {
+                    match tokens.seen(presented).await {
+                        Ok(()) => refreshed = Some(tokio::time::Instant::now()),
+                        Err(error) => tracing::warn!(
+                            token = %token_name,
+                            "could not record when daemon token was last seen: {error:#}"
+                        ),
+                    }
+                }
+            }
             Ok(_) => {
                 return close_frame(CloseCode::Policy, "the bearer token was revoked".to_owned())
             }
@@ -425,10 +472,14 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             Ok(upgraded) => {
                 tracing::debug!(token = %token_name, "accepted daemon WebSocket client");
                 let cut_off = until_cut_off(&state.tokens, &presented, &token_name);
+                let relayed = Relayed {
+                    host_env: &state.host_env,
+                    device: Some(&token_name),
+                };
                 relay_websocket(
                     TokioIo::new(upgraded),
                     daemon_stream,
-                    &state.host_env,
+                    &relayed,
                     draining,
                     cut_off,
                 )

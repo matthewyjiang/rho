@@ -22,6 +22,7 @@ use crate::{
     server_calls::{Schedule, ServiceCall},
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
+    server_device::DeviceService as _,
     server_host::{Caller, HostService},
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
@@ -103,6 +104,7 @@ where
                         host_reader,
                         client,
                         compression,
+                        bridged,
                     }) => {
                         // Waits as long as `rho/host/info` would, which the
                         // client would otherwise ask next.
@@ -123,6 +125,9 @@ where
                             }
                         }
                         service.hello(&client);
+                        if let Some(caller) = &bridged {
+                            service.host().devices().bridged(caller);
+                        }
                         let compressing = compression.unwrap_or_else(|declined| {
                             service.compression().declined(&client, &declined);
                             None
@@ -278,6 +283,7 @@ struct Accepted<Svc: Service>(Arc<Svc>, ConnectionId);
 
 impl<Svc: Service> Drop for Accepted<Svc> {
     fn drop(&mut self) {
+        self.0.host().devices().left(self.1);
         self.0.left_connection(self.1);
     }
 }

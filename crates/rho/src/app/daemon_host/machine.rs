@@ -71,6 +71,8 @@ pub(super) struct Machine {
     updates: Updates,
     /// The shells `rho/host/shell/*` runs, by connection.
     shells: Shells,
+    /// Answers `rho/device/*`, knowing the bridge devices connected now.
+    devices: Devices,
 }
 
 /// Where the environment a machine's calls run programs with comes from.
@@ -166,6 +168,7 @@ impl Machine {
             forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
+            devices: Devices::default(),
         }
     }
 
@@ -325,7 +328,7 @@ impl HostService for Machine {
 
     /// Answered in `devices.rs`.
     fn devices(&self) -> &impl DeviceService {
-        &Devices
+        &self.devices
     }
 }
 
