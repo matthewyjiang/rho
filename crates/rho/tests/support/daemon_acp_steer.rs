@@ -4,8 +4,8 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionSteerQueried, SessionUnsteer},
-    ContentBlock, ErrorCode, SessionEvent, SessionSteerParams, SessionSteerQuery,
-    SessionUnsteerParams, SteerId,
+    ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionSteerParams,
+    SessionSteerQuery, SessionUnsteerParams, SteerId,
 };
 
 use super::{
@@ -15,11 +15,8 @@ use super::{
     sessions::{settled_job, Follower, Sandbox},
 };
 
-/// What the scripted agent of `session_v2_steer.json` says before it waits
-/// for a steer.
-const WORKING: &str = "rho-claude-v2-working";
-
-// Covers: a person steers a Claude Code session's running turn over ACP v2
+// Covers: a Claude Code session's first turn on an ACP v2 adapter offers
+// steers as soon as its run met the adapter, and a person steers that turn
 // with text and an image: the agent takes it mid-turn as a prompt carrying
 // both, a client attached across the turn sees it as a user message under
 // the steer's id, and once the turn ended the steer cannot be withdrawn.
@@ -33,9 +30,13 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
     let session = new_claude_session(&sandbox, &client, environment.clone()).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     prompt(&client, &session, "Start.", &environment).await;
-    live.read_until(
-        |event| matches!(event, SessionEvent::AgentMessageChunk { text, .. } if text == WORKING),
-    )
+    // The turn waits for the steer, so it offers steers mid-turn.
+    live.read_until(|event| match event {
+        SessionEvent::Engine { capabilities, .. } => capabilities.iter().any(|status| {
+            status.capability == SessionCapability::Steer && status.unavailable.is_none()
+        }),
+        _ => false,
+    })
     .await;
     let image = ContentBlock::Image {
         mime_type: "image/png".to_owned(),

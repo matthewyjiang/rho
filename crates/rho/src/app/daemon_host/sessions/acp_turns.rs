@@ -825,6 +825,9 @@ impl Told {
             }
             TurnNews::Prompted => {
                 self.prompted = true;
+                // The run has met its adapter: its clients learn what it
+                // takes, images and steers, for this turn already.
+                view.session.engine();
                 // A prompt the journal hides begins its turn as it goes out.
                 view.began();
             }
