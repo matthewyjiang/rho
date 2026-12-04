@@ -29,7 +29,8 @@ fn headers(patch: &[u8]) -> Vec<String> {
 // branch, origin and project, and the first icon candidate in the
 // project, with the stamp `rho/fs/read` gives it, skipping one that names
 // a file outside it; a linked worktree's project as its main checkout; a
-// detached worktree's whole commit; a plain folder as no repository, its
+// detached worktree's whole commit; a repository the `.git` files leave to
+// git, as git reads it; a plain folder as no repository, its
 // project the folder resolved; and a missing folder as no repository, its
 // project as asked, rather than failing the call.
 // Owner: daemon host calls.
@@ -47,6 +48,9 @@ async fn repos_reads_each_folder_in_order() {
     );
     git(&main, &["worktree", "add", "-q", "--detach", "../detached"]);
     let commit = git(&main, &["rev-parse", "HEAD"]);
+    let included = root.join("included");
+    repository(&included, &[("a.txt", "a")]);
+    git(&included, &["config", "include.path", "more"]);
     let plain = root.join("plain");
     std::fs::create_dir(&plain).unwrap();
     let missing = root.join("missing");
@@ -82,6 +86,7 @@ async fn repos_reads_each_folder_in_order() {
                     host(&main.join("assets")),
                     host(&root.join("linked")),
                     host(&root.join("detached")),
+                    host(&included),
                     host(&plain),
                     host(&missing),
                 ],
@@ -101,6 +106,11 @@ async fn repos_reads_each_folder_in_order() {
                 icon.clone()
             ),
             GitFolder::new(repo(GitHead::Detached { commit }), real(&main), icon),
+            GitFolder::new(
+                Some(GitRepo::new(Some(branch("refs/heads/main")), None)),
+                real(&included),
+                None
+            ),
             GitFolder::new(None, real(&plain), None),
             GitFolder::new(None, host(&missing), None),
         ]
