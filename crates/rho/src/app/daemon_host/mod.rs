@@ -44,6 +44,7 @@ use crate::{
 mod auth;
 mod compression;
 mod configured;
+mod devices;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
@@ -181,6 +182,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::DaemonUpdate,
         DaemonFeature::DaemonUpdateCheck,
         DaemonFeature::DeferredToolOutput,
+        DaemonFeature::Devices,
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,
         DaemonFeature::HostForge,

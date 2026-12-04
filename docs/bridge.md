@@ -83,6 +83,27 @@ Pair gives token `laptop` a new secret and prints a pairing string for the bridg
 
 Pair reads where clients reach the bridge from the service file setup wrote. If a bridge was set up by a rho from before pair existed, pair asks you to run setup again first.
 
+### Pairing from a connected client
+
+A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device redeems the code on the bridge for a token of its own.
+
+- **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in your credential store, and drops expired codes.
+- **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
+- **Needs a bridge set up here.** The pairing string carries the address setup recorded, so the daemon refuses to pair until `rho daemon bridge setup` has run with this rho.
+
+The code is a secret until it is used: show it only to the person pairing the device.
+
+### Pairing strings
+
+A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
+
+| Version | Object | Printed by |
+| --- | --- | --- |
+| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, `rho daemon bridge pair` |
+| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client), the machine's name | `rho/device/pair` |
+
+A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated.
+
 ## Undoing it
 
 ```bash

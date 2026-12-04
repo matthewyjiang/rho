@@ -3699,6 +3699,11 @@
           "type": "string"
         },
         {
+          "const": "devices",
+          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4142,6 +4147,39 @@
         "cwd",
         "added_dirs",
         "updated_at"
+      ],
+      "type": "object"
+    },
+    "DevicePairParams": {
+      "description": "Params of [`DEVICE_PAIR`].",
+      "properties": {
+        "name": {
+          "description": "The name the new device's token takes: 1 to 64 ASCII letters,\ndigits, `-` or `_`, as `rho daemon token` names one. A token of that\nname already paired is replaced once the code is redeemed, never\nbefore, so a code nobody redeems unpairs nothing. Absent, the device\nnames itself when it redeems the code, and a name another device\nholds gets a suffix rather than replacing it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DevicePairResponse": {
+      "description": "Result of [`DEVICE_PAIR`]. Protocol minors may add optional fields.",
+      "properties": {
+        "expires_at": {
+          "description": "Unix time, in seconds, after which the code is no longer good.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pairing": {
+          "description": "The version-2 pairing string, `rho_pair_2_…`, which\n[`crate::AnyPairing`] reads: the bridge's address, the one-time code\nand the machine's name. Show it, as text and as a QR code, only to\nthe person pairing the device: it is a secret until redeemed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pairing",
+        "expires_at"
       ],
       "type": "object"
     },
@@ -20407,6 +20445,9 @@
       },
       "name": "AgentNotForSessions"
     },
+    "-32058": {
+      "name": "BridgeNotSetUp"
+    },
     "-32023": {
       "name": "CapabilityRequired"
     },
@@ -20787,6 +20828,14 @@
       },
       "result": {
         "$ref": "#/$defs/DaemonUpdateResult"
+      }
+    },
+    "rho/device/pair": {
+      "params": {
+        "$ref": "#/$defs/DevicePairParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DevicePairResponse"
       }
     },
     "rho/forge/fetch": {

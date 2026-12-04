@@ -75,7 +75,7 @@ fn validate(server: &str, name: &str) -> Result<(), RpcError> {
 }
 
 /// Moves to the store the daemon's config selects now.
-fn open_store() -> Result<(), RpcError> {
+pub(super) fn open_store() -> Result<(), RpcError> {
     credential_writes::load_config_and_store(&repository())
         .map(drop)
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))
@@ -83,7 +83,7 @@ fn open_store() -> Result<(), RpcError> {
 
 /// A store the daemon cannot reach is `CredentialStoreUnavailable`, so a
 /// client can say how to choose another, as it does for a sign-in.
-fn store_error(error: anyhow::Error) -> RpcError {
+pub(super) fn store_error(error: anyhow::Error) -> RpcError {
     let code = match error.downcast_ref::<CredentialError>() {
         Some(CredentialError::StoreUnavailable(_)) => ErrorCode::CredentialStoreUnavailable,
         Some(CredentialError::InvalidData(_)) | None => ErrorCode::InternalError,

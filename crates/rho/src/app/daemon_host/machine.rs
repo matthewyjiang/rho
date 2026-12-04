@@ -18,13 +18,14 @@ use rho_protocol::{
         HOST_INFO,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
-    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, ForgeService,
-    FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService, HostStreamWriter,
-    RpcError, ShellService,
+    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
+    ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
+    HostStreamWriter, RpcError, ShellService,
 };
 use tokio::sync::OnceCell;
 
 use super::{
+    devices::Devices,
     machine_forge::Web,
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
@@ -320,6 +321,11 @@ impl HostService for Machine {
     /// Answered in `machine_shell/`.
     fn shell(&self) -> &impl ShellService {
         self
+    }
+
+    /// Answered in `devices.rs`.
+    fn devices(&self) -> &impl DeviceService {
+        &Devices
     }
 }
 

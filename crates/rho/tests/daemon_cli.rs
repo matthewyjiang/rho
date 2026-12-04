@@ -141,6 +141,11 @@ mod hooks_file;
 mod plugins;
 #[path = "support/daemon_sync.rs"]
 mod sync;
+// Unix: only there does `rho daemon bridge setup` record a bridge to pair
+// devices with.
+#[cfg(unix)]
+#[path = "support/daemon_devices.rs"]
+mod devices;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]

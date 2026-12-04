@@ -335,6 +335,11 @@ pub enum DaemonFeature {
     /// It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not
     /// name it answers it with [`crate::ErrorCode::MethodNotFound`].
     HostShellForeground,
+    /// It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],
+    /// to a connection that declared [`ClientCapability::Answer`]. A daemon
+    /// that does not name it answers them with
+    /// [`crate::ErrorCode::MethodNotFound`].
+    Devices,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
