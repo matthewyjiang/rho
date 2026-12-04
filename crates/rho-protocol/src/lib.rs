@@ -104,6 +104,7 @@ mod local_daemon;
 mod local_daemon_pipe;
 mod login_relay;
 pub mod methods;
+mod pairing;
 mod root_methods;
 pub mod schema;
 mod server;
@@ -152,6 +153,9 @@ pub use jsonrpc::{
 #[cfg(not(target_family = "wasm"))]
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
+pub use pairing::{
+    BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, Pairing, PairingError,
+};
 pub use root_methods::*;
 pub use server::Service;
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
