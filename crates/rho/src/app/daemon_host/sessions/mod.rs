@@ -48,9 +48,8 @@ use std::{
 
 use rho_protocol::{
     DetachReason, ErrorCode, RpcError, SessionAnswerParams, SessionAnswerResponse,
-    SessionAttachAnswer, SessionAttachQuery, SessionCancelParams, SessionCancelResponse,
-    SessionHoldParams, SessionHoldResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, Subscription, Surfaces, TurnOutcome,
+    SessionCancelParams, SessionCancelResponse, SessionHoldParams, SessionHoldResponse,
+    SessionSurfaceActionParams, SessionSurfaceActionResponse, TurnOutcome,
 };
 use rho_sdk::{CancellationToken, SessionId};
 
@@ -79,6 +78,7 @@ mod acp_tools;
 mod acp_turns;
 mod agent_activity;
 mod answer_question;
+mod attach;
 mod awaited;
 mod background;
 mod browser;
@@ -108,6 +108,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod locate;
 mod marks;
 mod mcp;
 mod mcp_reload;
@@ -793,85 +794,6 @@ impl Sessions {
         };
         session.change_inputs(|inputs| inputs.hold(params.request))?;
         Ok(SessionHoldResponse {})
-    }
-
-    /// Subscribes a client to a session's events, resuming after its cursor
-    /// when the session's feed still can, and continues the session's turn
-    /// if the restart that ran this daemon interrupted it.
-    pub(super) async fn attach(
-        &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.refuse_when_stopping()?;
-        let SessionAttachQuery {
-            params,
-            after_entry,
-            window,
-            defer_tool_output,
-            ..
-        } = query;
-        // Taken under the turn lock a prompt starts its turn under, so an
-        // attach never sees the last turn's end once the job list says the
-        // next turn runs, and the idle unload never takes a session a client
-        // just attached to.
-        // Applied only if this attach reopens the session: one the daemon
-        // has loaded keeps the environment and setup it opened with.
-        // Its grant is its environment's: an attach names none.
-        let draws = params.setup.surfaces;
-        // Applied to a loaded session too, from its next turn.
-        let prompt = params
-            .setup
-            .system_prompt
-            .as_ref()
-            .map(setup::host_prompt)
-            .transpose()?;
-        let with = OpenWith::under(
-            grant::asked(/*named*/ None, &params.environment)?,
-            &params.environment,
-            params.setup,
-        )?;
-        // A turn the restart interrupted continues first, so the client
-        // attaches to the turn that continues it.
-        let (session, (resumed, attached)) = self
-            .enter_session(&params.session, &with, |session, turn| {
-                let resumed = self.resume_interrupted(session, turn);
-                // Read from every attach, not only one that opens the
-                // session: a `ui` call waits for the user only while a
-                // client that draws surfaces follows the session.
-                let viewer = match draws {
-                    Surfaces::Unsupported => None,
-                    Surfaces::Drawn => session
-                        .background
-                        .surfaces()
-                        .map(|surfaces| surfaces.viewer()),
-                };
-                Ok((
-                    resumed,
-                    session.feed.attach_viewer(
-                        ResumeFrom {
-                            after: params.after.as_ref(),
-                            entry: after_entry.as_ref(),
-                            window,
-                            deferral: defer_tool_output,
-                        },
-                        viewer,
-                    ),
-                ))
-            })
-            .await?;
-        if let Some(prompt) = prompt {
-            host_prompt::apply_when_free(&session, prompt, self.stopping.clone());
-        }
-        if let Some(turn) = resumed {
-            // Spawned before anything awaits, as a prompt's turn is.
-            TurnTask {
-                session: Arc::clone(&session),
-                turn,
-                stopping: self.stopping.clone(),
-            }
-            .spawn_daemon(restart_resume::resume_turn());
-        }
-        Ok(attach_response(&session.workspace, attached))
     }
 
     /// Stops every session for the daemon's exit, beginning the stop if

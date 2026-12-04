@@ -24,6 +24,7 @@ use tokio::sync::watch;
 
 use super::{attach_response, feed::Feed};
 use crate::app::daemon_host::jobs::{JobState, Moved, TransitionError};
+use crate::app::session_events::Wanted;
 
 /// The streams of the runs under way, by the session each writes.
 #[derive(Clone, Default)]
@@ -66,24 +67,16 @@ impl ChildFeeds {
         }
     }
 
-    /// Subscribes a client to the stream of the run writing `session`,
-    /// resuming after its seq cursor when the stream still can, its events
-    /// leaving the tool output it asks out: a run's stream has no saved
-    /// entries or window to resume by. `None` when no run under way writes
-    /// `session`, or the run has not opened it yet: an observe never waits
-    /// on a run, which may be queued for long.
-    pub(super) fn attach(
-        &self,
-        session: &SessionId,
-        from: super::ResumeFrom<'_>,
-    ) -> Option<(SessionAttachAnswer, Subscription)> {
+    /// The stream of the run writing `session`; `None` when no run under
+    /// way writes it, or the run has not opened it yet: a request never
+    /// waits on a run, which may be queued for long.
+    pub(super) fn run(&self, session: &SessionId) -> Option<RunStream> {
         let listed = self.runs().get(session)?.clone();
         let feed = listed.feed.borrow().clone()?;
-        let from = super::ResumeFrom {
-            deferral: from.deferral,
-            ..super::ResumeFrom::cursor(from.after)
-        };
-        Some(attach_response(&listed.workspace, feed.attach(from)))
+        Some(RunStream {
+            workspace: listed.workspace,
+            feed,
+        })
     }
 
     /// What `rho/job/list` reports of the run writing `session` from its
@@ -95,16 +88,40 @@ impl ChildFeeds {
         Some(feed.live())
     }
 
-    /// The stream of the run writing `session`, once it opened it.
-    pub(super) fn feed(&self, session: &SessionId) -> Option<Arc<Feed>> {
-        let listed = self.runs().get(session)?.clone();
-        let feed = listed.feed.borrow().clone();
-        feed
-    }
-
     fn runs(&self) -> MutexGuard<'_, HashMap<SessionId, Listed>> {
         // Entries are only inserted and removed whole.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The stream of a run under way, once it opened the session it writes.
+pub(super) struct RunStream {
+    workspace: PathBuf,
+    feed: Arc<Feed>,
+}
+
+impl RunStream {
+    /// Subscribes a client to the run's stream, resuming after its seq
+    /// cursor when the stream still can, its events leaving the tool output
+    /// it asks out: a run's stream has no saved entries or window to resume
+    /// by.
+    pub(super) fn attach(
+        &self,
+        from: super::ResumeFrom<'_>,
+    ) -> (SessionAttachAnswer, Subscription) {
+        let from = super::ResumeFrom {
+            deferral: from.deferral,
+            ..super::ResumeFrom::cursor(from.after)
+        };
+        attach_response(&self.workspace, self.feed.attach(from))
+    }
+
+    /// Takes the wanted items the run's buffered events carry: what the
+    /// run showed lately.
+    pub(super) fn find_tool_output(&self, wanted: &mut Wanted) {
+        // A run's stream saves no turns of its own: its session's file
+        // holds them.
+        let _ = self.feed.find_tool_output(wanted);
     }
 }
 

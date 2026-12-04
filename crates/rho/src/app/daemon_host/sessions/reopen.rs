@@ -196,6 +196,13 @@ pub(super) struct ReopenGuard<'a> {
     held: OwnedMutexGuard<()>,
 }
 
+impl ReopenGuard<'_> {
+    /// The session whose lock this holds.
+    pub(super) fn id(&self) -> &SessionId {
+        &self.id
+    }
+}
+
 impl Drop for ReopenGuard<'_> {
     fn drop(&mut self) {
         let mut map = self.locks.map();

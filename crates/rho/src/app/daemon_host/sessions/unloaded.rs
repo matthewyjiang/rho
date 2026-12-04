@@ -15,7 +15,7 @@ use super::{
     open::open_to_read,
     opening::opening_feed,
     options::available_auths,
-    reopen::{saved_to_read, saved_workspace},
+    reopen::{saved_to_read, saved_workspace, ReopenGuard},
     worktree::{Restore, Restored},
     writing, Feed, Sessions,
 };
@@ -25,11 +25,15 @@ use crate::{
 };
 
 impl Sessions {
-    /// Saved session `id`, which the daemon has not loaded, read from what
-    /// its run left: opened only to be read (see [`open_to_read`]) and shut
-    /// down again, its worktree restored for the read and removed again.
-    /// Its reopen lock is held.
-    pub(super) async fn read_unloaded(&self, id: &SessionId) -> Result<Unloaded, RpcError> {
+    /// The saved session whose reopen lock `reopening` holds through the
+    /// read, which the daemon has not loaded, read from what its run left:
+    /// opened only to be read (see [`open_to_read`]) and shut down again,
+    /// its worktree restored for the read and removed again.
+    pub(super) async fn read_unloaded(
+        &self,
+        reopening: &ReopenGuard<'_>,
+    ) -> Result<Unloaded, RpcError> {
+        let id = reopening.id();
         let mut last = match self.jobs.session_job(id) {
             SessionJob::Busy(job) => return Err(writing(&job, id)),
             SessionJob::Last(record) => Some(*record),
