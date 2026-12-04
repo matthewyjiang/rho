@@ -310,6 +310,7 @@ impl From<LinkOrigin> for wire::PullRequestLinkOrigin {
         match origin {
             LinkOrigin::User => Self::User,
             LinkOrigin::Agent => Self::Agent,
+            LinkOrigin::Branch => Self::Branch,
         }
     }
 }

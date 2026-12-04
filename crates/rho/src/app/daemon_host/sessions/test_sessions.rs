@@ -1,6 +1,11 @@
 //! Sessions loaded into a [`Sessions`] as session tests use them.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
 
 use rho_protocol as wire;
 use rho_sdk::provider::ModelProvider;
@@ -218,6 +223,28 @@ pub(super) fn seen(session: &LoadedSession) -> Vec<Seen> {
         .collect();
     seen.dedup();
     seen
+}
+
+/// Runs `git args` in `dir`, isolated from the caller's repository and
+/// config.
+pub(super) fn git(dir: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    for name in crate::git::LOCATION_ENV {
+        command.env_remove(name);
+    }
+    let output = command
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=rho", "-c", "user.email=rho@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// How many prompts `session`'s clients were shown.

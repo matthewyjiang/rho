@@ -1,6 +1,8 @@
 //! Session marks over the socket (`rho/session/mark`), and the one the
 //! daemon sets itself: a session is marked done when the last of the pull
-//! requests linked to it merges, watched or not.
+//! requests linked to it merges, watched or not. The pull request of the
+//! session's own branch is one once a lookup found it open (see
+//! `crate::app::pull_requests`' poller).
 //!
 //! A mark is saved with the session, beside its title (see
 //! `crate::session`'s `mark`), so it needs no loaded session, and
@@ -23,7 +25,9 @@
 //! A merge that leaves another linked pull request unmerged, open or
 //! closed, marks nothing either time: the session's work is not over, and
 //! a session marked done by mistake is hidden, which is worse than one
-//! left listed. Neither does a pull request first read after it merged,
+//! left listed. The one exception is a pull request of the session's branch
+//! that closed without merging, which the branch's next pull request
+//! replaces. Neither does a pull request first read after it merged,
 //! as one linked for reference. Nor does a merge while a job the session
 //! started is still queued, running, or waiting for input, as a session
 //! it started for a pull request not yet opened, or one it starts in the

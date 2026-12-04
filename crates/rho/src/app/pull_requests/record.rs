@@ -88,6 +88,16 @@ impl Link {
             Some(Stood::Closed | Stood::Merged) => false,
         }
     }
+
+    /// Whether the session's work waits on it until it merges: every link
+    /// but one the session's branch had that closed without merging, which
+    /// a reopen or the branch's next pull request takes over from.
+    fn holds_work(&self) -> bool {
+        match (self.origin, self.stood) {
+            (LinkOrigin::Branch, Some(Stood::Closed)) => false,
+            (LinkOrigin::User | LinkOrigin::Agent | LinkOrigin::Branch, _) => true,
+        }
+    }
 }
 
 /// What [`SessionRecord::keep_standing`] changed.
@@ -109,6 +119,9 @@ pub(crate) enum LinkOrigin {
     User,
     /// The session's agent, through a tool.
     Agent,
+    /// The daemon, for the pull request a lookup of the session's branch
+    /// found open (see `poller::link_branch_pull_requests`).
+    Branch,
 }
 
 impl SessionRecord {
@@ -181,14 +194,17 @@ impl SessionRecord {
         kept
     }
 
-    /// Whether every linked pull request has merged, and one is linked:
-    /// the session's work on them is over.
+    /// Whether every linked pull request the session's work waits on has
+    /// merged, and one has: the session's work on them is over. A pull
+    /// request of the session's branch that closed without merging does
+    /// not count (see [`Link::holds_work`]).
     pub(crate) fn all_merged(&self) -> bool {
-        !self.links.is_empty()
-            && self
-                .links
-                .iter()
-                .all(|link| link.stood == Some(Stood::Merged))
+        let mut held = self
+            .links
+            .iter()
+            .filter(|link| link.holds_work())
+            .peekable();
+        held.peek().is_some() && held.all(|link| link.stood == Some(Stood::Merged))
     }
 
     /// Undelivered news, oldest first.

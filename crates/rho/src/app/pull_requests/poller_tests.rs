@@ -855,9 +855,10 @@ async fn watching_again_keeps_the_watch_as_it_was() {
 }
 
 // Covers: a listed session's branch is looked up and its PR shown from the
-// lookup's answer; a renewed list asks nothing before the listed cadence is
-// due; once the lease runs out nothing is read, and what was found stays.
-// Owner: PR service
+// lookup's answer, and linked as the branch's, as it is open; a renewed
+// list asks nothing before the listed cadence is due; once the lease runs
+// out the branch is no longer looked up, only the link read to find its
+// merge, and what was found stays. Owner: PR service
 #[tokio::test]
 async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     let fixture = Fixture::new();
@@ -897,10 +898,20 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
             },
             None,
         )),
-        Vec::new(),
+        vec![{
+            let origin = wire::PullRequestLinkOrigin::Branch;
+            let mut linked =
+                wire::LinkedPullRequest::new((&pr(12)).into(), url(12), origin, NOW / 1000);
+            linked.summary = Some((&open(12, CheckStatus::Passed).summary).into());
+            linked
+        }],
     );
     let lookup = FetchPlan {
         branches: vec![feature.clone()],
+        ..FetchPlan::default()
+    };
+    let link = FetchPlan {
+        links: vec![pr(12)],
         ..FetchPlan::default()
     };
     assert_eq!(
@@ -908,7 +919,7 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
         (
             (vec![lookup], found.clone()),
             (Vec::new(), found.clone()),
-            (Vec::new(), found),
+            (vec![link], found),
         )
     );
 }
@@ -1316,6 +1327,75 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
                 detail: open(12, CheckStatus::Passed),
                 at: tick,
             })),
+            Vec::new(),
+        )
+    );
+}
+
+// Covers: the pull requests a listed session's branch has in turn. Each
+// one a lookup finds open is linked as the branch's; one closed without
+// merging gives way to the branch's next, whose merge is then told; a new
+// one after a merge is linked too, and its merge told again. A branch's
+// pull request first found merged is not linked, so it marks nothing.
+// Owner: PR service
+#[tokio::test]
+async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_closes() {
+    let fixture = Fixture::new();
+    let mut merges = fixture.service.take_all_merged().unwrap();
+    let (worked_on, finished) = (SessionId::new(), SessionId::new());
+    let checkout = |branch: &str| {
+        Checkout::Branch(BranchId {
+            repo: pr(0).repo,
+            branch: branch.into(),
+        })
+    };
+    fixture.forge.set(merged(open(20, CheckStatus::Passed)));
+    fixture.forge.set_branch(&target(20), "finished");
+    let mut closed = edited(open(12, CheckStatus::Passed));
+    closed.summary.state = PrState::Closed;
+    // Each step the branch has `number` as `detail` says, read as a client
+    // lists both sessions, one list's cadence after the last.
+    let steps = [
+        (12, open(12, CheckStatus::Passed)),
+        (12, closed),
+        (13, open(13, CheckStatus::Passed)),
+        (13, merged(open(13, CheckStatus::Passed))),
+        (14, open(14, CheckStatus::Passed)),
+        (14, merged(open(14, CheckStatus::Passed))),
+    ];
+    let mut told = Vec::new();
+    for (step, (number, detail)) in (0..).zip(steps) {
+        let now = NOW + step * millis(LISTED_POLL);
+        fixture.forge.set(detail);
+        fixture.forge.set_branch(&target(number), "feature");
+        fixture.service.list(&worked_on, checkout("feature"), now);
+        fixture.service.list(&finished, checkout("finished"), now);
+        fixture.service.tick(now).await;
+        told.push(std::iter::from_fn(|| merges.try_recv().ok()).collect::<Vec<_>>());
+    }
+
+    let linked = |session: &SessionId| -> Vec<(u32, LinkOrigin)> {
+        let listed = fixture.inbox(session).list(NOW);
+        listed
+            .into_iter()
+            .map(|listed| (listed.pr.number, listed.origin))
+            .collect()
+    };
+    let merged_at = |step: u64| {
+        vec![AllMerged {
+            session: worked_on.clone(),
+            at: NOW + step * millis(LISTED_POLL),
+        }]
+    };
+    assert_eq!(
+        (told, linked(&worked_on), linked(&finished)),
+        (
+            vec![vec![], vec![], vec![], merged_at(3), vec![], merged_at(5)],
+            vec![
+                (12, LinkOrigin::Branch),
+                (13, LinkOrigin::Branch),
+                (14, LinkOrigin::Branch),
+            ],
             Vec::new(),
         )
     );
