@@ -1,6 +1,7 @@
 //! Supervise one ACP process and funnel every outcome through one terminal write.
 
 use super::{
+    adapters::{Adapter, ADAPTERS},
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
     transport::child_transport,
@@ -120,9 +121,11 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     }
     prepare(request, &mut policy)?;
     let mut prompt = sent_prompt(request);
-    let executable = match request.overrides.executable.take() {
-        Some(executable) => executable,
-        None => policy.resolve_executable(&request.environment)?,
+    // A frozen launch's executable is a handle whose path (`/proc/self/fd/N`)
+    // names no adapter, so it has no place in the adapter cache.
+    let (executable, cached) = match request.overrides.executable.take() {
+        Some(executable) => (executable, false),
+        None => (policy.resolve_executable(&request.environment)?, true),
     };
     let log_path = policy.log_path(&request.output_file);
     let asked = policy.protocol();
@@ -134,8 +137,12 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         prompt: &mut prompt,
         renderer,
         sink,
+        adapter: cached.then(|| Adapter {
+            cache: &ADAPTERS,
+            path: executable.path(),
+        }),
     };
-    let mut protocol = asked;
+    let mut protocol = start_on(asked, &mut run);
     loop {
         let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
         match after_process(protocol, driven, &mut run) {
@@ -216,6 +223,9 @@ struct Run<'a> {
     prompt: &'a mut SentPrompt,
     renderer: &'a mut EventRenderer,
     sink: &'a mut StatusSink,
+    /// The agent's executable, in the process's adapter cache; `None` for
+    /// a test's channel.
+    adapter: Option<Adapter<'a>>,
 }
 
 /// What the run does once an agent process on `protocol` came to
@@ -235,20 +245,36 @@ fn after_process(
             ControlFlow::Break(Ok(stopped()))
         }
         (Driven::AgentSpeaksV1, AcpProtocol::V2) => {
-            driver::render(
-                run.renderer,
-                run.sink,
-                AgentEvent::Notice(
-                    "acp: the agent speaks ACP v1 only, so rho runs it on v1; a newer version of it may speak v2"
-                        .into(),
-                ),
-            );
+            on_v1_notice(run);
             ControlFlow::Continue(AcpProtocol::V1)
         }
         (Driven::AgentSpeaksV1, AcpProtocol::V1) => {
             ControlFlow::Break(Err("acp: the agent answered v1 to v1".into()))
         }
     }
+}
+
+/// Says the run goes on v1, without what v2 adds.
+fn on_v1_notice(run: &mut Run<'_>) {
+    driver::render(
+        run.renderer,
+        run.sink,
+        AgentEvent::Notice(
+            "acp: the agent speaks ACP v1 only, so rho runs it on v1; a newer version of it may speak v2"
+                .into(),
+        ),
+    );
+}
+
+/// The protocol a run starts on, its policy asking `asked`: v1 for an
+/// agent its adapter cache knows to answer v1 to v2, so the run starts one
+/// process, and says so as a fallback would.
+fn start_on(asked: AcpProtocol, run: &mut Run<'_>) -> AcpProtocol {
+    let protocol = run.adapter.map_or(asked, |adapter| adapter.start_on(asked));
+    if protocol != asked {
+        on_v1_notice(run);
+    }
+    protocol
 }
 
 /// Runs one connection to an agent process on `protocol`.
@@ -263,6 +289,7 @@ async fn drive<P: AcpAgentPolicy>(
         prompt,
         renderer,
         sink,
+        adapter,
     } = run;
     let tools = request.overrides.agent_tools.clone();
     let policy = Arc::clone(policy);
@@ -277,6 +304,7 @@ async fn drive<P: AcpAgentPolicy>(
         person: request.overrides.person.as_ref(),
         prompt_results: &mut prompt.results,
         background_work: request.overrides.background_work,
+        adapter: *adapter,
     };
     match protocol {
         AcpProtocol::V1 => driver::run(transport, policy, context, tools)
@@ -381,11 +409,13 @@ pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, 
 }
 
 /// Same artifact boundary as production, replacing only the physical
-/// transport: each agent process is a channel `connect` opens.
+/// transport: each agent process is a channel `connect` opens. `adapter`,
+/// when set, is the agent's entry in an adapter cache, as an executable's.
 #[cfg(test)]
 pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
     mut request: AcpSessionRequest,
     mut policy: P,
+    adapter: Option<Adapter<'_>>,
     mut connect: impl FnMut() -> agent_client_protocol::Channel,
 ) -> anyhow::Result<()> {
     let mut sink = open_sink(&mut request, &policy)?;
@@ -400,8 +430,9 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                 prompt: &mut prompt,
                 renderer: &mut renderer,
                 sink: &mut sink,
+                adapter,
             };
-            let mut protocol = asked;
+            let mut protocol = start_on(asked, &mut run);
             loop {
                 let driven = match drive(protocol, connect(), &policy, &mut run).await {
                     Ok(driven) => driven,
@@ -431,7 +462,7 @@ pub(super) async fn run_on_channel<P: AcpAgentPolicy>(
     channel: agent_client_protocol::Channel,
 ) -> anyhow::Result<()> {
     let mut channel = Some(channel);
-    run_on_channels(request, policy, move || {
+    run_on_channels(request, policy, None, move || {
         channel.take().expect("a one-process agent connects once")
     })
     .await

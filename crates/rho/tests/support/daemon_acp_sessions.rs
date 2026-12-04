@@ -553,6 +553,57 @@ async fn what_a_session_advertises_off_is_refused_typed() {
     );
 }
 
+// Covers: a session whose ACP adapter turns out to take no images stops
+// advertising attachments once a turn ran it, live to a client attached
+// across the turn and on a fresh attach, and refuses an image prompt typed
+// before a turn starts, where it offered them before it knew.
+// Owner: daemon session capabilities (capabilities.rs, the adapter cache).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_whose_adapter_takes_no_images_stops_offering_them() {
+    let sandbox = Sandbox::new();
+    let environment = fake_antigravity_playing(&sandbox, "session_no_images.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_agent_session(&sandbox, &client, environment.clone()).await;
+    let offers = |off: Vec<SessionCapability>| !off.contains(&SessionCapability::Attachments);
+    let before = offers(advertised_off(&sandbox, &session).await);
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Remember ZEBRA.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    // The client attached across the turn hears it live.
+    live.read_until(|event| match event {
+        SessionEvent::Engine { capabilities, .. } => capabilities.iter().any(|status| {
+            status.capability == SessionCapability::Attachments && status.unavailable.is_some()
+        }),
+        _ => false,
+    })
+    .await;
+    live.leave().await;
+    let after = offers(advertised_off(&sandbox, &session).await);
+    let image = ask(
+        &sandbox,
+        &client,
+        &session,
+        &environment,
+        SessionCapability::Attachments,
+    )
+    .await;
+
+    assert_eq!(
+        (before, after, image),
+        (
+            true,
+            false,
+            Err((
+                Some(ErrorCode::EngineUnsupported),
+                Some(SessionCapability::Attachments)
+            )),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: an agent of the user's on another runtime than rho's does not
 // run a daemon session; the refusal names it and its runtime, so a client
 // can open the session on that runtime instead.
@@ -948,9 +999,10 @@ async fn a_person_answers_what_an_agents_session_asks() {
                 serde_json::json!({"outcome": {"outcome": "selected", "optionId": "reject"}}),
             ],
             vec![serde_json::json!({"action": "accept", "content": {"question_0": "Blue"}})],
-            // Each turn asks for v2 first, which the v1 fake answers in a
-            // process of its own, so it initializes twice.
-            vec![serde_json::json!({"form": {}}); 6],
+            // The first turn asks for v2 first, which the v1 fake answers in
+            // a process of its own; the daemon remembers, so later turns
+            // initialize once.
+            vec![serde_json::json!({"form": {}}); 4],
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1063,9 +1115,10 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
         (
             [JobState::Completed; 2],
             "claude-next",
-            // Each turn asks for v2 first, in a process of its own that the
-            // v1 fake answers with v1.
-            vec!["", "", "claude-next", "claude-next"]
+            // The first turn asks for v2 first, in a process of its own that
+            // the v1 fake answers with v1; the daemon remembers, so the next
+            // starts on v1.
+            vec!["", "", "claude-next"]
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

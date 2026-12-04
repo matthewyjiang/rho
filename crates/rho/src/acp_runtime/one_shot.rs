@@ -122,7 +122,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                result = handshake::initialize(&cx, &policy, Attendance::Unattended) => { result?; }
+                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => { result?; }
             }
             let meta = policy.lock().expect("ACP policy").session_meta();
             // Setup can be cancelled and is bounded like a delegated run's;

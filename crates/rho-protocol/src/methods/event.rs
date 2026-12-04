@@ -378,7 +378,8 @@ pub enum SessionEvent {
     /// with that reason, rather than infer it from the engine; a request for
     /// one is [`crate::ErrorCode::EngineUnsupported`]. Every reset replay of
     /// a loaded session sends it right after [`Self::StartedSessionDefaults`];
-    /// it never changes while the session is loaded. A daemon that predates it sends none,
+    /// its engine never changes while the session is loaded, but what it can
+    /// do may, which the daemon sends live as a fresh one. A daemon that predates it sends none,
     /// and runs every session on rho's own loop, which can do everything.
     ///
     /// # Next major

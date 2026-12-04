@@ -467,6 +467,8 @@ impl AcpTurns {
         let RunEnd { prompted, ended } = self
             .run(view, sent, record, background, environment, cancel)
             .await;
+        // What the adapter said as the turn started it reaches clients.
+        view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
         if let (PromptSave::OnceSent(message), true) = (save, prompted) {
             if let Err(error) = self.save_messages(vec![message]) {

@@ -62,6 +62,7 @@ use crate::app::{
     pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
 };
 use engine::Engine;
+use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
 use owner::Owner;
 
@@ -96,6 +97,7 @@ mod configure;
 mod cost;
 mod engine;
 mod engine_replay;
+mod errors;
 mod feed;
 mod fork;
 mod grant;
@@ -426,7 +428,10 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
-        feed.seed_engine(runtime);
+        feed.seed_engine(capabilities::SessionEngine {
+            runtime,
+            adapter: super::runtimes::adapter(runtime, &environment.current()),
+        });
         Self {
             id: engine.session_id().clone(),
             runtime,
@@ -471,7 +476,20 @@ impl LoadedSession {
     /// `Ok` when what runs the session can do `capability`, else the typed
     /// refusal, decided without waiting for the turn under way.
     fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.runtime, capability)
+        capabilities::require(self.engine(), capability)
+    }
+
+    /// What runs the session, with what its adapter said as far as this
+    /// daemon knows now, which the session's clients are told of.
+    fn engine(&self) -> capabilities::SessionEngine {
+        let ambient = self.environment.current();
+        let adapter = super::runtimes::adapter(self.runtime, &ambient);
+        let engine = capabilities::SessionEngine {
+            runtime: self.runtime,
+            adapter,
+        };
+        self.feed.update_engine(engine);
+        engine
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
@@ -878,41 +896,6 @@ impl Sessions {
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// The error for a session job `job` writes, so the daemon must not open it
-/// a second time.
-fn writing(job: &JobId, session: &SessionId) -> RpcError {
-    RpcError::new(
-        ErrorCode::SessionBusy,
-        format!("job {job} is writing session {session}"),
-    )
-}
-
-/// The error a request that needs the session answers while a delete
-/// unloads it.
-fn being_deleted() -> RpcError {
-    RpcError::new(ErrorCode::SessionBusy, "the session is being deleted")
-}
-
-fn stopping() -> RpcError {
-    RpcError::new(ErrorCode::DaemonStopping, "the daemon is stopping")
-}
-
-/// The error a prompt answers when its turn ended, as `outcome` says,
-/// before it began: `TurnEnded`, with the outcome as its data.
-fn ended_early(outcome: &TurnOutcome) -> RpcError {
-    let message = match outcome {
-        TurnOutcome::Failed { error } => error.message.clone(),
-        TurnOutcome::Cancelled => "the turn was cancelled before it started".to_owned(),
-        TurnOutcome::TimedOut { timeout_ms } => {
-            format!("the turn reached its {timeout_ms}ms time limit before it started")
-        }
-        // Only those three end a turn before it begins.
-        _ => "the turn ended before it started".to_owned(),
-    };
-    let data = serde_json::to_value(outcome).expect("a turn outcome serializes");
-    RpcError::new(ErrorCode::TurnEnded, message).with_data(data)
 }
 
 #[cfg(test)]

@@ -8,12 +8,30 @@
 //! Rho's own loop does everything but switch runtime, which no session
 //! does. An agent of another runtime keeps its own conversation, tools and
 //! context, so rho can do none of what needs them (see `acp_turns.rs`); it
-//! takes image attachments, and a model of its own runtime and a permission
-//! mode from its next turn on.
+//! takes image attachments, unless its adapter said it takes no images,
+//! and a model of its own runtime and a permission mode from its next turn
+//! on.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
-use crate::agent::AgentRuntime;
+use crate::{acp_runtime::adapters::AdapterFacts, agent::AgentRuntime};
+
+/// What runs a session: its runtime, and for an ACP runtime what its
+/// adapter said, once this daemon ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SessionEngine {
+    pub(super) runtime: AgentRuntime,
+    pub(super) adapter: Option<AdapterFacts>,
+}
+
+impl From<AgentRuntime> for SessionEngine {
+    fn from(runtime: AgentRuntime) -> Self {
+        Self {
+            runtime,
+            adapter: None,
+        }
+    }
+}
 
 /// Every capability the daemon knows, in the order clients get them.
 const ALL: [SessionCapability; 16] = [
@@ -38,11 +56,12 @@ const ALL: [SessionCapability; 16] = [
 /// Why a session `engine` runs cannot do `capability`, for a person;
 /// `None` when it can. One row per runtime and capability, so a runtime
 /// that comes to do one changes its row alone.
-pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -> Option<String> {
+pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) -> Option<String> {
     use AgentRuntime::{Antigravity, ClaudeCli, Rho};
     use SessionCapability as Can;
-    let agent = engine.display_name();
-    let reason = match (engine, capability) {
+    let SessionEngine { runtime, adapter } = engine;
+    let agent = runtime.display_name();
+    let reason = match (runtime, capability) {
         // No session switches runtime.
         (_, Can::SwitchRuntime) => "a session's runtime is fixed once it opens".to_owned(),
         (Rho, _) => return None,
@@ -56,6 +75,11 @@ pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -
             format!("{agent} keeps this conversation, so rho can't open a side chat on it")
         }
         (ClaudeCli | Antigravity, Can::Compact) => format!("{agent} compacts its own context"),
+        (ClaudeCli | Antigravity, Can::Attachments)
+            if adapter.is_some_and(|adapter| !adapter.images) =>
+        {
+            format!("{agent}'s ACP adapter takes no images: its initialize does not advertise them")
+        }
         // SwitchModel and PermissionMode apply from the next turn, whose
         // process starts on them; Attachments travel as ACP image content blocks.
         (ClaudeCli | Antigravity, Can::SwitchModel | Can::PermissionMode | Can::Attachments) => {
@@ -89,9 +113,9 @@ pub(super) fn unavailable(engine: AgentRuntime, capability: SessionCapability) -
 
 /// What a session `engine` runs tells its clients it can do: every
 /// capability, each it cannot with why.
-pub(super) fn engine_event(engine: AgentRuntime) -> wire::SessionEvent {
+pub(super) fn engine_event(engine: SessionEngine) -> wire::SessionEvent {
     wire::SessionEvent::Engine {
-        engine: engine.into(),
+        engine: engine.runtime.into(),
         capabilities: ALL
             .into_iter()
             .map(|capability| {
@@ -103,17 +127,20 @@ pub(super) fn engine_event(engine: AgentRuntime) -> wire::SessionEvent {
 
 /// `Ok` when a session `engine` runs can do `capability`, else the typed
 /// refusal, which names the capability and says why.
-pub(super) fn require(engine: AgentRuntime, capability: SessionCapability) -> Result<(), RpcError> {
+pub(super) fn require(
+    engine: SessionEngine,
+    capability: SessionCapability,
+) -> Result<(), RpcError> {
     match unavailable(engine, capability) {
         None => Ok(()),
-        Some(reason) => Err(refusal(engine, capability, reason)),
+        Some(reason) => Err(refusal(engine.runtime, capability, reason)),
     }
 }
 
 /// The refusal of `capability` for a session `engine` runs, which only
 /// Rho's own loop serves: the table's reason, which it must have.
 pub(super) fn rho_only(engine: AgentRuntime, capability: SessionCapability) -> RpcError {
-    let reason = unavailable(engine, capability);
+    let reason = unavailable(engine.into(), capability);
     debug_assert!(
         reason.is_some(),
         "{capability:?} is advertised for a {} session, yet only rho's loop serves it",

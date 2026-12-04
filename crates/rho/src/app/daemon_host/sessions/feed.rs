@@ -71,6 +71,7 @@ use crate::{
 };
 
 use self::replay::{Replayed, ReplayedFrom};
+use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
 /// subscription; it then reattaches with its cursor.
@@ -145,7 +146,7 @@ struct FeedState {
     started_session_defaults: wire::StartedSessionDefaults,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
-    engine: Option<crate::agent::AgentRuntime>,
+    engine: Option<SessionEngine>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -357,6 +358,17 @@ impl Feed {
             state.push(event);
         }
         result
+    }
+
+    /// Tells attached clients what runs the session is now `engine`, in a
+    /// fresh engine event, unless they know it: what the session can do
+    /// changes with what its ACP adapter said, as when it takes no images.
+    pub(super) fn update_engine(&self, engine: SessionEngine) {
+        let mut state = self.state();
+        if state.engine != Some(engine) {
+            state.engine = Some(engine);
+            state.push(super::capabilities::engine_event(engine));
+        }
     }
 
     /// Tells attached clients the session's options are now `options`,
@@ -618,9 +630,10 @@ impl Feed {
         self.state().started_session_defaults = defaults;
     }
 
-    /// Starts the feed knowing what runs the session, `engine`, which
-    /// never changes while it is loaded.
-    pub(super) fn seed_engine(&self, engine: crate::agent::AgentRuntime) {
+    /// Starts the feed knowing what runs the session, `engine`, whose
+    /// runtime never changes while it is loaded
+    /// ([`Self::update_engine`]).
+    pub(super) fn seed_engine(&self, engine: SessionEngine) {
         self.state().engine = Some(engine);
     }
 
@@ -722,7 +735,7 @@ impl FeedState {
     /// its items once it unloads.
     fn defers(&self) -> bool {
         self.engine
-            .is_none_or(|engine| engine == crate::agent::AgentRuntime::Rho)
+            .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
     }
 
     /// The tool output a client that asks `asked` gets left out.

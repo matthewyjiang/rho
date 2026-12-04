@@ -32,7 +32,7 @@ use super::{
     driver::{answer_extension, DriverContext, DriverOutcome},
     handshake::{bounded, error},
     person::Attendance,
-    policy::AcpAgentPolicy,
+    policy::{AcpAgentPolicy, AcpProtocol},
 };
 use agent_client_protocol::{
     v1::schema as v1,
@@ -85,6 +85,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        adapter,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
@@ -143,11 +144,22 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
             let (mcp_over_acp, image) = match initialized {
-                Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
+                Initialized::SpeaksV1 { version, image } => {
+                    if let Some(adapter) = adapter {
+                        adapter.initialized(AcpProtocol::V2, AcpProtocol::V1, version, image);
+                    }
+                    return Ok(Driven::AgentSpeaksV1);
+                }
                 Initialized::V2 {
+                    version,
                     mcp_over_acp,
                     image,
-                } => (mcp_over_acp, image),
+                } => {
+                    if let Some(adapter) = adapter {
+                        adapter.initialized(AcpProtocol::V2, AcpProtocol::V2, Some(version), image);
+                    }
+                    (mcp_over_acp, image)
+                }
             };
             if prompt.has_images() && !image {
                 return Err(error(

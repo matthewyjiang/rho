@@ -133,6 +133,9 @@ pub(super) struct DriverContext<'a> {
     pub(super) prompt_results: &'a mut Option<ParentMessage>,
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
+    /// Where to tell what the agent's `initialize` said; `None` for an
+    /// agent that is no executable, as a test's channel.
+    pub(super) adapter: Option<super::adapters::Adapter<'a>>,
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
@@ -155,6 +158,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        adapter,
     } = context;
     let attendance = Attendance::of(person);
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -189,7 +193,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let features = tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                result = handshake::initialize(&cx, &policy, attendance) => result?,
+                result = handshake::initialize(&cx, &policy, attendance, adapter) => result?,
             };
             if prompt.has_images() && !features.image {
                 return Err(error(
@@ -244,7 +248,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, /* initialized already */ adapter: None }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }

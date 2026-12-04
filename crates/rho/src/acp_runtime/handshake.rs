@@ -2,7 +2,7 @@
 
 use super::{
     person::Attendance,
-    policy::{AcpAgentPolicy, SessionConfigChoice},
+    policy::{AcpAgentPolicy, AcpProtocol, SessionConfigChoice},
 };
 use agent_client_protocol::{
     schema::ProtocolVersion,
@@ -118,21 +118,41 @@ pub(super) async fn new_session<P: AcpAgentPolicy>(
     Ok(setup)
 }
 
+/// Initializes the agent on v1 (and signs in if its policy says how),
+/// telling `adapter`, when set, what it said.
 pub(super) async fn initialize<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     policy: &Mutex<P>,
     attendance: Attendance,
+    adapter: Option<super::adapters::Adapter<'_>>,
 ) -> Result<AgentFeatures, Error> {
     let response = bounded(
         "initialize",
         cx.send_request(initialize_request(attendance)).block_task(),
     )
-    .await?;
-    if response.protocol_version != ProtocolVersion::V1 {
-        return Err(error(format!(
-            "acp: initialize: unsupported protocol version {}",
-            response.protocol_version
-        )));
+    .await
+    .and_then(|response| match response.protocol_version {
+        ProtocolVersion::V1 => Ok(response),
+        other => Err(error(format!(
+            "acp: initialize: unsupported protocol version {other}"
+        ))),
+    });
+    let response = match response {
+        Ok(response) => response,
+        Err(failed) => {
+            if let Some(adapter) = adapter {
+                adapter.v1_failed();
+            }
+            return Err(failed);
+        }
+    };
+    let image = response.agent_capabilities.prompt_capabilities.image;
+    if let Some(adapter) = adapter {
+        let version = response
+            .agent_info
+            .as_ref()
+            .map(|info| info.version.clone());
+        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version, image);
     }
     let method = policy
         .lock()
@@ -154,7 +174,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
             .resume
             .is_some(),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
-        image: response.agent_capabilities.prompt_capabilities.image,
+        image,
     })
 }
 

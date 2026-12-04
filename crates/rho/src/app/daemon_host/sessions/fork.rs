@@ -84,7 +84,7 @@ impl Sessions {
         // one it cannot read is left to the open, which reads it too.
         let root = stored.root_agent().ok().flatten();
         let runtime = session_engine(root.as_ref().map(|root| root.id.as_str()));
-        capabilities::require(runtime, SessionCapability::SideChat)?;
+        capabilities::require(runtime.into(), SessionCapability::SideChat)?;
         let opening = grant::opening(grant::asked(None, &environment)?, None);
         let with = OpenWith::under(opening, &environment, setup)?;
         let global = config_for_new(&self.settings).await?;
