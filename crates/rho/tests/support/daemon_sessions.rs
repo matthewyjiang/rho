@@ -2031,8 +2031,10 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
 
     let child = listed(&parent.events);
     // The call shows the run as it showed when the call ended: by its task,
-    // as the fixture titles no run.
-    let shown = child.clone().map(|child| child.titled(ask.to_string()));
+    // as the fixture titles no run, cut to a title's 80 characters.
+    let task =
+        r#"{"id":"ask","name":"questionnaire","arguments":{"questions":[{"id":"color","que…"#;
+    let shown = child.clone().map(|child| child.titled(task.to_owned()));
     assert_eq!(
         (
             request.subagent,
@@ -2149,16 +2151,24 @@ async fn a_queued_subagent_shows_as_its_task() {
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     settled_job(&sandbox, &client, &session).await;
 
-    let shown_as = |title: String| {
+    // Each task's first line, cut at a word to a title's 80 characters.
+    let shown_as = |title: &str| {
         ChildInfo::new(ChildRole::Delegated)
             .running_as("default", AgentRuntime::Rho)
-            .titled(title)
+            .titled(title.to_owned())
     };
     let mut both = [queued, running];
     both.sort_by(|a, b| a.title.cmp(&b.title));
     assert_eq!(
         both,
-        [shown_as(task("first")), shown_as(task("second"))],
+        [
+            shown_as(
+                r#"{"id":"first","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#
+            ),
+            shown_as(
+                r#"{"id":"second","name":"bash","arguments":{"command":"while [ ! -e go ]; do…"#
+            ),
+        ],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

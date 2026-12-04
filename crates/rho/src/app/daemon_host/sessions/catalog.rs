@@ -570,8 +570,9 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
         cwd,
         added_dirs,
         title,
-        first_user_message: first_user_message.as_deref().and_then(catalog::preview),
-        last_user_message: last_user_message.as_deref().and_then(catalog::preview),
+        // As plain text: an untitled session is labelled with its first.
+        first_user_message: first_user_message.as_deref().and_then(crate::title::label),
+        last_user_message: last_user_message.as_deref().and_then(crate::title::label),
         updated_at,
     };
     // `parent` on the wire, as `rho/session/new` names the session that
@@ -608,6 +609,30 @@ impl LoadedSession {
         self.jobs.set_title(&self.job, &title);
         self.feed
             .publish([wire::SessionEvent::TitleChanged { title }]);
+    }
+
+    /// Has the session's job show as `prompt`'s placeholder
+    /// ([`crate::title::placeholder`]) from the moment it queues, when it
+    /// is the session's first, until a title replaces it, as a subagent
+    /// run's job shows as its task; for good if none ever does. A session
+    /// with a title or a message names itself already; one with neither
+    /// can show as no more than an earlier prompt that saved no message,
+    /// as one cancelled while it queued, which this one replaces. A rename
+    /// or a title names the feed as it names the job. A prompt that opens
+    /// with a slash command, which the session may run, or rewrite as
+    /// `/agent:` does, before it saves a message, shows as none: the
+    /// session is named by the message it saves instead.
+    pub(super) fn show_until_titled(&self, prompt: &[wire::ContentBlock]) {
+        if self.feed.name().is_some() {
+            return;
+        }
+        let text = super::feed::message_text(prompt);
+        if text.trim_start().starts_with('/') {
+            return;
+        }
+        if let Some(placeholder) = crate::title::placeholder(&text) {
+            self.jobs.set_title(&self.job, &placeholder);
+        }
     }
 }
 

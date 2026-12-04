@@ -1,7 +1,9 @@
-//! The rules of generated titles, for sessions and delegated runs: what the
-//! title agent is told, what it is given, which model it runs on, and what
-//! counts as a title. `app::title_agent` runs it.
+//! The rules of titles, for sessions and delegated runs: what the title
+//! agent is told, what it is given, which model it runs on, and what counts
+//! as a title (`app::title_agent` runs it); and what a session or run shows
+//! as without one, a message as a plain-text [`label`].
 
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rho_sdk::{model::ContentBlock, UserInput};
 
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
@@ -147,6 +149,157 @@ pub(crate) fn sanitize_title(title: &str) -> Option<String> {
         return None;
     }
     Some(title)
+}
+
+/// What a session or delegated run shows as until it is titled, and for
+/// good if it never is: the first line of `prompt`, its first message or
+/// task, that has text, as plain text ([`label`]). `None` when no line has
+/// any.
+pub(crate) fn placeholder(prompt: &str) -> Option<String> {
+    plain_text(prompt, Extent::FirstLine)
+}
+
+/// `text`, a message, as a list row or title bar shows it: plain text on
+/// one line, cut at a word to at most [`TITLE_MAX_CHARS`], a generated
+/// title's budget, with an ellipsis. Markdown is left out, keeping the
+/// text it marks up: heading markers, emphasis, code backticks, and link
+/// syntax, which keeps the link's text. HTML stays as written, since a
+/// prompt's `Vec<String>` parses as a tag; control characters, which have
+/// no place in a list or a terminal's title, do not. `None` when no text
+/// is left.
+pub(crate) fn label(text: &str) -> Option<String> {
+    plain_text(text, Extent::Whole)
+}
+
+/// The `width` characters that open the emphasis `range` of `text` spans,
+/// when it is joined to the text outside it: a word character right before
+/// or after it, or a path's or file name's `.`, `/` or `-` with a word
+/// character beyond, as in `__init__.py`; not a sentence's `**word**.`.
+fn kept_delimiter(text: &str, range: std::ops::Range<usize>, width: usize) -> Option<&str> {
+    let joins = |next: Option<char>, beyond: Option<char>| match next {
+        Some('.' | '/' | '-') => beyond.is_some_and(char::is_alphanumeric),
+        Some(next) => next.is_alphanumeric() || matches!(next, '_' | '*'),
+        None => false,
+    };
+    let mut before = text[..range.start].chars().rev();
+    let mut after = text[range.end..].chars();
+    let (before, beyond_before) = (before.next(), before.next());
+    let (after, beyond_after) = (after.next(), after.next());
+    let joined = joins(before, beyond_before) || joins(after, beyond_after);
+    joined
+        .then(|| text.get(range.start..range.start + width))
+        .flatten()
+}
+
+/// The longest run of characters a cut at a word leaves out whole. Longer
+/// than all but a handful of English words (`internationalization` is 20),
+/// so a run this long is no word worth keeping whole.
+const LONGEST_WORD_CHARS: usize = 20;
+
+/// How much of a message [`plain_text`] keeps.
+#[derive(Clone, Copy)]
+enum Extent {
+    /// Its first line with text, as the Markdown around it reads it: a
+    /// line in a code block is code.
+    FirstLine,
+    Whole,
+}
+
+fn plain_text(text: &str, extent: Extent) -> Option<String> {
+    let mut plain = String::new();
+    // The delimiters of each emphasis open around this point, when they
+    // stay as written.
+    let mut emphasis: Vec<Option<&str>> = Vec::new();
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH).into_offset_iter() {
+        match event {
+            // `*` and `_` joined to the text outside them mark up nothing a
+            // person meant, as in `__init__.py` or `docs/*.md`: they stay.
+            Event::Start(Tag::Emphasis) => {
+                emphasis.push(kept_delimiter(text, range, /*width*/ 1));
+                plain.extend(emphasis.last().copied().flatten());
+            }
+            Event::Start(Tag::Strong) => {
+                emphasis.push(kept_delimiter(text, range, /*width*/ 2));
+                plain.extend(emphasis.last().copied().flatten());
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong) => {
+                plain.extend(emphasis.pop().flatten());
+            }
+            Event::Text(text)
+            | Event::Code(text)
+            | Event::Html(text)
+            | Event::InlineHtml(text)
+            | Event::InlineMath(text)
+            | Event::DisplayMath(text)
+            | Event::FootnoteReference(text) => plain.push_str(&text),
+            // Inline markup joins the text around it; anything else ends a
+            // line, a block, or a cell.
+            Event::End(
+                TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript
+                | TagEnd::Link
+                | TagEnd::Image,
+            )
+            | Event::Start(_)
+            | Event::TaskListMarker(_) => {}
+            Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::BlockQuote(_)
+                | TagEnd::CodeBlock
+                | TagEnd::HtmlBlock
+                | TagEnd::List(_)
+                | TagEnd::Item
+                | TagEnd::FootnoteDefinition
+                | TagEnd::DefinitionList
+                | TagEnd::DefinitionListTitle
+                | TagEnd::DefinitionListDefinition
+                | TagEnd::Table
+                | TagEnd::TableHead
+                | TagEnd::TableRow
+                | TagEnd::TableCell
+                | TagEnd::MetadataBlock(_),
+            )
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule => {
+                if matches!(extent, Extent::FirstLine) && !plain.trim().is_empty() {
+                    break;
+                }
+                plain.push('\n');
+            }
+        }
+    }
+    let kept = match extent {
+        // A code or HTML block's text holds its own lines.
+        Extent::FirstLine => plain.lines().find(|line| !line.trim().is_empty())?,
+        Extent::Whole => plain.as_str(),
+    };
+    let line = kept
+        .split(|ch: char| ch.is_whitespace() || ch.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= TITLE_MAX_CHARS {
+        return Some(line);
+    }
+    // Room for the ellipsis. The word the limit splits is left out, unless
+    // that leaves out more than a word's worth: a URL, a path, or text
+    // without spaces, such as Chinese, is cut where the limit falls.
+    let kept = line.chars().take(TITLE_MAX_CHARS - 1).collect::<String>();
+    let split_word = line
+        .chars()
+        .nth(TITLE_MAX_CHARS - 1)
+        .is_some_and(|next| next != ' ');
+    let kept = match kept.rsplit_once(' ') {
+        Some((words, split)) if split_word && split.chars().count() < LONGEST_WORD_CHARS => words,
+        _ => kept.as_str(),
+    };
+    Some(format!("{}…", kept.trim_end()))
 }
 
 /// Short activity label shared by the activity rail and attach picker.

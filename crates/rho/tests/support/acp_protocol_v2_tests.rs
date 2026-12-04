@@ -718,13 +718,15 @@ fn start_waiting_subagent(
     session_id: &str,
 ) -> (Value, std::path::PathBuf) {
     let release = workspace.project.join("release");
-    let wait = json!({
-        "id": "wait", "name": "bash",
-        "arguments": {"command": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display())},
+    let arguments = json!({
+        "command": format!("while [ ! -e '{}' ]; do sleep 0.05; done", release.display()),
     });
+    // The call on two lines: the run shows as its task's first line, which
+    // the workspace's path would otherwise cut at a length that varies.
+    let wait = format!("{{\"id\": \"wait\", \"name\": \"bash\",\n\"arguments\": {arguments}}}");
     let delegate = json!({
         "id": "delegate", "name": "agent",
-        "arguments": {"agent_id": "worker", "prompt": wait.to_string()},
+        "arguments": {"agent_id": "worker", "prompt": wait},
     });
     let (reply, updates) = server.prompt_v2(session_id, &delegate.to_string());
     reply.unwrap();
@@ -741,7 +743,7 @@ fn start_waiting_subagent(
         (
             &json!({
                 "sessionUpdate": "subagent_update", "sessionId": child,
-                "title": wait.to_string(), "state": {"state": "running"},
+                "title": r#"{"id": "wait", "name": "bash","#, "state": {"state": "running"},
                 "capabilities": {"cancel": {}},
             }),
             &json!({

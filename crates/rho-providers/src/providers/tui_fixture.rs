@@ -289,6 +289,10 @@ fn fixture_response(request: &ModelRequest<'_>) -> Result<ModelResponse, Provide
     completed(format!("fixture response: {prompt}"))
 }
 
+/// A first message holding this is never titled: the title agent answers
+/// with nothing, so the session keeps the name it shows until titled.
+const UNTITLED_SESSION: &str = "fixture-untitled-session";
+
 // Decode the title request envelope rather than matching its system instructions.
 fn title_response(request: &ModelRequest<'_>) -> Option<Result<ModelResponse, ProviderError>> {
     let prompt = last_user_text(request)?;
@@ -297,10 +301,10 @@ fn title_response(request: &ModelRequest<'_>) -> Option<Result<ModelResponse, Pr
     let source: String = serde_json::from_str(source).ok()?;
     let title = if let Some(title) = docs_demo::session_title(&source) {
         title
+    } else if source.contains(UNTITLED_SESSION) || agent_message::is_untitled_task(&source) {
+        ""
     } else if source.starts_with("First message:") {
         "Fixture session title"
-    } else if agent_message::is_untitled_task(&source) {
-        ""
     } else {
         "Fixture run title"
     };
