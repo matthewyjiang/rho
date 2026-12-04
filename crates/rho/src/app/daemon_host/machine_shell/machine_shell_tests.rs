@@ -209,7 +209,9 @@ async fn a_shell_ends_on_exit_though_a_background_job_holds_its_terminal() {
     let machine = shell_machine(home.path());
     let mut shell = Shell::open(&machine, caller(), home.path()).await;
 
-    shell.type_in("sleep 1000 & echo \"job=$!.\"; exit 3\r");
+    // `$!` before a space: bash 3.2, macOS's `sh`, takes `!.` for a
+    // history event and refuses the whole line.
+    shell.type_in("sleep 1000 & echo job=$! ; exit 3\r");
     let end = shell.ending().await;
     let job = printed_pid(&shell.text(), "job");
     let job_ran = running(job);
