@@ -12,7 +12,7 @@
 //! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Memory | [`release_freed_memory`] |
-//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children` |
+//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`] |
 //!
 //! What each must guarantee:
@@ -41,7 +41,9 @@
 //!   returns the lock file alone, for the new run to lock and bind as any
 //!   daemon does, and [`connect_restarting`] waits for it instead. Either way
 //!   `Listener::hold_for_restart` leaves no connection open to a client
-//!   that nothing will serve.
+//!   that nothing will serve. On Windows `wait_for_exit` returns once the
+//!   process it names is gone, at once if it is already, and fails after
+//!   `PREDECESSOR_EXIT_TIMEOUT`.
 //! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
 //!   free to the system where the allocator keeps it otherwise; it may do
 //!   nothing.
@@ -71,8 +73,12 @@ pub(super) use imp::{
     take_handoff, Listener, MACHINE_VARIABLES,
 };
 
-// Re-executing in place hands descriptors on only on Unix.
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
+// Taking over from a process that exits for this one, as an upgraded HTTP
+// server does on Windows.
+#[cfg(windows)]
+pub(crate) use imp::wait_for_exit;
+// Re-executing in place hands descriptors on only on Unix.
 #[cfg(unix)]
 pub(crate) use imp::{adopt, login_account, reap_exited_children, set_close_on_exec};

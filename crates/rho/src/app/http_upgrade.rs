@@ -1,18 +1,23 @@
 //! Upgrading an HTTP server (`rho mcp serve --http`, `rho daemon serve --http`)
 //! in place, as the daemon upgrades (`daemon::Executable`): once `rho update`
 //! replaced the server's executable with one that proves itself rho, the
-//! server stops accepting connections, drains work under way, and re-executes
-//! the replacement as the same process. It hands the new binary its listening
+//! server stops accepting connections, drains work under way, and moves onto
+//! the replacement. On Unix it re-executes the replacement as the same
+//! process, and hands the new binary its listening
 //! socket (`--listener-fd`), so a client that connects meanwhile waits in the
 //! backlog instead of finding nothing there, and a service manager sees the
 //! same process.
 //!
 //! A replacement older than the running server, as after a rollback, may
-//! predate `--listener-fd`, so it is not handed the socket: the server closes
-//! it as it re-executes, and the replacement listens anew.
+//! predate `--listener-fd` and `--predecessor`, so it is told neither: the
+//! server closes its socket as it moves, and the replacement listens anew.
 //!
-//! Unix only: elsewhere the server keeps running the binary it started with
-//! until it is restarted.
+//! Windows can neither replace a process with another program nor hand a
+//! child a listening socket, so there the server closes its socket, starts
+//! the replacement as a new process with the same arguments, the console
+//! and the output streams it has, and exits. The replacement waits for it
+//! to exit (`--predecessor`), as a restarted daemon does, then listens
+//! anew: a client that connects in between is refused and connects again.
 
 use std::{
     ffi::OsString,
@@ -26,12 +31,17 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
 use tokio::sync::{watch, Notify};
 
 use crate::daemon::Executable;
 
 /// The hidden flag that hands a re-executed server its listening socket.
 const LISTENER_FD_FLAG: &str = "--listener-fd";
+
+/// The hidden flag that names, on Windows, the server a relaunched one took
+/// over from, whose exit it waits for before it listens.
+const PREDECESSOR_FLAG: &str = "--predecessor";
 
 /// How often the server checks whether its executable was replaced.
 //
@@ -50,18 +60,17 @@ pub(crate) struct Upgrade {
 
 impl Upgrade {
     /// Upgrades of `executable`, re-executed with `args`, the arguments the
-    /// server started with after its program. None off Unix, where a server
-    /// keeps the binary it started with.
+    /// server started with after its program.
     pub(crate) fn new(
         label: &'static str,
         executable: Executable,
         args: impl Iterator<Item = OsString>,
-    ) -> Option<Self> {
-        cfg!(unix).then(|| Self {
+    ) -> Self {
+        Self {
             label,
             executable,
-            args: without_listener_fd(args),
-        })
+            args: without_handoff(args),
+        }
     }
 
     /// Resolves with the replacement's version once the executable was
@@ -100,39 +109,56 @@ impl Upgrade {
         }
     }
 
-    /// Re-executes the replacement, `version`, as this process, handing it
-    /// `listener` unless it is older than this server. Returns only with why
-    /// that failed.
+    /// Moves onto the replacement, `version`, handing it `listener` (Unix)
+    /// or this process's pid (Windows) unless it is older than this server.
+    /// Returns only with why that failed.
     pub(crate) fn relaunch(self, listener: TcpListener, version: &str) -> anyhow::Error {
         let running = env!("CARGO_PKG_VERSION");
         let older = crate::update::version_is_newer(running, version);
         if older {
             eprintln!(
-                "{}: {version} is older than {running} and may not take over the listening socket; it listens anew",
+                "{}: {version} is older than {running} and may not know how this server hands over; it listens anew",
                 self.label
             );
         }
+        let path = self.executable.path();
         #[cfg(unix)]
-        {
-            let handed = (!older).then_some(&listener);
-            let error = unix::relaunch(handed, self.executable.path(), self.args);
-            anyhow::Error::new(error).context(format!(
-                "could not re-execute {} to upgrade",
-                self.executable.path().display()
-            ))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (listener, self.args);
-            anyhow::anyhow!("the server upgrades in place only on Unix")
-        }
+        let error = unix::relaunch((!older).then_some(&listener), path, self.args);
+        #[cfg(windows)]
+        let error = windows::relaunch(
+            (self.label, version),
+            listener,
+            (!older).then(std::process::id),
+            path,
+            self.args,
+        );
+        anyhow::Error::new(error).context(format!("could not run {} to upgrade", path.display()))
     }
 }
 
+/// What a server an upgrade started takes over from the one before it:
+/// on Unix the listening socket handed as `listener_fd`, which it returns;
+/// on Windows the wait for `predecessor` to exit. Call before anything this
+/// process starts could inherit the socket.
+pub(crate) async fn take_over(
+    listener_fd: Option<i32>,
+    predecessor: Option<u32>,
+) -> anyhow::Result<Option<TcpListener>> {
+    let listener = listener_fd
+        .map(|fd| {
+            inherit_listener(fd)
+                .with_context(|| format!("could not take over the listening socket {fd}"))
+        })
+        .transpose()?;
+    if let Some(pid) = predecessor {
+        wait_for_predecessor(pid).await?;
+    }
+    Ok(listener)
+}
+
 /// The listening socket a re-executing server handed this one as `fd`,
-/// with `--listener-fd`. Call before anything else this process starts
-/// could inherit it.
-pub(crate) fn inherit_listener(fd: i32) -> io::Result<TcpListener> {
+/// with `--listener-fd`.
+fn inherit_listener(fd: i32) -> io::Result<TcpListener> {
     #[cfg(unix)]
     {
         let listener = TcpListener::from(crate::daemon::adopt(fd)?);
@@ -144,6 +170,27 @@ pub(crate) fn inherit_listener(fd: i32) -> io::Result<TcpListener> {
     Err(io::Error::other(format!(
         "a server hands on its listening socket only on Unix, not {LISTENER_FD_FLAG} {fd}"
     )))
+}
+
+/// Waits for the server this one took over from on Windows, process `pid`
+/// (`--predecessor`), to exit, so nothing it still holds, as `rho mcp
+/// serve`'s watch store, is held twice. It closed its listening socket
+/// before it started this one, so a wait that runs out says so and goes
+/// on: listening still fails loudly if the address is held.
+async fn wait_for_predecessor(pid: u32) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        if let Err(error) =
+            tokio::task::spawn_blocking(move || crate::daemon::wait_for_exit(pid)).await?
+        {
+            eprintln!("rho: taking over anyway: {error}");
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    anyhow::bail!(
+        "a server takes over from another process only on Windows, not {PREDECESSOR_FLAG} {pid}"
+    )
 }
 
 /// Validates that an inherited `socket` listens on `address` (allowing port
@@ -274,12 +321,13 @@ impl Drop for Call {
     }
 }
 
-/// `args` without the `--listener-fd` an earlier re-execution added.
-fn without_listener_fd(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+/// `args` without the `--listener-fd` or `--predecessor` an earlier
+/// upgrade added.
+fn without_handoff(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
     let mut kept = Vec::new();
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
-        if arg == LISTENER_FD_FLAG {
+        if arg == LISTENER_FD_FLAG || arg == PREDECESSOR_FLAG {
             args.next();
         } else {
             kept.push(arg);
@@ -335,6 +383,45 @@ mod unix {
             let _ = set_close_on_exec(socket, /*close*/ true);
         }
         error
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::{ffi::OsString, io, net::TcpListener, path::Path, process::Command};
+
+    use super::PREDECESSOR_FLAG;
+
+    /// Closes `listener`, then starts `executable` with `args` in this
+    /// process's console, with its output streams, and exits; `predecessor`,
+    /// this process's pid, tells it to wait for that exit before it
+    /// listens. `(label, version)` name the server and the replacement in
+    /// the line saying so. Returns only if the replacement did not start.
+    pub(super) fn relaunch(
+        (label, version): (&str, &str),
+        listener: TcpListener,
+        predecessor: Option<u32>,
+        executable: &Path,
+        args: Vec<OsString>,
+    ) -> io::Error {
+        drop(listener);
+        let mut command = Command::new(executable);
+        command.args(args);
+        if let Some(pid) = predecessor {
+            command.arg(PREDECESSOR_FLAG).arg(pid.to_string());
+        }
+        match command.spawn() {
+            Ok(child) => {
+                eprintln!(
+                    "{label}: started {version} as process {} to take over; exiting",
+                    child.id()
+                );
+                // As a Unix exec would, without running this process's
+                // destructors: the drain is done.
+                std::process::exit(0)
+            }
+            Err(error) => error,
+        }
     }
 }
 

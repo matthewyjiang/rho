@@ -147,6 +147,12 @@ mod started;
 #[path = "support/daemon_upgrade.rs"]
 mod upgrade;
 
+// Windows: elsewhere a server re-executes in place, which `mcp`'s
+// `upgrade` covers.
+#[cfg(windows)]
+#[path = "support/daemon_serve_relaunch.rs"]
+mod serve_relaunch;
+
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_skew.rs"]

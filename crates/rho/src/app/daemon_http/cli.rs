@@ -1,7 +1,6 @@
 //! `rho daemon serve` and `rho daemon token`: the CLI over the HTTP
 //! WebSocket bridge and its bearer tokens.
 
-use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 
 use super::{
@@ -23,13 +22,7 @@ use crate::{
 /// stop requests, so stopping either leaves the other running.
 pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.
-    let inherited_listener = args
-        .listener_fd
-        .map(|fd| {
-            http_upgrade::inherit_listener(fd)
-                .with_context(|| format!("could not take over the listening socket {fd}"))
-        })
-        .transpose()?;
+    let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let mut signals = ShutdownSignals::install()?;
     let upgrade = Executable::of_this_process()
@@ -37,7 +30,7 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
             eprintln!("rho daemon serve: could not find the server's executable; it will not upgrade in place: {error}");
         })
         .ok()
-        .and_then(|executable| {
+        .map(|executable| {
             http_upgrade::Upgrade::new(
                 "rho daemon serve",
                 executable,

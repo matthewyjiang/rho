@@ -50,6 +50,9 @@ pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
 pub(crate) use platform::Stream as RawStream;
+// For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
+#[cfg(windows)]
+pub(crate) use platform::wait_for_exit;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
 #[cfg(all(test, unix))]

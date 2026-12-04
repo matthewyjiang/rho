@@ -30,14 +30,15 @@ use windows_sys::Win32::{
 use super::{endpoint::Listener, files::open_lock_file, process::spawn_detached};
 use crate::daemon::{paths::DaemonPaths, server::Restarting};
 
-/// How long a restarted daemon waits for the daemon that started it to
-/// exit.
+/// How long a process that took over from another, a restarted daemon or
+/// an upgraded HTTP server, waits for that one to exit.
 //
-// Tripwire. That daemon has saved its turns and released its lock by then,
-// and exits as soon as starting this one returned. Measured with the debug
-// binary over 300 restarts each: idle, it had always exited before this
-// one looked; with all 16 cores loaded it was still running 2 times, for
-// under 3 µs. Hitting the limit means it hung while exiting.
+// Tripwire. The one before has saved its work and released what it held by
+// then, and exits as soon as starting this one returned, as both do.
+// Measured on the daemon with the debug binary over 300 restarts each:
+// idle, it had always exited before this one looked; with all 16 cores
+// loaded it was still running 2 times, for under 3 µs. Hitting the limit
+// means it hung while exiting.
 const PREDECESSOR_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Stops this daemon, then starts `executable` with the arguments `args`
@@ -89,8 +90,9 @@ pub(in crate::daemon) fn take_handoff(
     Ok((open_lock_file(&paths.lock)?, None))
 }
 
-/// Blocks until process `pid` has exited, which closes every handle it had.
-fn wait_for_exit(pid: u32) -> io::Result<()> {
+/// Blocks until process `pid` has exited, which closes every handle it had,
+/// at most [`PREDECESSOR_EXIT_TIMEOUT`].
+pub(crate) fn wait_for_exit(pid: u32) -> io::Result<()> {
     // SAFETY: the call takes no pointers.
     let process = unsafe {
         OpenProcess(PROCESS_SYNCHRONIZE, /*bInheritHandle*/ 0, pid)
@@ -116,13 +118,13 @@ fn wait_for_exit(pid: u32) -> io::Result<()> {
     let elapsed = started.elapsed();
     match waited {
         (WAIT_OBJECT_0, _) => {
-            tracing::debug!(pid, ?elapsed, "the daemon that restarted has exited");
+            tracing::debug!(pid, ?elapsed, "the process this one took over from has exited");
             Ok(())
         }
         (WAIT_TIMEOUT, _) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
-                "the rho daemon that restarted (pid {pid}) did not exit within PREDECESSOR_EXIT_TIMEOUT ({PREDECESSOR_EXIT_TIMEOUT:?}; waited {elapsed:?})"
+                "process {pid}, which this one took over from, did not exit within PREDECESSOR_EXIT_TIMEOUT ({PREDECESSOR_EXIT_TIMEOUT:?}; waited {elapsed:?})"
             ),
         )),
         (_, error) => Err(error),

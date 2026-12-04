@@ -110,6 +110,10 @@ pub struct DaemonServeArgs {
     /// handed this one.
     #[arg(long, value_name = "FD", hide = true)]
     pub listener_fd: Option<i32>,
+    /// Internal: on Windows, the server that upgraded in place to this one,
+    /// whose exit this one waits for before it listens.
+    #[arg(long, value_name = "PID", hide = true)]
+    pub predecessor: Option<u32>,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
