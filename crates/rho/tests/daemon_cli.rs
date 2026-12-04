@@ -47,6 +47,10 @@ mod setup;
 #[path = "support/daemon_acp_sessions.rs"]
 mod acp_sessions;
 
+#[cfg(unix)]
+#[path = "support/daemon_acp_steer.rs"]
+mod acp_steer;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 

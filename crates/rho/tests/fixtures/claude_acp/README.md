@@ -105,3 +105,8 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   no stall on `session/resume`: the first resumed process to take a prompt
   makes `prompt-held` in its working directory and hangs in that turn until
   cancelled; every later one replies `rho-claude-restart-resumed`.
+- `session_v2_steer.json`: a daemon session on Claude Code whose agent
+  speaks ACP v2 only, as claude-agent-acp 0.114.0 does, offering its `mode`
+  option (`default`, `plan`, `bypassPermissions`) and image prompts. Its one
+  turn reports `running`, says `rho-claude-v2-working`, waits for a steering
+  `session/prompt`, says `rho-claude-v2-steered`, and goes `idle`.
