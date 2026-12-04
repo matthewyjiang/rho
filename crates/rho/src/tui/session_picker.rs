@@ -27,21 +27,27 @@ pub(super) fn session_picker(
     .with_restore_status("select session")
 }
 
+/// A session's row: its name ([`crate::title::session_name`]), and its
+/// messages as plain text on one line ([`crate::title::placeholder`]).
 fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     let short_id = short_session_id(&session.id);
-    let first_user_preview = session.first_user_message.as_deref().map(preview_text);
-    let title = session
-        .title
+    let first_user_preview = session
+        .first_user_message
+        .as_deref()
+        .and_then(crate::title::placeholder);
+    let title = crate::title::session_name(&session)
         .as_deref()
         .map(preview_text)
-        .or_else(|| first_user_preview.clone())
         .unwrap_or_else(|| format!("session {short_id}"));
     let preview = session
         .title
         .as_ref()
         .and(first_user_preview)
         .filter(|preview| preview != &title);
-    let last_user = session.last_user_message.as_deref().map(preview_text);
+    let last_user = session
+        .last_user_message
+        .as_deref()
+        .and_then(crate::title::placeholder);
     let updated = format_updated_ago(session.updated_at, now);
     let detail = match last_user {
         Some(last_user) if last_user != title => {
@@ -52,14 +58,26 @@ fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     PickerItem {
         detail: Some(detail.into()),
         preview,
+        search_terms: message_search_terms(&session),
         ..PickerItem::new(title, session.id)
     }
+}
+
+/// `session`'s first and last messages as plain text across their lines,
+/// each cut to a label's 80 characters as the row was before it showed
+/// their first line alone, so a filter still finds what it found then.
+pub(super) fn message_search_terms(session: &SessionSummary) -> Vec<String> {
+    [&session.first_user_message, &session.last_user_message]
+        .into_iter()
+        .filter_map(|message| message.as_deref().and_then(crate::title::label))
+        .collect()
 }
 
 pub(super) fn short_session_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// A session's name, `text`, on one line, cut to fit a row.
 pub(super) fn preview_text(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 80 {

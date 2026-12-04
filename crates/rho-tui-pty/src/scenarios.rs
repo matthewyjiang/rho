@@ -513,7 +513,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     MCP_HOLD_TAKE_BACK_SCENARIO,
     Scenario::new(
         "resume_picker_delete",
-        "Delete a saved session from the resume picker with confirm/cancel",
+        "Find a session by its Markdown prompt as plain text in the resume picker, then delete it with confirm/cancel",
         DEFAULT_SIZE,
         RESUME_PICKER_DELETE_STEPS,
         false,

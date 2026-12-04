@@ -151,6 +151,16 @@ pub(crate) fn sanitize_title(title: &str) -> Option<String> {
     Some(title)
 }
 
+/// What names a saved `session` in a list: its title, else its first
+/// message's [`placeholder`]. `None` when it has neither. Each list cuts
+/// it to its own width.
+pub(crate) fn session_name(session: &crate::session::SessionSummary) -> Option<String> {
+    session
+        .title
+        .clone()
+        .or_else(|| session.first_user_message.as_deref().and_then(placeholder))
+}
+
 /// What a session or delegated run shows as until it is titled, and for
 /// good if it never is: the first line of `prompt`, its first message or
 /// task, that has text, as plain text ([`label`]). `None` when no line has
@@ -189,6 +199,13 @@ fn kept_delimiter(text: &str, range: std::ops::Range<usize>, width: usize) -> Op
     joined
         .then(|| text.get(range.start..range.start + width))
         .flatten()
+}
+
+/// Whether `text` has a character a label keeps: not whitespace, nor a
+/// control character, which it drops.
+fn has_text(text: &str) -> bool {
+    text.chars()
+        .any(|ch| !ch.is_whitespace() && !ch.is_control())
 }
 
 /// The longest run of characters a cut at a word leaves out whole. Longer
@@ -264,7 +281,7 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
             | Event::SoftBreak
             | Event::HardBreak
             | Event::Rule => {
-                if matches!(extent, Extent::FirstLine) && !plain.trim().is_empty() {
+                if matches!(extent, Extent::FirstLine) && has_text(&plain) {
                     break;
                 }
                 plain.push('\n');
@@ -273,7 +290,7 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
     }
     let kept = match extent {
         // A code or HTML block's text holds its own lines.
-        Extent::FirstLine => plain.lines().find(|line| !line.trim().is_empty())?,
+        Extent::FirstLine => plain.lines().find(|line| has_text(line))?,
         Extent::Whole => plain.as_str(),
     };
     let line = kept

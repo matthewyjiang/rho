@@ -623,14 +623,16 @@ impl LoadedSession {
     /// `/agent:` does, before it saves a message, shows as none: the
     /// session is named by the message it saves instead.
     pub(super) fn show_until_titled(&self, prompt: &[wire::ContentBlock]) {
-        if self.feed.name().is_some() {
+        let command = || {
+            super::feed::message_text(prompt)
+                .trim_start()
+                .starts_with('/')
+        };
+        if self.feed.name().is_some() || command() {
             return;
         }
-        let text = super::feed::message_text(prompt);
-        if text.trim_start().starts_with('/') {
-            return;
-        }
-        if let Some(placeholder) = crate::title::placeholder(&text) {
+        // As the feed will name the session once it saves the message.
+        if let Some(placeholder) = super::feed::message_name(prompt) {
             self.jobs.set_title(&self.job, &placeholder);
         }
     }

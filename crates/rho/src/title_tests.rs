@@ -38,6 +38,7 @@ fn a_prompt_shows_as_plain_text_until_titled() {
             Some("let x = 1;"),
         ),
         ("  spaced \t out  ", Some("spaced out"), Some("spaced out")),
+        ("\u{7}\nfix bug", Some("fix bug"), Some("fix bug")),
         (
             "Fix the parser\nin lexer.rs",
             Some("Fix the parser"),
