@@ -69,7 +69,7 @@ pub(super) struct Machine {
     forge_web: Web,
     updates: Updates,
     /// The shells `rho/host/shell/*` runs, by connection.
-    pub(super) shells: Shells,
+    shells: Shells,
 }
 
 /// Where the environment a machine's calls run programs with comes from.
@@ -179,6 +179,11 @@ impl Machine {
             Environment::Login(login, _) => Some(login),
             _ => None,
         }
+    }
+
+    /// The shells `rho/host/shell/*` runs.
+    pub(super) fn shells(&self) -> &Shells {
+        &self.shells
     }
 
     /// The user's login shell, as the passwd database names it, if the
@@ -396,12 +401,20 @@ where
 /// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
 #[cfg(unix)]
 pub(super) fn kill_group(leader: Option<u32>) {
-    if let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) {
-        // SAFETY: killpg takes no pointers. The group is the child's: no
-        // process takes its id while the group has members, and once it
-        // has none, killpg finds nothing to kill.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
-    }
+    signal_group(leader, libc::SIGKILL);
+}
+
+/// Sends `signal` to the process group `leader` leads, as [`kill_group`]
+/// does; signal 0 sends none. Answers whether the group had a member.
+#[cfg(unix)]
+pub(super) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
+    let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) else {
+        return false;
+    };
+    // SAFETY: killpg takes no pointers. The group is the child's: no
+    // process takes its id while the group has members, and once it has
+    // none, killpg finds nothing to signal.
+    unsafe { libc::killpg(group, signal) == 0 }
 }
 
 /// `path` as a path, refusing a relative one, which would name a file in

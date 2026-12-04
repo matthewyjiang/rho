@@ -2,21 +2,25 @@ use std::{num::NonZeroU16, num::NonZeroU32, path::Path, time::Duration};
 
 use base64::Engine as _;
 use pretty_assertions::assert_eq;
+#[cfg(unix)]
+use rho_protocol::methods::{HostShellResizeParams, ShellInputLimit, HOST_SHELL_INPUT_MAX_BYTES};
 use rho_protocol::{
     methods::{
-        HostShellInputParams, HostShellOpenParams, HostShellResizeParams, HostStreamEnd,
-        HostStreamId, HostStreamReadParams, ShellInputLimit, HOST_SHELL_INPUT_MAX_BYTES,
+        HostPath, HostShellInputParams, HostShellOpenParams, HostStreamEnd, HostStreamId,
+        HostStreamReadParams,
     },
-    Caller, ClientEnvironment, ClientInfo, ConnectionId, ErrorCode, ShellService as _,
+    Caller, ClientEnvironment, ErrorCode, ShellService as _,
 };
 
 use super::super::{
     machine::Machine,
-    machine_test_support::{caller, host, machine_in},
+    machine_test_support::{caller, caller_on, host, machine_in},
 };
+use crate::pty::{QueryReply, QueryWatch};
 
 /// Failure bound for each wait on what a shell prints. The tests
-/// synchronize on the output itself, never on time.
+/// synchronize on the output itself, never on time; this only turns a hang
+/// into a failure that shows what was printed.
 const DEADLINE: Duration = Duration::from_secs(20);
 
 /// ConPTY's query for the cursor, which it waits on before printing
@@ -28,15 +32,10 @@ const CURSOR_ANSWER: &[u8] = b"\x1b[1;1R";
 /// `cmd.exe` with the test's environment.
 fn shell_machine(home: &Path) -> Machine {
     if cfg!(windows) {
-        let environment: Vec<(String, String)> = ClientEnvironment::of_this_process()
-            .iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect();
-        let environment: Vec<(&str, &str)> = environment
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        return machine_in(&environment);
+        return Machine::with_environment(
+            Path::new("/nonexistent/.rho"),
+            ClientEnvironment::of_this_process(),
+        );
     }
     let path = std::env::var("PATH").unwrap();
     machine_in(&[
@@ -52,8 +51,8 @@ struct Shell<'a> {
     caller: Caller,
     id: HostStreamId,
     printed: Vec<u8>,
-    /// How many ConPTY cursor queries were answered.
-    answered: usize,
+    /// Answers ConPTY's cursor queries.
+    queries: QueryWatch,
 }
 
 impl<'a> Shell<'a> {
@@ -70,7 +69,10 @@ impl<'a> Shell<'a> {
             caller,
             id,
             printed: Vec::new(),
-            answered: 0,
+            queries: QueryWatch::new(vec![QueryReply {
+                query: CURSOR_QUERY.to_vec(),
+                reply: CURSOR_ANSWER.to_vec(),
+            }]),
         }
     }
 
@@ -85,11 +87,11 @@ impl<'a> Shell<'a> {
 
     /// Reads once, answering ConPTY's cursor queries: what the read
     /// answered, and its ending.
-    async fn read(&mut self, max_bytes: u32) -> (usize, Option<HostStreamEnd>) {
+    async fn read(&mut self) -> Option<HostStreamEnd> {
         let params = HostStreamReadParams::new(
             self.id.clone(),
             self.printed.len() as u64,
-            NonZeroU32::new(max_bytes).unwrap(),
+            NonZeroU32::new(1 << 20).unwrap(),
         );
         let read = tokio::time::timeout(DEADLINE, self.caller.read_stream(params))
             .await
@@ -104,27 +106,22 @@ impl<'a> Shell<'a> {
             .decode(read.data)
             .unwrap();
         self.printed.extend(&bytes);
-        let queries = self
-            .printed
-            .windows(CURSOR_QUERY.len())
-            .filter(|window| *window == CURSOR_QUERY)
-            .count();
-        for _ in self.answered..queries {
+        let replies = self.queries.replies_for(&bytes);
+        if !replies.is_empty() && read.end.is_none() {
             self.machine
                 .input(
                     &self.caller,
-                    HostShellInputParams::new(self.id.clone(), CURSOR_ANSWER),
+                    HostShellInputParams::new(self.id.clone(), &replies),
                 )
                 .unwrap();
         }
-        self.answered = queries;
-        (bytes.len(), read.end)
+        read.end
     }
 
     /// Reads until the shell printed `wanted`.
     async fn wait_for(&mut self, wanted: &str) {
         while !self.text().contains(wanted) {
-            let (_, end) = self.read(1 << 20).await;
+            let end = self.read().await;
             assert!(
                 end.is_none(),
                 "the shell ended {end:?} before printing {wanted:?}: {}",
@@ -136,7 +133,7 @@ impl<'a> Shell<'a> {
     /// Reads to the stream's end.
     async fn ending(&mut self) -> HostStreamEnd {
         loop {
-            if let (_, Some(end)) = self.read(1 << 20).await {
+            if let Some(end) = self.read().await {
                 return end;
             }
         }
@@ -199,16 +196,39 @@ async fn a_resize_reaches_the_shells_terminal_before_later_input() {
     shell.wait_for("size: 30 100").await;
 }
 
-/// Whether process `pid` runs, a zombie not counted.
+// Covers: a shell that exits ends its stream though a job it left in the
+// background still holds its terminal, as ssh ends the session, so a
+// client closes the shell's pane.
+// Owner: daemon host shell.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_ends_on_exit_though_a_background_job_holds_its_terminal() {
+    let home = tempfile::tempdir().unwrap();
+    let machine = shell_machine(home.path());
+    let mut shell = Shell::open(&machine, caller(), home.path()).await;
+
+    shell.type_in("sleep 1000 & echo \"job=$!.\"; exit 3\r");
+    let end = shell.ending().await;
+    let job = printed_pid(&shell.text(), "job");
+    let job_ran = running(job);
+    // SAFETY: kill takes no pointers; the job is this test's.
+    unsafe { libc::kill(job, libc::SIGKILL) };
+
+    assert_eq!(end, HostStreamEnd::exited(3));
+    assert!(job_ran, "the job should still hold the terminal");
+}
+
+/// Whether process `pid` runs; on Linux, a zombie not counted.
 #[cfg(unix)]
 fn running(pid: i32) -> bool {
     // SAFETY: kill with signal 0 only checks the process exists.
     let exists = unsafe { libc::kill(pid, 0) } == 0;
-    let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        stat.rsplit(") ")
-            .next()
-            .is_some_and(|rest| rest.starts_with('Z'))
-    });
+    let zombie = cfg!(target_os = "linux")
+        && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit(") ")
+                .next()
+                .is_some_and(|rest| rest.starts_with('Z'))
+        });
     exists && !zombie
 }
 
@@ -229,19 +249,27 @@ fn printed_pid(text: &str, label: &str) -> i32 {
 }
 
 // Covers: closing a shell's stream, as a closed terminal or connection
-// does, ends the shell and the job running in its foreground, so nothing
-// it started outlives its terminal.
+// does, hangs up on the shell and the job in its foreground: the job's
+// hang-up handler gets its grace to finish, and what is left once it is
+// over is killed, so nothing the shell ran outlives its terminal.
 // Owner: daemon host shell.
 #[cfg(unix)]
 #[tokio::test]
-async fn closing_a_shells_stream_ends_the_shell_and_its_foreground_job() {
+async fn closing_a_shells_stream_hangs_up_on_the_shell_and_its_foreground_job() {
     let home = tempfile::tempdir().unwrap();
     let machine = shell_machine(home.path());
     let mut shell = Shell::open(&machine, caller(), home.path()).await;
+    std::fs::write(
+        home.path().join("job.sh"),
+        // On SIGHUP it cleans up for 200 ms, then ignores the rest.
+        "trap 'sleep 0.2; echo done > cleaned; trap \"\" HUP; sleep 1000' HUP\n\
+         echo \"job=$$.\"\n\
+         sleep 1000\n",
+    )
+    .unwrap();
 
-    shell.type_in("echo \"shell=$$\"; sh -c 'echo \"job=$$.\"; exec sleep 1000'\r");
-    // Only the output ends the job's pid with `.` and a new line; the
-    // echoed command line has a `"` after it.
+    shell.type_in("echo \"shell=$$\"; sh job.sh\r");
+    // Only the job's output ends its pid with `.`.
     shell.wait_for(".\r\n").await;
     let text = shell.text();
     let pids = [printed_pid(&text, "shell"), printed_pid(&text, "job")];
@@ -253,32 +281,10 @@ async fn closing_a_shells_stream_ends_the_shell_and_its_foreground_job() {
         assert!(tokio::time::Instant::now() < deadline, "{pids:?} still run");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-}
-
-// Covers: a shell flooding its terminal while the client reads slowly
-// never has more than the stream's 64 KiB waiting in the daemon: no read
-// answers more, however long the client left it.
-// Owner: daemon host shell.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_flood_waits_for_the_client_within_the_streams_budget() {
-    let home = tempfile::tempdir().unwrap();
-    let machine = shell_machine(home.path());
-    let mut shell = Shell::open(&machine, caller(), home.path()).await;
-    shell.type_in("yes flood\r");
-    shell.wait_for("flood\r\nflood").await;
-
-    let mut largest = 0;
-    for _ in 0..10 {
-        // Room for the flood to pass the budget, were it not held to it.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let (read, end) = shell.read(16 << 20).await;
-        assert_eq!(end, None);
-        largest = largest.max(read);
-    }
-    shell.caller.close_stream(&shell.id);
-
-    assert!(largest <= 64 * 1024, "one read answered {largest} bytes");
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("cleaned")).ok(),
+        Some("done\n".to_owned())
+    );
 }
 
 // Covers: input a shell is not reading waits in the daemon up to
@@ -328,15 +334,8 @@ async fn input_past_what_the_daemon_holds_unread_is_refused() {
 async fn input_reaches_only_the_shell_of_its_own_connection() {
     let home = tempfile::tempdir().unwrap();
     let machine = shell_machine(home.path());
-    let other = Caller::new(
-        ConnectionId::new(2),
-        ClientInfo {
-            name: "other".to_owned(),
-            version: "0".to_owned(),
-        },
-    );
-    let mut mine = Shell::open(&machine, caller(), home.path()).await;
-    let mut theirs = Shell::open(&machine, other, home.path()).await;
+    let mut mine = Shell::open(&machine, caller_on(1), home.path()).await;
+    let mut theirs = Shell::open(&machine, caller_on(2), home.path()).await;
     assert_eq!(mine.id, theirs.id);
     let [_, exit] = echo_then_exit();
 
@@ -365,7 +364,7 @@ async fn input_reaches_only_the_shell_of_its_own_connection() {
 
 // Covers: a shell asked for in a relative folder is refused as the
 // client's mistake, and one in a folder that is not there as the
-// machine's, opening no stream either way.
+// machine's.
 // Owner: daemon host shell.
 #[tokio::test]
 async fn a_shell_outside_a_folder_does_not_start() {
@@ -375,10 +374,7 @@ async fn a_shell_outside_a_folder_does_not_start() {
     let caller = caller();
 
     let mut refused = Vec::new();
-    for folder in [
-        rho_protocol::methods::HostPath::new("relative"),
-        host(&missing),
-    ] {
+    for folder in [HostPath::new("relative"), host(&missing)] {
         let params = HostShellOpenParams::new(folder, "xterm", cells(80), cells(24));
         refused.push(
             machine

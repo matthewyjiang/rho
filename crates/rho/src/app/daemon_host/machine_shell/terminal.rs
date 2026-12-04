@@ -10,66 +10,75 @@
 //!
 //! Closing the stream hangs up as closing a terminal does: on Unix the
 //! shell and the job in the foreground hear `SIGHUP`, which a shell passes
-//! to its jobs, and then both groups are killed; on Windows the shell is
-//! killed and its console closed, which ends what is attached to it.
+//! to its jobs, and what is left of their groups after a grace is killed;
+//! on Windows the shell is killed and its console closed, which ends what
+//! is attached to it. A job that left the shell's session (`setsid`) is
+//! beyond either, as it is beyond ssh's.
 
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc, Arc, Mutex, MutexGuard,
-    },
+    sync::{mpsc, Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
 use anyhow::{Context as _, Result};
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
-use rho_protocol::HostStreamWriter;
-use tokio::sync::{mpsc as tokio_mpsc, oneshot};
+use rho_protocol::{methods::HOST_SHELL_INPUT_MAX_BYTES, ClientEnvironment, HostStreamWriter};
+use tokio::{
+    sync::{mpsc as tokio_mpsc, oneshot, OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 
-/// The most bytes one read of the pseudo-terminal takes. What the reader
-/// holds and the read it hands over wait on top of the stream's 64 KiB,
-/// so a person interrupting a flood sees up to twice this more.
+/// The most bytes one read of the pseudo-terminal takes. Up to three reads
+/// wait on top of the stream's 64 KiB (the reader's, the one handed over,
+/// and the one being written to the stream), so a person interrupting a
+/// flood sees up to 24 KiB more.
 //
 // As `crate::pty` reads; a Linux pty answered 4 KiB a read for `ls -la
 // /usr/bin` (206 KB in 52 reads), so a larger buffer would rarely fill.
 const READ_BYTES: usize = 8 * 1024;
 
-/// How long a shell that exited may go on printing, from something it
-/// started that still holds its terminal, before its stream ends without
-/// it.
+/// How long, all told, the drain of an exited shell waits for the terminal
+/// to print more, before its stream ends without the rest. Waiting for the
+/// client to read does not count.
 //
 // Once a bash or zsh login shell exited, its pty read EIO within 1.1 ms
 // (20 runs, Linux); what still prints past this is a job the shell left,
 // which ssh, too, stops relaying when the shell exits.
 const EXIT_DRAIN: Duration = Duration::from_millis(100);
 
-/// How long a hung-up shell has to exit on its `SIGHUP`, passing it to its
-/// jobs, before its group and the foreground job's are killed.
+/// The most an exited shell's drain relays, so a job the shell left
+/// flooding its terminal cannot hold the stream open.
+//
+// What the shell printed before it exited and the client has not read
+// waits in the pty, which holds 20480 bytes (Linux, 3 runs), and in two
+// reads of READ_BYTES: 36 KiB. This is a tripwire well above that.
+const EXIT_DRAIN_BYTES: usize = 64 * 1024;
+
+/// How long a hung-up shell and its foreground job have to exit on their
+/// `SIGHUP`, before what is left of their groups is killed.
 //
 // bash and zsh login shells, with a job in the foreground and one in the
-// background, exited 0.3 to 3.8 ms after it (20 runs, Linux).
+// background, exited 0.3 to 3.8 ms after it (20 runs, Linux); a job's own
+// cleanup, such as vim preserving its swap file, gets the rest.
 #[cfg(unix)]
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
+
+/// How often the hang-up looks whether the groups it signalled still have
+/// members. A shell is gone within one look (see [`HANGUP_GRACE`]).
+#[cfg(unix)]
+const HANGUP_POLL: Duration = Duration::from_millis(10);
 
 /// What starts a shell.
 pub(super) struct Spawn {
     pub(super) program: PathBuf,
+    pub(super) args: &'static [&'static str],
     pub(super) folder: PathBuf,
     /// Its whole environment.
-    pub(super) environment: Vec<(String, String)>,
+    pub(super) environment: ClientEnvironment,
     pub(super) columns: u16,
     pub(super) rows: u16,
-    /// Typed bytes queued that the writer has not written, which it lowers
-    /// as it writes them.
-    pub(super) queued: Arc<AtomicU64>,
-}
-
-/// What the writer does next.
-pub(super) enum Request {
-    Write(Vec<u8>),
-    Resize { columns: u16, rows: u16 },
 }
 
 /// How a shell's stream ended.
@@ -84,17 +93,67 @@ pub(super) enum Ending {
     Closed,
 }
 
+/// Where what is typed into one shell, and its resizes, go.
+#[derive(Clone)]
+pub(super) struct Input {
+    requests: mpsc::Sender<Request>,
+    /// A permit per typed byte the writer has not written, of
+    /// [`HOST_SHELL_INPUT_MAX_BYTES`]; each write's permits go back as it
+    /// is written, or dropped with a writer that stopped.
+    room: Arc<Semaphore>,
+}
+
+/// Input refused: `asked` bytes more than the shell's input holds unread,
+/// with `queued` there.
+pub(super) struct InputFull {
+    pub(super) queued: u64,
+    pub(super) asked: u64,
+}
+
+/// What the writer does next.
+enum Request {
+    Write(Vec<u8>, OwnedSemaphorePermit),
+    Resize { columns: u16, rows: u16 },
+}
+
+impl Input {
+    /// Queues `bytes` for the shell, unless that would hold more than
+    /// [`HOST_SHELL_INPUT_MAX_BYTES`] of its input unwritten. Never blocks.
+    pub(super) fn write(&self, bytes: Vec<u8>) -> Result<(), InputFull> {
+        let full = || InputFull {
+            queued: u64::from(HOST_SHELL_INPUT_MAX_BYTES) - self.room.available_permits() as u64,
+            asked: bytes.len() as u64,
+        };
+        let asked = u32::try_from(bytes.len()).map_err(|_| full())?;
+        let permit = Arc::clone(&self.room)
+            .try_acquire_many_owned(asked)
+            .map_err(|_| full())?;
+        self.send(Request::Write(bytes, permit));
+        Ok(())
+    }
+
+    pub(super) fn resize(&self, columns: u16, rows: u16) {
+        self.send(Request::Resize { columns, rows });
+    }
+
+    /// Hands `request` to the writer, which drops it once the shell is
+    /// gone: the shell took it and did nothing, as the protocol says of an
+    /// ended shell.
+    fn send(&self, request: Request) {
+        let _ = self.requests.send(request);
+    }
+}
+
 /// A running shell and its threads' ends.
 pub(super) struct Terminal {
-    requests: mpsc::Sender<Request>,
     /// One read at a time from the reader thread; closed at the end of
     /// what the shell prints.
     printed: tokio_mpsc::Receiver<Vec<u8>>,
     exit: oneshot::Receiver<std::io::Result<portable_pty::ExitStatus>>,
-    #[cfg_attr(unix, allow(dead_code))]
+    #[cfg(windows)]
     killer: Box<dyn ChildKiller + Send + Sync>,
-    /// The shell's process id, which leads its session and group on Unix.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// The shell's process id, which leads its session and group.
+    #[cfg(unix)]
     pid: Option<u32>,
     /// Shared with the writer, which resizes it. Taken to close the
     /// console on Windows.
@@ -113,42 +172,18 @@ impl Terminal {
     /// Starts `spawn`'s program under a pseudo-terminal, and the threads
     /// that read, write and wait for it. Blocks: call it off the runtime's
     /// threads.
-    pub(super) fn start(spawn: Spawn) -> Result<Self> {
+    pub(super) fn start(spawn: Spawn) -> Result<(Self, Input)> {
         let Spawn {
             program,
+            args,
             folder,
             environment,
             columns,
             rows,
-            queued,
         } = spawn;
-        if !folder.is_dir() {
-            anyhow::bail!("{} isn't a folder", folder.display());
-        }
         let pair = native_pty_system()
             .openpty(size(columns, rows))
             .context("no pseudo-terminal")?;
-        let mut command = CommandBuilder::new(&program);
-        // A login shell, as sshd starts one; sh, bash, zsh and fish all
-        // read `-l`.
-        #[cfg(unix)]
-        command.arg("-l");
-        command.cwd(&folder);
-        command.env_clear();
-        for (name, value) in &environment {
-            command.env(name, value);
-        }
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .with_context(|| format!("{} did not start", program.display()))?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-        let pid = child.process_id();
-        // From here on a failure hangs up on the shell as it drops.
-        let mut started = Started {
-            killer: Some(child.clone_killer()),
-        };
         let reader = pair
             .master
             .try_clone_reader()
@@ -157,24 +192,40 @@ impl Terminal {
             .master
             .take_writer()
             .context("no writer of the pseudo-terminal")?;
+        let mut command = CommandBuilder::new(&program);
+        command.args(args);
+        command.cwd(&folder);
+        command.env_clear();
+        for (name, value) in environment.iter() {
+            command.env(name, value);
+        }
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .with_context(|| format!("{} did not start", program.display()))?;
+        drop(pair.slave);
+        // Should a thread not start, the shell is hung up on as this drops.
+        let started = Started(child.clone_killer());
+        #[cfg(unix)]
+        let pid = child.process_id();
+        #[cfg(windows)]
+        let killer = child.clone_killer();
         let master: Shared = Arc::new(Mutex::new(Some(pair.master)));
+        let room = Arc::new(Semaphore::new(HOST_SHELL_INPUT_MAX_BYTES as usize));
         let printed = read_from(reader)?;
-        let requests = write_to(writer, Arc::clone(&master), queued)?;
+        let requests = write_to(writer, Arc::clone(&master))?;
         let exit = wait_for(child)?;
-        started.killer = None;
-        Ok(Self {
-            requests,
+        std::mem::forget(started);
+        let terminal = Self {
             printed,
             exit,
+            #[cfg(windows)]
             killer,
+            #[cfg(unix)]
             pid,
             master,
-        })
-    }
-
-    /// Where input and resizes go.
-    pub(super) fn requests(&self) -> mpsc::Sender<Request> {
-        self.requests.clone()
+        };
+        Ok((terminal, Input { requests, room }))
     }
 
     /// Relays what the shell prints to `output`, a read at a time as the
@@ -182,44 +233,65 @@ impl Terminal {
     /// stream or leaves, which hangs up on the shell. Ends the stream as
     /// the shell ended, and answers how.
     pub(super) async fn run(mut self, mut output: HostStreamWriter) -> Ending {
-        let status = loop {
-            tokio::select! {
-                printed = self.printed.recv() => match printed {
-                    Some(bytes) => {
-                        if output.write(bytes).await.is_err() {
-                            return self.hang_up().await;
-                        }
-                    }
-                    // Its terminal closed; its exit follows.
-                    None => break tokio::select! {
-                        status = &mut self.exit => status,
-                        () = output.closed() => return self.hang_up().await,
-                    },
-                },
-                status = &mut self.exit => break status,
-                () = output.closed() => return self.hang_up().await,
+        let ending = match self.relay(&mut output).await {
+            Some(status) => {
+                self.drain(&mut output).await;
+                ending_of(status)
+            }
+            None => {
+                self.hang_up().await;
+                Ending::Closed
             }
         };
-        let ending = ending_of(status);
-        self.drain(&mut output).await;
         match &ending {
             Ending::Exited(code) => output.exited(*code),
             Ending::Signaled(signal) => output.signaled(signal.clone()),
             Ending::Failed(why) => output.fail(why.clone()),
-            // Not an exit's: dropping the writer fails the stream.
-            Ending::Closed => {}
+            // The client closed the stream: nobody reads how it ended.
+            Ending::Closed => drop(output),
         }
         ending
     }
 
+    /// Relays what the shell prints until it exits, answering how, or the
+    /// client closes the stream: `None`.
+    async fn relay(
+        &mut self,
+        output: &mut HostStreamWriter,
+    ) -> Option<Result<std::io::Result<portable_pty::ExitStatus>, oneshot::error::RecvError>> {
+        loop {
+            tokio::select! {
+                // An exit first, so a shell the client closed as it exited
+                // is not signalled once reaped, its id free for another.
+                biased;
+                status = &mut self.exit => return Some(status),
+                () = output.closed() => return None,
+                Some(bytes) = self.printed.recv() => {
+                    if output.write(bytes).await.is_err() {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
     /// Relays what the exited shell printed last: until its terminal
-    /// closes, or nothing came for [`EXIT_DRAIN`].
+    /// closes, it went [`EXIT_DRAIN`] waiting for more, or it relayed
+    /// [`EXIT_DRAIN_BYTES`].
     async fn drain(&mut self, output: &mut HostStreamWriter) {
         // ConPTY ends the output only once the console closes, which
         // writes out what it holds.
         #[cfg(windows)]
         close_console(&self.master);
-        while let Ok(Some(bytes)) = tokio::time::timeout(EXIT_DRAIN, self.printed.recv()).await {
+        let mut waiting = EXIT_DRAIN;
+        let mut relaying = EXIT_DRAIN_BYTES;
+        while !waiting.is_zero() && relaying > 0 {
+            let asked = Instant::now();
+            let Ok(Some(bytes)) = tokio::time::timeout(waiting, self.printed.recv()).await else {
+                return;
+            };
+            waiting = waiting.saturating_sub(asked.elapsed());
+            relaying = relaying.saturating_sub(bytes.len());
             if output.write(bytes).await.is_err() {
                 return;
             }
@@ -228,39 +300,50 @@ impl Terminal {
 
     /// Hangs up on the shell, as closing its terminal does, and kills what
     /// is left of it.
-    async fn hang_up(mut self) -> Ending {
-        #[cfg(unix)]
-        {
-            let foreground = lock(&self.master)
-                .as_ref()
-                .and_then(|master| master.process_group_leader())
-                .and_then(|group| u32::try_from(group).ok());
-            let groups = [self.pid, foreground];
-            signal_groups(groups, libc::SIGHUP);
-            let _ = tokio::time::timeout(HANGUP_GRACE, &mut self.exit).await;
-            signal_groups(groups, libc::SIGKILL);
+    #[cfg(unix)]
+    async fn hang_up(mut self) {
+        let foreground = lock(&self.master)
+            .as_ref()
+            .and_then(|master| master.process_group_leader())
+            .and_then(|group| u32::try_from(group).ok());
+        let mut groups = vec![self.pid, foreground];
+        groups.dedup();
+        for group in &groups {
+            signal_group(*group, libc::SIGHUP);
         }
-        // On Unix the groups' signals did this, and the shell may be
-        // reaped by now, its id another process's.
-        #[cfg(windows)]
-        {
-            let _ = self.killer.kill();
-            close_console(&self.master);
+        let grace = Instant::now() + HANGUP_GRACE;
+        let mut poll = tokio::time::interval(HANGUP_POLL);
+        while Instant::now() < grace && groups.iter().any(|group| signal_group(*group, 0)) {
+            // Reading on, so a job that prints as it hangs up is not held
+            // by a full terminal.
+            tokio::select! {
+                Some(_) = self.printed.recv() => {}
+                _ = poll.tick() => {}
+            }
         }
-        Ending::Closed
+        // Only groups that still have members: an empty one's id is free
+        // for another process.
+        for group in groups {
+            if signal_group(group, 0) {
+                signal_group(group, libc::SIGKILL);
+            }
+        }
+    }
+
+    /// Hangs up on the shell, as closing its console does.
+    #[cfg(windows)]
+    async fn hang_up(mut self) {
+        let _ = self.killer.kill();
+        close_console(&self.master);
     }
 }
 
-/// Hangs up on a shell that failed to start fully, as it drops.
-struct Started {
-    killer: Option<Box<dyn ChildKiller + Send + Sync>>,
-}
+/// Hangs up on a shell whose threads did not all start, as it drops.
+struct Started(Box<dyn ChildKiller + Send + Sync>);
 
 impl Drop for Started {
     fn drop(&mut self) {
-        if let Some(killer) = &mut self.killer {
-            let _ = killer.kill();
-        }
+        let _ = self.0.kill();
     }
 }
 
@@ -287,22 +370,8 @@ fn ending_of(
     }
 }
 
-/// Sends `signal` to each process group `groups` names, once.
 #[cfg(unix)]
-fn signal_groups(groups: [Option<u32>; 2], signal: libc::c_int) {
-    let [shell, foreground] = groups;
-    let foreground = foreground.filter(|group| Some(*group) != shell);
-    for group in [shell, foreground]
-        .into_iter()
-        .flatten()
-        .filter_map(|group| libc::pid_t::try_from(group).ok())
-    {
-        // SAFETY: killpg takes no pointers. Each group is the shell's or
-        // its terminal's foreground job's, which keep their ids while they
-        // have members; one with none finds nothing to signal.
-        unsafe { libc::killpg(group, signal) };
-    }
-}
+use super::super::machine::signal_group;
 
 /// Closes the console, off the runtime's threads, since ConPTY may wait
 /// for its output to be read as it closes.
@@ -336,22 +405,21 @@ fn read_from(mut reader: Box<dyn Read + Send>) -> Result<tokio_mpsc::Receiver<Ve
 
 /// Writes what is typed, and resizes, in the order sent, on a thread of
 /// its own, as a write blocks while the program does not read. The thread
-/// ends once every sender is gone or the terminal is.
-fn write_to(
-    mut writer: Box<dyn Write + Send>,
-    master: Shared,
-    queued: Arc<AtomicU64>,
-) -> Result<mpsc::Sender<Request>> {
+/// ends once every sender is gone or the terminal is; what it had queued
+/// drops with it, its permits going back.
+fn write_to(mut writer: Box<dyn Write + Send>, master: Shared) -> Result<mpsc::Sender<Request>> {
     let (requests, received) = mpsc::channel::<Request>();
     std::thread::Builder::new()
         .name("rho-shell-write".into())
         .spawn(move || {
             for request in received {
                 match request {
-                    Request::Write(bytes) => {
-                        let written = writer.write_all(&bytes).and_then(|()| writer.flush());
-                        queued.fetch_sub(bytes.len() as u64, Ordering::AcqRel);
-                        if written.is_err() {
+                    Request::Write(bytes, _written) => {
+                        if writer
+                            .write_all(&bytes)
+                            .and_then(|()| writer.flush())
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -381,3 +449,7 @@ fn wait_for(
         .context("no thread to wait for the shell")?;
     Ok(exit)
 }
+
+#[cfg(test)]
+#[path = "terminal_tests.rs"]
+mod tests;

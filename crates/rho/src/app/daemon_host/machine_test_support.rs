@@ -11,8 +11,13 @@ use rho_protocol::{
 use super::{machine::Machine, machine_fs::canonical};
 
 pub(super) fn caller() -> Caller {
+    caller_on(1)
+}
+
+/// The caller of a call on the connection numbered `connection`.
+pub(super) fn caller_on(connection: u64) -> Caller {
     Caller::new(
-        ConnectionId::new(1),
+        ConnectionId::new(connection),
         ClientInfo {
             name: "test".to_owned(),
             version: "0".to_owned(),
