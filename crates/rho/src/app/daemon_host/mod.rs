@@ -51,6 +51,9 @@ mod jobs;
 mod logins;
 mod machine;
 mod machine_fs;
+mod machine_git;
+#[cfg(test)]
+mod machine_test_support;
 mod mcp_probe;
 mod mcp_secrets;
 mod models;
@@ -173,6 +176,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,
         DaemonFeature::HostFs,
+        DaemonFeature::HostGit,
         DaemonFeature::JobChanges,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,

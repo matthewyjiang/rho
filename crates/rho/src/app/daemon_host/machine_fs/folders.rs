@@ -5,7 +5,7 @@ use std::{io::ErrorKind, path::Path};
 
 use rho_protocol::{methods::HostPath, RpcError};
 
-use super::{canonical, failed, host_path};
+use super::{failed, host_path, make_root};
 
 /// The most names `make_folder` tries, `name` through `name-10000`, before
 /// it says they were all taken.
@@ -22,10 +22,7 @@ const MAX_NAME_TRIES: u32 = 10_000;
 /// at a name, a dangling symlink included, takes it. `name` was checked
 /// ([`super::check_name`]).
 pub(super) fn make_folder(parent: &Path, name: Option<&str>) -> Result<HostPath, RpcError> {
-    std::fs::create_dir_all(parent)
-        .map_err(|error| failed(format!("Couldn't make {}: {error}", parent.display())))?;
-    let root = canonical(parent)
-        .map_err(|error| failed(format!("Couldn't open {}: {error}", parent.display())))?;
+    let root = make_root(parent)?;
     // Whatever is made in it can be named only if it can.
     let root_path = host_path(&root)?;
     let Some(name) = name else {
