@@ -162,7 +162,7 @@ async fn fixture_stream(
         return response;
     }
     if let Some(response) = sessions::intercept(&prompt, &request) {
-        return response;
+        return streamed(response?, &events).await;
     }
     if let Some(response) = boundary_notifications::intercept(&request) {
         return response;
@@ -248,7 +248,17 @@ async fn fixture_stream(
         )
         .await?;
     }
-    let response = fixture_response(&request)?;
+    streamed(fixture_response(&request)?, &events).await
+}
+
+/// Sends `response`'s text as output deltas first, as a streaming provider
+/// does. Clients see a reply only through its deltas until its turn ends,
+/// so text the turn goes on past, as when a notice arrives at its end, must
+/// stream or it never shows.
+async fn streamed(
+    response: ModelResponse,
+    events: &ProviderEventSender,
+) -> Result<ModelResponse, ProviderError> {
     let ModelResponse::Assistant(blocks) = &response;
     for block in blocks {
         if let ContentBlock::Text(text) = block {
