@@ -155,6 +155,15 @@ pub(super) fn log_location(service: &ServiceFiles, home: &Path) -> String {
     }
 }
 
+/// The command that starts the installed bridge as it is, unlike setup,
+/// which also rotates its token.
+pub(super) fn start_command(service: &ServiceFiles) -> String {
+    match service.manager {
+        ServiceManager::Systemd => format!("`systemctl --user start {}`", service.unit),
+        ServiceManager::Launchd => format!("`launchctl kickstart gui/$UID/{}`", service.unit),
+    }
+}
+
 fn launchd_log(home: &Path) -> PathBuf {
     home.join("Library/Logs/rho-daemon-http.log")
 }

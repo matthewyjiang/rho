@@ -356,12 +356,14 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     match tokio::time::timeout(LISTENING_TIMEOUT, tokio::net::TcpStream::connect(target.listen)).await {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => anyhow::bail!(
-            "the bridge does not answer on {}: {error}; start it with `rho daemon bridge setup`",
-            target.listen
+            "the bridge does not answer on {}: {error}; start it with {}",
+            target.listen,
+            setup_service::start_command(&service)
         ),
         Err(_) => anyhow::bail!(
-            "the bridge did not answer on {} within LISTENING_TIMEOUT ({LISTENING_TIMEOUT:?}); start it with `rho daemon bridge setup`",
-            target.listen
+            "the bridge did not answer on {} within LISTENING_TIMEOUT ({LISTENING_TIMEOUT:?}); start it with {}",
+            target.listen,
+            setup_service::start_command(&service)
         ),
     }
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;

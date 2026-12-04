@@ -76,7 +76,7 @@ Give each device that runs rho-ui its own token name, and pair it with:
 rho daemon bridge pair laptop
 ```
 
-Pair gives token `laptop` a new secret and prints a pairing string for the bridge setup installed, once. It leaves the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, or with it stopped, it refuses before rotating anything and points you to setup.
+Pair gives token `laptop` a new secret and prints a pairing string for the bridge setup installed, once. It leaves the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS); setup would start it too, but rotates `rho-ui`.
 
 - **One name per device.** Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. `rho daemon bridge pair rho-ui` re-pairs the device setup paired.
 - **See and unpair.** `rho daemon token list` shows the names, and `rho daemon token revoke <name>` unpairs one.
