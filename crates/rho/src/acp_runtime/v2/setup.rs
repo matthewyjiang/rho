@@ -25,8 +25,13 @@ use std::sync::Mutex;
 
 /// What `initialize` settled.
 pub(super) enum Initialized {
-    /// The agent speaks v2, with these optional features.
-    V2 { mcp_over_acp: bool, image: bool },
+    /// The agent speaks v2, at `version` (`info.version`), with these
+    /// optional features.
+    V2 {
+        version: String,
+        mcp_over_acp: bool,
+        image: bool,
+    },
     /// The agent answered v1: this connection cannot carry it.
     SpeaksV1,
 }
@@ -60,6 +65,7 @@ pub(super) async fn initialize(
     .await?;
     match outcome {
         InitializeOutcome::Initialized(response) => Ok(Initialized::V2 {
+            version: response.info.version.clone(),
             mcp_over_acp: response
                 .capabilities
                 .session

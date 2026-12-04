@@ -3,6 +3,7 @@
 //! for an agent that answers v1.
 
 use super::{
+    adapters::{Adapter, Adapters},
     policy::{AcpProtocol, SessionConfigChoice},
     scripted_agent::{Record, Script, ScriptedAgent, Step, V2Script, V2Step},
     session::{run_on_channel, run_on_channels},
@@ -398,11 +399,12 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
 }
 
 // Covers: an agent that answers v1 to rho's v2 `initialize` is started
-// again and runs on v1, so an older agent still works.
+// again and runs on v1, so an older agent still works; the process's
+// adapter cache remembers it, so the next run of the same adapter starts on
+// v1 at once, one process, and says so as the first did.
 // Owner: ACP runtime protocol negotiation.
 #[tokio::test]
 async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
-    let dir = tempfile::tempdir().unwrap();
     let v1_script = Script {
         turns: vec![vec![
             Step::Update {
@@ -416,47 +418,62 @@ async fn an_agent_that_answers_v1_runs_on_v1_in_a_new_process() {
         ]],
         ..Script::default()
     };
-    let mut agents = Vec::new();
-    let mut records = Vec::new();
-    let connect = || {
-        let (client, agent) = Channel::duplex();
-        let (fake, record, _signals) = ScriptedAgent::new(v1_script.clone());
-        records.push(record);
-        agents.push(tokio::spawn(fake.run(agent)));
-        client
+    let adapters = Adapters::default();
+    let adapter = Adapter {
+        cache: &adapters,
+        path: std::path::Path::new("/bin/v1-adapter"),
     };
-    tokio::time::timeout(
-        TEST_BUDGET,
-        run_on_channels(request(dir.path(), None), policy(dir.path(), None), connect),
-    )
-    .await
-    .expect("ACP runtime finished")
-    .unwrap();
-    for agent in agents {
-        tokio::time::timeout(TEST_BUDGET, agent)
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut agents = Vec::new();
+        let mut records = Vec::new();
+        let connect = || {
+            let (client, agent) = Channel::duplex();
+            let (fake, record, _signals) = ScriptedAgent::new(v1_script.clone());
+            records.push(record);
+            agents.push(tokio::spawn(fake.run(agent)));
+            client
+        };
+        let request = request(dir.path(), None);
+        let run = run_on_channels(request, policy(dir.path(), None), Some(adapter), connect);
+        tokio::time::timeout(TEST_BUDGET, run)
             .await
-            .expect("agent finished")
-            .unwrap()
+            .expect("ACP runtime finished")
             .unwrap();
-    }
-    let (status, _) = read_artifacts(dir.path());
-    assert_eq!(
-        (status.state, status.result),
-        (RunState::Ok, Some("from v1".into()))
-    );
-    assert_eq!(
-        records
+        for agent in agents {
+            tokio::time::timeout(TEST_BUDGET, agent)
+                .await
+                .expect("agent finished")
+                .unwrap()
+                .unwrap();
+        }
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
             .iter()
-            .map(|record| methods(record))
-            .collect::<Vec<_>>(),
-        // The SDK hands a v1 agent rho's v2 `initialize` as v1.
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        let methods: Vec<_> = records.iter().map(|record| methods(record)).collect();
+        runs.push((status.state, status.result, notices, methods));
+    }
+    let on_v1 = vec![
+        json!(["initialize", 1]),
+        json!(["session/new"]),
+        json!(["session/prompt"]),
+    ];
+    let from_v1 = || Some("from v1".to_owned());
+    // (state, answer, notices, each process's requests)
+    assert_eq!(
+        runs,
         vec![
-            vec![json!(["initialize", 1])],
-            vec![
-                json!(["initialize", 1]),
-                json!(["session/new"]),
-                json!(["session/prompt"])
-            ],
+            // The SDK hands a v1 agent rho's v2 `initialize` as v1.
+            (
+                RunState::Ok,
+                from_v1(),
+                1,
+                vec![vec![json!(["initialize", 1])], on_v1.clone()]
+            ),
+            (RunState::Ok, from_v1(), 1, vec![on_v1]),
         ]
     );
 }

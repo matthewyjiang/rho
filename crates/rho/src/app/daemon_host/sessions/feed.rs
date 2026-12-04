@@ -146,6 +146,8 @@ struct FeedState {
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
     engine: Option<crate::agent::AgentRuntime>,
+    /// What the session's ACP adapter said, which the engine event carries.
+    adapter: Option<crate::acp_runtime::adapters::AdapterFacts>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -320,6 +322,7 @@ impl Feed {
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
                 engine: None,
+                adapter: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
@@ -357,6 +360,24 @@ impl Feed {
             state.push(event);
         }
         result
+    }
+
+    /// Tells attached clients what the session's ACP adapter said,
+    /// `adapter`, in a fresh engine event, unless they know it: what the
+    /// session can do may change with it, as when the adapter takes no
+    /// images.
+    pub(super) fn update_adapter(
+        &self,
+        adapter: Option<crate::acp_runtime::adapters::AdapterFacts>,
+    ) {
+        let mut state = self.state();
+        if state.adapter == adapter {
+            return;
+        }
+        state.adapter = adapter;
+        if let Some(engine) = state.engine {
+            state.push(super::capabilities::engine_event(engine, adapter));
+        }
     }
 
     /// Tells attached clients the session's options are now `options`,

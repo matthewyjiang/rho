@@ -163,6 +163,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        adapter,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
@@ -226,11 +227,22 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
             let (mcp_over_acp, image) = match initialized {
-                Initialized::SpeaksV1 => return Ok(Driven::AgentSpeaksV1),
+                Initialized::SpeaksV1 => {
+                    if let Some(adapter) = adapter {
+                        adapter.spoke_v1();
+                    }
+                    return Ok(Driven::AgentSpeaksV1);
+                }
                 Initialized::V2 {
+                    version,
                     mcp_over_acp,
                     image,
-                } => (mcp_over_acp, image),
+                } => {
+                    if let Some(adapter) = adapter {
+                        adapter.initialized(super::policy::AcpProtocol::V2, Some(version), image);
+                    }
+                    (mcp_over_acp, image)
+                }
             };
             if prompt.has_images() && !image {
                 return Err(error(

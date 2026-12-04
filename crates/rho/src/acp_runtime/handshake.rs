@@ -2,7 +2,7 @@
 
 use super::{
     person::Attendance,
-    policy::{AcpAgentPolicy, SessionConfigChoice},
+    policy::{AcpAgentPolicy, AcpProtocol, SessionConfigChoice},
 };
 use agent_client_protocol::{
     schema::ProtocolVersion,
@@ -118,10 +118,13 @@ pub(super) async fn new_session<P: AcpAgentPolicy>(
     Ok(setup)
 }
 
+/// Initializes the agent on v1 (and signs in if its policy says how),
+/// telling `adapter`, when set, what it said.
 pub(super) async fn initialize<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     policy: &Mutex<P>,
     attendance: Attendance,
+    adapter: Option<super::adapters::Adapter<'_>>,
 ) -> Result<AgentFeatures, Error> {
     let response = bounded(
         "initialize",
@@ -133,6 +136,14 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
             "acp: initialize: unsupported protocol version {}",
             response.protocol_version
         )));
+    }
+    let image = response.agent_capabilities.prompt_capabilities.image;
+    if let Some(adapter) = adapter {
+        let version = response
+            .agent_info
+            .as_ref()
+            .map(|info| info.version.clone());
+        adapter.initialized(AcpProtocol::V1, version, image);
     }
     let method = policy
         .lock()
@@ -154,7 +165,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
             .resume
             .is_some(),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
-        image: response.agent_capabilities.prompt_capabilities.image,
+        image,
     })
 }
 

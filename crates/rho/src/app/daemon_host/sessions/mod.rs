@@ -427,6 +427,7 @@ impl LoadedSession {
         } = parts;
         let runtime = engine.runtime();
         feed.seed_engine(runtime);
+        feed.update_adapter(capabilities::adapter(runtime, &environment));
         Self {
             id: engine.session_id().clone(),
             runtime,
@@ -471,7 +472,12 @@ impl LoadedSession {
     /// `Ok` when what runs the session can do `capability`, else the typed
     /// refusal, decided without waiting for the turn under way.
     fn require(&self, capability: rho_protocol::SessionCapability) -> Result<(), RpcError> {
-        capabilities::require(self.runtime, capability)
+        capabilities::require(self.runtime, self.adapter(), capability)
+    }
+
+    /// What the session's ACP adapter said, once this daemon ran it.
+    fn adapter(&self) -> Option<crate::acp_runtime::adapters::AdapterFacts> {
+        capabilities::adapter(self.runtime, &self.environment)
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`
