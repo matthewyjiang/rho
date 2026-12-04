@@ -69,6 +69,11 @@ impl DaemonTokenSet {
         Ok(secret)
     }
 
+    /// Whether token `name` exists.
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.tokens.iter().any(|token| token.name == name)
+    }
+
     /// Removes token `name`; returns whether it existed.
     pub(crate) fn revoke(&mut self, name: &str) -> bool {
         let before = self.tokens.len();

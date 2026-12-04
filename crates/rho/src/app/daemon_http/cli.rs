@@ -66,6 +66,7 @@ pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::
     #[cfg(unix)]
     match command {
         DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
+        DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli).await,
         DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
     }
     #[cfg(not(unix))]
