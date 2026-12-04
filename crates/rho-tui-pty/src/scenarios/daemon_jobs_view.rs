@@ -181,7 +181,12 @@ const CHILD_STEPS: &[Step] = &[
         text: "q back",
         timeout: STREAM,
     },
-    Step::AssertText("fixture delay"),
+    // The view can open on a run still starting, whose journal records the
+    // prompt only once the child's session settles.
+    Step::WaitText {
+        text: "fixture delay",
+        timeout: STREAM,
+    },
     Step::ExitCommand,
 ];
 
