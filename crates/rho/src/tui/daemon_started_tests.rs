@@ -50,7 +50,8 @@ fn live(turn_ms: Option<u64>) -> JobLive {
 
 // Covers: a started session's rail row says what its job is doing: queued,
 // working, waiting on a person (its own request or a question its subagent
-// asked), idle between turns, or how its turn ended; it keeps the time its
+// asked), asking its parent (a question the daemon gave the session that
+// started it), idle between turns, or how its turn ended; it keeps the time its
 // turn ran once the turn ends, and a queued turn's time is how long it has
 // waited. It is named as `/jobs` names it: by its agent unless that is the
 // default, then its title, else its id; a job with no session has no row.
@@ -69,6 +70,18 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             told_starter: false,
         }],
         ..live(Some(9_000))
+    };
+    let told = JobLive {
+        inputs: vec![InputRequest {
+            id: InputRequestId(2),
+            ask: Ask::Unknown,
+            tool_call: None,
+            timeout: None,
+            asker: InputAsker::Turn,
+            subagent: None,
+            told_starter: true,
+        }],
+        ..live(Some(7_000))
     };
     let jobs = [
         JobSummary {
@@ -90,6 +103,10 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             ..job(JobState::Failed)
         },
         job(JobState::Interrupted),
+        JobSummary {
+            live: Some(told),
+            ..job(JobState::WaitingForInput)
+        },
         JobSummary {
             session: None,
             ..job(JobState::Running)
@@ -126,6 +143,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
                 Some(9)
             ),
             row(None, "session 5054a7c5", RailState::Stopped, Some(9)),
+            row(None, "Bench the parser", RailState::AsksParent, Some(7)),
             None,
         ]
     );

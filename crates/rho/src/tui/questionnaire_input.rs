@@ -3,9 +3,15 @@ use ratatui::{backend::Backend, Terminal};
 
 use super::{
     composer_pointer::ChoiceClick,
-    questionnaire::{QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget},
+    questionnaire::{
+        Attention, QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget,
+    },
     questionnaire_notice_text, App, ComposerMode, Entry, QuestionAnswerRequest, UserWait,
 };
+
+/// The status while the session that started this one answers the open
+/// questionnaire first.
+const ASKING_STARTER: &str = "asking the session that started this one; you can answer too";
 
 impl App {
     pub(super) fn observe_questionnaire_input(&mut self, event: &crossterm::event::Event) {
@@ -266,6 +272,20 @@ impl App {
         }
     }
 
+    /// Asks the user for the open questionnaire its starter was given, once
+    /// it is theirs again: the status, the terminal and Herdr say so.
+    pub(super) async fn ask_user_for_questionnaire(&mut self) {
+        let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() else {
+            return;
+        };
+        if questionnaire.attention() == Attention::User {
+            return;
+        }
+        questionnaire.ask_user();
+        self.set_status(UserWait::Questionnaire.message());
+        self.wait_for_user(UserWait::Questionnaire).await;
+    }
+
     pub(super) async fn open_questionnaire(
         &mut self,
         request: QuestionAnswerRequest,
@@ -276,11 +296,17 @@ impl App {
             .notice
             .unwrap_or_else(|| questionnaire_notice_text(&request.request));
         self.insert_entry(&Entry::Notice(notice));
-        let composer = QuestionnaireComposer::new(request.request, request.response);
+        let composer =
+            QuestionnaireComposer::new(request.request, request.response).asking(request.attention);
         self.input_ui
             .set_composer(ComposerMode::Questionnaire(composer));
-        self.set_status(UserWait::Questionnaire.message());
-        self.wait_for_user(UserWait::Questionnaire).await;
+        match request.attention {
+            Attention::User => {
+                self.set_status(UserWait::Questionnaire.message());
+                self.wait_for_user(UserWait::Questionnaire).await;
+            }
+            Attention::Starter => self.set_status(ASKING_STARTER),
+        }
         Ok(())
     }
 }

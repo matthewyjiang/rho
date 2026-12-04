@@ -11,7 +11,7 @@ use std::{
 use rho_protocol::{JobId, JobState, JobSummary};
 
 use crate::tui::{
-    daemon_job::{self, needs_input, ChildAgent},
+    daemon_job::{self, waits_on, ChildAgent, Waits},
     elapsed::format_elapsed,
     usage_cost,
 };
@@ -43,6 +43,8 @@ pub(super) struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
     NeedsInput,
+    /// Waits only on the session that started it (see `daemon_job::Waits`).
+    AsksParent,
     Running,
     Queued,
     Idle,
@@ -53,6 +55,7 @@ impl Status {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::NeedsInput => "needs input",
+            Self::AsksParent => "asks parent",
             Self::Running => "running",
             Self::Queued => "queued",
             Self::Idle => "idle",
@@ -153,8 +156,10 @@ fn row(job: &JobSummary, depth: usize) -> Row {
 }
 
 fn status(job: &JobSummary) -> Status {
-    if needs_input(job) {
-        return Status::NeedsInput;
+    match waits_on(job) {
+        Some(Waits::Person) => return Status::NeedsInput,
+        Some(Waits::Parent) => return Status::AsksParent,
+        None => {}
     }
     match job.state {
         JobState::Running | JobState::WaitingForInput => Status::Running,

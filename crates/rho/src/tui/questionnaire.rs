@@ -65,6 +65,18 @@ pub(super) struct QuestionAnswerRequest {
     pub(super) request: HostInputRequest,
     pub(super) response: QuestionnaireResponseChannel,
     pub(super) notice: Option<String>,
+    pub(super) attention: Attention,
+}
+
+/// Whose attention an open questionnaire asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Attention {
+    /// The user's: the terminal is notified, and Herdr shows the wait.
+    #[default]
+    User,
+    /// The session that started this one was given the question and
+    /// answers it first (`told_starter`); the user still may.
+    Starter,
 }
 
 #[derive(Debug)]
@@ -74,6 +86,7 @@ pub(super) struct QuestionnaireComposer {
     fields: Vec<QuestionnaireFieldState>,
     active_index: usize,
     timeout: Option<timeout::QuestionnaireTimer>,
+    attention: Attention,
 }
 
 /// Pointer target painted by the questionnaire composer.
@@ -146,7 +159,23 @@ impl QuestionnaireComposer {
             fields,
             active_index: 0,
             timeout: None,
+            attention: Attention::User,
         }
+    }
+
+    /// The questionnaire, asking for `attention`.
+    pub(super) fn asking(self, attention: Attention) -> Self {
+        Self { attention, ..self }
+    }
+
+    pub(super) fn attention(&self) -> Attention {
+        self.attention
+    }
+
+    /// The questionnaire is the user's now, as when its starter's turn
+    /// ended without answering it.
+    pub(super) fn ask_user(&mut self) {
+        self.attention = Attention::User;
     }
 
     fn active_question(&self) -> &HostQuestion {

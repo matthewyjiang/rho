@@ -2,9 +2,7 @@
 //! the agent rail: its title, whether it waits on a person, the agent a
 //! child job runs as, and the run a subagent's job follows.
 
-use rho_protocol::{
-    AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobState, JobSummary,
-};
+use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
 use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
 use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
@@ -54,14 +52,30 @@ fn untitled(job: &JobSummary) -> String {
     }
 }
 
-/// Whether `job` waits on a person: its own turn's request, or a question
-/// one of its subagents asked it.
-pub(super) fn needs_input(job: &JobSummary) -> bool {
-    job.state == JobState::WaitingForInput
-        || job
-            .live
-            .as_ref()
-            .is_some_and(|live| !live.inputs.is_empty())
+/// Who a job waits on to answer a request of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Waits {
+    /// A person: its turn's request, or a question one of its subagents
+    /// asked it ([`JobSummary::waits_on_person`]).
+    Person,
+    /// Only the session that started it, which the daemon gave each of its
+    /// open questions (`told_starter`); a person still may answer.
+    Parent,
+}
+
+/// Who `job` waits on, if it waits on anyone to answer.
+pub(super) fn waits_on(job: &JobSummary) -> Option<Waits> {
+    if job.waits_on_person() {
+        Some(Waits::Person)
+    } else if job
+        .live
+        .as_ref()
+        .is_some_and(|live| !live.inputs.is_empty())
+    {
+        Some(Waits::Parent)
+    } else {
+        None
+    }
 }
 
 /// The agent a child runs as, and what runs it.

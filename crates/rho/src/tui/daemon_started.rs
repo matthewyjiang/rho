@@ -11,7 +11,7 @@ use rho_protocol::{JobState, JobSummary, SessionId};
 
 use super::{
     agent_rail::{RailState, StartedSession},
-    daemon_job::{self, ChildAgent},
+    daemon_job::{self, ChildAgent, Waits},
     daemon_jobs::shows_on_rail,
     App,
 };
@@ -83,6 +83,7 @@ fn started_session(
         RailState::Starting
         | RailState::Working
         | RailState::NeedsInput
+        | RailState::AsksParent
         | RailState::Idle
         | RailState::Done
         | RailState::Failed
@@ -104,8 +105,10 @@ fn started_session(
 
 /// What a started session's job says it is doing.
 fn state(job: &JobSummary) -> RailState {
-    if daemon_job::needs_input(job) {
-        return RailState::NeedsInput;
+    match daemon_job::waits_on(job) {
+        Some(Waits::Person) => return RailState::NeedsInput,
+        Some(Waits::Parent) => return RailState::AsksParent,
+        None => {}
     }
     match job.state {
         JobState::Queued => RailState::Queued,

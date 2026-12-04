@@ -1098,6 +1098,15 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: a question a started session's parent left unanswered is the
+// user's: its rail row needs input, and following it asks and notifies the
+// user.
+// Owner: daemon wake for started sessions, as the TUI shows it.
+#[test]
+fn a_question_the_parent_left_unanswered_goes_to_the_user() {
+    assert_pass("started_session_question_goes_to_user");
+}
+
 // Covers: `/attach` lists a session the session started, and Enter on it
 // follows that session.
 // Owner: attach picker, as a daemon client.
