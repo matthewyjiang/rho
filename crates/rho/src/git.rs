@@ -10,7 +10,7 @@ mod pointers;
 mod process;
 mod prompts;
 
-pub(crate) use pointers::{git_dir_at, open_regular, read_small};
+pub(crate) use pointers::{git_dir_at, is_missing, open_regular, read_small};
 pub(crate) use process::{
     did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES,
 };

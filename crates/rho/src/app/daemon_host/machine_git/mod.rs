@@ -6,8 +6,9 @@
 //! logged with the folders it names, a clone's URL without its
 //! credentials; never an origin's URL or what git said.
 //!
-//! This module answers the calls, reading repositories for `repos` itself;
-//! `diff` and `clone` do the rest.
+//! This module answers the calls, reading repositories for `repos` itself:
+//! from their `.git` files (`dot_git`), and with git only where those could
+//! answer otherwise. `diff` and `clone` do the rest.
 
 use std::{
     fs::Metadata,
@@ -36,15 +37,17 @@ use crate::git::{host_command as git_command, output_within, NoOutput};
 
 mod clone;
 mod diff;
+mod dot_git;
 
 /// The most folders `repos` asks git about at once.
 //
 // As `pull_requests::checkout::RESOLVES_AT_ONCE`: at most 8 git processes
-// run. `repos` runs 3 to 4 git calls per folder, one after another
-// (`rev-parse --show-toplevel`, `symbolic-ref`, `rev-parse HEAD` for a
-// detached one, `config`): a sidebar of 30 repositories answered in 173 ms
+// run. A folder `dot_git` cannot read runs 3 to 4 git calls, one after
+// another (`rev-parse --show-toplevel`, `symbolic-ref`, `rev-parse HEAD` for
+// a detached one, `config`): a sidebar of 30 repositories answered in 173 ms
 // (median of 7; 160 to 181 ms) through the daemon on a 24-core Linux
-// machine (2026-12-03). Chosen; a longer list only takes longer.
+// machine (2026-12-03), all through git. Chosen; a longer list only takes
+// longer.
 const REPOS_AT_ONCE: usize = 8;
 
 /// The most bytes one read takes from git's output.
@@ -69,9 +72,10 @@ impl GitService for Machine {
             absolute(folder)?;
         }
         let environment = self.login_environment().await;
+        let files = dot_git::Files::for_environment(&environment);
         let (environment, candidates) = (&environment, icon_candidates.as_slice());
         let folders = stream::iter(folders)
-            .map(move |folder| look_at(folder, environment, candidates))
+            .map(move |folder| look_at(folder, environment, files, candidates))
             .buffered(REPOS_AT_ONCE)
             .collect::<Vec<_>>()
             .await
@@ -160,19 +164,50 @@ enum Place {
     Outside(HostPath),
 }
 
+/// Who names what a repository holds, for `look_at`.
+enum Reader {
+    /// Its `.git` files did, as git would.
+    Files(GitRepo),
+    /// Git does.
+    Git,
+}
+
 /// What `repos` answers for `folder`, which is absolute: where it is
-/// first, then, only in a repository, what git reads of it.
+/// first, then, only in a repository, what it holds; each read by `files`
+/// when there are some, or by git where those could answer otherwise.
 async fn look_at(
     folder: HostPath,
     environment: &ClientEnvironment,
+    files: Option<dot_git::Files>,
     candidates: &[String],
 ) -> Result<GitFolder, RpcError> {
     let path = PathBuf::from(folder.as_str());
-    let top = toplevel(&path, environment).await.ok().flatten();
+    let read = match files {
+        Some(files) => {
+            let path = path.clone();
+            blocking(move || files.read(&path)).await?
+        }
+        None => Err(dot_git::AskGit),
+    };
+    let (top, reader) = match read {
+        Ok(Some(dot_git::Checkout { top, repo })) => (Some(top), Reader::Files(repo)),
+        // No top: outside a repository, where nothing is read.
+        Ok(None) => (None, Reader::Git),
+        Err(dot_git::AskGit) => (
+            toplevel(&path, environment).await.ok().flatten(),
+            Reader::Git,
+        ),
+    };
     let candidates = candidates.to_vec();
     let (place, icon) = blocking(move || place(folder, top, &candidates)).await?;
     let (repo, project) = match place {
-        Place::Repo(project) => (Some(read_repo(&path, environment).await), project),
+        Place::Repo(project) => {
+            let repo = match reader {
+                Reader::Files(repo) => repo,
+                Reader::Git => read_repo(&path, environment).await,
+            };
+            (Some(repo), project)
+        }
         Place::Outside(project) => (None, project),
     };
     Ok(GitFolder::new(repo, project, icon))
