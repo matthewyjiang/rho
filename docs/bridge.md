@@ -39,6 +39,7 @@ The pairing string is the only thing on stdout, so a script can capture it.
 | `--url wss://devbox.example.com/rho/ws` | `127.0.0.1:8766`, or the loopback address `--http` names | that `wss://` address, through your TLS proxy |
 
 - **Port in use.** If the port is taken, setup stops before installing anything, and a bridge it set up earlier keeps running as it was. Pass `--http` with another port, such as `--http 100.101.102.103:8767`. Overlay names are still allowed on the overlay's own address.
+- **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs rho-ui. Otherwise the overlay drops the connection without a word: the bridge never sees it, and rho-ui gives up after 15 seconds of no answer.
 - **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it.
 - **Through a proxy.** With `--url`, the URL's host name is allowed as `Host`. Put a TLS-terminating proxy at that address that forwards WebSocket upgrades, `Authorization` header included, to the loopback address.
 
