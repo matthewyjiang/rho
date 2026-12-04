@@ -1,5 +1,3 @@
-use std::os::unix::fs::PermissionsExt as _;
-
 use pretty_assertions::assert_eq;
 use rho_protocol::{ClientInfo, ConnectionId};
 
@@ -18,18 +16,24 @@ fn caller() -> Caller {
 /// A login shell at `dir/shell` that runs `body` as its login files, then
 /// the command it is given, and counts its runs in `dir/runs`; its user's
 /// home is `dir`.
+///
+/// A child process writes it: a write fd held by this test binary can be
+/// inherited across a concurrent test's fork, and exec of the fresh script
+/// would then fail with ETXTBSY.
 fn fake_login(dir: &Path, body: &str) -> Login {
     let shell = dir.join("shell");
     let runs = dir.join("runs");
-    std::fs::write(
-        &shell,
-        format!(
-            "#!/bin/sh\necho run >> '{}'\n{body}\nshift\nexec /bin/sh \"$@\"\n",
-            runs.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho run >> '{}'\n{body}\nshift\nexec /bin/sh \"$@\"\n",
+        runs.display()
+    );
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
+        .arg(script)
+        .arg(&shell)
+        .status()
+        .unwrap();
+    assert!(written.success(), "writing {}", shell.display());
     Login {
         home: dir.to_path_buf(),
         shell,
