@@ -13,6 +13,7 @@
 //! | [`DAEMON_REPLACE`] | [`ReplaceParams`] | [`ReplaceResponse`] |
 //! | [`DAEMON_UPDATE`] | [`DaemonUpdateParams`] | [`DaemonUpdateResponse`] |
 //! | [`DAEMON_UPDATE_RESULT`] | [`DaemonUpdateResultParams`] | [`DaemonUpdateResult`] |
+//! | [`DAEMON_UPDATE_CHECK`] | [`DaemonUpdateCheckParams`] | [`DaemonUpdateCheck`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -508,6 +509,7 @@ protocol! {
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         DaemonUpdateMethod = DAEMON_UPDATE: DaemonUpdateParams => DaemonUpdateResponse,
         DaemonUpdateResultMethod = DAEMON_UPDATE_RESULT: DaemonUpdateResultParams => DaemonUpdateResult,
+        DaemonUpdateCheckMethod = DAEMON_UPDATE_CHECK: DaemonUpdateCheckParams => DaemonUpdateCheck,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,

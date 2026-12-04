@@ -198,13 +198,29 @@ pub struct RefusedConnection {
     /// It serves [`crate::methods::DAEMON_RESTART`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart: bool,
+    /// It serves [`crate::methods::DAEMON_UPDATE_CHECK`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_check: bool,
 }
 
 impl RefusedConnection {
     /// A connection that serves [`crate::methods::DAEMON_UPDATE`] if
     /// `update`, and [`crate::methods::DAEMON_RESTART`] if `restart`.
     pub fn new(update: bool, restart: bool) -> Self {
-        Self { update, restart }
+        Self {
+            update,
+            restart,
+            update_check: false,
+        }
+    }
+
+    /// The connection, serving [`crate::methods::DAEMON_UPDATE_CHECK`] if
+    /// `update_check`.
+    pub fn with_update_check(self, update_check: bool) -> Self {
+        Self {
+            update_check,
+            ..self
+        }
     }
 }
 

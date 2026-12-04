@@ -3613,6 +3613,11 @@
           "type": "string"
         },
         {
+          "const": "daemon_update_check",
+          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3735,6 +3740,50 @@
       "required": [
         "ending"
       ],
+      "type": "object"
+    },
+    "DaemonUpdateCheck": {
+      "description": "Result of [`DAEMON_UPDATE_CHECK`]: what `rho update --check --json`\nprints on the daemon's machine, in its field names, for the rho the\ndaemon runs. A failed lookup, of the latest release or of how rho was\ninstalled, or a `command` it cannot resolve, gets\n[`crate::ErrorCode::HostCallFailed`] saying why. Protocol minors may add\noptional fields.",
+      "properties": {
+        "command": {
+          "description": "The command that installs `latest` for `method`, as `rho update`\nnames it; with `needs_terminal`, a person runs it at a terminal\nthere. Absent without an update, where `rho update --check --json`\nprints `null`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "current": {
+          "description": "The rho version the daemon runs.",
+          "type": "string"
+        },
+        "latest": {
+          "description": "The latest release's version.",
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/UpdateMethod",
+          "description": "How rho was installed there, which says how it updates."
+        },
+        "needs_terminal": {
+          "description": "Only a person at a terminal can install an update, as when the\npackage manager asks for `sudo`'s password: [`DAEMON_UPDATE`] would\nanswer [`UpdateOutcome::NeedsTerminal`] rather than install it.",
+          "type": "boolean"
+        },
+        "update_available": {
+          "description": "`latest` is newer than `current`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current",
+        "latest",
+        "update_available",
+        "method",
+        "needs_terminal"
+      ],
+      "type": "object"
+    },
+    "DaemonUpdateCheckParams": {
+      "description": "Params of [`DAEMON_UPDATE_CHECK`].",
       "type": "object"
     },
     "DaemonUpdateParams": {
@@ -11908,6 +11957,10 @@
         },
         "update": {
           "description": "It serves [`crate::methods::DAEMON_UPDATE`], and the stream reads\nand closes of the progress that opens.",
+          "type": "boolean"
+        },
+        "update_check": {
+          "description": "It serves [`crate::methods::DAEMON_UPDATE_CHECK`].",
           "type": "boolean"
         }
       },
@@ -20420,6 +20473,14 @@
         "$ref": "#/$defs/DaemonUpdateResponse"
       }
     },
+    "rho/daemon/update/check": {
+      "params": {
+        "$ref": "#/$defs/DaemonUpdateCheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonUpdateCheck"
+      }
+    },
     "rho/daemon/update/result": {
       "params": {
         "$ref": "#/$defs/DaemonUpdateResultParams"
@@ -21196,6 +21257,7 @@
   "x-rho-refused-methods": [
     "rho/daemon/restart",
     "rho/daemon/update",
+    "rho/daemon/update/check",
     "rho/daemon/update/result",
     "rho/host/stream/close",
     "rho/host/stream/read"
