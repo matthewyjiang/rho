@@ -213,7 +213,7 @@ When a client starts the daemon, the daemon keeps only a few variables from that
 | Paths and user | `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `RHO_HOME` |
 | Locale | `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` |
 | Network | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `RHO_SSRF_ALLOW_RANGES` |
-| Daemon settings | `RHO_LOG`, `RHO_CLAUDE_AGENT_CONCURRENCY`, `RHO_MODELS_PATH`, `RUST_BACKTRACE` |
+| Daemon settings | `RHO_LOG`, `RHO_CLAUDE_AGENT_CONCURRENCY`, `RHO_MODELS_PATH`, `RHO_PROTOCOL_COMPRESSION`, `RUST_BACKTRACE` |
 
 The daemon reads these once, when it starts. After you change a proxy setting or `RHO_LOG`, run `rho daemon stop`. The next `rho` command starts a daemon with your shell's values. On Linux, `rho doctor` warns when they differ.
 

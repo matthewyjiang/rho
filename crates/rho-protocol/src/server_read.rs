@@ -11,10 +11,12 @@ use tokio::{io::AsyncRead, sync::mpsc, task::JoinSet};
 use crate::{
     forward::Forwarders,
     host_streams::HostStreams,
+    jsonrpc::CompressionContext,
     methods::{SessionDetach, SessionDetachParams, SessionDetachResponse},
     server::Service,
     server_calls::ServiceCall,
     server_codec::encode_result,
+    server_compression::{response_context, CompressionHooks},
     server_host::Caller,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
@@ -75,32 +77,49 @@ where
             Ok(None) => return Ok(Stopped::Left),
             Err(error @ FrameError::LineTooLong { .. }) => {
                 // Best effort: tell the peer why the connection is closing.
-                let _ = outbox.send(Outgoing::Response(Response {
-                    id: None,
-                    outcome: Err(RpcError::new(ErrorCode::InvalidRequest, error.to_string())),
-                }));
+                let _ = outbox.send(Outgoing::Response(
+                    Response {
+                        id: None,
+                        outcome: Err(RpcError::new(ErrorCode::InvalidRequest, error.to_string())),
+                    },
+                    CompressionContext::Shared,
+                ));
                 return Err(error);
             }
             Err(error @ (FrameError::Io(_) | FrameError::Stalled { .. })) => return Err(error),
         };
-        let response = match Message::parse(&line) {
+        let (response, context) = match Message::parse(&line) {
             Ok(Message::Request(Request { id, method, params })) => {
+                let context = response_context(&method, params.as_ref());
                 match connection.route(&method, params, info, &*service) {
-                    Ok(Route::Hello { response, client }) => {
+                    Ok(Route::Hello {
+                        response,
+                        client,
+                        compression,
+                    }) => {
                         service.hello(&client);
+                        let compressing = compression.unwrap_or_else(|declined| {
+                            service.compression().declined(&client, &declined);
+                            None
+                        });
                         // A connection's hello is accepted once.
                         let _ = accepted.insert(Arc::new(Accepted(Arc::clone(&service), this)));
-                        Response {
+                        let answer = Response {
                             id: Some(id),
                             outcome: Ok(response),
-                        }
+                        };
+                        let _ = outbox.send(Outgoing::Hello {
+                            answer,
+                            compressing,
+                        });
+                        continue;
                     }
                     Ok(Route::Call(call, caller)) => {
                         let in_order = call.in_order();
                         let answered = answer(
                             *call,
                             caller,
-                            Responder::new(id, outbox),
+                            Responder::new(id, outbox, context),
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
@@ -114,7 +133,7 @@ where
                         continue;
                     }
                     Ok(Route::Stream(request)) => {
-                        let responder = Responder::new(id, outbox);
+                        let responder = Responder::new(id, outbox, context);
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
                         calls.spawn(async move {
@@ -125,25 +144,30 @@ where
                     }
                     Ok(Route::Detach(SessionDetachParams { session })) => {
                         forwarders.detach(&session);
-                        Response {
+                        let response = Response {
                             id: Some(id),
                             outcome: encode_result::<SessionDetach>(&SessionDetachResponse {}),
-                        }
+                        };
+                        (response, context)
                     }
-                    Err(error) => Response {
-                        id: Some(id),
-                        outcome: Err(error),
-                    },
+                    // A refusal can quote the request's params.
+                    Err(error) => {
+                        let response = Response {
+                            id: Some(id),
+                            outcome: Err(error),
+                        };
+                        (response, context)
+                    }
                 }
             }
             // Clients send no notifications and the daemon sends no
             // requests, so neither needs a reply.
             Ok(Message::Notification(_) | Message::Response(_)) => continue,
-            Err(error) => error.to_response(),
+            Err(error) => (error.to_response(), CompressionContext::Shared),
         };
         // A send fails only once the writer is gone, which the next
         // iteration observes.
-        let _ = outbox.send(Outgoing::Response(response));
+        let _ = outbox.send(Outgoing::Response(response, context));
     }
 }
 

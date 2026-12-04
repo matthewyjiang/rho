@@ -201,3 +201,22 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
         "the bridge closed the daemon connection: {read:?}"
     );
 }
+
+// Covers: the bridge reads the daemon's lines plain, so a hello's
+// compression offer never reaches the daemon, and the rest of the hello does.
+// Owner: daemon_http::bridge.
+#[test]
+fn a_hello_reaches_the_daemon_without_its_compression_offer() {
+    let hello = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "rho/hello",
+        "params": {"protocol": {"major": 3, "minor": 0}, "compression": ["zstd"]},
+    });
+    let line = prepare_daemon_line(&hello.to_string(), &Map::new()).unwrap();
+    let parsed: Value = serde_json::from_slice(&one_line(line)).unwrap();
+    assert_eq!(
+        parsed["params"],
+        json!({"protocol": {"major": 3, "minor": 0}})
+    );
+}

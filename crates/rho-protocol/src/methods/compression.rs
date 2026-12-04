@@ -16,8 +16,9 @@ use super::HelloParams;
 /// 1 MiB. A client may refuse a frame that declares more, and end the
 /// connection.
 // Measured on the study's recorded streams, a 1 MiB window compresses a p99
-// replay 2.90 times where 128 KiB does 2.71, for about 1 to 2 MiB of
-// compressor state on the daemon per connection.
+// replay 2.90 times where 128 KiB does 2.71. At level 3 the daemon's
+// compressor then holds about 2.2 MiB per connection, and a client's
+// decoder about 1.5 MiB.
 pub const ZSTD_MAX_WINDOW_BYTES: u64 = 1 << 20;
 
 /// How the daemon compresses what it sends after its hello answer.

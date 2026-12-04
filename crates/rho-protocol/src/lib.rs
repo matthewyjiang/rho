@@ -87,6 +87,7 @@ mod browser_relay;
 mod build_id;
 mod client;
 mod client_refused;
+mod compression_switch;
 mod declared;
 pub mod display;
 #[cfg(not(target_family = "wasm"))]
@@ -108,6 +109,7 @@ mod server;
 mod server_browser;
 mod server_calls;
 mod server_codec;
+mod server_compression;
 mod server_connection;
 mod server_host;
 mod server_host_fs;
@@ -121,12 +123,16 @@ mod server_sync;
 mod subscription;
 mod transport;
 mod version;
+#[cfg(not(target_family = "wasm"))]
+mod zstd_codec;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
 pub use client::{
-    Client, ClientError, DaemonNotification, Handshaken, Notifications, RefusedClient,
+    Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
+    RefusedClient,
 };
+pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
@@ -142,6 +148,7 @@ pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use root_methods::*;
 pub use server::Service;
+pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_host::{Caller, HostService};

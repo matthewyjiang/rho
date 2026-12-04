@@ -34,6 +34,10 @@ tokio = { version = "1.36", features = ["io-util", "macros", "rt", "sync", "time
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Names a rho home's daemon endpoint (`DaemonEndpoint`).
 sha2 = "0.11"
+# Compresses what the daemon sends a client that asks (`Compression::Zstd`),
+# and decodes it in the client. It is C, which a browser build cannot link,
+# so a browser client offers no compression.
+zstd = { version = "0.14", default-features = false }
 tokio = { version = "1.36", features = ["net", "process"] }
 
 # `LocalDaemon` checks that the daemon's named pipe is the current user's

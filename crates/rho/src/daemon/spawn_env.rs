@@ -44,6 +44,8 @@ const DAEMON_SETTINGS: &[&str] = &[
     "RHO_LOG",
     "RHO_CLAUDE_AGENT_CONCURRENCY",
     "RHO_MODELS_PATH",
+    // `off` stops compressing what the daemon sends (`COMPRESSION_ENV`).
+    "RHO_PROTOCOL_COMPRESSION",
     "RUST_BACKTRACE",
 ];
 

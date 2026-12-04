@@ -112,6 +112,43 @@ async fn the_hello_answer_names_the_daemons_features() {
     }
 }
 
+// Covers: a hello answer naming a codec the client did not offer, or does
+// not know, fails the handshake, since nothing past it can be read.
+// Owner: protocol client handshake.
+#[tokio::test]
+async fn an_answer_naming_a_codec_not_offered_fails_the_handshake() {
+    let cases = [
+        (HandshakeOptions::default(), "zstd"),
+        (HandshakeOptions::compressed(), "from_a_newer_daemon"),
+    ];
+    for (options, codec) in cases {
+        let (client, server) = duplex(64 * 1024);
+        let daemon = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut reader = MessageReader::new(read);
+            let hello = read_request(&mut reader).await;
+            let result = json!({
+                "protocol": PROTOCOL_VERSION,
+                "daemon": {"version": "test", "pid": 1, "build": "daemon build"},
+                "compression": codec,
+            });
+            write_lines(
+                &mut write,
+                &[json!({"jsonrpc": "2.0", "id": hello.id, "result": result})],
+            )
+            .await;
+            (reader, write)
+        });
+        let handshake = Client::handshake_with_options(client, client_hello(), options).await;
+        let _daemon = daemon.await.unwrap();
+        assert!(
+            matches!(handshake, Err(ClientError::InvalidMessage(_))),
+            "{codec}: {:?}",
+            handshake.map(drop)
+        );
+    }
+}
+
 // Covers: the wire form of a version mismatch (a rejected hello's error data,
 // or an accepted hello naming an incompatible version) becomes a typed error
 // that says which side to fix and, from an older daemon, what restarting it

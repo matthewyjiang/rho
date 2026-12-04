@@ -12,7 +12,7 @@ use crate::{
     server_host::{HostService, NoHost},
     server_settings::SettingsService,
     subscription::Subscription,
-    BrowserFrames, BuildId, ConnectionId, ProtocolVersion, RestartCost, RpcError,
+    BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -43,6 +43,8 @@ use crate::{
 /// `rho/session/detach` has no method: the connection answers it by
 /// dropping that session's [`Subscription`], which the publisher sees as
 /// [`crate::Published::Gone`].
+///
+/// NEXT_MAJOR(rho-protocol Service): split Service into supertraits and accessors by feature group.
 pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection's `rho/hello` is accepted, before its answer
     /// is written, with the client the hello names. It runs in the
@@ -985,6 +987,11 @@ pub trait Service: SettingsService + Send + Sync {
     /// unchanged.
     fn host(&self) -> &impl HostService {
         &NoHost
+    }
+
+    /// What hears of the compression clients ask for; an accessor, as [`Self::host`] is.
+    fn compression(&self) -> &impl CompressionHooks {
+        &()
     }
 }
 
