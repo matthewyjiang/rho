@@ -23,7 +23,8 @@ use crate::{
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
     Message, MessageReader, ModelWatch, Notifications, ProtocolVersion, Published, Publisher,
-    RequestId, Response, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE, PROTOCOL_VERSION,
+    RefusedConnection, RequestId, Response, StreamEvent, VersionFix, VersionMismatch,
+    VersionRefusal, CLOSE_GRACE, PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize
@@ -386,6 +387,95 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             ],
         ),
         (
+            "a frontend declaring answer refused for its version may restart or update the daemon, and nothing else",
+            vec![
+                hello_line(1, incompatible),
+                request_line(2, DAEMON_STATUS),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+                (id(3), Ok(())),
+            ],
+        ),
+        (
+            "a refused frontend's connection reads its streams",
+            vec![
+                hello_line(1, incompatible),
+                request_with_params(
+                    2,
+                    HOST_STREAM_READ,
+                    serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 1}),
+                ),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::InvalidParams))),
+            ],
+        ),
+        (
+            "a refused frontend that then sends an agent's hello may no longer restart the daemon",
+            vec![
+                hello_line(1, incompatible),
+                hello_as(2, incompatible, "agent", &[]),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::VersionMismatch))),
+                (id(3), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a refused frontend whose next hello is accepted is ready",
+            vec![
+                hello_line(1, incompatible),
+                hello_line(2, PROTOCOL_VERSION),
+                request_line(3, DAEMON_STATUS),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Ok(())),
+                (id(3), Ok(())),
+            ],
+        ),
+        (
+            "an agent refused for its version may not update or restart the daemon",
+            vec![
+                hello_as(1, incompatible, "agent", &[]),
+                request_line(2, DAEMON_UPDATE),
+                request_line(3, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+                (id(3), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "an agent claiming answer refused for its version may not update the daemon",
+            vec![
+                hello_as(1, incompatible, "agent", &["answer"]),
+                request_line(2, DAEMON_UPDATE),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a frontend refused for its version that declared no answer may not restart the daemon",
+            vec![
+                hello_as(1, incompatible, "frontend", &[]),
+                request_line(2, DAEMON_RESTART),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::VersionMismatch))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
             "invalid params",
             vec![request_line(1, HELLO)],
             vec![(id(1), Err(Some(ErrorCode::InvalidParams)))],
@@ -488,6 +578,8 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
+                (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
             ],
         ),
         (
@@ -850,6 +942,20 @@ impl HostService for HostingService {
     fn fs(&self) -> &impl FsService {
         self
     }
+
+    async fn update(
+        &self,
+        caller: Caller,
+        _: DaemonUpdateParams,
+    ) -> Result<DaemonUpdateResponse, RpcError> {
+        let mut stream = caller.open_stream()?;
+        let progress = stream.id().clone();
+        tokio::spawn(async move {
+            stream.write(b"updating".to_vec()).await.unwrap();
+            stream.finish();
+        });
+        Ok(DaemonUpdateResponse::new(progress, "0.0.1"))
+    }
 }
 
 impl FsService for HostingService {
@@ -993,6 +1099,68 @@ async fn a_host_call_reaches_the_host_and_its_stream_reads_out() {
     assert_eq!(*service.callers.lock().unwrap(), vec![client]);
 }
 
+// Covers: a person's frontend refused for its version starts an update on
+// that connection and reads its progress there while it runs, and a
+// `restart` the daemon does not know is refused before the host hears it.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_refused_frontend_reads_the_progress_of_the_update_it_started() {
+    let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
+    let (client, server) = duplex(64 * 1024);
+    let server = tokio::spawn(async move {
+        let service = Arc::new(HostingService::default());
+        serve_connection(server, &test_info(), service, std::future::pending()).await
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let id = |id| Some(RequestId::Number(id));
+    send_lines(
+        &mut write,
+        &[
+            hello_line(1, incompatible),
+            request_with_params(2, DAEMON_UPDATE, serde_json::json!({"restart": "someday"})),
+            request_line(3, DAEMON_UPDATE),
+        ],
+    )
+    .await;
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(1), Err(Some(ErrorCode::VersionMismatch))))
+    );
+    assert_eq!(
+        next_outcome(&mut reader).await,
+        Some((id(2), Err(Some(ErrorCode::InvalidParams))))
+    );
+    assert_eq!(next_outcome(&mut reader).await, Some((id(3), Ok(()))));
+
+    // The update opened the connection's first stream.
+    send_lines(
+        &mut write,
+        &[request_with_params(
+            4,
+            HOST_STREAM_READ,
+            serde_json::json!({"stream": "1", "offset": 0, "max_bytes": 100}),
+        )],
+    )
+    .await;
+    let line = reader.read_line().await.unwrap().unwrap();
+    let Message::Response(Response {
+        id: read_id,
+        outcome,
+    }) = Message::parse(&line).unwrap()
+    else {
+        panic!("expected a response");
+    };
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(read_id, id(4));
+    assert_eq!(
+        outcome.unwrap(),
+        serde_json::json!({"data": "dXBkYXRpbmc=", "end": {"kind": "done"}})
+    );
+}
+
 /// What a daemon whose restart costs `restart` answers the hello of a client
 /// that speaks `protocol` and names `build`, and the handshake hooks its
 /// service heard.
@@ -1001,6 +1169,25 @@ async fn hello_answer(
     protocol: ProtocolVersion,
     build: Option<&BuildId>,
 ) -> (Result<HelloResponse, VersionMismatch>, Vec<Heard>) {
+    let (answer, heard) = hello_answer_declaring(restart, protocol, build, BTreeSet::new()).await;
+    let answer = answer.map_err(|refusal| {
+        assert_eq!(
+            refusal.connection, None,
+            "a frontend that declared no answer"
+        );
+        refusal.mismatch
+    });
+    (answer, heard)
+}
+
+/// What [`hello_answer`] answers a frontend declaring `capabilities`, its
+/// refusal whole.
+async fn hello_answer_declaring(
+    restart: RestartCost,
+    protocol: ProtocolVersion,
+    build: Option<&BuildId>,
+    capabilities: BTreeSet<ClientCapability>,
+) -> (Result<HelloResponse, VersionRefusal>, Vec<Heard>) {
     let (client, server) = duplex(64 * 1024);
     let service = Arc::new(FakeService::costing(restart));
     let server = tokio::spawn({
@@ -1014,7 +1201,7 @@ async fn hello_answer(
             version: "0".into(),
         },
         role: ClientRole::Frontend,
-        capabilities: BTreeSet::new(),
+        capabilities,
         build: build.cloned(),
     };
     let (read, mut write) = tokio::io::split(client);
@@ -1055,7 +1242,9 @@ async fn hello_answer(
 // helps it. A client of its version that names another build is accepted
 // and told what a restart would cost, asked of the service before it hears
 // the hello, so that client is not counted; one that names the daemon's
-// build, or none, hears nothing of builds.
+// build, or none, hears nothing of builds. A newer frontend declaring
+// `answer` is told it may still restart the daemon on that connection; an
+// older one is not, since no restart helps it.
 // Owner: protocol server handshake.
 #[tokio::test]
 async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
@@ -1089,6 +1278,20 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
             hello_answer(in_use, newer, Some(&another_build)).await,
             hello_answer(UNUSED, newer, None).await,
             hello_answer(in_use, older, None).await,
+            hello_answer_declaring(
+                UNUSED,
+                newer,
+                None,
+                BTreeSet::from([ClientCapability::Answer]),
+            )
+            .await,
+            hello_answer_declaring(
+                UNUSED,
+                older,
+                None,
+                BTreeSet::from([ClientCapability::Answer]),
+            )
+            .await,
         ),
         (
             (accepted(None), vec![Heard::Hello]),
@@ -1106,6 +1309,20 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
                 vec![],
             ),
             (Err(refusal(older, VersionFix::UpdateClient, None)), vec![]),
+            (
+                Err(VersionRefusal::new(
+                    refusal(newer, VersionFix::RestartDaemon, Some(UNUSED)),
+                    Some(RefusedConnection::new(false, true)),
+                )),
+                vec![],
+            ),
+            (
+                Err(VersionRefusal::new(
+                    refusal(older, VersionFix::UpdateClient, None),
+                    None,
+                )),
+                vec![],
+            ),
         )
     );
 }

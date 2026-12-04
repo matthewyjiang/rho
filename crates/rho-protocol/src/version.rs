@@ -143,6 +143,71 @@ pub struct VersionMismatch {
     pub restart: Option<RestartCost>,
 }
 
+/// The `data` of a [`crate::ErrorCode::VersionMismatch`] error:
+/// [`VersionMismatch`], flat, and what that struct cannot take in a protocol
+/// minor. A client that reads only [`VersionMismatch`] ignores the rest.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add connection to VersionMismatch and remove VersionRefusal.
+///
+/// `VersionMismatch` has only public fields and is not `#[non_exhaustive]`,
+/// so a field is a major change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct VersionRefusal {
+    #[serde(flatten)]
+    pub mismatch: VersionMismatch,
+    /// What the refused connection still serves, when the daemon is the
+    /// older side and the hello came from a person's frontend declaring
+    /// [`crate::ClientCapability::Answer`]: so it can update or restart the
+    /// daemon without a console. Absent, the connection serves nothing
+    /// before a hello the daemon accepts, as from a daemon that predates
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<RefusedConnection>,
+}
+
+impl VersionRefusal {
+    /// `mismatch`, on a connection that still serves `connection`.
+    pub fn new(mismatch: VersionMismatch, connection: Option<RefusedConnection>) -> Self {
+        Self {
+            mismatch,
+            connection,
+        }
+    }
+}
+
+impl fmt::Display for VersionRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.mismatch.fmt(formatter)
+    }
+}
+
+/// What a connection whose hello was refused for its version still serves
+/// ([`VersionRefusal::connection`]), besides another hello. A daemon serves
+/// these methods there in shapes that only ever gain optional fields, so a
+/// client of any version can make them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RefusedConnection {
+    /// It serves [`crate::methods::DAEMON_UPDATE`], and the stream reads
+    /// and closes of the progress that opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update: bool,
+    /// It serves [`crate::methods::DAEMON_RESTART`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart: bool,
+}
+
+impl RefusedConnection {
+    /// A connection that serves [`crate::methods::DAEMON_UPDATE`] if
+    /// `update`, and [`crate::methods::DAEMON_RESTART`] if `restart`.
+    pub fn new(update: bool, restart: bool) -> Self {
+        Self { update, restart }
+    }
+}
+
 impl VersionMismatch {
     /// The mismatch between a daemon and a client, or `None` when they are
     /// compatible. The older side is the one to change.

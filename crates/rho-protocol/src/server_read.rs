@@ -55,10 +55,7 @@ where
     // The connection's host streams close once it stops reading, however
     // that happens, so none outlives it.
     let streams = LeaveOnDrop(HostStreams::default());
-    let mut connection = Connection::AwaitingHello {
-        this,
-        streams: streams.0.clone(),
-    };
+    let mut connection = Connection::new(this, streams.0.clone());
     loop {
         // `read_line` is not cancel-safe, so only branches that end the
         // connection may race it.

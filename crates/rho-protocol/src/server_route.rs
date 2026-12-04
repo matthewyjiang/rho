@@ -13,19 +13,44 @@ use crate::{
     server_host::Caller,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
-    BuildSkew, ConnectionId, ErrorCode, RpcError, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    BuildSkew, ConnectionId, ErrorCode, RefusedConnection, RpcError, VersionFix, VersionMismatch,
+    VersionRefusal, PROTOCOL_VERSION,
 };
 
-/// Handshake state of one connection.
-pub(crate) enum Connection {
-    /// Connection `this`, whose host calls will open `streams`.
-    AwaitingHello {
-        this: ConnectionId,
-        streams: HostStreams,
-    },
+/// One connection, `this`, whose host calls open `streams`, and where its
+/// handshake stands.
+pub(crate) struct Connection {
+    this: ConnectionId,
+    streams: HostStreams,
+    state: Handshake,
+}
+
+/// Where a connection's handshake stands.
+enum Handshake {
+    AwaitingHello,
+    /// Its hello was refused for its version, the daemon being the older
+    /// side, and came from this caller, a person's frontend that declared
+    /// `answer`: it may update or restart the daemon before another hello
+    /// ([`REFUSED_METHODS`]).
+    Refused(Caller),
     /// Its hello was accepted, declaring this, from this caller.
     Ready(Declared, Caller),
 }
+
+/// What a [`Handshake::Refused`] connection serves besides another hello: updating
+/// and restarting the daemon, and the streams the update opens. Each is
+/// made, as every host call is, only by a person's frontend that declared
+/// `answer`, and each speaks a shape that only ever gains optional fields,
+/// since the two sides' protocols differ: the schema lists them
+/// (`x-rho-refused-methods`), and `scripts/check_protocol_compat.py` holds
+/// them to that with the handshake.
+pub(crate) const REFUSED_METHODS: [&str; 5] = [
+    DAEMON_RESTART,
+    DAEMON_UPDATE,
+    DAEMON_UPDATE_RESULT,
+    HOST_STREAM_CLOSE,
+    HOST_STREAM_READ,
+];
 
 /// Where one request's answer comes from.
 pub(crate) enum Route {
@@ -45,11 +70,23 @@ pub(crate) enum Route {
 }
 
 impl Connection {
+    /// Connection `this`, awaiting its hello, whose host calls will open
+    /// `streams`.
+    pub(crate) fn new(this: ConnectionId, streams: HostStreams) -> Self {
+        Self {
+            this,
+            streams,
+            state: Handshake::AwaitingHello,
+        }
+    }
+
     /// Answers the handshake, protocol errors, and detaches in place, and
     /// hands attaches and the other service methods on.
     ///
     /// A hello from an incompatible client is refused, which leaves the
-    /// connection awaiting one. A refused newer client is told what
+    /// connection awaiting one, or, from a person's frontend that declared
+    /// `answer` to an older daemon, refused: it may then update or restart
+    /// the daemon ([`REFUSED_METHODS`]). A refused newer client is told what
     /// restarting this daemon would cost, from [`Service::refused_newer`],
     /// and so is an accepted client of another build than `info`'s, from
     /// [`Service::skewed`]. A hello declaring a capability its role may not
@@ -63,55 +100,23 @@ impl Connection {
         info: &DaemonInfo,
         service: &impl Service,
     ) -> Result<Route, RpcError> {
-        match (&*self, method) {
-            (Self::AwaitingHello { this, streams }, HELLO) => {
-                // The version is read first and alone, so a client of
-                // another version hears that, not that the rest of its
-                // hello is one this daemon cannot read.
-                let client = hello_protocol(params.as_ref())?;
-                if let Some(mismatch) = VersionMismatch::between(PROTOCOL_VERSION, client) {
-                    let mismatch = match mismatch.fix {
-                        VersionFix::RestartDaemon => VersionMismatch {
-                            restart: Some(service.refused_newer(client)),
-                            ..mismatch
-                        },
-                        VersionFix::UpdateClient => mismatch,
-                    };
-                    return Err(
-                        RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
-                            .with_data(encode(&mismatch)?),
-                    );
-                }
-                let hello = decode_params::<Hello>(params)?;
-                let build = hello.build.clone();
-                let (declared, client) = Declared::accept(hello)?;
-                let skew = build
-                    .filter(|build| *build != info.build)
-                    .map(|build| BuildSkew {
-                        restart: service.skewed(&client, &build),
-                    });
-                let response = HelloResponse {
-                    protocol: PROTOCOL_VERSION,
-                    daemon: info.clone(),
-                    skew,
-                };
-                let response = encode_result::<HelloAnswered>(&HelloAnswer::new(
-                    response,
-                    service.features(),
-                ))?;
-                let caller = Caller::with_streams(*this, client.clone(), streams.clone());
-                *self = Self::Ready(declared, caller);
-                Ok(Route::Hello { response, client })
+        if method == HELLO && !matches!(self.state, Handshake::Ready(..)) {
+            return self.hello(params, info, service);
+        }
+        match (&self.state, method) {
+            (Handshake::Refused(caller), method) if REFUSED_METHODS.contains(&method) => {
+                let call = ServiceCall::decode(method, params)?;
+                Ok(Route::Call(Box::new(call), caller.for_call()))
             }
-            (Self::AwaitingHello { .. }, method) => Err(RpcError::new(
+            (Handshake::AwaitingHello | Handshake::Refused(_), method) => Err(RpcError::new(
                 ErrorCode::HandshakeRequired,
                 format!("send {HELLO} before {method}"),
             )),
-            (Self::Ready(..), HELLO) => Err(RpcError::new(
+            (Handshake::Ready(..), HELLO) => Err(RpcError::new(
                 ErrorCode::InvalidRequest,
                 format!("{HELLO} was already accepted on this connection"),
             )),
-            (Self::Ready(declared, caller), method) => {
+            (Handshake::Ready(declared, caller), method) => {
                 declared.permit(method)?;
                 match method {
                     SESSION_ATTACH => {
@@ -157,4 +162,87 @@ impl Connection {
             }
         }
     }
+
+    /// Answers a hello: accepts it, leaving the connection ready, or
+    /// refuses it, leaving the connection awaiting another, or refused when
+    /// the daemon is the older side and a person's frontend declaring
+    /// `answer` sent it.
+    fn hello(
+        &mut self,
+        params: Option<Value>,
+        info: &DaemonInfo,
+        service: &impl Service,
+    ) -> Result<Route, RpcError> {
+        // A hello it does not accept leaves it awaiting another, whatever an
+        // earlier one allowed.
+        self.state = Handshake::AwaitingHello;
+        // The version is read first and alone, so a client of another
+        // version hears that, not that the rest of its hello is one this
+        // daemon cannot read.
+        let client = hello_protocol(params.as_ref())?;
+        if let Some(mismatch) = VersionMismatch::between(PROTOCOL_VERSION, client) {
+            // Only restarting or updating the daemon helps a client newer
+            // than it.
+            let (restart, refused) = match mismatch.fix {
+                VersionFix::RestartDaemon => (
+                    Some(service.refused_newer(client)),
+                    refused_frontend(params.as_ref()),
+                ),
+                VersionFix::UpdateClient => (None, None),
+            };
+            let connection = refused.map(|client| {
+                let caller = Caller::with_streams(self.this, client, self.streams.clone());
+                self.state = Handshake::Refused(caller);
+                RefusedConnection::new(
+                    service.features().contains(&DaemonFeature::DaemonUpdate),
+                    true,
+                )
+            });
+            let mismatch = VersionRefusal::new(
+                VersionMismatch {
+                    restart,
+                    ..mismatch
+                },
+                connection,
+            );
+            return Err(
+                RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
+                    .with_data(encode(&mismatch)?),
+            );
+        }
+        let hello = decode_params::<Hello>(params)?;
+        let build = hello.build.clone();
+        let (declared, client) = Declared::accept(hello)?;
+        let skew = build
+            .filter(|build| *build != info.build)
+            .map(|build| BuildSkew {
+                restart: service.skewed(&client, &build),
+            });
+        let response = HelloResponse {
+            protocol: PROTOCOL_VERSION,
+            daemon: info.clone(),
+            skew,
+        };
+        let response =
+            encode_result::<HelloAnswered>(&HelloAnswer::new(response, service.features()))?;
+        let caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
+        self.state = Handshake::Ready(declared, caller);
+        Ok(Route::Hello { response, client })
+    }
+}
+
+/// The client of a hello refused for its version when it came from a
+/// person's frontend that declared `answer`, as far as a hello of another
+/// version reads: its role, capabilities and client, each read alone.
+/// `None` for any other, an agent's above all, which may not update or
+/// restart the daemon.
+fn refused_frontend(params: Option<&Value>) -> Option<ClientInfo> {
+    let params = params?;
+    let frontend = params.get("role")? == &Value::from("frontend");
+    let answers = params
+        .get("capabilities")?
+        .as_array()?
+        .contains(&Value::from("answer"));
+    let client = serde_json::from_value(params.get("client")?.clone()).ok()?;
+    (frontend && answers).then_some(client)
 }

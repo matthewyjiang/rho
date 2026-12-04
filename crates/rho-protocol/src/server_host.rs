@@ -54,6 +54,13 @@ impl Caller {
         }
     }
 
+    /// Resolves once the caller's connection closes, accepted or not: as a
+    /// daemon waits for [`crate::methods::DAEMON_UPDATE_RESULT`] or the
+    /// connection that started the update to go.
+    pub fn left(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.streams.left()
+    }
+
     /// The caller of one more call on the same connection, which has
     /// opened no stream yet.
     pub(crate) fn for_call(&self) -> Self {
@@ -138,6 +145,14 @@ impl Caller {
 /// of its own; the connection answers `rho/host/stream/read` and
 /// `rho/host/stream/close` itself.
 pub trait HostService: Send + Sync {
+    /// Hears who asked for `rho/daemon/restart`, just before
+    /// [`crate::Service::restart`], so the daemon can log it: a person's
+    /// frontend may ask on a connection whose hello was refused for its
+    /// version ([`crate::RefusedConnection`]).
+    fn restart_asked(&self, caller: &Caller) {
+        let _ = caller;
+    }
+
     /// Answers `rho/host/info`: what the machine is.
     fn host_info(
         &self,
@@ -159,6 +174,30 @@ pub trait HostService: Send + Sync {
     fn git(&self) -> &impl GitService {
         &NoHost
     }
+
+    /// Answers `rho/daemon/update`: start updating rho on the machine,
+    /// writing the updater's output to a stream it opens and names.
+    fn update(
+        &self,
+        caller: Caller,
+        params: DaemonUpdateParams,
+    ) -> impl Future<Output = Result<DaemonUpdateResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_UPDATE)
+    }
+
+    /// Answers `rho/daemon/update/result`: what the update `caller` started
+    /// did, once it is over. Only after this answer, or once the connection
+    /// that started it closes ([`Caller::left`]), may the daemon move onto
+    /// the new rho, as the update's params said.
+    fn update_result(
+        &self,
+        caller: Caller,
+        params: DaemonUpdateResultParams,
+    ) -> impl Future<Output = Result<DaemonUpdateResult, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_UPDATE_RESULT)
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -176,6 +215,8 @@ pub(crate) enum HostCall {
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
+    Update(DaemonUpdateParams),
+    UpdateResult(DaemonUpdateResultParams),
     Fs(FsCall),
     Git(GitCall),
 }
@@ -184,13 +225,18 @@ impl HostCall {
     /// Every method named under it is a call of the host core.
     const PREFIX: &str = "rho/host/";
 
-    /// Whether `method` is a host call, of any area, by its prefix: the one
-    /// test both dispatch and the `answer` gate read, so no method named
-    /// under an area's prefix can be served ungated.
+    /// The host calls named outside a host prefix.
+    const ELSEWHERE: [&str; 2] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT];
+
+    /// Whether `method` is a host call, of any area, by its prefix, or one
+    /// of [`Self::ELSEWHERE`]: the one test both dispatch and the `answer`
+    /// gate read, so no method named under an area's prefix can be served
+    /// ungated.
     pub(crate) fn handles(method: &str) -> bool {
-        [Self::PREFIX, FsCall::PREFIX, GitCall::PREFIX]
-            .iter()
-            .any(|prefix| method.starts_with(prefix))
+        Self::ELSEWHERE.contains(&method)
+            || [Self::PREFIX, FsCall::PREFIX, GitCall::PREFIX]
+                .iter()
+                .any(|prefix| method.starts_with(prefix))
     }
 
     /// Decodes a request for a method [`Self::handles`], or refuses another.
@@ -199,6 +245,19 @@ impl HostCall {
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
+            DAEMON_UPDATE => match decode_params::<DaemonUpdateMethod>(params)? {
+                DaemonUpdateParams {
+                    restart: UpdateRestart::Unknown,
+                    ..
+                } => Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "this daemon knows no such `restart`; send `when_idle` or `now`",
+                )),
+                params => Ok(Self::Update(params)),
+            },
+            DAEMON_UPDATE_RESULT => {
+                decode_params::<DaemonUpdateResultMethod>(params).map(Self::UpdateResult)
+            }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
             }
@@ -223,6 +282,13 @@ impl HostCall {
                 let call = caller.clone();
                 call.answer::<HostInfoMethod>(host.host_info(caller, params).await)
             }
+            Self::Update(params) => {
+                let call = caller.clone();
+                call.answer::<DaemonUpdateMethod>(host.update(caller, params).await)
+            }
+            Self::UpdateResult(params) => encode_result::<DaemonUpdateResultMethod>(
+                &host.update_result(caller, params).await?,
+            ),
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Read(params) => {

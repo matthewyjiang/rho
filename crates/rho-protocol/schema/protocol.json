@@ -3598,6 +3598,11 @@
           "type": "string"
         },
         {
+          "const": "daemon_update",
+          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3719,6 +3724,59 @@
       },
       "required": [
         "ending"
+      ],
+      "type": "object"
+    },
+    "DaemonUpdateParams": {
+      "description": "Params of [`DAEMON_UPDATE`].",
+      "properties": {
+        "restart": {
+          "$ref": "#/$defs/UpdateRestart",
+          "description": "When the daemon moves onto the rho it installed."
+        }
+      },
+      "type": "object"
+    },
+    "DaemonUpdateResponse": {
+      "description": "Result of [`DAEMON_UPDATE`]: the update has started. Only one runs at a\ntime; another call meanwhile gets [`crate::ErrorCode::HostCallFailed`]\nsaying who asked for the one under way. Protocol minors may add fields.",
+      "properties": {
+        "from": {
+          "description": "The rho version the daemon runs.",
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/HostStreamId",
+          "description": "What the updater prints, as it prints it, which names the update to\n[`DAEMON_UPDATE_RESULT`]. Output past what the stream holds unread\nis dropped rather than holding the update up, and the stream then\nends [`super::HostStreamEnd::Truncated`]."
+        }
+      },
+      "required": [
+        "progress",
+        "from"
+      ],
+      "type": "object"
+    },
+    "DaemonUpdateResult": {
+      "description": "Result of [`DAEMON_UPDATE_RESULT`], which answers once the update is\nover. A failed update gets an error whose message says why, for people,\nwith the end of what the updater printed, and the daemon keeps running\nthe rho it ran. Protocol minors may add fields.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/UpdateOutcome"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "DaemonUpdateResultParams": {
+      "description": "Params of [`DAEMON_UPDATE_RESULT`].",
+      "properties": {
+        "progress": {
+          "$ref": "#/$defs/HostStreamId",
+          "description": "The update, by the stream [`DAEMON_UPDATE`] answered on this\nconnection; another gets [`crate::ErrorCode::InvalidParams`]."
+        }
+      },
+      "required": [
+        "progress"
       ],
       "type": "object"
     },
@@ -11321,6 +11379,20 @@
         "current",
         "available"
       ],
+      "type": "object"
+    },
+    "RefusedConnection": {
+      "description": "What a connection whose hello was refused for its version still serves\n([`VersionRefusal::connection`]), besides another hello. A daemon serves\nthese methods there in shapes that only ever gain optional fields, so a\nclient of any version can make them.",
+      "properties": {
+        "restart": {
+          "description": "It serves [`crate::methods::DAEMON_RESTART`].",
+          "type": "boolean"
+        },
+        "update": {
+          "description": "It serves [`crate::methods::DAEMON_UPDATE`], and the stream reads\nand closes of the progress that opens.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "ReplaceParams": {
@@ -18976,6 +19048,206 @@
       ],
       "description": "What kind of effect an [`UntrackedEffect`] is."
     },
+    "UpdateMethod": {
+      "anyOf": [
+        {
+          "enum": [
+            "cargo",
+            "mise",
+            "pacman",
+            "dnf",
+            "scoop",
+            "scoop-global"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "script",
+          "description": "rho's install script, or its archive on Windows.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How rho was installed, which says how it updates, named as\n`rho update --check --json` names it. Protocol minors may add methods."
+    },
+    "UpdateOutcome": {
+      "anyOf": [
+        {
+          "description": "The daemon runs the latest rho already; nothing changed.",
+          "properties": {
+            "kind": {
+              "const": "up_to_date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The latest rho is installed, and runs as `rho --version` says.",
+          "properties": {
+            "kind": {
+              "const": "installed",
+              "type": "string"
+            },
+            "method": {
+              "$ref": "#/$defs/UpdateMethod"
+            },
+            "restart": {
+              "$ref": "#/$defs/UpdateRestarting"
+            },
+            "to": {
+              "description": "The version installed.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "to",
+            "method",
+            "restart"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only a person at a terminal can update this rho, as when its package\nmanager asks for `sudo`'s password: they run `command` there.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "needs_terminal",
+              "type": "string"
+            },
+            "latest": {
+              "description": "The latest version.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "latest",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What an update did. Protocol minors may add outcomes."
+    },
+    "UpdateRestart": {
+      "anyOf": [
+        {
+          "const": "when_idle",
+          "description": "Once nothing is in progress, as the daemon follows a rho installed\nover it anyway: no turn, job or login is interrupted.",
+          "type": "string"
+        },
+        {
+          "const": "now",
+          "description": "As soon as the update has answered, as [`super::DAEMON_RESTART`]\ndoes, interrupting the turns under way.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "When [`DAEMON_UPDATE`] moves the daemon onto the rho it installed.\nProtocol minors may add values."
+    },
+    "UpdateRestarting": {
+      "anyOf": [
+        {
+          "description": "It restarts onto the new rho once it has answered, and closes the\nconnection; one it accepted the hello of hears\n[`super::DAEMON_STOPPING`] first, where the daemon names\n[`super::DaemonFeature::StoppingNotice`].",
+          "properties": {
+            "kind": {
+              "const": "now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It restarts once the `waiting_for` jobs, logins and turns in progress\nfinish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.",
+          "properties": {
+            "kind": {
+              "const": "when_idle",
+              "type": "string"
+            },
+            "waiting_for": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "waiting_for"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The new rho is installed at another path than the daemon's own,\n`at`, as mise and Scoop install it: this daemon stops rather than\nrestarts ([`super::DaemonEnding::Replace`]), and the next client\nstarts the new rho. It stops once the `waiting_for` jobs, logins and\nturns in progress finish, when the update asked\n[`UpdateRestart::WhenIdle`] and some are; at once otherwise.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/HostPath"
+            },
+            "kind": {
+              "const": "replaced",
+              "type": "string"
+            },
+            "waiting_for": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What the daemon does after [`UpdateOutcome::Installed`]. Protocol minors\nmay add values."
+    },
     "ValueSource": {
       "anyOf": [
         {
@@ -19011,11 +19283,22 @@
         }
       ]
     },
-    "VersionMismatch": {
-      "description": "An incompatible handshake. The daemon sends this as the `data` of a\n[`crate::ErrorCode::VersionMismatch`] error; its `Display` is the\nactionable message for users.\n\nBoth sides must read this whatever their versions, so it only ever gains\noptional fields, also while the protocol is unstable; CI holds it to\nthat.",
+    "VersionRefusal": {
+      "description": "The `data` of a [`crate::ErrorCode::VersionMismatch`] error:\n[`VersionMismatch`], flat, and what that struct cannot take in a protocol\nminor. A client that reads only [`VersionMismatch`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add connection to VersionMismatch and remove VersionRefusal.\n\n`VersionMismatch` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change.",
       "properties": {
         "client": {
           "$ref": "#/$defs/ProtocolVersion"
+        },
+        "connection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefusedConnection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the refused connection still serves, when the daemon is the\nolder side and the hello came from a person's frontend declaring\n[`crate::ClientCapability::Answer`]: so it can update or restart the\ndaemon without a console. Absent, the connection serves nothing\nbefore a hello the daemon accepts, as from a daemon that predates\nit."
         },
         "daemon": {
           "$ref": "#/$defs/ProtocolVersion"
@@ -19402,7 +19685,7 @@
     },
     "-32001": {
       "data": {
-        "$ref": "#/$defs/VersionMismatch"
+        "$ref": "#/$defs/VersionRefusal"
       },
       "name": "VersionMismatch"
     }
@@ -19606,6 +19889,22 @@
       },
       "result": {
         "$ref": "#/$defs/StopResponse"
+      }
+    },
+    "rho/daemon/update": {
+      "params": {
+        "$ref": "#/$defs/DaemonUpdateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonUpdateResponse"
+      }
+    },
+    "rho/daemon/update/result": {
+      "params": {
+        "$ref": "#/$defs/DaemonUpdateResultParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DaemonUpdateResult"
       }
     },
     "rho/fs/files": {
@@ -20348,5 +20647,12 @@
     "major": 0,
     "minor": 1
   },
-  "title": "rho daemon protocol"
+  "title": "rho daemon protocol",
+  "x-rho-refused-methods": [
+    "rho/daemon/restart",
+    "rho/daemon/update",
+    "rho/daemon/update/result",
+    "rho/host/stream/close",
+    "rho/host/stream/read"
+  ]
 }

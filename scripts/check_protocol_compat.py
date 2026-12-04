@@ -13,9 +13,11 @@ Major 0 is the unstable protocol (#1776): it may change anything, and a
 change needs no new minor. Nothing of it is released while 3.0 is built, so
 its minor may not rise: it stays put and is set once, at the beta. It may
 fall, to reset the version earlier changes raised. The exception is the
-handshake a client and daemon of different versions still exchange, the
-version `rho/hello` names and the data of the error that refuses it, which
-may only be added to at any major.
+handshake a client and daemon of different versions still exchange, which
+may only gain optional fields at any major, a new one included: the
+version, role, capabilities and client `rho/hello` names, the data of the
+error that refuses it, and the methods a person's frontend may still make
+on a refused connection (`x-rho-refused-methods`).
 
 The baseline is the schema the last `rho-coding-agent` release shipped:
 compatibility matters between released daemons and clients, not between
@@ -43,8 +45,18 @@ RELEASE_TAG = re.compile(r"rho-coding-agent-v(\d+)\.(\d+)\.(\d+)")
 REMOTE = "origin"
 OTHER = "x-rho-other"
 # What a client and a daemon of different versions still read of each other:
-# the version a hello names, and the refusal's data.
-HANDSHAKE = (("method rho/hello params", ".protocol"), ("error -32001",))
+# what a hello says of the client, which an older daemon reads to tell a
+# person's frontend it may still update or restart it, and the refusal's
+# data. The methods such a refused connection serves join these, as each
+# schema lists them under `x-rho-refused-methods`.
+HANDSHAKE = (
+    ("method rho/hello params", ".protocol"),
+    ("method rho/hello params", ".role"),
+    ("method rho/hello params", ".capabilities"),
+    ("method rho/hello params", ".client"),
+    ("error -32001",),
+)
+REFUSED_METHODS = "x-rho-refused-methods"
 # Keys that describe a schema without constraining the wire.
 ANNOTATIONS = {"description", "title", "default", "examples", "$comment", "deprecated"}
 # Keys that narrow a type; any change to them is a change of the type.
@@ -356,12 +368,15 @@ def version(document: dict) -> tuple[int, int]:
     return protocol["major"], protocol["minor"]
 
 
-def handshake(facts_: dict[Where, Fact]) -> dict[Where, Fact]:
-    """The facts of `facts_` under [`HANDSHAKE`]."""
+def handshake(facts_: dict[Where, Fact], refused: set[str]) -> dict[Where, Fact]:
+    """The facts of `facts_` under [`HANDSHAKE`] and the `refused` methods."""
+    prefixes = HANDSHAKE + tuple(
+        (f"method {method} {part}",) for method in sorted(refused) for part in ("params", "result")
+    )
     return {
         path: fact
         for path, fact in facts_.items()
-        if any(path[: len(prefix)] == prefix for prefix in HANDSHAKE)
+        if any(path[: len(prefix)] == prefix for prefix in prefixes)
     }
 
 
@@ -370,17 +385,22 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
     before, after = facts(baseline), facts(current)
     old, new = version(baseline), version(current)
     unstable = old[0] == new[0] == 0
+    # A method stays frozen once any version lists it.
+    refused = set(baseline.get(REFUSED_METHODS, [])) | set(current.get(REFUSED_METHODS, []))
     if new < old and not unstable:
         return [f"PROTOCOL_VERSION {new[0]}.{new[1]} is below {baseline_name}'s {old[0]}.{old[1]}"]
+    # Every version reads the handshake, across majors above all: that is
+    # where a hello is refused.
+    handshake_problems = [
+        f"{problem} (clients and daemons of every version read the handshake, so it may "
+        "only gain optional fields)"
+        for problem in breaking_changes(handshake(before, refused), handshake(after, refused))
+    ]
     if new[0] > old[0]:
-        return []
+        return handshake_problems
     if unstable:
         # An unstable minor may change anything but the handshake.
-        problems = [
-            f"{problem} (clients and daemons of every version read the handshake, so it may "
-            "only gain optional fields)"
-            for problem in breaking_changes(handshake(before), handshake(after))
-        ]
+        problems = handshake_problems
         if new[1] > old[1]:
             problems.append(
                 f"PROTOCOL_VERSION rose from {old[0]}.{old[1]} to {new[0]}.{new[1]}; major 0 is "

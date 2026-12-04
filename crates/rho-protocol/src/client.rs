@@ -20,8 +20,10 @@ use tokio::{
 use crate::methods::*;
 use crate::{
     jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
-    Request, RequestId, Response, RpcError, VersionMismatch, PROTOCOL_VERSION,
+    Request, RequestId, Response, RpcError, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
 };
+
+pub use crate::client_refused::RefusedClient;
 
 /// A handshaken connection to the daemon.
 ///
@@ -159,6 +161,26 @@ impl ClientError {
     }
 }
 
+/// How a hello ended.
+enum Hello {
+    Accepted(Client, Notifications, HelloResponse),
+    /// The daemon refused this client's version, on a connection that may
+    /// still serve something ([`VersionRefusal::connection`]).
+    Refused(Client, VersionRefusal),
+    Failed(ClientError),
+}
+
+/// What [`Client::handshake_or_refused`] connected to.
+#[non_exhaustive]
+pub enum Handshaken {
+    /// The daemon accepted the hello, as [`Client::handshake`] returns it.
+    Accepted(Client, Notifications, HelloResponse),
+    /// The daemon refused this client's version, but its connection still
+    /// serves updating or restarting it, as the refusal's
+    /// [`VersionRefusal::connection`] says.
+    Refused(RefusedClient, VersionRefusal),
+}
+
 /// A message for the connection's writer, and where to report its write.
 type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 
@@ -190,6 +212,37 @@ impl Client {
         handshake.await
     }
 
+    /// [`Client::handshake`], keeping a connection the daemon refused for
+    /// this client's version when it still serves updating or restarting
+    /// the daemon ([`crate::RefusedConnection`]): a daemon older than this
+    /// client answers so a person's frontend declaring
+    /// [`ClientCapability::Answer`]. Any other refusal is the error
+    /// [`Client::handshake`] gives.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, as [`Client::handshake`].
+    pub async fn handshake_or_refused<S>(
+        stream: S,
+        hello: ClientHello,
+    ) -> Result<Handshaken, ClientError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let (this, receiver, io) = Self::open(stream);
+        tokio::spawn(io);
+        match this.hello(hello, receiver).await {
+            Hello::Accepted(client, notifications, response) => {
+                Ok(Handshaken::Accepted(client, notifications, response))
+            }
+            Hello::Refused(client, refusal) if refusal.connection.is_some() => {
+                Ok(Handshaken::Refused(RefusedClient::new(client), refusal))
+            }
+            Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+            Hello::Failed(error) => Err(error),
+        }
+    }
+
     /// [`Client::handshake`] for any executor, such as a browser's, which
     /// has no Tokio runtime to spawn on: returns the handshake and the
     /// connection's I/O, its reader and writer, as a future the caller must
@@ -202,6 +255,31 @@ impl Client {
         hello: ClientHello,
     ) -> (
         impl Future<Output = Result<(Self, Notifications, HelloResponse), ClientError>>,
+        impl Future<Output = ()>,
+    )
+    where
+        S: AsyncRead + AsyncWrite + 'static,
+    {
+        let (this, receiver, io) = Self::open(stream);
+        let handshake = async move {
+            match this.hello(hello, receiver).await {
+                Hello::Accepted(client, notifications, response) => {
+                    Ok((client, notifications, response))
+                }
+                Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+                Hello::Failed(error) => Err(error),
+            }
+        };
+        (handshake, io)
+    }
+
+    /// A client on `stream`, before its hello, the receiver of its
+    /// notifications, and its I/O, which must run for it to send and read.
+    fn open<S>(
+        stream: S,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<DaemonNotification>,
         impl Future<Output = ()>,
     )
     where
@@ -226,16 +304,16 @@ impl Client {
             next_id: AtomicI64::new(1),
             features: BTreeSet::new(),
         };
-        (this.finish_handshake(hello, receiver), io)
+        (this, receiver, io)
     }
 
     /// Sends `rho/hello` on this connection, whose I/O already runs, and
     /// checks the daemon's answer.
-    async fn finish_handshake(
+    async fn hello(
         mut self,
         hello: ClientHello,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
-    ) -> Result<(Self, Notifications, HelloResponse), ClientError> {
+    ) -> Hello {
         let ClientHello {
             client,
             role,
@@ -261,28 +339,28 @@ impl Client {
             Err(ClientError::Rpc { method, error })
                 if error.error_code() == Some(ErrorCode::VersionMismatch) =>
             {
-                let mismatch = error
+                let refusal = error
                     .data
                     .clone()
-                    .and_then(|data| serde_json::from_value::<VersionMismatch>(data).ok());
-                return Err(match mismatch {
-                    Some(mismatch) => ClientError::VersionMismatch(mismatch),
-                    None => ClientError::Rpc { method, error },
-                });
+                    .and_then(|data| serde_json::from_value::<VersionRefusal>(data).ok());
+                return match refusal {
+                    Some(refusal) => Hello::Refused(self, refusal),
+                    None => Hello::Failed(ClientError::Rpc { method, error }),
+                };
             }
             Err(ClientError::DecodeResult { method: _, source }) => {
-                return Err(ClientError::UnreadableHello(source))
+                return Hello::Failed(ClientError::UnreadableHello(source))
             }
-            Err(error) => return Err(error),
+            Err(error) => return Hello::Failed(error),
         };
         if let Some(mismatch) = VersionMismatch::between(hello.protocol, PROTOCOL_VERSION) {
-            return Err(ClientError::VersionMismatch(mismatch));
+            return Hello::Failed(ClientError::VersionMismatch(mismatch));
         }
         let notifications = Notifications {
             receiver,
             envelopes: false,
         };
-        Ok((self, notifications, hello))
+        Hello::Accepted(self, notifications, hello)
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of

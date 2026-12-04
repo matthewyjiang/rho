@@ -89,7 +89,7 @@ def remove_error(document: dict) -> None:
 
 
 def require_restart_cost(document: dict) -> None:
-    defs(document)["VersionMismatch"]["required"].append("restart")
+    defs(document)["VersionRefusal"]["required"].append("restart")
 
 
 def retype_version(document: dict) -> None:
@@ -100,6 +100,12 @@ def rename_client_field(document: dict) -> None:
     client = defs(document)["ClientInfo"]
     client["properties"]["build"] = client["properties"].pop("version")
     client["required"] = ["build" if name == "version" else name for name in client["required"]]
+
+
+def require_update_note(document: dict) -> None:
+    result = defs(document)["DaemonUpdateResult"]
+    result["properties"]["note"] = {"type": "string"}
+    result["required"].append("note")
 
 
 def refuse_unknown_fields(document: dict) -> None:
@@ -383,16 +389,38 @@ class UnstableProtocolTests(unittest.TestCase):
                 "the version a hello names is retyped",
                 retype_version,
                 [
-                    "method rho/hello params.protocol.major",
                     "error -32001 data.client.major",
                     "error -32001 data.daemon.major",
+                    "method rho/hello params.protocol.major",
                 ],
             ),
-            ("the rest of a hello changes", rename_client_field, []),
+            (
+                "the client a hello names changes",
+                rename_client_field,
+                [
+                    "method rho/hello params.client.build",
+                    "method rho/hello params.client.version",
+                    "method rho/hello params.client.version required",
+                ],
+            ),
+            (
+                "what a refused connection answers gains a required field",
+                require_update_note,
+                ["method rho/daemon/update/result result.note"],
+            ),
+            ("a method a refused connection does not serve changes", remove_method, []),
         ]:
             with self.subTest(name):
                 problems = self.check(self.at(change, 0, 4))
-                self.assertEqual([problem.split(":")[0] for problem in problems], expected)
+                self.assertEqual(sorted(problem.split(":")[0] for problem in problems), expected)
+
+    def test_a_new_major_holds_the_handshake_too(self) -> None:
+        # A hello is refused across majors, so that is where it must hold.
+        problems = self.check(self.at(require_update_note, 1, 0))
+        self.assertEqual(
+            [problem.split(":")[0] for problem in problems],
+            ["method rho/daemon/update/result result.note"],
+        )
 
     def test_unstable_only_holds_a_change_to_its_base_while_both_are_unstable(self) -> None:
         # Leaving major 0 without raising the minor of a stable protocol
