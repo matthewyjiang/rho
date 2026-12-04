@@ -10,13 +10,14 @@ use std::{
     },
 };
 
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot},
 };
 
+use crate::compression_switch::Switch;
 use crate::methods::*;
 use crate::{
     jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
@@ -184,6 +185,37 @@ pub enum Handshaken {
 /// A message for the connection's writer, and where to report its write.
 type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 
+/// How a client asks a daemon to serve its connection, beyond what its
+/// [`ClientHello`] says of it. The default asks nothing more.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add compression to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
+///
+/// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
+/// so a field is a major change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HandshakeOptions {
+    /// The codecs this client reads the daemon's messages in, preferred
+    /// first ([`HelloQuery::compression`]). A browser build, which reads
+    /// none, offers none.
+    pub compression: Vec<Compression>,
+}
+
+impl HandshakeOptions {
+    /// Asks the daemon to compress what it sends, for a slow link such as
+    /// a remote daemon's; on a local socket it costs CPU and saves nothing.
+    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`.
+    pub fn compressed() -> Self {
+        let compression = match Switch::from_env() {
+            Switch::On => vec![Compression::Zstd],
+            Switch::Off => Vec::new(),
+        };
+        Self { compression }
+    }
+}
+
 impl Client {
     /// Sends `rho/hello` as `hello` and returns the connection once the
     /// daemon accepts this client's protocol, with its notifications. The
@@ -207,7 +239,27 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let (handshake, io) = Self::handshake_with_io(stream, hello);
+        Self::handshake_with_options(stream, hello, HandshakeOptions::default()).await
+    }
+
+    /// [`Client::handshake`], asking the daemon for what `options` name. A
+    /// daemon that compresses what it sends, as `options` may ask, is read
+    /// decompressed; one that answers with a codec `options` did not offer
+    /// closes the connection with [`ClientError::InvalidMessage`].
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, because the connection's reader and writer
+    /// run in a spawned task.
+    pub async fn handshake_with_options<S>(
+        stream: S,
+        hello: ClientHello,
+        options: HandshakeOptions,
+    ) -> Result<(Self, Notifications, HelloResponse), ClientError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let (handshake, io) = Self::handshake_with_io_options(stream, hello, options);
         tokio::spawn(io);
         handshake.await
     }
@@ -229,9 +281,9 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let (this, receiver, io) = Self::open(stream);
+        let (this, receiver, io) = Self::open(stream, Vec::new());
         tokio::spawn(io);
-        match this.hello(hello, receiver).await {
+        match this.hello(hello, Vec::new(), receiver).await {
             Hello::Accepted(client, notifications, response) => {
                 Ok(Handshaken::Accepted(client, notifications, response))
             }
@@ -260,9 +312,30 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + 'static,
     {
-        let (this, receiver, io) = Self::open(stream);
+        Self::handshake_with_io_options(stream, hello, HandshakeOptions::default())
+    }
+
+    /// [`Client::handshake_with_io`], asking the daemon for what `options`
+    /// name, as [`Client::handshake_with_options`] does.
+    pub fn handshake_with_io_options<S>(
+        stream: S,
+        hello: ClientHello,
+        options: HandshakeOptions,
+    ) -> (
+        impl Future<Output = Result<(Self, Notifications, HelloResponse), ClientError>>,
+        impl Future<Output = ()>,
+    )
+    where
+        S: AsyncRead + AsyncWrite + 'static,
+    {
+        let offer = if cfg!(target_family = "wasm") {
+            Vec::new()
+        } else {
+            options.compression
+        };
+        let (this, receiver, io) = Self::open(stream, offer.clone());
         let handshake = async move {
-            match this.hello(hello, receiver).await {
+            match this.hello(hello, offer, receiver).await {
                 Hello::Accepted(client, notifications, response) => {
                     Ok((client, notifications, response))
                 }
@@ -274,9 +347,12 @@ impl Client {
     }
 
     /// A client on `stream`, before its hello, the receiver of its
-    /// notifications, and its I/O, which must run for it to send and read.
+    /// notifications, and its I/O, which must run for it to send and read,
+    /// reading the daemon's messages in whichever codec of `offer` its
+    /// hello answer names.
     fn open<S>(
         stream: S,
+        offer: Vec<Compression>,
     ) -> (
         Self,
         mpsc::UnboundedReceiver<DaemonNotification>,
@@ -291,7 +367,12 @@ impl Client {
         });
         let (writes, write_queue) = mpsc::unbounded_channel();
         let (notify, receiver) = mpsc::unbounded_channel();
-        let reads = read_messages(MessageReader::new(reader), Arc::clone(&shared), notify);
+        let reads = read_messages(
+            MessageReader::new(reader),
+            Arc::clone(&shared),
+            notify,
+            offer,
+        );
         let io = async move {
             tokio::join!(
                 reads,
@@ -312,6 +393,7 @@ impl Client {
     async fn hello(
         mut self,
         hello: ClientHello,
+        offer: Vec<Compression>,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     ) -> Hello {
         let ClientHello {
@@ -326,8 +408,9 @@ impl Client {
             capabilities,
             build: Some(BuildId::of_this_crate()),
         };
-        let hello = match self.request::<HelloAnswered>(&params).await {
-            // This client offers no compression, so none follows.
+        let query = HelloQuery::new(params).with_compression(offer);
+        let hello = match self.request::<HelloQueried>(&query).await {
+            // The reader switched to the codec it names, if any.
             Ok(HelloAnswer {
                 response,
                 features,
@@ -572,15 +655,25 @@ async fn read_messages<R: AsyncRead + Unpin>(
     mut reader: MessageReader<R>,
     shared: Arc<Shared>,
     notify: mpsc::UnboundedSender<DaemonNotification>,
+    offer: Vec<Compression>,
 ) {
     let closing = CloseOnDrop(shared);
     let shared = &closing.0;
+    // The first line answers the hello, which names how what follows is
+    // compressed.
+    let mut hello = Some(offer);
     let reason = loop {
         let line = match reader.read_line().await {
             Ok(Some(line)) => line,
             Ok(None) | Err(_) => break None,
         };
-        match Message::parse(&line) {
+        let message = Message::parse(&line);
+        if let Some(offer) = hello.take() {
+            if let Err(error) = follow_compression(&mut reader, &message, &offer) {
+                break Some(error);
+            }
+        }
+        match message {
             Ok(Message::Response(Response {
                 id: Some(RequestId::Number(id)),
                 outcome,
@@ -603,6 +696,34 @@ async fn read_messages<R: AsyncRead + Unpin>(
         }
     };
     shared.close(reason);
+}
+
+/// Reads what follows `answer`, the hello's, decompressed when it names a
+/// codec: one of `offer`, or the connection cannot be read past it.
+fn follow_compression<R: AsyncRead + Unpin>(
+    reader: &mut MessageReader<R>,
+    answer: &Result<Message, ParseError>,
+    offer: &[Compression],
+) -> Result<(), ParseError> {
+    let Ok(Message::Response(Response {
+        outcome: Ok(result),
+        ..
+    })) = answer
+    else {
+        return Ok(());
+    };
+    let Some(codec) = result.get("compression") else {
+        return Ok(());
+    };
+    let unreadable = |reason| ParseError::Invalid { id: None, reason };
+    match Compression::deserialize(codec) {
+        Ok(Compression::Zstd) if offer.contains(&Compression::Zstd) => reader
+            .decompress()
+            .map_err(|_| unreadable("this client could not start its zstd decoder")),
+        _ => Err(unreadable(
+            "the daemon compresses with a codec this client did not offer",
+        )),
+    }
 }
 
 /// Decodes a notification this crate knows; a known one with params that

@@ -41,6 +41,7 @@ use crate::{
 };
 
 mod auth;
+mod compression;
 mod configured;
 mod hooks_config;
 mod hooks_file;
@@ -447,6 +448,10 @@ impl Service for DaemonHost {
             "accepted a client of another build"
         );
         cost
+    }
+
+    fn compression(&self) -> &impl rho_protocol::CompressionHooks {
+        self
     }
 
     async fn stop(&self) {

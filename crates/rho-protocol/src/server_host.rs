@@ -223,7 +223,7 @@ pub(crate) enum HostCall {
 
 impl HostCall {
     /// Every method named under it is a call of the host core.
-    const PREFIX: &str = "rho/host/";
+    pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
     const ELSEWHERE: [&str; 2] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT];

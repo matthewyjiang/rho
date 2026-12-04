@@ -5,16 +5,18 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
+    compression_switch::Switch,
     declared::{hello_protocol, Declared},
     host_streams::HostStreams,
     server::Service,
     server_calls::ServiceCall,
     server_codec::{decode_params, encode, encode_result},
+    server_compression::{self, Compressing, SLOTS},
     server_host::Caller,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
-    BuildSkew, ConnectionId, ErrorCode, RefusedConnection, RpcError, VersionFix, VersionMismatch,
-    VersionRefusal, PROTOCOL_VERSION,
+    BuildSkew, CompressionDeclined, ConnectionId, ErrorCode, RefusedConnection, RpcError,
+    VersionFix, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
 };
 
 /// One connection, `this`, whose host calls open `streams`, and where its
@@ -55,8 +57,13 @@ pub(crate) const REFUSED_METHODS: [&str; 5] = [
 /// Where one request's answer comes from.
 pub(crate) enum Route {
     /// The protocol accepted the handshake from `client` and answers it in
-    /// place, once the service heard of it.
-    Hello { response: Value, client: ClientInfo },
+    /// place, once the service heard of it, compressing what follows when
+    /// it holds a slot to, or telling the service why it declined.
+    Hello {
+        response: Value,
+        client: ClientInfo,
+        compression: Result<Option<Compressing>, CompressionDeclined>,
+    },
     /// The service answers it, in its own task, for this caller. Boxed for
     /// `clippy::large_enum_variant`: a call can carry a session's setup.
     Call(Box<ServiceCall>, Caller),
@@ -210,6 +217,7 @@ impl Connection {
                     .with_data(encode(&mismatch)?),
             );
         }
+        let offer = server_compression::offer(params.as_ref());
         let hello = decode_params::<Hello>(params)?;
         let build = hello.build.clone();
         let (declared, client) = Declared::accept(hello)?;
@@ -223,11 +231,19 @@ impl Connection {
             daemon: info.clone(),
             skew,
         };
-        let response =
-            encode_result::<HelloAnswered>(&HelloAnswer::new(response, service.features()))?;
+        let mut answer = HelloAnswer::new(response, service.features());
+        let compression = server_compression::choose(&offer, Switch::from_env(), &SLOTS);
+        if let Ok(Some(_)) = compression {
+            answer = answer.with_compression(Compression::Zstd);
+        }
+        let response = encode_result::<HelloQueried>(&answer)?;
         let caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
         self.state = Handshake::Ready(declared, caller);
-        Ok(Route::Hello { response, client })
+        Ok(Route::Hello {
+            response,
+            client,
+            compression,
+        })
     }
 }
 

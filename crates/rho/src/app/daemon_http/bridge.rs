@@ -32,9 +32,10 @@ use futures_util::{
 };
 use rho_protocol::{
     methods::{
-        AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN, AUTH_LOGOUT, HOOKS_LIST, MCP_LIST,
-        MCP_PROBE, MODEL_LIST, MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED,
-        PLUGINS_UPDATE, RUNTIME_LIST, SESSION_ATTACH, SESSION_FORK, SESSION_NEW, SESSION_PROMPT,
+        AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST,
+        MCP_LIST, MCP_PROBE, MODEL_LIST, MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST,
+        PLUGINS_SET_ENABLED, PLUGINS_UPDATE, RUNTIME_LIST, SESSION_ATTACH, SESSION_FORK,
+        SESSION_NEW, SESSION_PROMPT,
     },
     FrameError, MessageReader, MAX_LINE_BYTES,
 };
@@ -440,6 +441,8 @@ pub(super) struct TooLarge {
 /// - Invalid JSON has raw `\r`/`\n` replaced by spaces so one WebSocket frame
 ///   can never smuggle multiple lines; the daemon still answers with a normal
 ///   JSON-RPC `ParseError`.
+/// - A hello's `compression` offer is dropped: the bridge reads the daemon's
+///   lines plain, so the daemon must not compress them.
 pub(super) fn prepare_daemon_line(
     frame: &str,
     host_env: &Map<String, Value>,
@@ -447,6 +450,7 @@ pub(super) fn prepare_daemon_line(
     let mut bytes = match serde_json::from_str::<Value>(frame) {
         Ok(mut value) => {
             apply_host_environment(&mut value, host_env);
+            drop_compression_offer(&mut value);
             serde_json::to_vec(&value).expect("a serde_json::Value always serializes")
         }
         Err(_) => frame
@@ -495,6 +499,17 @@ fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
         Some(malformed) => malformed,
     };
     params.insert("environment".to_owned(), environment);
+}
+
+/// Removes a `rho/hello`'s `params.compression`, so the daemon answers the
+/// bridge uncompressed.
+fn drop_compression_offer(message: &mut Value) {
+    if message.get("method").and_then(Value::as_str) != Some(HELLO) {
+        return;
+    }
+    if let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove("compression");
+    }
 }
 
 #[cfg(test)]
