@@ -160,9 +160,9 @@ fn answer(session: &WireSessionId, refused: Refused) -> RpcError {
                 "the agent drives session {session}'s browser: take it over with rho/browser/control first"
             ),
         ),
-        Refused::NoTools => RpcError::new(
+        Refused::Closing => RpcError::new(
             ErrorCode::InvalidParams,
-            format!("session {session}'s browser tools are not running"),
+            format!("session {session} is closing"),
         ),
         Refused::NoTab(tab) => RpcError::new(ErrorCode::InvalidParams, format!("no tab {tab}")),
         Refused::Invalid(reason) => RpcError::new(ErrorCode::InvalidParams, reason),

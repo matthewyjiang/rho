@@ -163,9 +163,11 @@ pub(crate) struct SessionBrowser {
     watched: Arc<Mutex<Option<BrowserContextId>>>,
     /// Who controls the browser, kept in step with the view's driver.
     control: Arc<Mutex<Control>>,
-    /// The session's tabs, as a person drives them, once its browser tools
-    /// registered them.
-    person_tabs: Arc<Mutex<Option<Weak<dyn PersonTabs>>>>,
+    /// The tabs of each tool set the session built that still lives, oldest
+    /// first: a person drives the newest. While an agent rebind builds a new
+    /// tool set, the session runs on the old one, whose tabs a person
+    /// drives again if the new one fails and drops.
+    person_tabs: Arc<Mutex<Vec<Weak<dyn PersonTabs>>>>,
     /// Whether the view follows a person's driving
     /// ([`PersonTabs::follow`]).
     following: Arc<AtomicBool>,
@@ -271,15 +273,18 @@ impl SessionBrowser {
     }
 
     /// Lets a person drive the session's tabs through `tabs`, as the
-    /// session's browser tools do once they hold them.
+    /// session's tool set does once it holds them, whether or not the agent
+    /// has the browser tools.
     pub(crate) fn drive_with(&self, tabs: Weak<dyn PersonTabs>) {
-        *lock(&self.person_tabs) = Some(tabs);
+        let mut registered = lock(&self.person_tabs);
+        registered.retain(|tabs| tabs.strong_count() > 0);
+        registered.push(tabs);
     }
 
-    /// The session's tabs, to drive for a person, while its browser tools
-    /// run.
+    /// The session's tabs, to drive for a person, while a tool set of the
+    /// session runs: the newest one's.
     fn person_tabs(&self) -> Option<Arc<dyn PersonTabs>> {
-        lock(&self.person_tabs).as_ref().and_then(Weak::upgrade)
+        lock(&self.person_tabs).iter().rev().find_map(Weak::upgrade)
     }
 
     /// Sends a person's `input` to tab `tab`.
@@ -321,7 +326,7 @@ impl SessionBrowser {
     /// Closes the session's tabs and their browser context, whoever
     /// drives.
     pub(crate) async fn close_tabs(&self) -> Result<(), Refused> {
-        self.person_tabs().ok_or(Refused::NoTools)?.close().await;
+        self.person_tabs().ok_or(Refused::Closing)?.close().await;
         Ok(())
     }
 
@@ -330,7 +335,7 @@ impl SessionBrowser {
         if self.driver() != Driver::Person {
             return Err(Refused::NotDriver);
         }
-        self.person_tabs().ok_or(Refused::NoTools)
+        self.person_tabs().ok_or(Refused::Closing)
     }
 
     /// Whether the session's view lists tab `id`, as it does every tab of
@@ -349,15 +354,14 @@ impl SessionBrowser {
     /// tabs are sized for. Starts the browser first if it is not running
     /// (never started, unloaded or crashed), as an agent's call does, with
     /// the same config and sandbox, so the tabs the person opens there open
-    /// at the viewport. Refused, changing nothing, when the session has no
-    /// browser tools to carry out the person's actions, or the browser
-    /// cannot start.
+    /// at the viewport. Refused, changing nothing, when the session is
+    /// closing, its tabs gone, or the browser cannot start.
     pub(crate) async fn take_over(
         &self,
         connection: ConnectionId,
         viewport: Option<Viewport>,
     ) -> Result<Viewport, Refused> {
-        self.person_tabs().ok_or(Refused::NoTools)?;
+        self.person_tabs().ok_or(Refused::Closing)?;
         if self.view.borrow().state != BrowserState::Running {
             // The context only needs to open: the browser stays up for its
             // idle time, as after an agent's call.
@@ -374,7 +378,7 @@ impl SessionBrowser {
         if control.person.is_none() {
             return Err(Refused::NotDriver);
         }
-        self.person_tabs().ok_or(Refused::NoTools)?;
+        self.person_tabs().ok_or(Refused::Closing)?;
         control.person_viewport = Some(viewport);
         drop(control);
         self.fit_tabs();

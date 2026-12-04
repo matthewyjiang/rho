@@ -20,6 +20,7 @@ use super::super::{
     LoadedSession, Sessions,
 };
 use crate::{
+    agent::{AgentCapabilities, ToolCapability},
     app::{
         daemon_host::jobs::{JobRegistry, JobStore},
         pull_requests::ScriptedForge,
@@ -30,9 +31,12 @@ use crate::{
         view::{BrowserState, Driver},
         Browsers, SessionBrowser,
     },
+    config::Config,
+    diagnostics::RuntimeDiagnostics,
+    tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
 
-/// Browser tools that run but have no tabs, for a session whose person's
+/// A tool set's tabs that hold none, for a session whose person's
 /// actions the tests never carry out. They count the times they were
 /// asked to fit the tabs to the browser's viewport.
 #[derive(Default)]
@@ -153,22 +157,22 @@ async fn a_person_drives_from_taking_over_until_their_connection_leaves() {
 }
 
 // Covers: a take-over that cannot give the person a browser changes
-// nothing: a session without browser tools, which could carry out none of
-// the person's actions, is refused before any browser starts, and one whose
-// browser cannot start is refused with why. Otherwise a client shows a
-// person driving a browser that is not there, or one nothing can drive.
+// nothing: a closing session, whose tabs went with its tool set, is refused
+// before any browser starts, and one whose browser cannot start is refused
+// with why. Otherwise a client shows a person driving a browser that is not
+// there, or one nothing can drive.
 // Owner: daemon browser driving.
 #[tokio::test]
 async fn a_take_over_that_cannot_give_a_browser_changes_nothing() {
     let cases = [
-        ("without browser tools", false, ErrorCode::InvalidParams),
+        ("whose tabs are gone", false, ErrorCode::InvalidParams),
         ("whose browser cannot start", true, ErrorCode::InternalError),
     ];
-    for (case, tools, code) in cases {
+    for (case, tabs, code) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = sessions_in(&home);
         let browser = browser_that_cannot_start(&home);
-        let tools: Option<Arc<dyn PersonTabs>> = tools.then(|| Arc::new(NoTabs::default()) as _);
+        let tools: Option<Arc<dyn PersonTabs>> = tabs.then(|| Arc::new(NoTabs::default()) as _);
         browser.drive_with(tools.as_ref().map_or_else(
             || Weak::<NoTabs>::new() as Weak<dyn PersonTabs>,
             Arc::downgrade,
@@ -191,6 +195,111 @@ async fn a_take_over_that_cannot_give_a_browser_changes_nothing() {
             "{case}"
         );
     }
+}
+
+/// The tools a session's agent may have, as its tool set is built.
+#[derive(Clone, Copy, Debug)]
+enum AgentTools {
+    WithBrowser,
+    WithoutBrowser,
+    /// A `--no-tools` launch's.
+    None,
+}
+
+// Covers: a person can take over the browser of a session whose agent has
+// no browser tools, or no tools at all, as rho-ui's address bar does, since
+// the session's tool set keeps its tabs either way, and the agent gets no
+// browser tool from it. Otherwise such a session's browser panel refuses
+// every action.
+// Owner: daemon browser driving.
+#[tokio::test]
+async fn a_person_takes_over_whatever_tools_the_agent_has() {
+    for agent in [
+        AgentTools::WithBrowser,
+        AgentTools::WithoutBrowser,
+        AgentTools::None,
+    ] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = sessions_in(&home);
+        let browser = browser_that_cannot_start(&home);
+        browser.show(|view| view.state = BrowserState::Running);
+        let config = Config::with_test_model();
+        let with = |capabilities: &[ToolCapability]| {
+            AppToolSet::new(
+                &config,
+                RuntimeDiagnostics::new(&config),
+                ToolSetOptions::new(AgentCapabilities::new(
+                    capabilities.iter().cloned().collect(),
+                ))
+                .browser(Some(browser.clone())),
+            )
+        };
+        let tools = match agent {
+            AgentTools::WithBrowser => with(&[ToolCapability::ReadFile, ToolCapability::Browser]),
+            AgentTools::WithoutBrowser => with(&[ToolCapability::ReadFile]),
+            AgentTools::None => AppToolSet::disabled().with_person_browser(Some(browser.clone())),
+        };
+        let session = load_browsing(&sessions, &root, browser).await;
+        let id = wire::SessionId::new(session.id.to_string());
+
+        let taken = sessions
+            .control_browser(
+                ConnectionId::new(1),
+                BrowserControlParams::new(id, BrowserControlDriver::User),
+            )
+            .await
+            .map(|answer| answer.viewport)
+            .map_err(|error| error.error_code());
+        let offers_navigate = tools.unfiltered_names().any(|name| name == "navigate");
+
+        assert_eq!(
+            (taken, offers_navigate),
+            (
+                Ok(Some(BrowserViewport::new(1280, 800))),
+                matches!(agent, AgentTools::WithBrowser)
+            ),
+            "{agent:?}"
+        );
+    }
+}
+
+// Covers: while an agent rebind builds a session's new tool set, the
+// session runs on the old one, so when the new one fails and drops, a
+// person drives the old one's tabs again; the newest live tool set's tabs
+// are the ones driven. Otherwise a failed `/agent:` leaves a live session
+// answering that it is closing.
+// Owner: daemon browser driving.
+#[tokio::test]
+async fn a_person_drives_the_running_tool_sets_tabs_once_a_newer_one_drops() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = sessions_in(&home);
+    let browser = browser_that_cannot_start(&home);
+    browser.show(|view| view.state = BrowserState::Running);
+    let running = Arc::new(NoTabs::default());
+    let failed = Arc::new(NoTabs::default());
+    let (running_tabs, failed_tabs): (Arc<dyn PersonTabs>, Arc<dyn PersonTabs>) =
+        (running.clone(), failed.clone());
+    browser.drive_with(Arc::downgrade(&running_tabs));
+    browser.drive_with(Arc::downgrade(&failed_tabs));
+    drop((failed_tabs, failed));
+    let session = load_browsing(&sessions, &root, browser).await;
+    let id = wire::SessionId::new(session.id.to_string());
+
+    let taken = sessions
+        .control_browser(
+            ConnectionId::new(1),
+            BrowserControlParams::new(id, BrowserControlDriver::User),
+        )
+        .await
+        .map(|answer| answer.viewport)
+        .map_err(|error| error.error_code());
+    until(
+        || running.fits.load(Ordering::Relaxed) == 1,
+        "the take-over should fit the running tool set's tabs",
+    )
+    .await;
+
+    assert_eq!(taken, Ok(Some(BrowserViewport::new(1280, 800))));
 }
 
 // Covers: the size a person's client reports sizes the session's tabs,
