@@ -198,8 +198,7 @@ type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
 #[non_exhaustive]
 pub struct HandshakeOptions {
     /// The codecs this client reads the daemon's messages in, preferred
-    /// first ([`HelloQuery::compression`]). A browser build, which reads
-    /// none, offers none.
+    /// first ([`HelloQuery::compression`]).
     pub compression: Vec<Compression>,
 }
 
@@ -328,11 +327,7 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + 'static,
     {
-        let offer = if cfg!(target_family = "wasm") {
-            Vec::new()
-        } else {
-            options.compression
-        };
+        let offer = options.compression;
         let (this, receiver, io) = Self::open(stream, offer.clone());
         let handshake = async move {
             match this.hello(hello, offer, receiver).await {

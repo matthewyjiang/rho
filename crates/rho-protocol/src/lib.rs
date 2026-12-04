@@ -124,8 +124,9 @@ mod server_sync;
 mod subscription;
 mod transport;
 mod version;
-#[cfg(not(target_family = "wasm"))]
 mod zstd_codec;
+#[cfg(not(target_family = "wasm"))]
+mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;

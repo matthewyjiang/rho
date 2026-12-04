@@ -1,8 +1,13 @@
 use pretty_assertions::assert_eq;
 use tokio::io::{duplex, AsyncWriteExt};
+use zstd::stream::raw::{CParameter, Encoder};
 
 use super::*;
-use crate::{FrameError, MessageReader, MAX_LINE_BYTES};
+use crate::{
+    jsonrpc::CompressionContext,
+    zstd_encoder::{ZstdEncoder, LEVEL},
+    FrameError, MessageReader, MAX_LINE_BYTES,
+};
 
 /// What `decoder` makes of `stream`, fed in `piece`-byte pieces.
 fn decoded(decoder: &mut ZstdDecoder, stream: &[u8], piece: usize) -> io::Result<Vec<u8>> {
