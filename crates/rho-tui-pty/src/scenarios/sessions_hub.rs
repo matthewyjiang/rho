@@ -116,29 +116,8 @@ pub(super) fn workspace_key(cwd: &Path) -> String {
     format!("{encoded}-{hash:016x}")
 }
 
-/// Open the hub over [`setup_sessions_hub`]'s sessions: the untitled
-/// foreign session's row names it by its Markdown first message's first
-/// line, as plain text.
-pub(super) const SESSIONS_HUB_LABELS_STEPS: &[Step] = &[
-    Step::WaitText {
-        text: "gpt-5.5",
-        timeout: STARTUP,
-    },
-    Step::SubmitText("/sessions"),
-    Step::WaitText {
-        text: "All sessions",
-        timeout: SETTLE,
-    },
-    Step::WaitText {
-        text: "Fix the foreign workspace target",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Esc),
-    QUIET,
-    Step::ExitCommand,
-];
-
-/// Reject direct and hub-based resume of a foreign session, then browse and
+/// Find the untitled foreign session by its Markdown first message's first
+/// line, as plain text. Reject direct and hub-based resume of it, then browse and
 /// resume a local session. Exercise directory-wide delete by cancelling,
 /// confirming, and verifying the current session survives. Finally, clean up
 /// the session whose directory is gone; the delete runs in the background and
@@ -149,9 +128,10 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         text: "gpt-5.5",
         timeout: STARTUP,
     },
-    Step::SubmitText("sessions hub target"),
+    // Short enough that its row's `last:` shows it whole.
+    Step::SubmitText("hub target"),
     Step::WaitText {
-        text: "fixture response: sessions hub target",
+        text: "fixture response: hub target",
         timeout: STREAM,
     },
     Step::Phase("start_fresh_session"),
@@ -163,7 +143,7 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
     },
     Step::SubmitText("/new"),
     Step::WaitTextGone {
-        text: "fixture response: sessions hub target",
+        text: "fixture response: hub target",
         timeout: SETTLE,
     },
     Step::Phase("reject_misplaced_foreign_transcript"),
@@ -219,7 +199,7 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
     // its last user message in the row preview.
     Step::Key(Key::Down),
     Step::WaitText {
-        text: "last: sessions hub target",
+        text: "last: hub target",
         timeout: SETTLE,
     },
     Step::Key(Key::Up),
@@ -262,8 +242,10 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
+    // The notice ends `, kept the current session`, which a sandbox's long
+    // workspace path cuts from the status line: none deleted says the same.
     Step::WaitText {
-        text: "kept the current session",
+        text: "deleted 0 sessions in",
         timeout: SETTLE,
     },
     Step::Phase("current_session_delete_is_refused"),

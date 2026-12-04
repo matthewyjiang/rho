@@ -27,20 +27,17 @@ pub(super) fn session_picker(
     .with_restore_status("select session")
 }
 
-/// A session's row: its title, else its first message, each message as
-/// plain text on one line (`title::placeholder`), as a job lists an
-/// untitled child.
+/// A session's row: its name ([`crate::title::session_name`]), and its
+/// messages as plain text on one line ([`crate::title::placeholder`]).
 fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     let short_id = short_session_id(&session.id);
     let first_user_preview = session
         .first_user_message
         .as_deref()
         .and_then(crate::title::placeholder);
-    let title = session
-        .title
+    let title = crate::title::session_name(&session)
         .as_deref()
         .map(preview_text)
-        .or_else(|| first_user_preview.clone())
         .unwrap_or_else(|| format!("session {short_id}"));
     let preview = session
         .title
@@ -61,15 +58,25 @@ fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     PickerItem {
         detail: Some(detail.into()),
         preview,
+        search_terms: message_search_terms(&session),
         ..PickerItem::new(title, session.id)
     }
+}
+
+/// `session`'s first and last messages, each whole as plain text, which a
+/// row shows by their first line alone, so a filter finds the rest too.
+pub(super) fn message_search_terms(session: &SessionSummary) -> Vec<String> {
+    [&session.first_user_message, &session.last_user_message]
+        .into_iter()
+        .filter_map(|message| message.as_deref().and_then(crate::title::label))
+        .collect()
 }
 
 pub(super) fn short_session_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
-/// A session's `text` title on one line, cut to fit a row.
+/// A session's name, `text`, on one line, cut to fit a row.
 pub(super) fn preview_text(text: &str) -> String {
     let text = text.replace('\n', " ");
     if text.chars().count() <= 80 {

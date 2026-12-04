@@ -691,7 +691,7 @@ fn first_message(mut events: impl Iterator<Item = FeedEvent>) -> Option<String> 
 /// first line, as plain text, as the job list shows an untitled child
 /// ([`crate::title::placeholder`]); `None` when it has no text, as an
 /// image alone.
-fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
+pub(super) fn message_name(content: &[wire::ContentBlock]) -> Option<String> {
     crate::title::placeholder(&message_text(content))
 }
 

@@ -1105,8 +1105,7 @@ fn replays_end_with_the_browser_then_the_activity() {
 // Covers: an untitled session is named by its first message's first line
 // as plain text, as the job list shows an untitled child, saved or in the
 // turn under way, an image alone naming none, until a title replaces it:
-// what names a started session in its starter's notices, which named it by
-// its id before, then by its raw Markdown.
+// what names a started session in its starter's notices.
 // Owner: daemon session feed.
 #[test]
 fn a_session_is_named_by_its_title_else_its_first_message() {

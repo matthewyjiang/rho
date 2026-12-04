@@ -142,18 +142,10 @@ fn print_session_list(
         .max(8);
 
     for session in sessions {
-        // An untitled session by its first message as plain text, as the
-        // TUI and the job list show it; `--json` keeps the message as saved.
-        let title = session
-            .title
+        // `--json` keeps the messages as saved.
+        let title = crate::title::session_name(session)
             .as_deref()
             .map(one_line)
-            .or_else(|| {
-                session
-                    .first_user_message
-                    .as_deref()
-                    .and_then(crate::title::placeholder)
-            })
             .unwrap_or_else(|| "(untitled)".into());
         let updated = format_updated_ago(session.updated_at, now);
         if all_projects {
@@ -175,13 +167,20 @@ fn print_session_list(
     Ok(())
 }
 
+/// Whether `query` is in `session`'s id, title, messages as saved or as
+/// plain text, the list showing their first line that way, or workspace.
 fn session_matches(session: &SessionSummary, query: &str) -> bool {
     let query = query.to_ascii_lowercase();
     let contains = |text: &str| text.to_ascii_lowercase().contains(&query);
+    let message = |message: &Option<String>| {
+        message.as_deref().is_some_and(|message| {
+            contains(message) || crate::title::label(message).is_some_and(|plain| contains(&plain))
+        })
+    };
     if contains(&session.id)
         || session.title.as_deref().is_some_and(contains)
-        || session.first_user_message.as_deref().is_some_and(contains)
-        || session.last_user_message.as_deref().is_some_and(contains)
+        || message(&session.first_user_message)
+        || message(&session.last_user_message)
     {
         return true;
     }
@@ -438,7 +437,9 @@ mod tests {
 
     use super::*;
 
-    // Covers: list search matches id/title/message and ignores unrelated rows.
+    // Covers: list search matches id/title/message, and an untitled
+    // session's name as the list shows it, its Markdown left out; it
+    // ignores unrelated rows.
     // Owner: pure unit
     #[test]
     fn session_search_filters_id_title_and_messages() {
@@ -463,5 +464,11 @@ mod tests {
         assert!(session_matches(&session, "auth"));
         assert!(session_matches(&session, "workspace"));
         assert!(!session_matches(&session, "billing"));
+        let untitled = SessionSummary {
+            title: None,
+            first_user_message: Some("# Fix the **parser**\n\nin `lexer.rs`".into()),
+            ..session
+        };
+        assert!(session_matches(&untitled, "the parser in lexer.rs"));
     }
 }

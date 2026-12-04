@@ -211,7 +211,7 @@ use reasoning_output::REASONING_OUTPUT_RETROACTIVE_SCENARIO;
 use resume_delete::RESUME_PICKER_DELETE_STEPS;
 use resume_scrollback::RESUME_SCROLLBACK_ID;
 use runtime_info::RUNTIME_INFO_STEPS;
-use sessions_hub::{setup_sessions_hub, SESSIONS_HUB_LABELS_STEPS, SESSIONS_HUB_STEPS};
+use sessions_hub::{setup_sessions_hub, SESSIONS_HUB_STEPS};
 use shell_completion::SHELL_TAB_COMPLETION_SCENARIO;
 use side_chat::{
     SIDE_BTW_SCENARIO, SIDE_COMPOSER_SCENARIO, SIDE_DURING_TURN_SCENARIO, SIDE_OVERLAY_SCENARIO,
@@ -513,7 +513,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     MCP_HOLD_TAKE_BACK_SCENARIO,
     Scenario::new(
         "resume_picker_delete",
-        "Delete a saved session from the resume picker with confirm/cancel",
+        "Find a session by its Markdown prompt as plain text in the resume picker, then delete it with confirm/cancel",
         DEFAULT_SIZE,
         RESUME_PICKER_DELETE_STEPS,
         false,
@@ -609,14 +609,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
         "Inspect a foreign session safely, then browse, resume, and delete locally",
         DEFAULT_SIZE,
         SESSIONS_HUB_STEPS,
-        false,
-    )
-    .with_setup(setup_sessions_hub),
-    Scenario::new(
-        "sessions_hub_labels",
-        "The sessions hub names an untitled session by its Markdown first message as plain text",
-        DEFAULT_SIZE,
-        SESSIONS_HUB_LABELS_STEPS,
         false,
     )
     .with_setup(setup_sessions_hub),
