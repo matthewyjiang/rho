@@ -6,11 +6,13 @@
 //!
 //! The session need not be loaded: its workspace is the loaded session's,
 //! else the saved one's. A `list` or `show` asks `git` what that workspace
-//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and
-//! leases what it names, so the service reads it while clients look. Pull
-//! request text is resolved in that workspace by the one resolver the
-//! agent's tools use (`resolve_pull_request`). Each handler takes `now`
-//! from the daemon host, so tests run them at a fixed time.
+//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and the
+//! jobs whether it is the worktree the daemon added for the session, whose
+//! branch's pull request is then the session's own; it leases what it
+//! names, so the service reads it while clients look. Pull request text is
+//! resolved in that workspace by the one resolver the agent's tools use
+//! (`resolve_pull_request`). Each handler takes `now` from the daemon host,
+//! so tests run them at a fixed time.
 //!
 //! A loaded session's clients follow its pull requests as
 //! [`wire::SessionEvent::PullRequests`]: one reporter tells every loaded
@@ -19,7 +21,10 @@
 //! client just read is what the feed last sent. The feed sends only a set
 //! that differs from the last.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
@@ -31,7 +36,8 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        checkout, resolve_pull_request, LinkOrigin, PullRequestError, ShowRead, ShowTarget,
+        checkout::{self, Worktree},
+        resolve_pull_request, LinkOrigin, PullRequestError, ShowRead, ShowTarget,
     },
     session::Session as StoredSession,
 };
@@ -84,10 +90,15 @@ impl Sessions {
             .collect();
         let ids: Vec<SessionId> = named.iter().map(|(_, id)| id.clone()).collect();
         let workspaces = self.pull_request_workspaces(&ids).await;
+        let worktrees = self.jobs.session_worktrees(&ids);
         let (found, workspaces): (Vec<_>, Vec<_>) = named
             .into_iter()
-            .zip(workspaces)
-            .filter_map(|(named, workspace)| Some((named, workspace?)))
+            .zip(workspaces.into_iter().zip(worktrees))
+            .filter_map(|(named, (workspace, own))| {
+                let workspace = workspace?;
+                let worktree = worktree_of(&workspace, own.as_deref());
+                Some((named, (workspace, worktree)))
+            })
             .unzip();
         let checkouts = checkout::resolve_each(workspaces).await;
         let service = self.pull_requests.service();
@@ -129,7 +140,12 @@ impl Sessions {
             // Unreachable, as for `read` above.
             _ => return Err(not_known("target")),
         };
-        let checkout = checkout::resolve(&workspace).await;
+        let own = self
+            .jobs
+            .session_worktrees(std::slice::from_ref(&id))
+            .pop()
+            .flatten();
+        let checkout = checkout::resolve(&workspace, worktree_of(&workspace, own.as_deref())).await;
         let detail = self
             .pull_requests
             .service()
@@ -287,6 +303,15 @@ impl Sessions {
             }
         }
         workspaces
+    }
+}
+
+/// Whose worktree `workspace` is, given the root of the worktree the
+/// daemon added for its session, if it did.
+fn worktree_of(workspace: &Path, own: Option<&Path>) -> Worktree {
+    match own {
+        Some(own) if workspace.starts_with(own) => Worktree::Own,
+        Some(_) | None => Worktree::Shared,
     }
 }
 

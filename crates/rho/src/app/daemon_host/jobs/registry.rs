@@ -1,8 +1,9 @@
 //! Every job the daemon knows, in memory and in the store.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, MutexGuard, PoisonError,
@@ -349,6 +350,30 @@ impl JobRegistry {
         last.map_or(SessionJob::New, |record| {
             SessionJob::Last(Box::new(record.clone()))
         })
+    }
+
+    /// The root of the git worktree the daemon added for each of
+    /// `sessions` (#1673), in order, as a job of its turns records it;
+    /// `None` for a session in a workspace of its own choosing. One pass
+    /// over the jobs, however many sessions are asked.
+    pub(in crate::app::daemon_host) fn session_worktrees(
+        &self,
+        sessions: &[rho_sdk::SessionId],
+    ) -> Vec<Option<PathBuf>> {
+        let jobs = self.lock();
+        let mut worktrees: HashMap<&rho_sdk::SessionId, &Path> = HashMap::new();
+        for record in jobs.values() {
+            let (JobSubject::Session { session }, Some(worktree)) =
+                (&record.subject, &record.worktree)
+            else {
+                continue;
+            };
+            worktrees.insert(session, &worktree.path);
+        }
+        sessions
+            .iter()
+            .map(|session| worktrees.get(session).map(|path| path.to_path_buf()))
+            .collect()
     }
 
     /// The latest job that wrote `session`, of any kind: a subagent run's

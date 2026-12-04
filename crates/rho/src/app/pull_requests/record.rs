@@ -90,8 +90,9 @@ impl Link {
     }
 
     /// Whether the session's work waits on it until it merges: every link
-    /// but one the session's branch had that closed without merging, which
-    /// a reopen or the branch's next pull request takes over from.
+    /// but one the daemon made for the session's branch that closed without
+    /// merging, which a reopen or the branch's next pull request takes over
+    /// from. A pull request someone else linked first keeps holding it.
     fn holds_work(&self) -> bool {
         match (self.origin, self.stood) {
             (LinkOrigin::Branch, Some(Stood::Closed)) => false,
@@ -119,8 +120,9 @@ pub(crate) enum LinkOrigin {
     User,
     /// The session's agent, through a tool.
     Agent,
-    /// The daemon, for the pull request a lookup of the session's branch
-    /// found open (see `poller::link_branch_pull_requests`).
+    /// The daemon, for the pull request a lookup of the branch of the
+    /// session's own worktree found open (see
+    /// `poller::link_branch_pull_requests`).
     Branch,
 }
 

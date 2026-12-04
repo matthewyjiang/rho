@@ -33,8 +33,24 @@ pub(crate) enum Checkout {
     /// A branch of a repository with no `origin`, or one whose `origin` is
     /// not on github.com.
     NoForge { branch: String },
-    /// A branch of the github.com repository `origin` names.
-    Branch(BranchId),
+    /// A branch of the github.com repository `origin` names, checked out in
+    /// `worktree`.
+    Branch {
+        branch: BranchId,
+        worktree: Worktree,
+    },
+}
+
+/// Whose worktree a session's workspace is: whether the branch it has
+/// checked out, and so that branch's pull request, is the session's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Worktree {
+    /// One the daemon added for the session alone (#1673), whose branch
+    /// only the session's own work moves.
+    Own,
+    /// Any other, such as a clone other sessions or a person also work in
+    /// and switch branches in.
+    Shared,
 }
 
 impl Checkout {
@@ -42,17 +58,17 @@ impl Checkout {
     /// is on no branch of a github.com repository.
     pub(super) fn branch(&self) -> Option<&BranchId> {
         match self {
-            Self::Branch(branch) => Some(branch),
+            Self::Branch { branch, .. } => Some(branch),
             Self::NotGit | Self::Detached { .. } | Self::NoForge { .. } => None,
         }
     }
 }
 
-/// What `workspace` has checked out: `git symbolic-ref --short -q HEAD`
-/// names the branch (exit 1 means none, and `rev-parse --short HEAD` names
-/// the commit; anything else, no repository), and `origin` its repository,
-/// when that is on github.com.
-pub(crate) async fn resolve(workspace: &Path) -> Checkout {
+/// What `workspace`, which is `worktree`, has checked out: `git
+/// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
+/// `rev-parse --short HEAD` names the commit; anything else, no
+/// repository), and `origin` its repository, when that is on github.com.
+pub(crate) async fn resolve(workspace: &Path, worktree: Worktree) -> Checkout {
     let Some(head) = git(workspace, &["symbolic-ref", "--short", "-q", "HEAD"]).await else {
         return Checkout::NotGit;
     };
@@ -71,16 +87,19 @@ pub(crate) async fn resolve(workspace: &Path) -> Checkout {
     }
     let branch = stdout(&head);
     match origin(workspace).await {
-        Some(repo) if repo.host == GITHUB => Checkout::Branch(BranchId { repo, branch }),
+        Some(repo) if repo.host == GITHUB => Checkout::Branch {
+            branch: BranchId { repo, branch },
+            worktree,
+        },
         Some(_) | None => Checkout::NoForge { branch },
     }
 }
 
-/// What each workspace has checked out, in order, [`RESOLVES_AT_ONCE`] at
-/// a time.
-pub(crate) async fn resolve_each(workspaces: Vec<PathBuf>) -> Vec<Checkout> {
+/// What each workspace, which is its worktree, has checked out, in order,
+/// [`RESOLVES_AT_ONCE`] at a time.
+pub(crate) async fn resolve_each(workspaces: Vec<(PathBuf, Worktree)>) -> Vec<Checkout> {
     stream::iter(workspaces)
-        .map(|workspace| async move { resolve(&workspace).await })
+        .map(|(workspace, worktree)| async move { resolve(&workspace, worktree).await })
         .buffered(RESOLVES_AT_ONCE)
         .collect()
         .await

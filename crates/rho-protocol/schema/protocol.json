@@ -10704,7 +10704,7 @@
         },
         {
           "const": "branch",
-          "description": "The daemon, for the pull request its lookup of the session's branch\nfound open, so that its merge settles the session as a link's does,\nalso once the branch is no longer checked out.",
+          "description": "The daemon, for the pull request its lookup of the branch of a\nworktree it added for the session found open, so that its merge\nsettles the session as a link's does, also once the branch is no\nlonger checked out.",
           "type": "string"
         },
         {
@@ -15989,7 +15989,7 @@
           "description": "The branch the session's workspace has checked out, and its pull\nrequest. Absent until a client listed or showed the session since\nthe daemon started; kept as last read once no client asks."
         },
         "linked": {
-          "description": "In the order linked, each once. The branch's own pull request is here\ntoo once the daemon found it open ([`PullRequestLinkOrigin::Branch`]),\nor when something else linked it first, as a watch does: match by\n`id`.",
+          "description": "In the order linked, each once. The branch's own pull request is here\ntoo when it is linked: by the daemon, for a session in a worktree of\nits own ([`PullRequestLinkOrigin::Branch`]), or by a watch: match by\n`id`.",
           "items": {
             "$ref": "#/$defs/LinkedPullRequest"
           },

@@ -5,7 +5,7 @@ use rho_sdk::SessionId;
 
 use super::{due, show_reads, tick_period, Due, ShowOf, QUIET_REREAD};
 use crate::app::pull_requests::{
-    checkout::Checkout,
+    checkout::{Checkout, Worktree},
     gh::ReadError,
     interest::{Shown, SHOWN_POLL},
     model::{
@@ -164,7 +164,10 @@ fn default_branch(state: &mut State, name: &str, at: u64) {
 }
 
 fn on(name: &str) -> Checkout {
-    Checkout::Branch(branch(name))
+    Checkout::Branch {
+        branch: branch(name),
+        worktree: Worktree::Shared,
+    }
 }
 
 /// What a tick asks github.com: `branches` looked up, of which those also

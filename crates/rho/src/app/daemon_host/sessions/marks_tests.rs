@@ -100,15 +100,15 @@ struct Fixture {
 
 impl Fixture {
     async fn watching(told: Told) -> Self {
-        let mut fixture = Self::prompted(told).await;
+        let mut fixture = Self::prompted(told, Load::Waking).await;
         watch_for_tests(&fixture.forge, &fixture.inbox()).await;
         fixture.told_before = fixture.session.feed.buffered_for_tests().len();
         fixture
     }
 
-    /// As [`Self::watching`], with no watch: its agent answers one turn
-    /// more with [`NOTED`].
-    async fn prompted(told: Told) -> Self {
+    /// As [`Self::watching`], loaded as `load` says, with no watch: its
+    /// agent answers one turn more with [`NOTED`].
+    async fn prompted(told: Told, load: Load) -> Self {
         let home = TempDir::new().unwrap();
         let root = tempfile::Builder::new()
             .prefix("sessions")
@@ -127,7 +127,7 @@ impl Fixture {
             )]))
         });
         let provider = ScriptedProvider::new(ModelIdentity::new("test", "test", "model"), answers);
-        let session = load_on(&sessions, &root, Load::Waking, Arc::new(provider)).await;
+        let session = load_on(&sessions, &root, load, Arc::new(provider)).await;
         // As the session is added.
         session.report_activity();
         match told {
@@ -400,28 +400,35 @@ async fn a_prompt_that_tells_of_an_earlier_merge_marks_nothing() {
     );
 }
 
-// Covers: the pull request a session's branch has, found open while a
-// client lists the session, marks the session done when it merges, though
-// nothing linked it and its worktree is gone by the time the merge is read;
-// a pinned session stays pinned. A daemon that counts only the pull
-// requests something linked leaves both unmarked, and one that marks
-// regardless of the person's mark unpins the second. Owner: daemon session
-// marks.
+// Covers: the pull request a session's own worktree's branch has, found
+// open while a client lists the session, marks the session done when it
+// merges, though nothing linked it and the worktree is gone by the time the
+// merge is read; a pinned session stays pinned; a session in a checkout it
+// may share, as a clone a person switches branches in, gets no link, so
+// that branch's merge leaves it listed. A daemon that counts only what
+// something linked leaves the first unmarked; one that ignores the
+// person's mark unpins the second; one that links any checkout's pull
+// request hides the third. Owner: daemon session marks.
 #[tokio::test]
-async fn the_merge_of_its_branch_pull_request_marks_a_session_done() {
+async fn the_merge_of_its_own_branch_pull_request_marks_a_session_done() {
+    use wire::PullRequestLinkOrigin::Branch;
     const LISTED_AT: u64 = 1_700_000_000_000;
-    // Past the list's cadence, so the next list reads the link again.
+    // Past the list's 5-minute cadence, so the next list reads the link.
     const RELISTED_AT: u64 = LISTED_AT + 6 * 60 * 1000;
+    let done = Some(std::mem::discriminant(&SessionMark::Done { at: 0 }));
+    let pinned = Some(std::mem::discriminant(&SessionMark::Pinned { at: 0 }));
     let cases = [
-        (None, SessionMark::Done { at: 0 }),
+        (Load::WakingInOwnWorktree, None, (vec![Branch], done)),
         (
+            Load::WakingInOwnWorktree,
             Some(wire::NewSessionMark::Pinned),
-            SessionMark::Pinned { at: 0 },
+            (vec![Branch], pinned),
         ),
+        (Load::Waking, None, (Vec::new(), None)),
     ];
     let (mut settled, mut expected) = (Vec::new(), Vec::new());
-    for (asked, mark) in cases {
-        let fixture = Fixture::prompted(Told::AtTheNextPrompt).await;
+    for (load, asked, outcome) in cases {
+        let fixture = Fixture::prompted(Told::AtTheNextPrompt, load).await;
         let (sessions, root) = (&fixture.sessions, fixture.root.path());
         git(root, &["init", "--quiet", "--initial-branch=feature"]);
         let origin = "git@github.com:acme/widgets.git";
@@ -455,13 +462,9 @@ async fn the_merge_of_its_branch_pull_request_marks_a_session_done() {
             .service()
             .view(&fixture.session.id, RELISTED_AT);
         let origins: Vec<_> = view.linked.iter().map(|linked| linked.origin).collect();
-        let listed = fixture.listed().mark.as_ref().map(std::mem::discriminant);
-        settled.push((view.branch.map(|branch| branch.lookup), origins, listed));
-        expected.push((
-            Some(wire::BranchLookup::NotGit),
-            vec![wire::PullRequestLinkOrigin::Branch],
-            Some(std::mem::discriminant(&mark)),
-        ));
+        let mark = fixture.listed().mark.as_ref().map(std::mem::discriminant);
+        settled.push((view.branch.map(|branch| branch.lookup), (origins, mark)));
+        expected.push((Some(wire::BranchLookup::NotGit), outcome));
     }
     assert_eq!(settled, expected);
 }

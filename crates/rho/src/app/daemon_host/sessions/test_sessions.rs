@@ -35,6 +35,9 @@ pub(super) enum Load {
     /// its tools hold its pull request inbox, and it has an inbox for the
     /// turns it starts in other sessions, as the daemon opens it.
     Waking,
+    /// As [`Self::Waking`], its workspace the root of a git worktree the
+    /// daemon added for it alone (#1673), as a worker a lead started has.
+    WakingInOwnWorktree,
     /// Saved, with its turn under way.
     Busy,
     /// Never saved, as a new session before its first prompt.
@@ -136,7 +139,7 @@ async fn opened(
             let questions = QuestionSupport::Unavailable;
             unattended_runtime_on(root.path(), &config, questions, sdk, provider).await
         }
-        Load::Waking => {
+        Load::Waking | Load::WakingInOwnWorktree => {
             let inbox =
                 |id: &rho_sdk::SessionId| Some(sessions.pull_requests.inbox(id, root.path()));
             idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
@@ -144,7 +147,17 @@ async fn opened(
         Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
     };
     let id = runtime.session_id().clone();
-    let record = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id);
+    let mut record = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id);
+    match load {
+        Load::WakingInOwnWorktree => {
+            record.worktree = Some(wire::SessionWorktree {
+                branch: "feature".into(),
+                path: root.path().to_owned(),
+                origin: root.path().to_owned(),
+            });
+        }
+        Load::Saved | Load::Waking | Load::Busy | Load::Unsaved => {}
+    }
     let job = record.id.clone();
     sessions.jobs.register(record).unwrap();
     match load {
@@ -158,7 +171,7 @@ async fn opened(
                 )
                 .unwrap();
         }
-        Load::Saved | Load::Waking | Load::Unsaved => {}
+        Load::Saved | Load::Waking | Load::WakingInOwnWorktree | Load::Unsaved => {}
     }
     LoadedSession::new(
         &sessions.jobs.get(&job).unwrap(),

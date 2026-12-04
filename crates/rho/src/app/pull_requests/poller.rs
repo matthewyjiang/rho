@@ -15,8 +15,9 @@
 //! With no client asking, a PR linked and not watched is still read, at
 //! [`LINKED_POLL`], until a read finds it merged or closed: the session
 //! whose linked pull requests have all merged is told to the daemon, which
-//! marks it done. A session's branch's own pull request counts once a
-//! lookup finds it open: the tick links it ([`link_branch_pull_requests`]).
+//! marks it done. The pull request of the branch a session's own worktree
+//! has counts once a lookup finds it open: the tick links it
+//! ([`link_branch_pull_requests`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,6 +28,7 @@ use std::{
 use rho_sdk::SessionId;
 
 use super::{
+    checkout::{Checkout, Worktree},
     due::{self, Due},
     gh::{Forge, ReadError},
     model::{Batch, BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
@@ -350,7 +352,7 @@ impl Shared {
     /// tick included. Returns what to tell.
     fn apply(&self, state: &mut State, reads: &Reads, now: u64) -> Applied {
         keep(state, reads, now);
-        let branch_linked = link_branch_pull_requests(state);
+        link_branch_pull_requests(state, now);
         let shown = due::shown(state, now);
         let State {
             sessions,
@@ -373,7 +375,7 @@ impl Shared {
                 let summary = snapshot.summary.as_ref()?;
                 Some((Stood::from(summary.state), snapshot.read_at?))
             });
-            if changed || has_news || standing.changed || branch_linked.contains(session) {
+            if changed || has_news || standing.changed {
                 // A failed save is logged; the news stays queued in memory.
                 let _ = self.save(session, &entry.record);
             }
@@ -425,38 +427,49 @@ impl Shared {
     }
 }
 
-/// Links to each session a client listed or showed the pull request the
-/// last lookup of its branch found, while the newest read of it found it
-/// open, as [`LinkOrigin::Branch`] at that read. Its merge then settles the
-/// session as any link's does (see [`SessionRecord::all_merged`]), also
-/// once the session's worktree is gone and its branch no longer looked up.
-/// A pull request first found merged or closed is not linked, as none
-/// linked after it merged is a merge found. Returns the sessions it linked
-/// one to anew.
-fn link_branch_pull_requests(state: &mut State) -> HashSet<SessionId> {
-    let open: Vec<(SessionId, PrId, String, u64)> = state
+/// Links to each session in a worktree of its own ([`Worktree::Own`]) the
+/// open pull request a lookup of its branch at `now` (this tick's) found,
+/// as [`LinkOrigin::Branch`]. Its merge then settles the session as any
+/// link's does (see [`SessionRecord::all_merged`]), also once the worktree
+/// is gone and its branch no longer looked up. A session in a shared
+/// checkout gets none: another session's, or a person's, branch may be
+/// checked out there for a while. Only this tick's own lookup counts,
+/// which runs only while a client lists or shows the session: an older
+/// one, or one shared with a session listed since, may show open a pull
+/// request that has merged, and none linked after it merged is a merge
+/// found. A default branch's pull request is not the session's own. The
+/// same tick's [`SessionRecord::keep_standing`] keeps the link as open,
+/// which saves the record.
+fn link_branch_pull_requests(state: &mut State, now: u64) {
+    let open: Vec<(SessionId, PrId, String)> = state
         .interest
         .sessions()
         .filter_map(|(session, interest)| {
-            let pr = state.found(interest.checkout().branch()?)?;
-            let snapshot = state.snapshots.get(pr)?;
-            let summary = snapshot.summary.as_ref()?;
-            let read_at = snapshot.read_at?;
+            let Checkout::Branch {
+                branch,
+                worktree: Worktree::Own,
+            } = interest.checkout()
+            else {
+                return None;
+            };
+            let read = state.branches.get(branch)?;
+            if read.asked_at != Some(now) || read.trouble.is_some() || state.is_default(branch) {
+                return None;
+            }
+            let Some(Found::Pr(summary)) = &read.found else {
+                return None;
+            };
             let open = match Stood::from(summary.state) {
                 Stood::Open => true,
                 Stood::Closed | Stood::Merged => false,
             };
-            open.then(|| (session.clone(), pr.clone(), summary.url.clone(), read_at))
+            open.then(|| (session.clone(), summary.id.clone(), summary.url.clone()))
         })
         .collect();
-    open.into_iter()
-        .filter_map(|(session, pr, url, read_at)| {
-            let record = &mut state.entry(&session).record;
-            record
-                .link(pr, url, LinkOrigin::Branch, read_at / 1000)
-                .then_some(session)
-        })
-        .collect()
+    for (session, pr, url) in open {
+        let record = &mut state.entry(&session).record;
+        record.link(pr, url, LinkOrigin::Branch, now / 1000);
+    }
 }
 
 /// Evaluates each watch of `record` that this tick read, and ends those
