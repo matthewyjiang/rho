@@ -23,7 +23,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
-use super::UpdateInfo;
+use super::{Report, UpdateInfo};
 use crate::daemon;
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
@@ -42,17 +42,22 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 // link still finishes; 30 s without a byte means the transfer stalled.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Downloads `update`'s release, verifies it, and puts it in place of
-/// `installed`, the running rho. Returns where the old file went.
-pub(super) async fn update(update: &UpdateInfo, installed: &Path) -> anyhow::Result<PathBuf> {
-    let executable = fetch(&update.latest_tag).await?;
+/// Downloads `update`'s release, saying so to `report`, verifies it, and
+/// puts it in place of `installed`, the running rho. Returns where the old
+/// file went.
+pub(super) async fn update(
+    update: &UpdateInfo,
+    installed: &Path,
+    report: &mut impl Report,
+) -> anyhow::Result<PathBuf> {
+    let executable = fetch(&update.latest_tag, report).await?;
     install(installed, &executable, &update.latest_version).await
 }
 
 /// The verified `rho.exe` of release `tag`.
-async fn fetch(tag: &str) -> anyhow::Result<Vec<u8>> {
+async fn fetch(tag: &str, report: &mut impl Report) -> anyhow::Result<Vec<u8>> {
     let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{ARCHIVE}");
-    println!("downloading {url}");
+    report.say(&format!("downloading {url}"));
     let client = crate::reqwest_client_builder()
         .user_agent("rho-coding-agent")
         .connect_timeout(CONNECT_TIMEOUT)

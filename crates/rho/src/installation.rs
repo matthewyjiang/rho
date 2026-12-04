@@ -1,5 +1,10 @@
 //! Installation evidence shared by update and uninstall. Policy stays with callers.
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
 
 #[path = "installation_mise.rs"]
 mod mise;
@@ -49,6 +54,31 @@ pub(crate) fn install_hint(value: &str) -> InstallHint {
     }
 }
 
+/// What installation evidence asks of its surroundings: the variables that
+/// place mise and Scoop, and the tools it runs (`cargo`, `mise`, `pacman`,
+/// `rpm`). `rho update` and uninstall ask this process's own
+/// ([`ThisProcess`]); the daemon's update asks the user's login's, which
+/// a daemon started without a login shell lacks (`update::unattended`).
+pub(crate) trait Probe {
+    /// The variable `name`, if set.
+    fn var(&self, name: &str) -> Option<OsString>;
+    /// Runs `command` to its end, nothing on its stdin, its output captured.
+    fn output(&self, command: Command) -> io::Result<Output>;
+}
+
+/// This process's environment, and its tools run as it would run them.
+pub(crate) struct ThisProcess;
+
+impl Probe for ThisProcess {
+    fn var(&self, name: &str) -> Option<OsString> {
+        std::env::var_os(name)
+    }
+
+    fn output(&self, mut command: Command) -> io::Result<Output> {
+        command.output()
+    }
+}
+
 pub(crate) struct InstallationEvidence {
     pub managed: Option<ManagedInstallation>,
     /// A Cargo receipt without confirmed ownership cannot authorize deletion.
@@ -81,9 +111,15 @@ struct ScoopRoots {
 
 impl ScoopRoots {
     fn of_environment() -> Self {
+        Self::of(&ThisProcess)
+    }
+
+    /// The roots `probe`'s variables name; one that is not UTF-8 names none.
+    fn of(probe: &impl Probe) -> Self {
+        let var = |name| probe.var(name).and_then(|value| value.into_string().ok());
         Self {
-            user: std::env::var("SCOOP").ok(),
-            global: std::env::var("SCOOP_GLOBAL").ok(),
+            user: var("SCOOP"),
+            global: var("SCOOP_GLOBAL"),
         }
     }
 }
@@ -95,18 +131,52 @@ pub(crate) fn scoop_install_scope(path: &Path) -> Option<ScoopInstallScope> {
     scoop_install_scope_for_path(path, &ScoopRoots::of_environment())
 }
 
+/// The Scoop scope rho is installed in, for a daemon that runs from its
+/// own copy and so cannot tell from its path: the global one only when rho
+/// is installed there and not for the user, as `scoop update -g` needs an
+/// administrator; the user's otherwise, also when neither has it.
+pub(crate) fn installed_scoop_scope() -> ScoopInstallScope {
+    let roots = ScoopRoots::of_environment();
+    let user = roots
+        .user
+        .map(PathBuf::from)
+        .or_else(|| Some(crate::paths::home_dir()?.join("scoop")));
+    let global = roots
+        .global
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("ProgramData")?).join("scoop")));
+    installed_scoop_scope_in(user.as_deref(), global.as_deref())
+}
+
+/// [`installed_scoop_scope`] with the user's and the global Scoop root.
+fn installed_scoop_scope_in(user: Option<&Path>, global: Option<&Path>) -> ScoopInstallScope {
+    let has_rho = |root: Option<&Path>| {
+        root.is_some_and(|root| root.join("apps").join("rho").join("current").exists())
+    };
+    if has_rho(global) && !has_rho(user) {
+        ScoopInstallScope::Global
+    } else {
+        ScoopInstallScope::User
+    }
+}
+
 pub(crate) fn detect(path: &Path) -> InstallationEvidence {
+    detect_in(path, &ThisProcess)
+}
+
+/// [`detect`], asking `probe` what it asks.
+pub(crate) fn detect_in(path: &Path, probe: &impl Probe) -> InstallationEvidence {
     let cargo_metadata = cargo_root_from_bin_path(path).is_some_and(|root| {
         root.join(".crates.toml").exists() || root.join(".crates2.json").exists()
     });
     let mut system_package_owned = false;
     let managed = detect_with(
         path,
-        &mise_installs_roots(|name| std::env::var_os(name)),
-        &ScoopRoots::of_environment(),
-        cargo_install_root_contains_crate,
+        &mise_installs_roots(|name| probe.var(name)),
+        &ScoopRoots::of(probe),
+        |root| cargo_install_root_contains_crate(root, probe),
         |path| {
-            let owner = system_package_owner(path);
+            let owner = system_package_owner(path, probe);
             system_package_owned = owner.is_some();
             owner
         },
@@ -179,11 +249,12 @@ pub(crate) fn cargo_root_from_bin_path(path: &Path) -> Option<PathBuf> {
     (bin_dir.file_name()? == "bin").then(|| bin_dir.parent().map(Path::to_path_buf))?
 }
 
-pub(crate) fn cargo_install_root_contains_crate(root: &Path) -> bool {
-    std::process::Command::new("cargo")
-        .args(["install", "--list", "--root"])
-        .arg(root)
-        .output()
+/// Whether Cargo lists rho installed under `root`, as `probe` runs it.
+pub(crate) fn cargo_install_root_contains_crate(root: &Path, probe: &impl Probe) -> bool {
+    let mut command = Command::new("cargo");
+    command.args(["install", "--list", "--root"]).arg(root);
+    probe
+        .output(command)
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
@@ -199,15 +270,15 @@ fn cargo_install_list_contains_crate(output: &str) -> bool {
 /// Asks pacman, then rpm, which package owns `path`. A missing tool or an
 /// unowned path answers `None` (both exit nonzero for an unowned path).
 /// Linux only: neither database owns a macOS or Windows install.
-fn system_package_owner(path: &Path) -> Option<SystemPackageOwner> {
+fn system_package_owner(path: &Path, probe: &impl Probe) -> Option<SystemPackageOwner> {
     if !cfg!(target_os = "linux") {
         return None;
     }
     let query = |manager, program: &str, args: &[&str]| {
-        std::process::Command::new(program)
-            .args(args)
-            .arg(path)
-            .output()
+        let mut command = Command::new(program);
+        command.args(args).arg(path);
+        probe
+            .output(command)
             .ok()
             .filter(|output| output.status.success())
             .and_then(|output| String::from_utf8(output.stdout).ok())

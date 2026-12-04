@@ -88,12 +88,14 @@ fn tool_version_dir(rest: &Path) -> Option<PathBuf> {
 }
 
 /// The mise tool (`rho`, `github:matthewyjiang/rho`, …) whose installed version
-/// lives at `install_path`, as `mise ls --installed --json` names it. Errors
-/// say why the lookup failed: mise missing, mise failing, or no match.
-pub(crate) fn mise_tool(install_path: &Path) -> Result<String> {
-    let output = std::process::Command::new("mise")
-        .args(["ls", "--installed", "--json"])
-        .output()
+/// lives at `install_path`, as `mise ls --installed --json`, run by `probe`,
+/// names it. Errors say why the lookup failed: mise missing, mise failing,
+/// or no match.
+pub(crate) fn mise_tool(install_path: &Path, probe: &impl super::Probe) -> Result<String> {
+    let mut command = std::process::Command::new("mise");
+    command.args(["ls", "--installed", "--json"]);
+    let output = probe
+        .output(command)
         .context("could not run `mise ls --installed --json`")?;
     if !output.status.success() {
         bail!(

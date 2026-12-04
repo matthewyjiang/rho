@@ -139,7 +139,7 @@ pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
 pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
-pub use host_streams::{HostStreamClosed, HostStreamWriter};
+pub use host_streams::{HostStreamClosed, HostStreamWriter, TryWriteError};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
     RequestId, Response, RpcError, MAX_LINE_BYTES,

@@ -2,6 +2,7 @@
 //! (`rho/host/*`; `docs/protocol.md`, "The daemon's machine"). Each call is
 //! logged with the connection and client that made it, since host calls
 //! read the user's files and environment outside any session's approvals.
+//! Updating rho there is `machine_update.rs`'s.
 
 use std::{
     ffi::OsString,
@@ -12,11 +13,14 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{HostStreamId, DAEMON_RESTART, HOST_INFO},
-    Caller, ClientEnvironment, ErrorCode, FsService, GitService, HostInfo, HostInfoParams,
-    HostPath, HostService, HostStreamWriter, RpcError,
+    methods::{HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_RESULT, HOST_INFO},
+    Caller, ClientEnvironment, DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult,
+    DaemonUpdateResultParams, ErrorCode, FsService, GitService, HostInfo, HostInfoParams, HostPath,
+    HostService, HostStreamWriter, RpcError,
 };
 use tokio::sync::OnceCell;
+
+use super::machine_update::{Daemon, RhoInstall, Updates};
 
 /// How long the login shell may take to print its environment.
 //
@@ -58,6 +62,7 @@ pub(super) struct Machine {
     /// until the daemon restarts. A shell that failed fast is asked again;
     /// one that hung keeps its fallback, so no call waits on it twice.
     login_environment: OnceCell<ClientEnvironment>,
+    updates: Updates,
 }
 
 /// Where the user logs in, and with what.
@@ -75,8 +80,8 @@ enum ShellFailed {
 }
 
 impl Machine {
-    /// The machine of the daemon whose home is `rho_home`.
-    pub(super) fn new(rho_home: &Path) -> Self {
+    /// The machine of `daemon`, whose home is `rho_home`.
+    pub(super) fn new(rho_home: &Path, daemon: Daemon) -> Self {
         #[cfg(unix)]
         let login = match crate::daemon::login_account() {
             Ok(account) => Some(Login {
@@ -90,22 +95,28 @@ impl Machine {
         };
         #[cfg(not(unix))]
         let login = None;
-        Self::with_login(rho_home, login)
+        Self::with_login(rho_home, login, daemon)
     }
 
     /// A machine with no login shell, whose calls run with the daemon's
     /// own environment: for tests of calls that need no login.
     #[cfg(test)]
     pub(super) fn without_login(rho_home: &Path) -> Self {
-        Self::with_login(rho_home, None)
+        Self::with_login(rho_home, None, Daemon::idle())
     }
 
-    fn with_login(rho_home: &Path, login: Option<Login>) -> Self {
+    fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
         Self {
             rho_home: rho_home.to_path_buf(),
             login,
             login_environment: OnceCell::new(),
+            updates: Updates::new(RhoInstall, daemon),
         }
+    }
+
+    /// The updates of rho on the machine, which the upgrade watch follows.
+    pub(super) fn updates(&self) -> &Updates {
+        &self.updates
     }
 
     /// The environment a login shell starts with: what the user's login
@@ -172,6 +183,27 @@ impl HostService for Machine {
             self.login_environment().await,
         )
         .with_shell(shell))
+    }
+
+    async fn update(
+        &self,
+        caller: Caller,
+        params: DaemonUpdateParams,
+    ) -> Result<DaemonUpdateResponse, RpcError> {
+        log_call(&caller, DAEMON_UPDATE, []);
+        // The installer runs as in a login there, as `rho update` over ssh
+        // would. Read once per daemon, so only the first host call waits.
+        let environment = self.login_environment().await;
+        self.updates.start(caller, params, environment)
+    }
+
+    async fn update_result(
+        &self,
+        caller: Caller,
+        params: DaemonUpdateResultParams,
+    ) -> Result<DaemonUpdateResult, RpcError> {
+        log_call(&caller, DAEMON_UPDATE_RESULT, []);
+        self.updates.result(&caller, params).await
     }
 
     /// Answered in `machine_fs/`.

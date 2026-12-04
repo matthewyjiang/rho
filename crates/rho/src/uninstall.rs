@@ -48,7 +48,7 @@ pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
         .context("could not resolve running executable")?,
         install_method: std::env::var("RHO_INSTALL_METHOD").ok(),
         custom_data: std::env::var_os("RHO_HOME").map(PathBuf::from),
-        mise_tool: crate::installation::mise_tool,
+        mise_tool: |path| crate::installation::mise_tool(path, &crate::installation::ThisProcess),
     };
     let found = Found {
         daemon: daemon_install::running_daemon(),

@@ -89,6 +89,13 @@ impl DaemonPaths {
         Ok(Self::resolve(&rho_home, |name| std::env::var_os(name))?)
     }
 
+    /// `<state dir>/bin`: the copies of rho a daemon runs instead of the
+    /// installed file, as it does for a Scoop install
+    /// (`super::RunFrom::Copy`).
+    pub(crate) fn copies_dir(&self) -> PathBuf {
+        self.state_dir.join("bin")
+    }
+
     /// Creates the runtime directory, or verifies that an existing one is
     /// private to this user. Clients and the daemon both call this before
     /// touching the socket.
