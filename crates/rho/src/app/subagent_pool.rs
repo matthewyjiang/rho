@@ -127,9 +127,10 @@ pub(crate) trait ChildObserver: Send + Sync {
     fn workflow_started(&self, run: StartedWorkflow) -> HostedWorkflow;
 }
 
-/// What a child run tells the observer that follows it (#1668): a Rho
-/// child's session, or the one a run on an external agent runtime is
-/// recorded under ([`ExternalRun`]).
+/// What a child run tells the observer that follows it (#1668): the events
+/// of a Rho child's session, or of the one a run on an external agent
+/// runtime is recorded under ([`ExternalRun`]), and the children such a
+/// run's agent starts on its own.
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
     /// whose id is `agent`, on `runtime`. Sent once, before any
@@ -141,8 +142,9 @@ pub(crate) enum ChildEvent {
     },
     /// One event of the run's session, as the daemon protocol's.
     Session(WireEvent),
-    /// The run's agent started a child on its own, a run of its own the
-    /// observer lists as the run's child (see `app::runtime_children`).
+    /// Not an event of the run's session: the run's agent started a child
+    /// on its own, a run of its own the observer lists as the run's child
+    /// (see `app::runtime_child_host`).
     RuntimeChild(Box<StartedSubagent>),
 }
 

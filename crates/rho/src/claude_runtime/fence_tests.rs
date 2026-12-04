@@ -257,3 +257,20 @@ fn tool_lists_keep_specifiers_out_of_the_allowlist_and_drop_nested_agents() {
         )
     );
 }
+
+// Covers: only a bare `Task` or `Agent` declares Claude's subagent tools; a
+// specifier limits them in a way Rho does not carry, so it declares nothing.
+// Owner: Claude fence (delegated runs' nested agents).
+#[test]
+fn only_a_bare_task_or_agent_declares_nested_agents() {
+    let cases: [(&[&str], bool); 4] = [
+        (&["Read", "Task"], true),
+        (&["Agent"], true),
+        (&["Read", "Task(Explore)"], false),
+        (&["Read", "Bash"], false),
+    ];
+    for (tools, declares) in cases {
+        let tools: Vec<String> = tools.iter().map(|tool| (*tool).to_owned()).collect();
+        assert_eq!(declares_nested_agents(&tools), declares, "{tools:?}");
+    }
+}

@@ -1,12 +1,12 @@
 //! The children a session's agent starts on its own, recorded as child
-//! jobs of the session's job (see `app::runtime_children`).
+//! jobs of the session's job (see `app::runtime_child_host`).
 
 use std::sync::Arc;
 
 use super::AcpTurns;
 use crate::{
     acp_runtime::runtime_children::RuntimeChildren,
-    app::runtime_children::{Announce, RecordedChildren},
+    app::runtime_child_host::{Announce, RecordedChildren},
     permission::PermissionMode,
     subagent::RunPlacement,
 };
@@ -23,6 +23,7 @@ pub(super) fn for_turn(turns: &AcpTurns, mode: PermissionMode) -> Option<Arc<dyn
             turns.file.subagents_dir(),
         ),
         workspace: turns.workspace.clone(),
+        listed_in: turns.workspace.clone(),
         announce: Announce::Observer(turns.children.clone()?),
     };
     Some(children.host(&turns.agent.agent().artifact_identity(), mode))

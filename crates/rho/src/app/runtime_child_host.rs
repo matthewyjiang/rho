@@ -42,6 +42,10 @@ pub(crate) struct RecordedChildren {
     pub(crate) placement: RunPlacement,
     /// Where the run, and its children, work.
     pub(crate) workspace: PathBuf,
+    /// The workspace the children's runs are listed under, as the
+    /// session's subagents' are: its own, even for a run in a worktree.
+    pub(crate) listed_in: PathBuf,
+    /// Who lists each child as a child job.
     pub(crate) announce: Announce,
 }
 
@@ -80,9 +84,9 @@ impl RuntimeChildren for Host {
     fn started(&self, child: RuntimeChild) -> StartedChild<'_> {
         Box::pin(async move {
             let placement = self.children.placement.clone();
-            let workspace = self.children.workspace.clone();
+            let listed_in = self.children.listed_in.clone();
             let (run, directory) = tokio::task::spawn_blocking(move || {
-                subagent::reserve_run_directory(&placement, &workspace)
+                subagent::reserve_run_directory(&placement, &listed_in)
             })
             .await
             .map_err(|error| error.to_string())?
@@ -112,6 +116,8 @@ impl Host {
         let shown_as = SessionId::new();
         let (events, followed) = mpsc::unbounded_channel();
         let prompt = task.text_content();
+        // The role a saved session would record; a child's is never saved
+        // (`Ephemeral`), so its provenance is not read.
         let role = SessionRole::Subagent {
             parent: works_for.clone(),
             parent_workspace: Some(workspace.clone()),

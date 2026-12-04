@@ -159,7 +159,7 @@ ToolName(specifier)
 | Membership | parse is open-ended (plugins/MCP may add tools); Rho checks shape, not a fixed catalog. Auto and Allow edits fail closed at spawn unless every base name is a proven no-prompt Claude built-in for that Rho approval class |
 | Examples | `Read`, `Edit`, `Glob`, `Grep`, `Bash(git *)`, `mcp__server__tool` |
 
-Base names feed the Claude `tools` session option. A specifier such as `Bash(git *)` still lists `Bash` there. Every declared entry also goes to `allowedTools`, which runs listed tools without prompting, so Auto and Allow edits run only when every declared tool is a proven no-prompt Claude built-in for that Rho approval class (read/network names such as `Read`, `Glob`, `Grep`, `WebSearch`). Write, process, specifier, unknown, plugin, and MCP names fail closed. Plan and Bypass still accept any well-shaped name. Nested Claude `Task` stays disallowed at spawn.
+Base names feed the Claude `tools` session option. A specifier such as `Bash(git *)` still lists `Bash` there. Every declared entry also goes to `allowedTools`, which runs listed tools without prompting, so Auto and Allow edits run only when every declared tool is a proven no-prompt Claude built-in for that Rho approval class (read/network names such as `Read`, `Glob`, `Grep`, `WebSearch`). Write, process, specifier, unknown, plugin, and MCP names fail closed. Plan and Bypass still accept any well-shaped name. Claude's own `Task` and `Agent` stay disallowed at spawn, except for a bare `Task` or `Agent` (no specifier) in a run a [daemon](/daemon#subagents) session delegates, which records the subagents they start; workflow agent nodes keep them off.
 
 **`runtime: antigravity`**
 

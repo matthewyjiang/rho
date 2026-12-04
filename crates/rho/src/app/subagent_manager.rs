@@ -19,7 +19,7 @@ use {
             AgentExecutor, AgentLaunchRequest, AgentRunHandle, ChildConversation, DelegatedBinding,
             LaunchWorkspace,
         },
-        runtime_children::{Announce, RecordedChildren},
+        runtime_child_host::{Announce, RecordedChildren},
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
@@ -107,9 +107,11 @@ struct RunLaunch {
     workspace: LaunchWorkspace,
     /// The workspace the run is listed in: its parent's, or its worktree.
     works_in: PathBuf,
-    /// Where the parent's subagents' runs go, which the children the run's
-    /// agent starts on its own share.
+    /// Where the parent's subagents' runs go, and the workspace they are
+    /// listed under, which the children the run's agent starts on its own
+    /// share.
     placement: subagent::RunPlacement,
+    listed_in: PathBuf,
 }
 
 impl RunLaunch {
@@ -127,6 +129,7 @@ impl RunLaunch {
             works_for: self.parent_session_id.clone(),
             placement: self.placement,
             workspace: self.works_in,
+            listed_in: self.listed_in,
             announce: Announce::Events(events),
         });
         AgentLaunchRequest {
@@ -468,6 +471,7 @@ impl SubagentManager {
             workspace,
             works_in,
             placement,
+            listed_in: cwd.to_path_buf(),
         };
         let (events, followed) = child_events(self.observer.as_ref());
         let request = launch

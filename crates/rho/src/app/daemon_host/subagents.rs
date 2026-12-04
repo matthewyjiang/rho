@@ -193,8 +193,9 @@ fn listed_workspace(workspace: PathBuf) -> PathBuf {
     crate::paths::without_verbatim_prefix(workspace)
 }
 
-/// Records the runs a session or workflow run starts as children of its
-/// job.
+/// Records the runs a session, workflow run or subagent run starts as
+/// children of its job: a subagent run's are the children its agent starts
+/// on its own.
 #[derive(Clone)]
 struct ChildJobs {
     parent: JobId,
@@ -202,6 +203,16 @@ struct ChildJobs {
     queues: Queues,
     feeds: ChildFeeds,
     stopping: CancellationToken,
+}
+
+impl ChildJobs {
+    /// The same, recording children of job `parent`.
+    fn under(&self, parent: JobId) -> Self {
+        Self {
+            parent,
+            ..self.clone()
+        }
+    }
 }
 
 impl ChildObserver for ChildJobs {
@@ -226,10 +237,7 @@ impl ChildObserver for ChildJobs {
             self.stopping.clone(),
         ));
         HostedWorkflow {
-            observer: Arc::new(Self {
-                parent: job,
-                ..self.clone()
-            }),
+            observer: Arc::new(self.under(job)),
             end,
         }
     }
@@ -286,10 +294,7 @@ impl ChildObserver for ChildJobs {
             stream: self
                 .feeds
                 .list(session.id().clone(), workspace, &record.state),
-            children: Self {
-                parent: job.clone(),
-                ..self.clone()
-            },
+            children: self.under(job.clone()),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");
@@ -328,7 +333,8 @@ fn unlisted(error: &RegisterError, parent: &JobId, run: &str, kind: &str) {
     }
 }
 
-/// A run whose session's events the daemon streams.
+/// A run whose session's events the daemon streams, and whose agent's own
+/// children it lists as the run's.
 struct Followed {
     /// What the run's child tells; `None` once the child let go of it.
     events: Option<ChildEvents>,
@@ -361,7 +367,8 @@ impl Followed {
         }
     }
 
-    /// Shows what the run's child told, with the run's `status` as it
+    /// Shows what the run's child told, or lists the child its agent
+    /// started, with the run's `status` as it
     /// stands: a stream that opens takes the title the run already has.
     fn show(&self, event: ChildEvent, status: &RunStatus) {
         match event {
