@@ -8,9 +8,9 @@ use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use rho_browser::tab::Viewport;
 use rho_protocol::{
-    self as wire, BrowserControlDriver, BrowserControlParams, BrowserDestination, BrowserInput,
-    BrowserInputParams, BrowserTabAction, BrowserViewport, BrowserViewportParams, ConnectionId,
-    ErrorCode,
+    self as wire, BrowserControlDriver, BrowserControlParams, BrowserCursor, BrowserDestination,
+    BrowserInput, BrowserInputParams, BrowserTabAction, BrowserViewport, BrowserViewportParams,
+    ConnectionId, ErrorCode,
 };
 use tempfile::TempDir;
 
@@ -45,7 +45,11 @@ struct NoTabs {
 }
 
 impl PersonTabs for NoTabs {
-    fn input(&self, tab: String, _: BrowserInput) -> BoxFuture<'_, Result<(), Refused>> {
+    fn input(
+        &self,
+        tab: String,
+        _: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move { Err(Refused::NoTab(tab)) })
     }
 

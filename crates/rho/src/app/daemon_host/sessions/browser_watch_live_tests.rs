@@ -2,6 +2,7 @@
 //! connection. Set `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `--include-ignored`.
 
+use futures_util::future::BoxFuture;
 use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
@@ -9,11 +10,12 @@ use rho_browser::tab::Tab;
 use rho_protocol::{
     self as wire,
     methods::{BrowserFrameAck, BrowserUnwatch, BrowserWatch},
-    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserFrameParams, BrowserFrames,
-    BrowserUnwatchParams, BrowserUnwatchResponse, BrowserViewport, BrowserWatchId,
-    BrowserWatchParams, BrowserWatchResponse, BuildId, Client, ClientHello, ClientInfo, DaemonInfo,
-    DaemonNotification, DaemonStatus, ErrorCode, Notifications, RestartCost, RpcError, Service,
-    SettingsService,
+    BrowserCursor, BrowserCursorParams, BrowserDestination, BrowserFrameAckParams,
+    BrowserFrameAckResponse, BrowserFrameParams, BrowserFrames, BrowserInput, BrowserModifiers,
+    BrowserMouseAction, BrowserTabAction, BrowserUnwatchParams, BrowserUnwatchResponse,
+    BrowserViewport, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, BuildId, Client,
+    ClientHello, ClientInfo, ConnectionId, DaemonInfo, DaemonNotification, DaemonStatus, ErrorCode,
+    Notifications, RestartCost, RpcError, Service, SettingsService,
 };
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -25,7 +27,8 @@ use crate::{
         pull_requests::ScriptedForge,
     },
     browser::{
-        view::{BrowserState, BrowserView, ViewTab},
+        drive::{PersonTabs, Refused},
+        view::{BrowserState, BrowserView, Driver, ViewTab},
         Browsers, SessionBrowser, VIEWPORT,
     },
 };
@@ -127,19 +130,41 @@ async fn open_tab(browser: &SessionBrowser, id: &str, url: &str) -> Tab {
     tab
 }
 
-/// The next frame `notifications` bring, if one comes within `wait`.
-async fn frame(notifications: &mut Notifications, wait: Duration) -> Option<BrowserFrameParams> {
+/// The next of `notifications` that `pick` takes, if one comes within
+/// `wait`.
+async fn next<T>(
+    notifications: &mut Notifications,
+    wait: Duration,
+    pick: impl Fn(DaemonNotification) -> Option<T>,
+) -> Option<T> {
     tokio::time::timeout(wait, async {
         loop {
             match notifications.recv().await {
-                Some(DaemonNotification::BrowserFrame(frame)) => return frame,
-                Some(_) => {}
+                Some(notification) => {
+                    if let Some(picked) = pick(notification) {
+                        return picked;
+                    }
+                }
                 None => panic!("the connection closed"),
             }
         }
     })
     .await
     .ok()
+}
+
+fn frame(notification: DaemonNotification) -> Option<BrowserFrameParams> {
+    match notification {
+        DaemonNotification::BrowserFrame(frame) => Some(frame),
+        _ => None,
+    }
+}
+
+fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
+    match notification {
+        DaemonNotification::BrowserCursor(cursor) => Some(cursor),
+        _ => None,
+    }
 }
 
 async fn until_state(view: &mut watch::Receiver<BrowserView>, state: BrowserState) {
@@ -195,14 +220,14 @@ async fn a_watch_streams_a_tab_by_its_clients_acks_while_holding_the_browser() {
         .await
         .unwrap();
     let watch = watched.watch.clone();
-    let first = frame(&mut notifications, BUDGET).await.unwrap();
-    let second = frame(&mut notifications, BUDGET).await.unwrap();
+    let first = next(&mut notifications, BUDGET, frame).await.unwrap();
+    let second = next(&mut notifications, BUDGET, frame).await.unwrap();
     // Unacked, the animation draws on but no third frame comes; by now
     // the browser has gone unused past its 500 ms unload.
-    let unacked = frame(&mut notifications, Duration::from_secs(1)).await;
+    let unacked = next(&mut notifications, Duration::from_secs(1), frame).await;
     let after_unload = view.borrow().state;
     ack(&watch, 2).await.unwrap();
-    let acked = frame(&mut notifications, BUDGET)
+    let acked = next(&mut notifications, BUDGET, frame)
         .await
         .map(|frame| frame.seq);
     client
@@ -257,6 +282,112 @@ async fn a_watch_streams_a_tab_by_its_clients_acks_while_holding_the_browser() {
             BrowserState::Running,
             Some(3),
             Some(ErrorCode::InvalidParams),
+        )
+    );
+    sessions.browsers.as_ref().unwrap().close().await;
+}
+
+/// A person's tabs whose page has a pointer cursor everywhere, which carry
+/// out nothing else.
+struct Pointing;
+
+impl PersonTabs for Pointing {
+    fn input(
+        &self,
+        _: String,
+        _: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
+        Box::pin(async { Ok(Some(BrowserCursor::Pointer)) })
+    }
+
+    fn navigate(&self, tab: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
+        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    }
+
+    fn tab(&self, _: BrowserTabAction) -> BoxFuture<'_, Result<Option<String>, Refused>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn fit(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn follow(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+// Covers: while a person drives, a client watching the tab under their
+// pointer gets the page's cursor after their input, over its connection,
+// a watch of the tab that starts later gets it at once, and a watch of
+// another tab gets none. Otherwise the client never learns the cursor to
+// show over the frame, a second window shows none until the pointer moves
+// again, or a tab shows the cursor of the pointer over another.
+// Owner: daemon browser watches
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_watch_sends_the_cursor_under_the_persons_pointer() {
+    let executable = std::env::var("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!("[browser]\nexecutable = {executable:?}\n"),
+    )
+    .unwrap();
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let browser =
+        Browsers::session(sessions.browsers.as_ref(), &rho_sdk::SessionId::new()).unwrap();
+    let tabs: Arc<dyn PersonTabs> = Arc::new(Pointing);
+    browser.drive_with(Arc::downgrade(&tabs));
+    let loaded = load_browsing(&sessions, &root, browser.clone()).await;
+    let session = wire::SessionId::new(loaded.id.to_string());
+    let (client, mut notifications) = connect(&sessions).await;
+    let watch = |tab: &str| {
+        let params = BrowserWatchParams::new(session.clone(), tab, 800, 900);
+        let client = &client;
+        async move { client.request::<BrowserWatch>(&params).await.unwrap().watch }
+    };
+
+    let _tab = open_tab(&browser, "tab-1", ANIMATED).await;
+    let _other = open_tab(&browser, "tab-2", ANIMATED).await;
+    let first = watch("tab-1").await;
+    let _elsewhere = watch("tab-2").await;
+    browser.control(Driver::Person, ConnectionId::new(1));
+    let moved = BrowserInput::Mouse {
+        action: BrowserMouseAction::Moved,
+        x: 10.0,
+        y: 10.0,
+        button: None,
+        clicks: 0,
+        modifiers: BrowserModifiers::NONE,
+    };
+    browser.person_input("tab-1".into(), moved).await.unwrap();
+    let pointed = next(&mut notifications, BUDGET, cursor).await;
+    let second = watch("tab-1").await;
+    // Every cursor up to the late watch's.
+    let mut late = Vec::new();
+    while let Some(sent) = next(&mut notifications, BUDGET, cursor).await {
+        let done = sent.watch == second;
+        late.push(sent);
+        if done {
+            break;
+        }
+    }
+
+    assert_eq!(
+        (pointed, late),
+        (
+            Some(BrowserCursorParams::new(first, BrowserCursor::Pointer)),
+            vec![BrowserCursorParams::new(second, BrowserCursor::Pointer)],
         )
     );
     sessions.browsers.as_ref().unwrap().close().await;

@@ -10,11 +10,11 @@
 use super::config::BrowserConfig;
 use super::drive::{PersonTabs, Refused};
 use super::view::{BrowserState, BrowserView, Driver};
-use super::watch::Watches;
+use super::watch::{Pointer, Watches};
 use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
 use moves::Moves;
-use rho_browser::cdp::BrowserContextId;
+use rho_browser::cdp::{BrowserContextId, TargetId};
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::tab::Viewport;
@@ -91,6 +91,7 @@ impl Browsers {
             person_tabs: Arc::default(),
             following: Arc::default(),
             moves: Arc::default(),
+            pointer: Arc::new(watch::Sender::new(None)),
         })
     }
 
@@ -175,6 +176,10 @@ pub(crate) struct SessionBrowser {
     following: Arc<AtomicBool>,
     /// A person's input on its way to the tabs, their moves merged.
     moves: Arc<Moves>,
+    /// The page's cursor under the person's pointer, which the watches of
+    /// its tab send: none until the person's mouse or wheel input of their
+    /// turn to drive, so every turn sends its first cursor.
+    pointer: Arc<watch::Sender<Option<Pointer>>>,
 }
 
 /// The person in control of a session's browser, and how often one took
@@ -414,13 +419,21 @@ impl SessionBrowser {
             }
         }
         let sized_for = control.person_viewport.unwrap_or(VIEWPORT);
-        self.show(|view| view.driver = driver);
+        self.show_driver(driver);
         drop(control);
         if driver == Driver::Person {
             self.follow_person();
         }
         self.fit_tabs();
         sized_for
+    }
+
+    /// Shows `driver` driving, under the control lock: each turn starts
+    /// with no cursor, so a watch shows none of the last turn's and the
+    /// first of this one goes out.
+    fn show_driver(&self, driver: Driver) {
+        self.show(|view| view.driver = driver);
+        self.pointer.send_replace(None);
     }
 
     /// Has the browser tools fit the tabs to [`Self::viewport`], without
@@ -459,10 +472,17 @@ impl SessionBrowser {
         if control.person == Some(connection) {
             control.person = None;
             control.person_viewport = None;
-            self.show(|view| view.driver = Driver::Agent);
+            self.show_driver(Driver::Agent);
             drop(control);
             self.fit_tabs();
         }
+    }
+
+    /// The browser's target of tab `id`, if the session's view lists it.
+    pub(super) fn target_of(&self, id: &str) -> Option<TargetId> {
+        let view = self.view.borrow();
+        let tab = view.tabs.iter().find(|tab| tab.id == id)?;
+        Some(tab.target.clone())
     }
 
     /// Waits until the agent drives the browser. A person may take it over
@@ -496,20 +516,19 @@ impl SessionBrowser {
         tab: &str,
         fit: Fit,
     ) -> Result<(BrowserWatchResponse, BrowserFrames), WatchRefused> {
-        let target = self
-            .view
-            .borrow()
-            .tabs
-            .iter()
-            .find(|shown| shown.id == tab)
-            .map(|shown| shown.target.clone())
-            .ok_or(WatchRefused::NoTab)?;
+        let target = self.target_of(tab).ok_or(WatchRefused::NoTab)?;
         // A watch never starts the browser: one that closed since the view
         // listed the tab took the tab along.
         let context = self.running_context().await.ok_or(WatchRefused::NoTab)?;
         self.browsers
             .watches
-            .start(context, &target, fit, self.viewport())
+            .start(
+                context,
+                &target,
+                fit,
+                self.viewport(),
+                self.pointer.subscribe(),
+            )
             .await
             .map_err(|error| WatchRefused::Browser(error.to_string()))
     }

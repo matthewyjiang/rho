@@ -4,7 +4,7 @@
 //! is one the agent's tools can use once it drives again.
 
 use futures_util::future::BoxFuture;
-use rho_protocol::{BrowserDestination, BrowserInput, BrowserTabAction};
+use rho_protocol::{BrowserCursor, BrowserDestination, BrowserInput, BrowserTabAction};
 
 /// A person's actions on a session's tabs. The session's tool set
 /// implements it on the tabs it keeps and registers it with the session's
@@ -12,8 +12,13 @@ use rho_protocol::{BrowserDestination, BrowserInput, BrowserTabAction};
 /// the agent, which waits while a person drives, and leaves the session's
 /// [`super::view::BrowserView`] showing its tabs as they are after it.
 pub(crate) trait PersonTabs: Send + Sync {
-    /// Sends `input` to tab `tab`.
-    fn input(&self, tab: String, input: BrowserInput) -> BoxFuture<'_, Result<(), Refused>>;
+    /// Sends `input` to tab `tab`, answering the page's cursor under the
+    /// pointer after mouse and wheel input, if the page could say.
+    fn input(
+        &self,
+        tab: String,
+        input: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>>;
 
     /// Starts tab `tab` loading `to`, answering once it has started.
     fn navigate(&self, tab: String, to: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>>;

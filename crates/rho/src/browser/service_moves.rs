@@ -12,10 +12,13 @@
 //! input sends the move still waiting first, so a press lands where the
 //! pointer last went and nothing else changes order. A merged move that
 //! fails, its tab closed meanwhile, goes unreported: it was answered.
+//! The page's cursor after each mouse input goes to the watches of its
+//! tab ([`SessionBrowser::point`]).
 
 use super::{lock, SessionBrowser};
 use crate::browser::drive::{PersonTabs, Refused};
-use rho_protocol::{BrowserInput, BrowserMouseAction};
+use crate::browser::watch::Pointer;
+use rho_protocol::{BrowserCursor, BrowserInput, BrowserMouseAction};
 use std::sync::Mutex;
 
 /// The session's merged moves: the one waiting, and one input at a time
@@ -56,6 +59,7 @@ impl SessionBrowser {
         input: BrowserInput,
     ) -> Result<(), Refused> {
         let tabs = self.driven_by_person()?;
+        let takeover = self.takeovers();
         let sent = if is_move(&input) {
             if !self.shows_tab(&tab) {
                 return Err(Refused::NoTab(tab));
@@ -63,7 +67,7 @@ impl SessionBrowser {
             self.merge_move(WaitingMove {
                 tab,
                 input,
-                takeover: self.takeovers(),
+                takeover,
             });
             Ok(())
         } else {
@@ -72,7 +76,7 @@ impl SessionBrowser {
             if let Some(waiting) = waiting {
                 self.send_move(tabs.as_ref(), waiting).await;
             }
-            tabs.input(tab, input).await
+            self.send(tabs.as_ref(), tab, input, takeover).await
         };
         self.follow_person();
         sent
@@ -113,9 +117,48 @@ impl SessionBrowser {
         if waiting.takeover != self.takeovers() {
             return;
         }
-        if let Err(refused) = tabs.input(waiting.tab, waiting.input).await {
+        let sent = self
+            .send(tabs, waiting.tab, waiting.input, waiting.takeover)
+            .await;
+        if let Err(refused) = sent {
             tracing::debug!(?refused, "a person's mouse move did not reach the tab");
         }
+    }
+
+    /// Sends `input`, which came in takeover `takeover`, to tab `tab`, then
+    /// points the tab's watches at the page's cursor there.
+    async fn send(
+        &self,
+        tabs: &dyn PersonTabs,
+        tab: String,
+        input: BrowserInput,
+        takeover: u64,
+    ) -> Result<(), Refused> {
+        if let Some(cursor) = tabs.input(tab.clone(), input).await? {
+            self.point(&tab, takeover, cursor);
+        }
+        Ok(())
+    }
+
+    /// Points the watches of tab `tab` at `cursor`, unless the person of
+    /// takeover `takeover` no longer drives. A cursor equal to the
+    /// session's pointer wakes no watch.
+    fn point(&self, tab: &str, takeover: u64, cursor: BrowserCursor) {
+        // Held across the check and the send, so a hand-over's reset never
+        // lands between them to be overwritten by a cursor of its turn.
+        let control = lock(&self.control);
+        if control.person.is_none() || control.takeovers != takeover {
+            return;
+        }
+        let Some(target) = self.target_of(tab) else {
+            return;
+        };
+        let next = Some(Pointer { target, cursor });
+        self.pointer.send_if_modified(|pointer| {
+            let changed = *pointer != next;
+            *pointer = next;
+            changed
+        });
     }
 }
 

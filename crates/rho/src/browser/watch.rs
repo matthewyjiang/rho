@@ -6,6 +6,9 @@
 //! while anyone watches, as it does while a browser call runs. It ends when
 //! its client unwatches or leaves, when the tab closes, or when the browser
 //! goes away.
+//!
+//! While a person drives, each watch of the tab under their pointer also
+//! sends the page's cursor there, as the session's [`Pointer`] changes.
 
 use super::wire_viewport;
 use rho_browser::cdp::TargetId;
@@ -14,8 +17,8 @@ use rho_browser::screencast::{Fit, Frame, FrameAck, Screencast};
 use rho_browser::tab::Viewport;
 use rho_browser::CdpError;
 use rho_protocol::{
-    browser_frames, BrowserFrameParams, BrowserFrameSender, BrowserFrames, BrowserWatchId,
-    BrowserWatchParams, BrowserWatchResponse, FrameRefused,
+    browser_frames, BrowserCursor, BrowserCursorParams, BrowserFrameParams, BrowserFrameSender,
+    BrowserFrames, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, FrameRefused,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,6 +33,13 @@ const FRAME_QUALITY: u8 = 60;
 /// How many frames a watch sends ahead of its client's acks.
 const IN_FLIGHT: u64 = BrowserWatchParams::FRAMES_IN_FLIGHT as u64;
 
+/// The page's cursor under a person's pointer, and the tab it is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pointer {
+    pub(crate) target: TargetId,
+    pub(crate) cursor: BrowserCursor,
+}
+
 /// The daemon's watches, by id. Each running watch keeps the sender of
 /// the last frame its client acked; dropping the sender ends the watch.
 #[derive(Default)]
@@ -39,13 +49,15 @@ pub(crate) struct Watches {
 
 impl Watches {
     /// Starts watching tab `target` of `context`, its frames scaled to
-    /// `fit`, which renders at `viewport` as the watch starts.
+    /// `fit`, which renders at `viewport` as the watch starts, and the
+    /// cursor of the session's `pointer` over it.
     pub(crate) async fn start(
         &self,
         context: Context,
         target: &TargetId,
         fit: Fit,
         viewport: Viewport,
+        pointer: watch::Receiver<Option<Pointer>>,
     ) -> Result<(BrowserWatchResponse, BrowserFrames), CdpError> {
         let screencast =
             Screencast::start(context.connection(), target, fit, FRAME_QUALITY).await?;
@@ -55,9 +67,11 @@ impl Watches {
         let (sender, frames) = browser_frames();
         let watch = Watch {
             id: id.clone(),
+            target: target.clone(),
             screencast,
             sender,
             acks,
+            pointer,
             _context: context,
         };
         tokio::spawn(watch.run(Arc::clone(&self.acks)));
@@ -92,9 +106,11 @@ impl Watches {
 /// One running watch.
 struct Watch {
     id: BrowserWatchId,
+    target: TargetId,
     screencast: Screencast,
     sender: BrowserFrameSender,
     acks: watch::Receiver<u64>,
+    pointer: watch::Receiver<Option<Pointer>>,
     /// Keeps the browser open while the watch runs.
     _context: Context,
 }
@@ -104,6 +120,8 @@ impl Watch {
     /// forgets the watch.
     async fn run(mut self, watches: Arc<Mutex<HashMap<BrowserWatchId, watch::Sender<u64>>>>) {
         let mut pacer = Pacer::default();
+        // A watch that starts under the pointer shows its cursor at once.
+        self.point();
         loop {
             let steps = tokio::select! {
                 frame = self.screencast.next() => match frame {
@@ -119,6 +137,13 @@ impl Watch {
                     // Unwatched.
                     Err(_) => break,
                 },
+                // Off once the session is gone; the frames go on. The same
+            // cursor goes again only when the pointer came back from
+            // another tab, which costs the client nothing.
+                Ok(()) = self.pointer.changed() => {
+                    self.point();
+                    continue;
+                }
                 () = self.sender.closed() => break,
             };
             if !self.take(steps).await {
@@ -130,6 +155,16 @@ impl Watch {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
         self.screencast.stop().await;
+    }
+
+    /// Sends the cursor of the session's pointer, if it is over this
+    /// watch's tab.
+    fn point(&mut self) {
+        let pointer = self.pointer.borrow_and_update().clone();
+        if let Some(pointer) = pointer.filter(|pointer| pointer.target == self.target) {
+            self.sender
+                .send_cursor(BrowserCursorParams::new(self.id.clone(), pointer.cursor));
+        }
     }
 
     /// Takes `steps`, returning whether the watch goes on.

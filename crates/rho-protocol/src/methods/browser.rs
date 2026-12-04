@@ -48,8 +48,8 @@ pub const BROWSER_FRAME: &str = "rho/browser/frame";
 /// The pointer's cursor over a watched tab, while a person drives: the
 /// page's CSS `cursor` under the pointer, which the client shows over the
 /// frame. The daemon works it out from the page after the person's mouse
-/// and wheel input, frame or not (a link without hover styles redraws
-/// nothing), so it approximates a browser's own: see [`BrowserCursor`]. It
+/// input, frame or not (a link without hover styles redraws nothing), so
+/// it approximates a browser's own: see [`BrowserCursor`]. It
 /// goes outside the frames' pacing, with no ack. The page has one pointer,
 /// so every watch of the tab gets the cursor under whichever client's
 /// pointer moved last. A client shows its default cursor before the first
@@ -463,8 +463,8 @@ impl BrowserCursorParams {
 /// A CSS `cursor` keyword, as the page under the pointer computes it. The
 /// daemon resolves `auto` as a browser does for the common cases, `text`
 /// over text and editable fields and `default` elsewhere, and an image
-/// cursor (`url(...)`) to the keyword it falls back to. Under an iframe
-/// from another origin, it is the iframe's own `cursor`.
+/// cursor (`url(...)`) to the keyword it falls back to. Under an iframe,
+/// it is the iframe's own `cursor`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
