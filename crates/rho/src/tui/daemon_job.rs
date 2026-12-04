@@ -7,19 +7,18 @@ use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, J
 use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
 use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
 
-/// The run `job` follows when a parent delegated it, to open read-only in
-/// place. Only a delegated subagent keeps a run of its own: a workflow
-/// node's job names its node, and a started session is followed instead.
-pub(super) fn delegated_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
+/// The run of its own `job` follows, to open read-only in place: a
+/// delegated subagent's, or one its parent's agent runtime started. A
+/// workflow node's job names its node, and a started session is followed
+/// instead.
+pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
     let child = job.child.as_ref()?;
     match child.role {
-        ChildRole::Delegated => Some(SubagentAttachTarget {
+        ChildRole::Delegated | ChildRole::Runtime => Some(SubagentAttachTarget {
             run_id: job.run.clone()?,
             agent_id: child.agent.clone().unwrap_or_else(|| "agent".into()),
         }),
-        ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Runtime | ChildRole::Unknown => {
-            None
-        }
+        ChildRole::Started | ChildRole::WorkflowNode | ChildRole::Unknown => None,
         // `ChildRole` is non-exhaustive.
         _ => None,
     }

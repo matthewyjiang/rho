@@ -1,0 +1,146 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "mode",
+        "name": "mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "default"
+          },
+          {
+            "value": "plan",
+            "name": "plan"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "bypassPermissions"
+          }
+        ]
+      }
+    ],
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "subagent_update",
+            "sessionId": "child-1",
+            "title": "Reply pong",
+            "description": "general-purpose",
+            "capabilities": {
+              "cancel": {}
+            },
+            "state": {
+              "state": "running",
+              "background": []
+            }
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "running",
+            "background": []
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "session_message",
+            "messageId": "toolu_1",
+            "senderSessionId": "scripted-session",
+            "recipientSessionId": "child-1",
+            "content": [
+              {
+                "type": "text",
+                "text": "Reply with only the word: pong"
+              }
+            ]
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m",
+            "content": {
+              "type": "text",
+              "text": "pong"
+            }
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "subagent_update",
+            "sessionId": "child-1",
+            "title": "Reply pong",
+            "description": "general-purpose",
+            "capabilities": {
+              "cancel": {}
+            },
+            "state": {
+              "state": "idle",
+              "stopReason": "end_turn",
+              "background": []
+            }
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "end_turn",
+            "background": []
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "session_message",
+            "messageId": "toolu_1:reply",
+            "senderSessionId": "child-1",
+            "recipientSessionId": "scripted-session",
+            "content": [
+              {
+                "type": "text",
+                "text": "pong"
+              }
+            ]
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-child-said-pong"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

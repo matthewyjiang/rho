@@ -32,7 +32,7 @@ use rho_protocol::{
 use super::{
     agent_rail::{ChildTarget, SubagentAttachTarget},
     approval::ApprovalPrompt,
-    daemon_job::{delegated_run, waits_on, ChildAgent, Waits},
+    daemon_job::{child_run, waits_on, ChildAgent, Waits},
     daemon_launch::DaemonLaunch,
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
@@ -284,12 +284,12 @@ impl JobsView {
     /// The subagent run the selected job follows, which attaching opens
     /// read-only, as the agent rail and `/attach` do.
     fn selected_run(&self) -> Option<SubagentAttachTarget> {
-        self.selected_job().and_then(delegated_run)
+        self.selected_job().and_then(child_run)
     }
 
     /// The session a message, a cancel, or an attach for the selected job
     /// goes to: the job's own, or for a run, the session that started it.
-    /// Enter opens a delegated run itself (see `selected_run`).
+    /// Enter opens a subagent's run itself (see `selected_run`).
     fn session_of_selected(&self) -> Option<&SessionId> {
         let jobs = self.jobs.as_ref()?;
         let mut job = self.selected_job()?;

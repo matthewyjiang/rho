@@ -157,7 +157,7 @@ Everything Claude-specific travels in `session/new` `_meta`:
 | `systemPrompt` | For a delegated run, the agent definition body plus the delegated-child communication contract; for a daemon session, the instructions Rho adds for the session, always as `{ "append": ... }` and only when the session starts ([later changes](/daemon#external-agent-sessions) go ahead of the next prompt). `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
 | `claudeCode.options.tools` | Built-in allowlist: the base Claude tool names from `tools:`. A specifier such as `Bash(git *)` still lists `Bash`. An empty list still restricts, so ambient tools are not inherited |
 | `claudeCode.options.allowedTools` | Every declared entry from `tools:` (bare names such as `Read` and patterns such as `Bash(git *)`); these run without asking. `Task` and `Agent` are never listed |
-| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho |
+| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho. A [daemon session](/daemon#subagents) on an adapter that speaks ACP v2 is the exception: there `tools` lists `Task` and `Agent` instead and this is unset, since the daemon shows each subagent Claude starts as a job of its own |
 | `claudeCode.options.settingSources` | From the [permission mode](#permission-modes) |
 | `claudeCode.options.strictMcpConfig` | `true`: MCP servers only from what the session passes |
 | `claudeCode.options.maxTurns` | Exact configured step/turn cap from the bound launch data |
