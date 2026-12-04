@@ -163,18 +163,6 @@ impl StartedSessions {
         }
     }
 
-    /// The record this choice saves as, which [`Self::read`] reads back:
-    /// `None` when nothing is chosen, or for a file that did not read.
-    pub(crate) fn record(&self) -> Option<String> {
-        match self {
-            Self::Chosen(defaults) if *defaults == StartedSessionDefaults::default() => None,
-            Self::Chosen(defaults) => {
-                Some(serde_json::to_string(defaults).expect("the choice holds only plain values"))
-            }
-            Self::Unreadable(record) => record.clone(),
-        }
-    }
-
     /// `snapshot` with this choice in its metadata. Nothing chosen writes
     /// no record where the snapshot has none, and an empty one where it
     /// has one, as a reopened session's snapshot does, so a cleared choice

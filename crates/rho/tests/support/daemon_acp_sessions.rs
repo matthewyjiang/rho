@@ -1177,7 +1177,8 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
 // Covers: a Claude Code session that a person's choice opened keeps a copy
 // of that choice, so a session it starts, as its served `sessions` tool
 // does by naming it as the parent, opens on the chosen runtime, model and
-// mode too, also after a daemon restart, from the copy its folder keeps.
+// mode too, also after a daemon restart, from the copy its folder keeps,
+// whether the session is loaded again or not.
 // Owner: daemon sessions other sessions start (acp_turns/started.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_session_hands_its_choice_to_the_sessions_it_starts() {
@@ -1215,12 +1216,17 @@ async fn a_claude_session_hands_its_choice_to_the_sessions_it_starts() {
     daemon.wait().unwrap();
     let client = sandbox.start_daemon("tool-call").await;
     let (_, model, mode) = open_started(&sandbox, &client, &environment, &on_claude).await;
-    let reopened = (model, mode);
+    let unloaded = (model, mode);
+    // As its agent would, during a turn of the session reopened.
+    prompt(&client, &on_claude, "Hello", &environment).await;
+    settled_job(&sandbox, &client, &on_claude).await;
+    let (_, model, mode) = open_started(&sandbox, &client, &environment, &on_claude).await;
+    let reloaded = (model, mode);
 
     let chosen = (opus, PermissionMode::Plan);
     assert_eq!(
-        (loaded, reopened),
-        (chosen.clone(), chosen),
+        (loaded, unloaded, reloaded),
+        (chosen.clone(), chosen.clone(), chosen),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

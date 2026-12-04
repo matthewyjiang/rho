@@ -1,0 +1,61 @@
+use pretty_assertions::assert_eq;
+
+use crate::permission::PermissionMode;
+
+use super::{read, write, STARTED_SESSIONS_FILE};
+use crate::{
+    agent::AgentRuntime,
+    app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions},
+};
+
+/// What a session folder holds before it is read.
+#[derive(Debug)]
+enum Folder<'a> {
+    Saved(&'a StartedSessionDefaults),
+    Empty,
+    Holds(&'a str),
+    NotAFile,
+}
+
+// Covers: what an agent session's folder keeps for the sessions it starts
+// reads back as the choice it saved, nothing chosen without the file, and
+// refuses every session started under it when the file does not read, as
+// a newer rho's record or a path that is no file.
+// Owner: acp_turns/started.rs.
+#[test]
+fn a_folder_reads_back_its_choice_and_fails_closed() {
+    let chosen = StartedSessionDefaults {
+        permission_mode: Some(StartedMode::Known(PermissionMode::Plan)),
+        runtime: AgentRuntime::ClaudeCli,
+        model: None,
+    };
+    let newer = r#"{"permission_mode":"plan","x":1}"#;
+    let cases = [
+        (
+            Folder::Saved(&chosen),
+            StartedSessions::Chosen(chosen.clone()),
+        ),
+        (Folder::Empty, StartedSessions::default()),
+        (
+            Folder::Holds(newer),
+            StartedSessions::Unreadable(Some(newer.to_owned())),
+        ),
+        (Folder::NotAFile, StartedSessions::Unreadable(None)),
+    ];
+    let mut read_back = Vec::new();
+    let mut expected = Vec::new();
+    for (folder, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(STARTED_SESSIONS_FILE);
+        match folder {
+            Folder::Saved(chosen) => write(dir.path(), chosen).unwrap(),
+            Folder::Empty => {}
+            Folder::Holds(record) => std::fs::write(&file, record).unwrap(),
+            Folder::NotAFile => std::fs::create_dir(&file).unwrap(),
+        }
+        read_back.push((format!("{folder:?}"), read(dir.path())));
+        expected.push((format!("{folder:?}"), want));
+    }
+
+    assert_eq!(read_back, expected);
+}

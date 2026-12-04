@@ -57,7 +57,9 @@ use crate::{
         daemon_host::{jobs::JobRecord, wire::state_event},
         prompt_content::Prompt,
         session_events::{external_options, runtime_model, ExternalEvents},
-        session_runtime::{first_user_message, StartedSessions, TitleJob, TitleState},
+        session_runtime::{
+            first_user_message, StartedSessionDefaults, StartedSessions, TitleJob, TitleState,
+        },
         title_agent::TitleRequest,
     },
     cli_runtime::{status_sink::RunObserver, CliPrompt},
@@ -345,11 +347,14 @@ impl AcpTurns {
         self.keep(next)
     }
 
-    /// Opens the sessions this session starts with `started`, a copy of the
+    /// Opens the sessions this session starts with `chosen`, a copy of the
     /// choice that applied to it as it opened, saved in its folder first.
-    pub(super) fn keep_started_sessions(&mut self, started: StartedSessions) -> anyhow::Result<()> {
-        started::write(&self.artifacts, &started)?;
-        self.started_sessions = started;
+    pub(super) fn keep_started_sessions(
+        &mut self,
+        chosen: StartedSessionDefaults,
+    ) -> anyhow::Result<()> {
+        started::write(&self.artifacts, &chosen)?;
+        self.started_sessions = StartedSessions::Chosen(chosen);
         Ok(())
     }
 

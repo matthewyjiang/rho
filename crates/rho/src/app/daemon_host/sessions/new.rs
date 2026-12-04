@@ -49,11 +49,8 @@ use super::{
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
-    app::{
-        daemon_host::{runtimes, wire::session_to_wire},
-        session_runtime::StartedSessions,
-    },
-    session::{Session as StoredSession, SessionEngine, SessionTarget},
+    app::daemon_host::{runtimes, wire::session_to_wire},
+    session::{Session as StoredSession, SessionTarget},
 };
 
 /// The agent a new session on `runtime` runs as, given the `agent` its
@@ -380,13 +377,7 @@ impl Sessions {
                     None => return Ok(None),
                 },
             };
-            // A session an agent runs keeps its copy in its folder.
-            match StoredSession::engine_by_id(&cwd, id.as_str())? {
-                Some(SessionEngine::AcpSession { artifacts, .. }) => Ok(Some(
-                    acp_turns::started::read(&artifacts.directory(&crate::paths::rho_dir()?)),
-                )),
-                _ => StartedSessions::saved_by_id(&cwd, id.as_str()).map(Some),
-            }
+            acp_turns::started::saved_by_id(&cwd, id.as_str()).map(Some)
         })
         .await?;
         Ok(saved
