@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.1.0...rho-browser-v0.2.0) (2026-12-04)
+
+
+### Features
+
+* **browser:** render a person's tabs at the size they view them ([#2228](https://github.com/matthewyjiang/rho/issues/2228)) ([f64b316](https://github.com/matthewyjiang/rho/commit/f64b316e9eaae58a26edc2fd3916a160a050eb09))
+
 ## 0.1.0 (2026-12-03)
 
 

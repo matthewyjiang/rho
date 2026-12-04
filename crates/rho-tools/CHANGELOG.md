@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.9.1...rho-agent-tools-v2.10.0) (2026-12-04)
+
+
+### Features
+
+* **protocol:** let a person's client size the browser it drives ([#2226](https://github.com/matthewyjiang/rho/issues/2226)) ([4c177be](https://github.com/matthewyjiang/rho/commit/4c177bedc19c5488f66012eb5f16439acec7cbfe))
+
 ## [2.9.1](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.9.0...rho-agent-tools-v2.9.1) (2026-12-03)
 
 

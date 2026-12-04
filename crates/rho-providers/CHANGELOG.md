@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.7.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.6.0...rho-providers-v3.7.0) (2026-12-04)
+
+
+### Features
+
+* **daemon:** steer a running turn with pasted images and files ([#2271](https://github.com/matthewyjiang/rho/issues/2271)) ([4871731](https://github.com/matthewyjiang/rho/commit/48717316801c97ea027617b39c9d109b5236ee23))
+
+
+### Bug Fixes
+
+* **credentials:** never prompt to unlock the OS keyring on reads ([#2255](https://github.com/matthewyjiang/rho/issues/2255)) ([c872281](https://github.com/matthewyjiang/rho/commit/c872281036e2bd45d624ed4d44a6a81cb57391c1))
+* **credentials:** read a secret another process replaces mid-read as the new one ([#2269](https://github.com/matthewyjiang/rho/issues/2269)) ([562ef07](https://github.com/matthewyjiang/rho/commit/562ef07ae30fe3fc5c6b17de239d4db523da8e9d))
+* **daemon:** title started sessions and subagents by their prompt's plain first line ([#2270](https://github.com/matthewyjiang/rho/issues/2270)) ([2e7ab47](https://github.com/matthewyjiang/rho/commit/2e7ab47522eb52e328c5b161787fa9f8b29bf309))
+
 ## [3.6.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.5.0...rho-providers-v3.6.0) (2026-12-03)
 
 
