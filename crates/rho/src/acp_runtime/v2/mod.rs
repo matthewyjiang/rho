@@ -19,6 +19,7 @@
 
 mod ask_bridge;
 mod background;
+mod children;
 mod inbound;
 mod options;
 mod setup;
@@ -85,6 +86,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        runtime_children,
         adapter,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -222,7 +224,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work, cwd, runtime_children };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
             turns::run(&session, &policy, context, incoming)
                 .await

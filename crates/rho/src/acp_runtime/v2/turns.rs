@@ -5,8 +5,9 @@
 //! The prompt response only says the agent took the prompt. Work starts
 //! with the session's `running` (or `requires_action`) state and ends with
 //! its next `idle`; an `idle` before any work since the prompt, such as the
-//! snapshot a session sends as it sets up, ends nothing. Updates of other
-//! sessions, such as the agent's own subagents, are not followed here.
+//! snapshot a session sends as it sets up, ends nothing. The agent's own
+//! subagents work under sessions of their own, which their runs record
+//! ([`Children`]), and end nothing of the root's turn.
 //!
 //! The agent's answers to prompts are read in order with its updates
 //! ([`Inbound`]), so a turn knows which `idle` came before an answer.
@@ -29,6 +30,7 @@
 use super::{
     ask_bridge::{self, AgentAsk},
     background::Background,
+    children::Children,
     setup,
     tool_calls::ToolCalls,
     updates,
@@ -44,6 +46,7 @@ use crate::acp_runtime::{
     handshake::error,
     person::Person,
     policy::AcpAgentPolicy,
+    runtime_children::RuntimeChildren,
     turn::TurnClassification,
 };
 use crate::cli_runtime::{
@@ -119,6 +122,10 @@ pub(super) struct Turns<'a> {
     /// attends the run.
     pub(super) person: Option<&'a Person>,
     pub(super) background_work: BackgroundWork,
+    /// Where the run works, as its children do.
+    pub(super) cwd: &'a std::path::Path,
+    /// Who records the agent's own children, if anyone does.
+    pub(super) runtime_children: Option<&'a dyn RuntimeChildren>,
 }
 
 /// The channels the connection's handlers feed a session's turns.
@@ -128,11 +135,26 @@ pub(super) struct Incoming<'a> {
     pub(super) events: &'a mut mpsc::UnboundedReceiver<AgentEvent>,
 }
 
+/// Runs the session's turns until the run ends; the runs of the agent's
+/// children still working end with it.
 pub(super) async fn run<P: AcpAgentPolicy>(
     session: &ActiveSession<Agent>,
     policy: &Mutex<P>,
     context: Turns<'_>,
     incoming: Incoming<'_>,
+) -> Result<DriverOutcome, Error> {
+    let mut children = Children::new(context.runtime_children, context.cwd);
+    let outcome = drive(session, policy, context, incoming, &mut children).await;
+    children.end().await;
+    outcome
+}
+
+async fn drive<P: AcpAgentPolicy>(
+    session: &ActiveSession<Agent>,
+    policy: &Mutex<P>,
+    context: Turns<'_>,
+    incoming: Incoming<'_>,
+    children: &mut Children<'_>,
 ) -> Result<DriverOutcome, Error> {
     let Turns {
         prompt,
@@ -144,6 +166,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         served,
         person,
         background_work,
+        cwd: _,
+        runtime_children: _,
     } = context;
     let Incoming {
         updates,
@@ -278,6 +302,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                 };
                 if notification.session_id.to_string() != session_id {
+                    children.update(notification).await;
                     continue;
                 }
                 // What a served call drew goes first, as on v1.
@@ -308,6 +333,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                             }
                             AfterIdle::End => return Ok(DriverOutcome::ended(TurnClassification::Success, renderer, session_id)),
                         }
+                        continue;
+                    }
+                    v2::SessionUpdate::SubagentUpdate(update) => {
+                        children.announced(update).await;
+                        continue;
+                    }
+                    v2::SessionUpdate::SessionMessage(message) => {
+                        children.messaged(&message, &session_id);
                         continue;
                     }
                     v2::SessionUpdate::ConfigOptionUpdate(update) => {

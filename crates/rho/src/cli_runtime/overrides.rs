@@ -47,6 +47,10 @@ pub(crate) struct CliSessionOverrides {
     /// What the run does with work its agent leaves running after the
     /// prompted turn, where the agent reports it (ACP v2).
     pub(crate) background_work: BackgroundWork,
+    /// Who records the children the run's agent starts on its own, when
+    /// its host shows them ([`crate::acp_runtime::runtime_children`]).
+    pub(crate) runtime_children:
+        Option<std::sync::Arc<dyn crate::acp_runtime::runtime_children::RuntimeChildren>>,
 }
 
 /// What a run does with work its agent leaves running after the prompted

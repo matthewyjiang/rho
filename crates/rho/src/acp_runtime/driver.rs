@@ -133,6 +133,8 @@ pub(super) struct DriverContext<'a> {
     pub(super) prompt_results: &'a mut Option<ParentMessage>,
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
+    /// Who records the children the agent starts on its own (v2 only).
+    pub(super) runtime_children: Option<&'a dyn super::runtime_children::RuntimeChildren>,
     /// Where to tell what the agent's `initialize` said; `None` for an
     /// agent that is no executable, as a test's channel.
     pub(super) adapter: Option<super::adapters::Adapter<'a>>,
@@ -158,6 +160,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         person,
         prompt_results,
         background_work,
+        // A v1 agent reports no children of its own.
+        runtime_children: _,
         adapter,
     } = context;
     let attendance = Attendance::of(person);
@@ -248,7 +252,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, response.set_up(), &policy).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, /* initialized already */ adapter: None }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
