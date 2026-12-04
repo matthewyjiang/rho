@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams},
     server_codec::{decode_params, encode_result, unsupported},
+    server_host_forge::{ForgeCall, ForgeService},
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     ConnectionId, ErrorCode, RpcError,
@@ -198,6 +199,12 @@ pub trait HostService: Send + Sync {
         let _ = (caller, params);
         unsupported(DAEMON_UPDATE_RESULT)
     }
+
+    /// What answers `rho/forge/*`. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn forge(&self) -> &impl ForgeService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -210,6 +217,8 @@ impl FsService for NoHost {}
 
 impl GitService for NoHost {}
 
+impl ForgeService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     Info(HostInfoParams),
@@ -219,6 +228,7 @@ pub(crate) enum HostCall {
     UpdateResult(DaemonUpdateResultParams),
     Fs(FsCall),
     Git(GitCall),
+    Forge(ForgeCall),
 }
 
 impl HostCall {
@@ -234,9 +244,14 @@ impl HostCall {
     /// ungated.
     pub(crate) fn handles(method: &str) -> bool {
         Self::ELSEWHERE.contains(&method)
-            || [Self::PREFIX, FsCall::PREFIX, GitCall::PREFIX]
-                .iter()
-                .any(|prefix| method.starts_with(prefix))
+            || [
+                Self::PREFIX,
+                FsCall::PREFIX,
+                GitCall::PREFIX,
+                ForgeCall::PREFIX,
+            ]
+            .iter()
+            .any(|prefix| method.starts_with(prefix))
     }
 
     /// Decodes a request for a method [`Self::handles`], or refuses another.
@@ -263,6 +278,9 @@ impl HostCall {
             }
             method if method.starts_with(GitCall::PREFIX) => {
                 GitCall::decode(method, params).map(Self::Git)
+            }
+            method if method.starts_with(ForgeCall::PREFIX) => {
+                ForgeCall::decode(method, params).map(Self::Forge)
             }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -291,6 +309,7 @@ impl HostCall {
             ),
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
+            Self::Forge(call) => call.run(host.forge(), caller).await,
             Self::Read(params) => {
                 encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
             }

@@ -112,6 +112,7 @@ mod server_codec;
 mod server_compression;
 mod server_connection;
 mod server_host;
+mod server_host_forge;
 mod server_host_fs;
 mod server_host_git;
 mod server_outbox;
@@ -152,6 +153,7 @@ pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESS
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_host::{Caller, HostService};
+pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
 pub use server_settings::SettingsService;

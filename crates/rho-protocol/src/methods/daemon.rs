@@ -298,6 +298,10 @@ pub enum DaemonFeature {
     /// version ([`crate::RefusedConnection`]). A daemon that does not name
     /// it answers them with [`crate::ErrorCode::MethodNotFound`].
     DaemonUpdate,
+    /// It serves the `rho/forge/*` host calls, such as
+    /// [`super::FORGE_STATUS`]. A daemon that does not name it answers them
+    /// with [`crate::ErrorCode::MethodNotFound`].
+    HostForge,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

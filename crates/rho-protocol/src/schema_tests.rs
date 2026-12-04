@@ -154,6 +154,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        (
+            "ForgePullRequestAction",
+            reads_as(unseen_kind(), ForgePullRequestAction::Unknown),
+        ),
         ("FsListing", reads_as(unseen_kind(), FsListing::Unknown)),
         ("FsRead", reads_as(unseen_kind(), FsRead::Unknown)),
         (
@@ -161,6 +165,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), FsReadContent::Unknown),
         ),
         ("FsResolved", reads_as(unseen_kind(), FsResolved::Unknown)),
+        ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
+        ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
+        ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
+        ("GhStatus", reads_as(unseen_kind(), GhStatus::Unknown)),
+        (
+            "GhTokenSource",
+            reads_as(unseen_kind(), GhTokenSource::Unknown),
+        ),
         ("GitDiff", reads_as(unseen_kind(), GitDiff::Unknown)),
         ("GitHead", reads_as(unseen_kind(), GitHead::Unknown)),
         ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
