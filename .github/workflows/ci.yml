@@ -28,42 +28,6 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  changes:
-    name: platform-relevant changes
-    runs-on: ubuntu-latest
-    outputs:
-      platform: ${{ steps.paths.outputs.platform }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
-        with:
-          # The merge commit and its first parent, the base. The diff needs
-          # only their trees; the sparse path just keeps the checkout small.
-          fetch-depth: 2
-          filter: blob:none
-          sparse-checkout: .github
-      - name: Skip the platform jobs for docs-only pull requests
-        id: paths
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        # Nothing under docs/, no top-level Markdown file and neither npm
-        # manifest (the docs site's) is compiled into a crate. The docs
-        # workflow and the Linux workspace job's docs proof plate still run.
-        # The list goes through a file: piped into `grep -q`, a long one can
-        # kill git with SIGPIPE, which pipefail would read as docs-only. A
-        # failing git diff fails the job instead. --no-renames lists a moved
-        # file's old path too.
-        run: |
-          platform=true
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-            if ! grep -qvE '^(docs/|[^/]+\.md$|package(-lock)?\.json$)' "$RUNNER_TEMP/changed"; then
-              platform=false
-            fi
-          fi
-          echo "platform=$platform" >> "$GITHUB_OUTPUT"
-
   quality:
     name: quality
     runs-on: ubuntu-latest
@@ -118,43 +82,55 @@ jobs:
       - name: Check rho without the browser feature
         run: cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite --locked -- -D warnings
 
-  sdk-features:
-    name: SDK feature and downstream contracts
+  # rho-sdk's feature modes, downstream-only fixtures and MSRV tests share
+  # one job: each is under a minute, and a job of its own cost a slot under
+  # the account's concurrent-job cap.
+  sdk:
+    name: SDK contracts and MSRV
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Read the rho-sdk MSRV from Cargo metadata
+        id: msrv
+        shell: bash
+        run: |
+          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' crates/rho-sdk/Cargo.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Rust ${{ steps.msrv.outputs.version }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
       - name: Install Rust
+        # Installed last, so stable is the default toolchain.
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: sdk-features
+          shared-key: sdk-msrv-${{ steps.msrv.outputs.version }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Test SDK feature modes
         run: python3 scripts/check_sdk_compatibility.py --test-features
       - name: Compile downstream-only fixtures
         run: python3 scripts/check_sdk_compatibility.py --test-downstream
+      - name: Test rho-sdk on its MSRV
+        # A failing step above still leaves the MSRV verdict running.
+        if: ${{ !cancelled() }}
+        run: cargo +${{ steps.msrv.outputs.version }} nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
 
   msrv:
-    name: MSRV ${{ matrix.package }}
+    name: MSRV rho-coding-agent
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - package: rho-sdk
-            manifest: crates/rho-sdk/Cargo.toml
-            command: cargo nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
-          - package: rho-coding-agent
-            manifest: crates/rho/Cargo.toml
-            command: cargo check --workspace --all-targets --locked
     steps:
       - uses: actions/checkout@v7
       - name: Read MSRV from Cargo metadata
         id: msrv
         shell: bash
         run: |
-          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' '${{ matrix.manifest }}')"
+          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["rust-version"])' crates/rho/Cargo.toml)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install Rust ${{ steps.msrv.outputs.version }}
         uses: dtolnay/rust-toolchain@master
@@ -163,17 +139,13 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: msrv-${{ matrix.package }}-${{ steps.msrv.outputs.version }}
+          shared-key: msrv-rho-coding-agent-${{ steps.msrv.outputs.version }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
       - name: Validate MSRV
-        run: ${{ matrix.command }}
+        run: cargo check --workspace --all-targets --locked
 
-  # The Linux and Windows workspace tests, one build-then-shards chain per
-  # OS (workspace-tests.yml).
+  # The Linux workspace tests as one build-then-shards chain
+  # (workspace-tests.yml). Windows runs the same chain from windows.yml.
   linux:
     name: Linux workspace
     uses: ./.github/workflows/workspace-tests.yml
@@ -181,16 +153,6 @@ jobs:
       os: ubuntu-latest
       shards: '[1, 2, 3]'
       docs-proof-plate: true
-
-  windows:
-    name: Windows workspace
-    needs: changes
-    if: needs.changes.outputs.platform == 'true'
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: windows-latest
-      shards: '[1, 2, 3]'
-      all-targets: true
 
   # macOS runs only on pushes: GitHub allows an account 5 concurrent macOS
   # jobs, shared with rho-ui, and its arm64 runner shortage dropped pull
@@ -200,8 +162,7 @@ jobs:
   # The shards of main run 46925289744 waited 15 min and never got a runner.
   macos:
     name: macOS workspace
-    needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.platform == 'true'
+    if: github.event_name == 'push'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

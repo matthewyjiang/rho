@@ -1,0 +1,38 @@
+name: Windows
+
+# The Windows workspace tests, in their own workflow so a pull request's path
+# filter can skip them without a gate job. A gate job sat on the Windows
+# critical path and, under the account's concurrent-job cap, queued for up to
+# 6 min before the Windows build could even be created.
+on:
+  push:
+    branches:
+      - main
+      - daemon-v3
+  pull_request:
+    # Nothing under docs/, no top-level Markdown file and neither npm manifest
+    # (the docs site's) is compiled into a crate. The docs workflow and the
+    # Linux workspace job's docs proof plate still run.
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - package.json
+      - package-lock.json
+
+permissions:
+  contents: read
+
+# Same policy as ci.yml: a new push cancels a pull request's running run; on
+# main the running one finishes and only the newest pending one waits.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows workspace
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      shards: '[1, 2, 3]'
+      all-targets: true
