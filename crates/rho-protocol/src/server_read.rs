@@ -3,8 +3,9 @@
 //! sending, the daemon shuts down, or the framing breaks. Calls that drive
 //! a browser for a person run instead in one ordered lane per connection
 //! ([`Schedule::Lane`]), one after another in the order they came,
-//! and calls that take a session in turn are lined up as they are read
-//! ([`crate::SessionOrder`]).
+//! calls that take a session in turn are lined up as they are read
+//! ([`crate::SessionOrder`]), and a shell's input and resizes are answered
+//! by the reader itself ([`Schedule::InPlace`]), in the order they came.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -142,6 +143,7 @@ where
                             Schedule::OwnTask => {
                                 calls.spawn(answered);
                             }
+                            Schedule::InPlace => answered.await,
                         }
                         // A finished call stays in the set until joined.
                         while calls.try_join_next().is_some() {}

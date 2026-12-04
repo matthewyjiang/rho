@@ -1,0 +1,197 @@
+//! A person's frontend running a terminal on the daemon's machine through
+//! the daemon, as it would through ssh: the user's shell under a
+//! pseudo-terminal there ([`HOST_SHELL_OPEN`]), what is typed into it
+//! ([`HOST_SHELL_INPUT`]), and its terminal's size ([`HOST_SHELL_RESIZE`]).
+//! A daemon that serves them names [`super::DaemonFeature::HostShell`].
+//!
+//! A shell is named by the host stream of what it prints, which the client
+//! reads as any other ([`super::HOST_STREAM_READ`]). That stream ends
+//! [`super::HostStreamEnd::Exited`] or [`super::HostStreamEnd::Signaled`]
+//! after the last of what the shell printed. Closing it
+//! ([`super::HOST_STREAM_CLOSE`]), or the connection, hangs up on the
+//! shell, and the daemon kills what it started. Open shells count against
+//! the connection's [`super::HOST_STREAM_LIMIT`] as any stream does.
+//!
+//! They are host calls ([`super::host`]): they need
+//! [`super::ClientCapability::Answer`], and the daemon logs each open and
+//! end with who made it and the folder, never what is typed or printed.
+
+use std::{fmt, num::NonZeroU16};
+
+use base64::Engine as _;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::{ClientEnvironment, HostPath, HostStreamId};
+
+/// Start the user's shell under a pseudo-terminal on the daemon's machine.
+pub const HOST_SHELL_OPEN: &str = "rho/host/shell/open";
+/// Type into a shell.
+pub const HOST_SHELL_INPUT: &str = "rho/host/shell/input";
+/// Tell a shell its terminal's new size.
+pub const HOST_SHELL_RESIZE: &str = "rho/host/shell/resize";
+
+/// The most bytes of a shell's input the daemon holds that the shell has
+/// not read; [`HOST_SHELL_INPUT`] past it gets
+/// [`crate::ErrorCode::ShellInputFull`] and takes none of its bytes. One
+/// input carries at most this, so any paste that fits one message is taken
+/// while the shell reads.
+//
+// A pseudo-terminal holds 18 KiB a program has not read (Linux, canonical
+// and raw mode), so a paste into a program that reads slowly, or a shell
+// that is busy, waits in the daemon. This is as many bytes as one
+// JSON-RPC message carries base64-encoded, about 12 MiB: one paste of any
+// size a client can send, and a bound on what a shell that never reads
+// holds of the daemon's memory.
+pub const HOST_SHELL_INPUT_MAX_BYTES: u32 = super::HOST_STREAM_READ_MAX_BYTES;
+
+/// Params of [`HOST_SHELL_OPEN`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellOpenParams {
+    /// The folder the shell starts in, absolute.
+    pub cwd: HostPath,
+    /// The terminal type the shell is told (`TERM`), such as
+    /// `xterm-256color`.
+    pub term: String,
+    pub columns: NonZeroU16,
+    pub rows: NonZeroU16,
+    /// Variables set over the login environment, such as `COLORTERM`,
+    /// `TERM_PROGRAM` or the client's `LANG`, as ssh's `SendEnv` would.
+    #[serde(default, skip_serializing_if = "ClientEnvironment::is_empty")]
+    pub variables: ClientEnvironment,
+}
+
+impl HostShellOpenParams {
+    /// A shell in `cwd`, on a `term` of `columns` by `rows`, with no
+    /// variables of the client's.
+    pub fn new(
+        cwd: HostPath,
+        term: impl Into<String>,
+        columns: NonZeroU16,
+        rows: NonZeroU16,
+    ) -> Self {
+        Self {
+            cwd,
+            term: term.into(),
+            columns,
+            rows,
+            variables: ClientEnvironment::default(),
+        }
+    }
+
+    /// The same shell, with `variables` set over the login environment.
+    pub fn with_variables(mut self, variables: ClientEnvironment) -> Self {
+        self.variables = variables;
+        self
+    }
+}
+
+/// Result of [`HOST_SHELL_OPEN`]: the shell runs. Protocol minors may add
+/// fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellOpenResponse {
+    /// The shell, by the stream of what it prints, which
+    /// [`HOST_SHELL_INPUT`] and [`HOST_SHELL_RESIZE`] name.
+    pub shell: HostStreamId,
+}
+
+impl HostShellOpenResponse {
+    pub fn new(shell: HostStreamId) -> Self {
+        Self { shell }
+    }
+}
+
+/// Params of [`HOST_SHELL_INPUT`]. Its `Debug` shows how many bytes it
+/// carries, not which: they may be a password typed at a prompt.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellInputParams {
+    pub shell: HostStreamId,
+    /// The bytes, base64-encoded, as typed or as the terminal's replies to
+    /// the program's queries.
+    pub data: String,
+}
+
+impl HostShellInputParams {
+    /// Types `bytes` into `shell`.
+    pub fn new(shell: HostStreamId, bytes: &[u8]) -> Self {
+        Self {
+            shell,
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    /// The bytes [`Self::data`] encodes.
+    ///
+    /// # Errors
+    ///
+    /// When [`Self::data`] is not base64.
+    pub fn bytes(&self) -> Result<Vec<u8>, base64::DecodeError> {
+        base64::engine::general_purpose::STANDARD.decode(&self.data)
+    }
+}
+
+impl fmt::Debug for HostShellInputParams {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HostShellInputParams")
+            .field("shell", &self.shell)
+            .field("data_len", &self.data.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// `data` of [`crate::ErrorCode::ShellInputFull`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ShellInputLimit {
+    /// The most bytes of input the daemon holds unread for one shell,
+    /// [`HOST_SHELL_INPUT_MAX_BYTES`].
+    pub limit: u32,
+    /// The bytes the refused input carried.
+    pub asked: u64,
+}
+
+impl ShellInputLimit {
+    pub fn new(limit: u32, asked: u64) -> Self {
+        Self { limit, asked }
+    }
+}
+
+/// Result of [`HOST_SHELL_INPUT`]: the daemon took the bytes, to write to
+/// the shell in order with the other input and resizes of the connection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellInputResponse {}
+
+/// Params of [`HOST_SHELL_RESIZE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellResizeParams {
+    pub shell: HostStreamId,
+    pub columns: NonZeroU16,
+    pub rows: NonZeroU16,
+}
+
+impl HostShellResizeParams {
+    /// Tells `shell` its terminal is now `columns` by `rows`.
+    pub fn new(shell: HostStreamId, columns: NonZeroU16, rows: NonZeroU16) -> Self {
+        Self {
+            shell,
+            columns,
+            rows,
+        }
+    }
+}
+
+/// Result of [`HOST_SHELL_RESIZE`]: the daemon took the size, in order
+/// with the connection's input.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellResizeResponse {}
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

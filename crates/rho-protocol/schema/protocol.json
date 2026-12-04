@@ -3618,6 +3618,11 @@
           "type": "string"
         },
         {
+          "const": "host_shell",
+          "description": "It serves the `rho/host/shell/*` host calls, such as\n[`super::HOST_SHELL_OPEN`], and ends a shell's stream\n[`super::HostStreamEnd::Exited`] or [`super::HostStreamEnd::Signaled`].\nA daemon that does not name it answers [`super::HOST_SHELL_OPEN`]\nwith [`crate::ErrorCode::MethodNotFound`], so no shell's input or\nresize reaches it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6667,6 +6672,106 @@
       "description": "A path on the daemon's machine, spelled as that machine spells it\n([`PathStyle`]): a client joins and splits it by that style, never its\nown, since a Windows machine's paths reach a Unix client and the other\nway round. A path that is not UTF-8 cannot travel as one.",
       "type": "string"
     },
+    "HostShellInputParams": {
+      "description": "Params of [`HOST_SHELL_INPUT`]. Its `Debug` shows how many bytes it\ncarries, not which: they may be a password typed at a prompt.",
+      "properties": {
+        "data": {
+          "description": "The bytes, base64-encoded, as typed or as the terminal's replies to\nthe program's queries.",
+          "type": "string"
+        },
+        "shell": {
+          "$ref": "#/$defs/HostStreamId"
+        }
+      },
+      "required": [
+        "shell",
+        "data"
+      ],
+      "type": "object"
+    },
+    "HostShellInputResponse": {
+      "description": "Result of [`HOST_SHELL_INPUT`]: the daemon took the bytes, to write to\nthe shell in order with the other input and resizes of the connection.",
+      "type": "object"
+    },
+    "HostShellOpenParams": {
+      "description": "Params of [`HOST_SHELL_OPEN`].",
+      "properties": {
+        "columns": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cwd": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder the shell starts in, absolute."
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "term": {
+          "description": "The terminal type the shell is told (`TERM`), such as\n`xterm-256color`.",
+          "type": "string"
+        },
+        "variables": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "Variables set over the login environment, such as `COLORTERM`,\n`TERM_PROGRAM` or the client's `LANG`, as ssh's `SendEnv` would."
+        }
+      },
+      "required": [
+        "cwd",
+        "term",
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "HostShellOpenResponse": {
+      "description": "Result of [`HOST_SHELL_OPEN`]: the shell runs. Protocol minors may add\nfields.",
+      "properties": {
+        "shell": {
+          "$ref": "#/$defs/HostStreamId",
+          "description": "The shell, by the stream of what it prints, which\n[`HOST_SHELL_INPUT`] and [`HOST_SHELL_RESIZE`] name."
+        }
+      },
+      "required": [
+        "shell"
+      ],
+      "type": "object"
+    },
+    "HostShellResizeParams": {
+      "description": "Params of [`HOST_SHELL_RESIZE`].",
+      "properties": {
+        "columns": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "shell": {
+          "$ref": "#/$defs/HostStreamId"
+        }
+      },
+      "required": [
+        "shell",
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "HostShellResizeResponse": {
+      "description": "Result of [`HOST_SHELL_RESIZE`]: the daemon took the size, in order\nwith the connection's input.",
+      "type": "object"
+    },
     "HostStreamCloseParams": {
       "description": "Params of [`HOST_STREAM_CLOSE`].",
       "properties": {
@@ -6739,6 +6844,44 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The program writing it, a shell ([`super::HOST_SHELL_OPEN`]),\nexited with `code`. A daemon before 3.12 never sends it.",
+          "properties": {
+            "code": {
+              "description": "As the machine reports it: 0 to 255 on Unix, any 32-bit value\non Windows, such as `0xC000013A` for a console closed with\nCtrl+C.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exited",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The program writing it, a shell, was killed by a signal, on Unix. A\ndaemon before 3.12 never sends it.",
+          "properties": {
+            "kind": {
+              "const": "signaled",
+              "type": "string"
+            },
+            "signal": {
+              "description": "The signal, as the machine describes it for people, such as\n`Killed` or `Hangup`, at most [`HOST_STREAM_FAILURE_MAX_BYTES`].",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "signal"
           ],
           "type": "object"
         },
@@ -17636,6 +17779,28 @@
       ],
       "type": "object"
     },
+    "ShellInputLimit": {
+      "description": "`data` of [`crate::ErrorCode::ShellInputFull`].",
+      "properties": {
+        "asked": {
+          "description": "The bytes the refused input carried.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The most bytes of input the daemon holds unread for one shell,\n[`HOST_SHELL_INPUT_MAX_BYTES`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit",
+        "asked"
+      ],
+      "type": "object"
+    },
     "SignIn": {
       "description": "When a session's model needs credentials. The daemon reads it, so it has\nno `Unknown`.",
       "oneOf": [
@@ -20230,6 +20395,12 @@
     "-32008": {
       "name": "SessionOpenFailed"
     },
+    "-32065": {
+      "data": {
+        "$ref": "#/$defs/ShellInputLimit"
+      },
+      "name": "ShellInputFull"
+    },
     "-32019": {
       "name": "SignInRequired"
     },
@@ -20639,6 +20810,30 @@
       },
       "result": {
         "$ref": "#/$defs/HostInfo"
+      }
+    },
+    "rho/host/shell/input": {
+      "params": {
+        "$ref": "#/$defs/HostShellInputParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellInputResponse"
+      }
+    },
+    "rho/host/shell/open": {
+      "params": {
+        "$ref": "#/$defs/HostShellOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellOpenResponse"
+      }
+    },
+    "rho/host/shell/resize": {
+      "params": {
+        "$ref": "#/$defs/HostShellResizeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellResizeResponse"
       }
     },
     "rho/host/stream/close": {

@@ -66,7 +66,8 @@ pub(crate) enum Route {
         client: ClientInfo,
         compression: Result<Option<Compressing>, CompressionDeclined>,
     },
-    /// The service answers it, in its own task, for this caller. Boxed for
+    /// The service answers it for this caller, in its own task or as its
+    /// [`crate::server_calls::Schedule`] says. Boxed for
     /// `clippy::large_enum_variant`: a call can carry a session's setup.
     Call(Box<ServiceCall>, Caller),
     /// A request the service answers in its own task, after which the

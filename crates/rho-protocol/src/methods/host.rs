@@ -38,9 +38,13 @@ pub const HOST_STREAM_READ_MAX_BYTES: u32 = ((MAX_LINE_BYTES - 64 * 1024) / 4 * 
 // several times over.
 pub const HOST_STREAM_LIMIT: u32 = 64;
 
-/// The most bytes of a [`HostStreamEnd::Failed`] message, which
-/// [`HostStreamEnd::failed`] cuts a longer one to, so a read that answers
+/// The most bytes of the words an ending carries, a
+/// [`HostStreamEnd::Failed`] message or a [`HostStreamEnd::Signaled`]
+/// signal, which [`HostStreamEnd::failed`] and [`HostStreamEnd::signaled`]
+/// cut longer ones to, so a read that answers
 /// [`HOST_STREAM_READ_MAX_BYTES`] and its ending still fits one message.
+///
+/// NEXT_MAJOR(rho-protocol): rename HOST_STREAM_FAILURE_MAX_BYTES to HOST_STREAM_END_WORDS_MAX_BYTES, as it bounds a shell's signal too.
 pub const HOST_STREAM_FAILURE_MAX_BYTES: usize = 4 * 1024;
 
 /// Params of [`HOST_INFO`].
@@ -250,6 +254,23 @@ pub enum HostStreamEnd {
     /// [`HOST_STREAM_CLOSE`] closed it while this read waited, or the
     /// connection is closing.
     Closed,
+    /// The program writing it, a shell ([`super::HOST_SHELL_OPEN`]),
+    /// exited with `code`. A daemon before 3.12 never sends it.
+    #[non_exhaustive]
+    Exited {
+        /// As the machine reports it: 0 to 255 on Unix, any 32-bit value
+        /// on Windows, such as `0xC000013A` for a console closed with
+        /// Ctrl+C.
+        code: u32,
+    },
+    /// The program writing it, a shell, was killed by a signal, on Unix. A
+    /// daemon before 3.12 never sends it.
+    #[non_exhaustive]
+    Signaled {
+        /// The signal, as the machine describes it for people, such as
+        /// `Killed` or `Hangup`, at most [`HOST_STREAM_FAILURE_MAX_BYTES`].
+        signal: String,
+    },
     /// An ending a newer daemon sends that this crate does not know: treat
     /// it as [`Self::Failed`].
     #[serde(other)]
@@ -261,17 +282,37 @@ impl HostStreamEnd {
     /// [`Self::Failed`] because of `message`, cut to
     /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
     pub fn failed(message: impl Into<String>) -> Self {
-        let mut message = message.into();
-        if message.len() > HOST_STREAM_FAILURE_MAX_BYTES {
-            let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
-            while !message.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            message.truncate(cut);
-            message.push('…');
+        Self::Failed {
+            message: cut_for_ending(message.into()),
         }
-        Self::Failed { message }
     }
+
+    /// [`Self::Exited`] with `code`.
+    pub fn exited(code: u32) -> Self {
+        Self::Exited { code }
+    }
+
+    /// [`Self::Signaled`] by `signal`, cut to
+    /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
+    pub fn signaled(signal: impl Into<String>) -> Self {
+        Self::Signaled {
+            signal: cut_for_ending(signal.into()),
+        }
+    }
+}
+
+/// `text` cut to [`HOST_STREAM_FAILURE_MAX_BYTES`] on a character boundary,
+/// so the largest read and its ending still fit one message.
+fn cut_for_ending(mut text: String) -> String {
+    if text.len() > HOST_STREAM_FAILURE_MAX_BYTES {
+        let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push('…');
+    }
+    text
 }
 
 /// Params of [`HOST_STREAM_CLOSE`].

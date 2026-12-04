@@ -107,6 +107,10 @@ pub(crate) enum Schedule {
     InTurn(SessionId),
     /// At once, in a task of its own.
     OwnTask,
+    /// By the connection's reader itself, before it reads the next request:
+    /// a call that must keep its place among the calls read after it, and
+    /// never waits ([`crate::ShellService`]).
+    InPlace,
 }
 
 impl ServiceCall {
@@ -431,8 +435,9 @@ impl ServiceCall {
             | Self::GetConfigTable(_)
             | Self::SetConfigTable(_)
             | Self::RefreshModels(_)
-            | Self::Sync(_)
-            | Self::Host(_) => Schedule::OwnTask,
+            | Self::Sync(_) => Schedule::OwnTask,
+            Self::Host(call) if call.in_place() => Schedule::InPlace,
+            Self::Host(_) => Schedule::OwnTask,
         }
     }
 

@@ -251,6 +251,12 @@ error_codes! {
         /// profile has no usable credentials: none are saved or set, the
         /// store could not read them, or the provider refused them. Sign in
         /// (`rho/auth/login` or `rho/auth/key`), then try again.
+        /// [`crate::HOST_SHELL_INPUT`] would hold more of a shell's input
+        /// than the daemon keeps for it unread, so it took none of it. `data`
+        /// is a [`crate::ShellInputLimit`] naming the limit and the bytes
+        /// asked; the shell is not reading what is typed. Send it again
+        /// once the shell reads, or in smaller pieces.
+        ShellInputFull = -32065 => crate::ShellInputLimit,
         SignInRequired = -32019,
         /// The running turn refused the steering input, or a request to
         /// withdraw a steer, as when its command queue is full.

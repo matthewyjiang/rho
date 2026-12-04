@@ -2,11 +2,13 @@
 //! which the connection itself reads out to its client
 //! (`rho/host/stream/read`) and closes (`rho/host/stream/close`, or when the
 //! connection ends). A service only writes them, through the
-//! [`HostStreamWriter`] that [`crate::Caller::open_stream`] hands it.
+//! [`HostStreamWriter`] that [`crate::Caller::open_stream`] or
+//! [`crate::Caller::open_stream_paced`] hands it.
 
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 use base64::Engine as _;
@@ -29,10 +31,68 @@ use crate::{ErrorCode, RpcError};
 // connection's HOST_STREAM_LIMIT streams hold at most 64 MiB.
 const BUFFER_BYTES: usize = 1 << 20;
 
+/// How many bytes of an [`StreamPacing::Interactive`] stream the daemon
+/// holds that no read took yet. A person interrupting a program that
+/// floods its terminal waits for these to cross the link before the
+/// prompt comes back.
+//
+// Plane wifi carries 0.2 to 0.6 Mbit/s, 25 to 75 KB/s (rho-ui's slow-link
+// study), so 64 KiB drain in 0.9 to 2.6 s; 1 MiB would take 14 to 42 s. One
+// read per round trip carries at most this, which caps a flood at 1.3 MB/s
+// on LEO wifi (50 ms) and 86 KB/s on GEO (760 ms): a terminal draws no
+// faster than a person reads, and a plane's link is the slower anyway.
+const INTERACTIVE_BUFFER_BYTES: usize = 64 * 1024;
+
+/// How long a read of an [`StreamPacing::Interactive`] stream that waited
+/// for its first bytes waits for more, so one burst of output goes in one
+/// answer rather than its first piece alone and the rest a round trip
+/// later.
+//
+// Under a pseudo-terminal, read 8 KiB at a time, every burst of `ls -la
+// /usr/bin` (206 KB), `cat` of 200 KB and `git log` came within 2.7 ms of
+// its first read, and vim, less, htop and `cargo --version` within 0.2 ms
+// (5 runs each). A burst a program pauses inside, as `git status` (37 ms)
+// or a zsh prompt (31 ms), still goes in two answers.
+const INTERACTIVE_LINGER: Duration = Duration::from_millis(5);
+
+/// How a host stream paces what it carries, chosen as it opens
+/// ([`crate::Caller::open_stream_paced`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StreamPacing {
+    /// What a client reads as fast as its link carries it, as a file: the
+    /// daemon holds up to 1 MiB unread, and a read answers as soon as there
+    /// are bytes.
+    Bulk,
+    /// What a person watches as it comes, as a terminal: the daemon holds
+    /// up to 64 KiB unread, so an interrupted flood stops soon, and a read
+    /// that waited for bytes waits 5 ms more for the rest of their burst.
+    Interactive,
+}
+
+impl StreamPacing {
+    /// How many bytes no read took yet the stream holds before a write
+    /// waits.
+    fn buffer_bytes(self) -> usize {
+        match self {
+            Self::Bulk => BUFFER_BYTES,
+            Self::Interactive => INTERACTIVE_BUFFER_BYTES,
+        }
+    }
+
+    /// How long a read that waited for bytes waits for more.
+    fn linger(self) -> Duration {
+        match self {
+            Self::Bulk => Duration::ZERO,
+            Self::Interactive => INTERACTIVE_LINGER,
+        }
+    }
+}
+
 /// What a writer hands a stream.
 enum Piece {
-    /// At most [`BUFFER_BYTES`], each byte holding one of the stream's
-    /// permits until a read takes it.
+    /// At most the stream's buffer ([`StreamPacing`]), each byte holding
+    /// one of the stream's permits until a read takes it.
     Bytes(Vec<u8>),
     End(HostStreamEnd),
 }
@@ -88,6 +148,7 @@ struct Reader {
     room: Arc<Semaphore>,
     /// How many bytes reads answered.
     offset: u64,
+    pacing: StreamPacing,
 }
 
 impl HostStreams {
@@ -97,9 +158,9 @@ impl HostStreams {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Opens a stream, unless the connection holds [`HOST_STREAM_LIMIT`]
-    /// open or has left.
-    pub(crate) fn open(&self) -> Result<HostStreamWriter, RpcError> {
+    /// Opens a stream paced as `pacing`, unless the connection holds
+    /// [`HOST_STREAM_LIMIT`] open or has left.
+    pub(crate) fn open(&self, pacing: StreamPacing) -> Result<HostStreamWriter, RpcError> {
         let mut table = self.table();
         if *table.left.borrow() {
             return Err(RpcError::new(
@@ -122,13 +183,14 @@ impl HostStreams {
         table.next += 1;
         let id = HostStreamId::new(table.next.to_string());
         let (pieces, receiver) = mpsc::unbounded_channel();
-        let room = Arc::new(Semaphore::new(BUFFER_BYTES));
+        let room = Arc::new(Semaphore::new(pacing.buffer_bytes()));
         let reader = Reader {
             pieces: receiver,
             held: VecDeque::new(),
             end: None,
             room: Arc::clone(&room),
             offset: 0,
+            pacing,
         };
         table.open.insert(
             id.clone(),
@@ -137,7 +199,12 @@ impl HostStreams {
                 closed: Arc::default(),
             },
         );
-        Ok(HostStreamWriter { id, pieces, room })
+        Ok(HostStreamWriter {
+            id,
+            pieces,
+            room,
+            pacing,
+        })
     }
 
     /// Answers `rho/host/stream/read`: once `params.stream` has bytes, or
@@ -183,7 +250,10 @@ impl HostStreams {
             ));
         }
         let reader = taken.reader();
-        if reader.held.is_empty() && reader.end.is_none() {
+        // A read that waits for its first bytes then lingers for the rest
+        // of their burst ([`StreamPacing`]).
+        let waited = reader.held.is_empty() && reader.end.is_none();
+        if waited {
             let piece = tokio::select! {
                 biased;
                 () = closed.notified() => None,
@@ -194,8 +264,11 @@ impl HostStreams {
                 None => return Ok(taken.end(String::new(), HostStreamEnd::Closed)),
             }
         }
-        let reader = taken.reader();
         let most = max_bytes.get().min(HOST_STREAM_READ_MAX_BYTES) as usize;
+        if waited {
+            taken.reader().linger(&closed, most).await;
+        }
+        let reader = taken.reader();
         while reader.held.len() < most && reader.end.is_none() {
             match reader.pieces.try_recv() {
                 Ok(piece) => reader.take(Some(piece)),
@@ -217,6 +290,11 @@ impl HostStreams {
             Kept::Open => HostStreamReadResponse::new(data, None),
             Kept::Closed => HostStreamReadResponse::new(data, Some(HostStreamEnd::Closed)),
         })
+    }
+
+    /// Whether `stream` is one of the connection's open streams.
+    pub(crate) fn is_open(&self, stream: &HostStreamId) -> bool {
+        self.table().open.contains_key(stream)
     }
 
     /// Answers `rho/host/stream/close`: closes `stream`, if open, which
@@ -301,6 +379,30 @@ impl Drop for Taken<'_> {
 }
 
 impl Reader {
+    /// Waits up to the stream's linger ([`StreamPacing`]) for more of a
+    /// burst whose first bytes just came, until the stream ends or closes,
+    /// the read could answer no more, or the writer has no room left.
+    async fn linger(&mut self, closed: &Notify, most: usize) {
+        let linger = self.pacing.linger();
+        if linger.is_zero() {
+            return;
+        }
+        // Past the buffer the writer waits for this read, so none comes.
+        let most = most.min(self.pacing.buffer_bytes());
+        let deadline = tokio::time::Instant::now() + linger;
+        while self.held.len() < most && self.end.is_none() {
+            let piece = tokio::select! {
+                biased;
+                // The read then finds the stream closed as it hands the
+                // reader back, and says so.
+                () = closed.notified() => return,
+                () = tokio::time::sleep_until(deadline) => return,
+                piece = self.pieces.recv() => piece,
+            };
+            self.take(piece);
+        }
+    }
+
     /// Takes in what the writer handed over, `None` once it is gone.
     fn take(&mut self, piece: Option<Piece>) {
         match piece {
@@ -316,15 +418,18 @@ impl Reader {
 }
 
 /// Writes one host stream, which a host call opened with
-/// [`crate::Caller::open_stream`] and named in its answer.
+/// [`crate::Caller::open_stream`] or [`crate::Caller::open_stream_paced`]
+/// and named in its answer.
 ///
 /// Dropping it before it ends the stream ([`Self::finish`],
-/// [`Self::truncate`], [`Self::fail`]) ends the stream as failed.
+/// [`Self::truncate`], [`Self::fail`], or a shell's [`Self::exited`] and
+/// [`Self::signaled`]) ends the stream as failed.
 pub struct HostStreamWriter {
     id: HostStreamId,
     pieces: mpsc::UnboundedSender<Piece>,
     /// How many more bytes the stream may hold that no read took.
     room: Arc<Semaphore>,
+    pacing: StreamPacing,
 }
 
 /// The stream's client closed it, or left: stop the work feeding it.
@@ -351,15 +456,16 @@ impl HostStreamWriter {
         &self.id
     }
 
-    /// Hands the reads `bytes`, waiting while the stream holds 1 MiB the
-    /// reads did not take yet.
+    /// Hands the reads `bytes`, waiting while the stream holds as much as
+    /// its [`StreamPacing`] lets it that the reads did not take yet: 1 MiB,
+    /// or 64 KiB for an interactive stream.
     ///
     /// # Errors
     ///
     /// [`HostStreamClosed`] once the client closed the stream or left.
     pub async fn write(&mut self, bytes: Vec<u8>) -> Result<(), HostStreamClosed> {
-        for piece in bytes.chunks(BUFFER_BYTES) {
-            let permits = u32::try_from(piece.len()).expect("a piece fits BUFFER_BYTES");
+        for piece in bytes.chunks(self.pacing.buffer_bytes()) {
+            let permits = u32::try_from(piece.len()).expect("a piece fits the stream's buffer");
             tokio::select! {
                 room = self.room.acquire_many(permits) => {
                     // The read that takes these bytes gives the room back.
@@ -391,10 +497,10 @@ impl HostStreamWriter {
             return Ok(());
         }
         // More than the stream ever holds never fits, which keeps each
-        // piece to `BUFFER_BYTES`.
+        // piece to its buffer.
         let permits = u32::try_from(bytes.len())
             .ok()
-            .filter(|_| bytes.len() <= BUFFER_BYTES)
+            .filter(|_| bytes.len() <= self.pacing.buffer_bytes())
             .ok_or(TryWriteError::Full)?;
         match self.room.try_acquire_many(permits) {
             // The read that takes these bytes gives the room back.
@@ -422,6 +528,18 @@ impl HostStreamWriter {
     /// [`crate::HOST_STREAM_FAILURE_MAX_BYTES`].
     pub fn fail(self, message: impl Into<String>) {
         self.end(HostStreamEnd::failed(message));
+    }
+
+    /// Ends a shell's stream: the shell exited with `code`.
+    pub fn exited(self, code: u32) {
+        self.end(HostStreamEnd::exited(code));
+    }
+
+    /// Ends a shell's stream: a signal killed the shell, which `signal`
+    /// describes for people, cut to
+    /// [`crate::HOST_STREAM_FAILURE_MAX_BYTES`].
+    pub fn signaled(self, signal: impl Into<String>) {
+        self.end(HostStreamEnd::signaled(signal));
     }
 
     fn end(self, end: HostStreamEnd) {
