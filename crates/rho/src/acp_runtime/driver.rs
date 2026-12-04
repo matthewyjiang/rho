@@ -146,7 +146,7 @@ pub(super) struct DriverContext<'a> {
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
     /// Who records the children the agent starts on its own (v2 only).
-    pub(super) runtime_children: Option<&'a dyn super::runtime_children::RuntimeChildren>,
+    pub(super) runtime_children: Option<Arc<dyn super::runtime_children::RuntimeChildren>>,
     /// Where to tell what the agent's `initialize` said; `None` for an
     /// agent that is no executable, as a test's channel.
     pub(super) adapter: Option<super::adapters::Adapter<'a>>,

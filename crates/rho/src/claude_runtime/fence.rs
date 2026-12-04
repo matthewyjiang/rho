@@ -27,6 +27,9 @@
 //! Claude's own subagent tools (`Task`, `Agent`) stay off unless the run
 //! records the subagents they start, and even then only where no settings
 //! load or Claude runs `bypassPermissions` ([`ClaudeFence::nested_agents`]).
+//! A daemon session's runs record them; a run the `agent` tool delegates
+//! does only when its host follows it and its definition declares a bare
+//! `Task` or `Agent` ([`declares_nested_agents`]).
 //!
 //! Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
 //! tools and `allowedTools` entries without asking and asks Rho for anything
@@ -307,7 +310,7 @@ fn preserves_bound_set(
 fn tool_preserves_bound_set(mode: PermissionMode, tool: &str) -> bool {
     let base = tool_base_name(tool);
     if is_nested_agent_tool(base) {
-        // Declared nested agents are never what turns them on: see
+        // Declaring them alone never turns them on: see
         // `ClaudeFence::nested_agents`.
         return true;
     }
@@ -369,6 +372,13 @@ pub(crate) fn allowed_tool_entries(tools: &[String]) -> Vec<String> {
         .filter(|tool| !is_nested_agent_tool(tool_base_name(tool)))
         .cloned()
         .collect()
+}
+
+/// Whether `tools`, a definition's declared ones, include Claude's subagent
+/// tools, bare: a specifier such as `Task(Explore)` would limit them in a
+/// way Rho does not carry, so it declares nothing.
+pub(crate) fn declares_nested_agents(tools: &[String]) -> bool {
+    tools.iter().any(|tool| is_nested_agent_tool(tool))
 }
 
 fn is_nested_agent_tool(base: &str) -> bool {

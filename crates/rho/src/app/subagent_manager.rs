@@ -19,6 +19,7 @@ use {
             AgentExecutor, AgentLaunchRequest, AgentRunHandle, ChildConversation, DelegatedBinding,
             LaunchWorkspace,
         },
+        runtime_child_host::{Announce, RecordedChildren},
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
@@ -106,6 +107,13 @@ struct RunLaunch {
     workspace: LaunchWorkspace,
     /// The workspace the run is listed in: its parent's, or its worktree.
     works_in: PathBuf,
+    /// Where the parent's subagents' runs go, which the children the run's
+    /// agent starts on its own share.
+    placement: subagent::RunPlacement,
+    /// The workspace the run index files those children's runs under
+    /// (`subagent::reserve_run_directory`): the parent's own, as for its
+    /// subagents', even for a run in a worktree.
+    indexed_under: PathBuf,
 }
 
 impl RunLaunch {
@@ -118,6 +126,14 @@ impl RunLaunch {
         events: Option<crate::app::subagent_pool::ChildEventSender>,
         conversation: ChildConversation,
     ) -> AgentLaunchRequest {
+        // Only a run its host follows can tell it of its agent's children.
+        let runtime_children = events.clone().map(|events| RecordedChildren {
+            works_for: self.parent_session_id.clone(),
+            placement: self.placement,
+            workspace: self.works_in,
+            indexed_under: self.indexed_under,
+            announce: Announce::Events(events),
+        });
         AgentLaunchRequest {
             binding: self.binding,
             prompt: prompt.to_owned(),
@@ -127,6 +143,7 @@ impl RunLaunch {
             persistence: self.persistence,
             output_file: self.output_file,
             events,
+            runtime_children,
             workspace: self.workspace,
             conversation,
         }
@@ -442,8 +459,9 @@ impl SubagentManager {
         };
         let agent_id = binding.agent_id();
         let run_cwd = cwd.to_path_buf();
+        let reserving = placement.clone();
         let (id, directory) = tokio::task::spawn_blocking(move || {
-            subagent::reserve_run_directory(&placement, &run_cwd)
+            subagent::reserve_run_directory(&reserving, &run_cwd)
         })
         .await??;
         let launch = RunLaunch {
@@ -454,6 +472,8 @@ impl SubagentManager {
             output_file: directory.join(subagent::RESULT_FILE_NAME),
             workspace,
             works_in,
+            placement,
+            indexed_under: cwd.to_path_buf(),
         };
         let (events, followed) = child_events(self.observer.as_ref());
         let request = launch

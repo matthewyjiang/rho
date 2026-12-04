@@ -15,6 +15,7 @@ use super::{
     agent_binding::{AgentBinder, AgentInvocation, AgentRole, Launch},
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentQuestions},
+    runtime_child_host::RecordedChildren,
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
     subagent_messaging::{
@@ -60,6 +61,10 @@ pub(crate) struct AgentLaunchRequest {
     /// Where the child sends its session's events, when its host follows
     /// them.
     pub(crate) events: Option<ChildEventSender>,
+    /// Where the children its agent starts on its own are recorded: set
+    /// when its host follows the run, and kept only for a Claude Code
+    /// definition that declares Claude's subagent tools.
+    pub(crate) runtime_children: Option<RecordedChildren>,
     /// Where the run works.
     pub(crate) workspace: LaunchWorkspace,
     /// The conversation the run holds.
@@ -467,6 +472,7 @@ impl AgentExecutor {
             session,
             title,
             events: request.events,
+            runtime_children: request.runtime_children,
         })
     }
 
@@ -524,6 +530,7 @@ impl AgentExecutor {
             session,
             title: RunTitle::Generate,
             events: request.events,
+            runtime_children: None,
         })
     }
 
@@ -543,6 +550,7 @@ impl AgentExecutor {
             session,
             title,
             events,
+            runtime_children,
         } = request;
         let (cwd, worktree) = match workspace {
             LaunchWorkspace::Executor => (self.cwd.clone(), None),
@@ -679,6 +687,14 @@ impl AgentExecutor {
                     session.parent_messages = parent_rx;
                     session.persistence = persistence;
                     session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
+                    // Only a definition that declares Claude's subagent
+                    // tools has the subagents they start recorded, which
+                    // turns them on, as the fence allows.
+                    session.overrides.runtime_children = runtime_children
+                        .filter(|_| {
+                            crate::claude_runtime::fence::declares_nested_agents(&session.tools)
+                        })
+                        .map(|children| children.host(&session.identity, session.permission_mode));
                     if let Some(frozen) = frozen_cli {
                         apply_frozen(&mut session.overrides, frozen, session.environment.path());
                     }
@@ -813,6 +829,9 @@ struct BoundLaunchRequest {
     title: RunTitle,
     /// Where the child sends its session's events.
     events: Option<ChildEventSender>,
+    /// Where the children its agent starts on its own are recorded, if
+    /// anywhere (see [`AgentLaunchRequest::runtime_children`]).
+    runtime_children: Option<RecordedChildren>,
 }
 
 /// Where a run's title comes from.

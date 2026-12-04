@@ -64,6 +64,7 @@ pub(crate) mod workspace_rewind;
 // Session control through the rho daemon.
 #[cfg(feature = "browser")]
 mod browser_cli;
+pub(crate) mod runtime_child_host;
 pub(crate) mod session_control;
 mod session_events;
 pub(crate) mod session_mcp;

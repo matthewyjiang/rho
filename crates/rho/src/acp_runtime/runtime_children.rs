@@ -12,7 +12,7 @@
 //! host only shows it (`rho_protocol::ChildRole::Runtime`). Over ACP v1 an
 //! agent reports no children.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use futures_util::future::BoxFuture;
 
@@ -66,4 +66,6 @@ pub(crate) struct ChildRecord {
     pub(crate) identity: RunArtifactIdentity,
     pub(crate) status_tx: Option<watch::Sender<RunStatus>>,
     pub(crate) observer: Option<Box<dyn RunObserver>>,
+    /// What records the children this child starts in turn, if anything.
+    pub(crate) children: Option<Arc<dyn RuntimeChildren>>,
 }
