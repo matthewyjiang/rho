@@ -1,14 +1,18 @@
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, ToolContent, ToolOutputDeferral};
+use rho_protocol::{
+    self as wire, ToolCallId, ToolCallUpdate, ToolContent, ToolOutputDeferral, ToolStatus,
+};
 use rho_sdk::model::{self, Message, ToolResult};
 use serde_json::json;
 
 use super::super::{tests::idle_feed, ReplayedFrom, ResumeFrom};
 use crate::{
     app::{
-        session_events::{encoded_len, FeedEvent, LiveEvents, NewestTurns, SavedTurn, Wanted},
+        session_events::{
+            encoded_len, item_ref, FeedEvent, LiveEvents, NewestTurns, SavedTurn, Wanted,
+        },
         session_runtime::SessionTools,
     },
     session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
@@ -141,4 +145,38 @@ fn a_deferring_reset_counts_its_window_as_sent() {
             Vec::new(),
         )
     );
+}
+
+// Covers: a finished call pushed while no client deferred is hashed by no
+// one, yet a read by ref still finds its output among the buffered events,
+// as it finds a call's pushed while a client deferred.
+// Owner: daemon session feed tool output.
+#[test]
+fn buffered_output_is_found_whether_or_not_a_client_deferred_when_pushed() {
+    for deferring in [false, true] {
+        let feed = idle_feed();
+        let _attached = deferring.then(|| {
+            feed.attach(ResumeFrom {
+                deferral: Some(ToolOutputDeferral::new(1024)),
+                ..ResumeFrom::default()
+            })
+        });
+        let item = ToolContent::Text {
+            text: output("call"),
+        };
+        feed.publish([wire::SessionEvent::tool_call(ToolCallUpdate {
+            id: ToolCallId::new("call"),
+            title: None,
+            kind: None,
+            status: Some(ToolStatus::Completed),
+            raw_input: None,
+            content: Some(vec![item.clone()]),
+            locations: None,
+            display: None,
+        })]);
+        let mut wanted = Wanted::new(vec![item_ref(&item).unwrap()]);
+        let _ = feed.find_tool_output(&mut wanted);
+        let found: Vec<_> = wanted.answers().map(|(_, item)| item.cloned()).collect();
+        assert_eq!(found, vec![Some(item)], "a client deferred: {deferring}");
+    }
 }

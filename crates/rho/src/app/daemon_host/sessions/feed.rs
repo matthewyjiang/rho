@@ -193,8 +193,11 @@ struct Buffered {
     event: rho_protocol::StreamEvent,
     bytes: usize,
     /// What a deferral may leave out of it, with the refs a read finds the
-    /// items by.
-    deferrables: Deferrables,
+    /// items by: worked out when it was pushed if a client that defers
+    /// followed the session, else by the first read by ref that searches
+    /// it. Each item costs about 0.8 ms per MB to hash, so a session no
+    /// client defers for pays nothing.
+    deferrables: Option<Deferrables>,
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
@@ -804,12 +807,9 @@ impl FeedState {
         let seq = Seq(self.last.0 + 1);
         self.last = seq;
         let event = pushed.into_stream(seq);
-        // Kept for reads by ref, so none is hashed under the lock again.
-        let deferrables = if self.defers() {
-            Deferrables::of(&event.event)
-        } else {
-            Deferrables::default()
-        };
+        // Worked out now only if a client thins it, and kept; else the
+        // first read by ref works it out, and keeps it.
+        let mut deferrables: Option<Deferrables> = None;
         // Thinned once for each deferral a client asked.
         let mut thinned: Vec<(wire::ToolOutputDeferral, StreamEvent)> = Vec::new();
         self.subscribers.retain(|subscriber| {
@@ -818,7 +818,10 @@ impl FeedState {
                     Some((_, sent)) => sent.clone(),
                     None => {
                         let mut sent = event.clone();
-                        if let Some(thin) = deferrables.thin(&event.event, deferral) {
+                        let thin = deferrables
+                            .get_or_insert_with(|| Deferrables::of(&event.event))
+                            .thin(&event.event, deferral);
+                        if let Some(thin) = thin {
                             sent.event = thin;
                         }
                         thinned.push((deferral, sent.clone()));
