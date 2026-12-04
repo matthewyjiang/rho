@@ -71,7 +71,14 @@ async fn host_info_gives_the_login_shells_environment_once_read() {
     assert_eq!(environment.get("FROM_PROFILE"), Some(&"yes"));
     assert_eq!(environment.get("SPANS"), Some(&"one\ntwo"));
     assert_eq!(environment.get("HOME"), Some(&home));
-    assert_eq!(environment.get("STARTED_IN"), Some(&home));
+    // Compared resolved: macOS's temporary directory is under /var, a
+    // symlink, and `pwd` gives /private/var.
+    assert_eq!(
+        environment
+            .get("STARTED_IN")
+            .map(|dir| std::fs::canonicalize(dir).unwrap()),
+        Some(dir.path().canonicalize().unwrap())
+    );
     // The test runner's own, which no login has.
     assert_eq!(environment.get("CARGO_PKG_NAME"), None);
     assert_eq!(first.rho_home, HostPath::new("/home/me/.rho"));
