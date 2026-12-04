@@ -18,7 +18,10 @@
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    sync::{mpsc, Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, MutexGuard,
+    },
     time::Duration,
 };
 
@@ -38,6 +41,15 @@ use tokio::{
 // As `crate::pty` reads; a Linux pty answered 4 KiB a read for `ls -la
 // /usr/bin` (206 KB in 52 reads), so a larger buffer would rarely fill.
 const READ_BYTES: usize = 8 * 1024;
+
+/// The most bytes the writer writes at once, between which it looks
+/// whether the shell's stream ended.
+//
+// Once the stream ended, the daemon empties the terminal's input queue,
+// so a write waiting for room there completes, as long as it fits an empty
+// queue: Linux's holds 4 KiB (N_TTY_BUF_SIZE), macOS's a 1 KiB line
+// (MAX_CANON).
+const WRITE_BYTES: usize = 512;
 
 /// How long, all told, the drain of an exited shell waits for the terminal
 /// to print more, before its stream ends without the rest. Waiting for the
@@ -155,6 +167,10 @@ pub(super) struct Terminal {
     /// The shell's process id, which leads its session and group.
     #[cfg(unix)]
     pid: Option<u32>,
+    /// Stops the reader and writer as the terminal drops: before
+    /// `master`, which keeps the terminal's name this one's while it wakes
+    /// them.
+    _stop: Stop,
     /// Shared with the writer, which resizes it. Taken to close the
     /// console on Windows.
     master: Shared,
@@ -205,17 +221,22 @@ impl Terminal {
             .with_context(|| format!("{} did not start", program.display()))?;
         drop(pair.slave);
         // Should a thread not start, the shell is hung up on as this drops.
-        let started = Started(child.clone_killer());
+        let mut started = Started(Some(child.clone_killer()));
         #[cfg(unix)]
         let pid = child.process_id();
         #[cfg(windows)]
         let killer = child.clone_killer();
+        let stop = Stop {
+            stopped: Arc::new(AtomicBool::new(false)),
+            #[cfg(unix)]
+            terminal: pair.master.tty_name(),
+        };
         let master: Shared = Arc::new(Mutex::new(Some(pair.master)));
         let room = Arc::new(Semaphore::new(HOST_SHELL_INPUT_MAX_BYTES as usize));
-        let printed = read_from(reader)?;
-        let requests = write_to(writer, Arc::clone(&master))?;
+        let printed = read_from(reader, Arc::clone(&stop.stopped))?;
+        let requests = write_to(writer, Arc::clone(&master), Arc::clone(&stop.stopped))?;
         let exit = wait_for(child)?;
-        std::mem::forget(started);
+        started.0 = None;
         let terminal = Self {
             printed,
             exit,
@@ -223,6 +244,7 @@ impl Terminal {
             killer,
             #[cfg(unix)]
             pid,
+            _stop: stop,
             master,
         };
         Ok((terminal, Input { requests, room }))
@@ -338,13 +360,63 @@ impl Terminal {
     }
 }
 
-/// Hangs up on a shell whose threads did not all start, as it drops.
-struct Started(Box<dyn ChildKiller + Send + Sync>);
+/// Hangs up on a shell whose threads did not all start, as it drops,
+/// unless they did and it was disarmed (`None`).
+struct Started(Option<Box<dyn ChildKiller + Send + Sync>>);
 
 impl Drop for Started {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        if let Some(killer) = &mut self.0 {
+            let _ = killer.kill();
+        }
     }
+}
+
+/// Stops the reader and writer threads as it drops, once the shell's
+/// stream ended, so they let go of their copies of the terminal: a job the
+/// shell left that holds the terminal (`nohup server &`) then finds it hung
+/// up, as when ssh closes it, and holds no thread of the daemon's.
+struct Stop {
+    /// Looked at by the threads after each read and write.
+    stopped: Arc<AtomicBool>,
+    /// The terminal's slave side, to wake the threads where they wait on it.
+    #[cfg(unix)]
+    terminal: Option<PathBuf>,
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // On Windows the console closed, which ends both its pipes.
+        #[cfg(unix)]
+        if let Some(terminal) = &self.terminal {
+            wake(terminal);
+        }
+    }
+}
+
+/// Wakes the reader, waiting for the shell to print, with a byte from the
+/// terminal's slave side, and the writer, waiting for room in its input,
+/// by emptying that input: both then find they are stopped.
+#[cfg(unix)]
+fn wake(terminal: &std::path::Path) {
+    use std::os::unix::{fs::OpenOptionsExt as _, io::AsRawFd as _};
+
+    // Without O_NOCTTY a daemon leading a session with no terminal would
+    // take this one as its own; non-blocking, as nothing here may wait.
+    let Ok(mut slave) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(terminal)
+    else {
+        // No terminal left to wait on: the threads got its end.
+        return;
+    };
+    // SAFETY: tcflush takes no pointers; the descriptor is open.
+    unsafe { libc::tcflush(slave.as_raw_fd(), libc::TCIFLUSH) };
+    // A full output queue already wakes the reader.
+    let _ = slave.write(b"\0");
 }
 
 fn size(columns: u16, rows: u16) -> PtySize {
@@ -383,18 +455,23 @@ fn close_console(master: &Shared) {
 }
 
 /// Reads what the shell prints on a thread of its own, as a read blocks,
-/// handing each read over once the last was taken. The thread ends at the
-/// end of the output, or on Unix once the receiver is gone. On Windows it
-/// reads on to the end, since closing a console waits for its output to
-/// be read.
-fn read_from(mut reader: Box<dyn Read + Send>) -> Result<tokio_mpsc::Receiver<Vec<u8>>> {
+/// handing each read over once the last was taken. On Unix the thread
+/// ends at the end of the output, once the receiver is gone, or once
+/// [`Stop`] stopped it. On Windows it reads on to the end, since closing a
+/// console waits for its output to be read.
+fn read_from(
+    mut reader: Box<dyn Read + Send>,
+    stopped: Arc<AtomicBool>,
+) -> Result<tokio_mpsc::Receiver<Vec<u8>>> {
     let (printed, receiver) = tokio_mpsc::channel(1);
     std::thread::Builder::new()
         .name("rho-shell-read".into())
         .spawn(move || {
             let mut buffer = vec![0; READ_BYTES];
             while let Ok(read @ 1..) = reader.read(&mut buffer) {
-                if printed.blocking_send(buffer[..read].to_vec()).is_err() && !cfg!(windows) {
+                let gone = stopped.load(Ordering::SeqCst)
+                    || printed.blocking_send(buffer[..read].to_vec()).is_err();
+                if gone && !cfg!(windows) {
                     return;
                 }
             }
@@ -405,9 +482,13 @@ fn read_from(mut reader: Box<dyn Read + Send>) -> Result<tokio_mpsc::Receiver<Ve
 
 /// Writes what is typed, and resizes, in the order sent, on a thread of
 /// its own, as a write blocks while the program does not read. The thread
-/// ends once every sender is gone or the terminal is; what it had queued
-/// drops with it, its permits going back.
-fn write_to(mut writer: Box<dyn Write + Send>, master: Shared) -> Result<mpsc::Sender<Request>> {
+/// ends once every sender is gone, the terminal is, or [`Stop`] stopped
+/// it; what it had queued drops with it, its permits going back.
+fn write_to(
+    mut writer: Box<dyn Write + Send>,
+    master: Shared,
+    stopped: Arc<AtomicBool>,
+) -> Result<mpsc::Sender<Request>> {
     let (requests, received) = mpsc::channel::<Request>();
     std::thread::Builder::new()
         .name("rho-shell-write".into())
@@ -415,12 +496,15 @@ fn write_to(mut writer: Box<dyn Write + Send>, master: Shared) -> Result<mpsc::S
             for request in received {
                 match request {
                     Request::Write(bytes, _written) => {
-                        if writer
-                            .write_all(&bytes)
-                            .and_then(|()| writer.flush())
-                            .is_err()
-                        {
-                            return;
+                        for chunk in bytes.chunks(WRITE_BYTES) {
+                            let written = !stopped.load(Ordering::SeqCst)
+                                && writer
+                                    .write_all(chunk)
+                                    .and_then(|()| writer.flush())
+                                    .is_ok();
+                            if !written {
+                                return;
+                            }
                         }
                     }
                     Request::Resize { columns, rows } => {

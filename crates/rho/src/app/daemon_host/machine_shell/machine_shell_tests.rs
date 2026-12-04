@@ -218,6 +218,48 @@ async fn a_shell_ends_on_exit_though_a_background_job_holds_its_terminal() {
     assert!(job_ran, "the job should still hold the terminal");
 }
 
+// Covers: once a shell's stream ended, the daemon lets go of its terminal,
+// its reader and writer threads included, though a silent job the shell
+// left still holds it: the job then finds it hung up, as when ssh closes
+// it, and no thread or descriptor of the daemon's waits on the job.
+// Owner: daemon host shell.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_shell_that_ended_lets_go_of_the_terminal_a_job_it_left_holds() {
+    let home = tempfile::tempdir().unwrap();
+    let machine = shell_machine(home.path());
+    let mut shell = Shell::open(&machine, caller(), home.path()).await;
+    std::fs::write(
+        home.path().join("job.sh"),
+        // Outside the shell's session, so its hang-up is no signal; reads
+        // the terminal raw, so no end-of-file typed into it ends the read,
+        // which answers once the last copy of its master closed.
+        "trap '' HUP\n\
+         exec 3<>\"$1\"\n\
+         stty raw -echo <&3\n\
+         touch ready\n\
+         cat <&3 >/dev/null\n\
+         echo let-go > hung\n",
+    )
+    .unwrap();
+
+    shell.type_in(
+        "setsid sh job.sh \"$(tty)\" & while [ ! -e ready ]; do sleep 0.01; done; exit 4\r",
+    );
+    let end = shell.ending().await;
+    let hung = home.path().join("hung");
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    while !hung.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the job's terminal is still open"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(end, HostStreamEnd::exited(4));
+}
+
 /// Whether process `pid` runs; on Linux, a zombie not counted.
 #[cfg(unix)]
 fn running(pid: i32) -> bool {

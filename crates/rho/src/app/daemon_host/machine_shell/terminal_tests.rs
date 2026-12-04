@@ -27,7 +27,8 @@ impl Read for Flood {
 #[tokio::test]
 async fn the_reader_reads_only_as_fast_as_its_reads_are_taken() {
     let reads = Arc::new(AtomicUsize::new(0));
-    let mut printed = read_from(Box::new(Flood(Arc::clone(&reads)))).unwrap();
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut printed = read_from(Box::new(Flood(Arc::clone(&reads))), stopped).unwrap();
 
     for taken in 1..=200 {
         let read = printed.recv().await.unwrap();
