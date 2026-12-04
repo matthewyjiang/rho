@@ -8,10 +8,10 @@
 //! it is listed, attached to and deleted as theirs are, and clients follow
 //! its session's events as a subagent's. A child's own children are
 //! recorded the same way, as children of its job, which hears of them on
-//! the child's event channel. Rho did not start the child and
-//! its conversation is the agent's, so nobody prompts, cancels or resumes
-//! it: its session is not saved and shows only while it runs; its status
-//! and attach journal stay.
+//! the child's event channel. Rho did not start the child and its
+//! conversation is the agent's, so nobody prompts, cancels or resumes it:
+//! its session is not saved and shows only while it runs; its status and
+//! attach journal stay.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -37,6 +37,7 @@ use crate::{
 /// Where the children of one run are recorded, before the run's agent is
 /// known: the session they work for, where their runs go, and who hears of
 /// each.
+#[derive(Clone)]
 pub(crate) struct RecordedChildren {
     /// The session the children work for, which deleting deletes them.
     pub(crate) works_for: SessionId,
@@ -44,14 +45,16 @@ pub(crate) struct RecordedChildren {
     pub(crate) placement: RunPlacement,
     /// Where the run, and its children, work.
     pub(crate) workspace: PathBuf,
-    /// The workspace the children's runs are listed under, as the
-    /// session's subagents' are: its own, even for a run in a worktree.
-    pub(crate) listed_in: PathBuf,
+    /// The workspace the run index files the children's runs under
+    /// ([`subagent::reserve_run_directory`]): the session's own, as for its
+    /// subagents', even for a run in a worktree.
+    pub(crate) indexed_under: PathBuf,
     /// Who lists each child as a child job.
     pub(crate) announce: Announce,
 }
 
 /// Who hears of each child, which lists it as a child job.
+#[derive(Clone)]
 pub(crate) enum Announce {
     /// The observer of a session's subagents: the child is the session's.
     Observer(Arc<dyn ChildObserver>),
@@ -86,9 +89,9 @@ impl RuntimeChildren for Host {
     fn started(&self, child: RuntimeChild) -> StartedChild<'_> {
         Box::pin(async move {
             let placement = self.children.placement.clone();
-            let listed_in = self.children.listed_in.clone();
+            let indexed_under = self.children.indexed_under.clone();
             let (run, directory) = tokio::task::spawn_blocking(move || {
-                subagent::reserve_run_directory(&placement, &listed_in)
+                subagent::reserve_run_directory(&placement, &indexed_under)
             })
             .await
             .map_err(|error| error.to_string())?
@@ -104,10 +107,9 @@ impl Host {
     fn record(&self, child: RuntimeChild, run: String, directory: PathBuf) -> ChildRecord {
         let RecordedChildren {
             works_for,
-            placement,
             workspace,
-            listed_in,
             announce,
+            ..
         } = &self.children;
         let RuntimeChild {
             title,
@@ -120,17 +122,16 @@ impl Host {
         let (events, followed) = mpsc::unbounded_channel();
         let prompt = task.text_content();
         // The role a saved session would record; a child's is never saved
-        // (`Ephemeral`), so its provenance is not read.
+        // (`Ephemeral`), so its provenance is never persisted.
         let role = SessionRole::Subagent {
             parent: works_for.clone(),
             parent_workspace: Some(workspace.clone()),
         };
+        // The child's own children are its job's, which hears of them on
+        // the child's event channel.
         let grandchildren = RecordedChildren {
-            works_for: works_for.clone(),
-            placement: placement.clone(),
-            workspace: workspace.clone(),
-            listed_in: listed_in.clone(),
             announce: Announce::Events(events.clone()),
+            ..self.children.clone()
         }
         .host(&self.identity, self.mode);
         let observer = ExternalRun {

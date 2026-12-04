@@ -19,6 +19,20 @@ fn started_by_runtime(job: &JobSummary) -> bool {
     job.child.as_ref().map(|child| child.role) == Some(ChildRole::Runtime)
 }
 
+/// Whether `job` is of the child the fake's root starts, not of that
+/// child's own.
+fn the_child(job: &JobSummary) -> bool {
+    started_by_runtime(job) && titled(job, "Reply pong")
+}
+
+fn the_grandchild(job: &JobSummary) -> bool {
+    started_by_runtime(job) && titled(job, "Reply ping")
+}
+
+fn titled(job: &JobSummary, title: &str) -> bool {
+    job.child.as_ref().and_then(|child| child.title.as_deref()) == Some(title)
+}
+
 /// The reply the run of `child`, a job of `session`'s, recorded beside the
 /// session's subagents, if it is there.
 fn reply_beside(
@@ -62,8 +76,10 @@ fn nested_tools(sandbox: &Sandbox) -> Vec<(Vec<serde_json::Value>, Option<serde_
 // subagent tools on, and a subagent Claude starts in a turn is a child job of
 // the session's job, of role `runtime`, shown as its title, that ends as the
 // subagent goes idle, with a run of its own beside the session's subagents
-// holding its reply.
-// Owner: daemon runtime children (acp_turns/children.rs, subagents.rs).
+// holding its reply; the subagent that subagent starts is a child job of its
+// job in turn.
+// Owner: daemon runtime children (acp_turns/children.rs, subagents.rs,
+// runtime_child_host.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_sessions_own_subagent_is_a_child_job() {
     let sandbox = Sandbox::new();
@@ -73,23 +89,33 @@ async fn a_claude_sessions_own_subagent_is_a_child_job() {
     let session = new_claude_session(&sandbox, &client, environment.clone()).await;
     prompt(&client, &session, "Ask a subagent for pong.", &environment).await;
     let parent = settled_job(&sandbox, &client, &session).await;
-    let child = settled(&sandbox, &client, started_by_runtime).await;
+    let child = settled(&sandbox, &client, the_child).await;
+    let grandchild = settled(&sandbox, &client, the_grandchild).await;
 
     assert_eq!(
         (
             parent.state,
-            child.parent.as_ref(),
-            child.state,
-            child.child.as_ref().and_then(|child| child.title.clone()),
-            reply_beside(&sandbox, &session, &child),
+            [&child, &grandchild].map(|job| (
+                job.parent.clone(),
+                job.state,
+                reply_beside(&sandbox, &session, job)
+            )),
             nested_tools(&sandbox),
         ),
         (
             JobState::Completed,
-            Some(&parent.id),
-            JobState::Completed,
-            Some("Reply pong".to_owned()),
-            Some(json!("pong")),
+            [
+                (
+                    Some(parent.id.clone()),
+                    JobState::Completed,
+                    Some(json!("pong"))
+                ),
+                (
+                    Some(child.id.clone()),
+                    JobState::Completed,
+                    Some(json!("ping"))
+                ),
+            ],
             vec![(vec![json!("Task"), json!("Agent")], None)],
         ),
         "log:\n{}",
@@ -156,7 +182,7 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
             .unwrap()
             .jobs;
         let child = match listed.iter().any(started_by_runtime) {
-            true => Some(settled(&sandbox, &client, started_by_runtime).await),
+            true => Some(settled(&sandbox, &client, the_child).await),
             false => None,
         };
 

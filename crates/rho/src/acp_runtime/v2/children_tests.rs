@@ -62,30 +62,57 @@ impl RuntimeChildren for Recorded {
     }
 }
 
-/// A step of the fake's turn: `update` on `session`, the root's when `None`.
-fn update(session: Option<&str>, update: Value) -> V2Step {
+/// A step of the fake's turn: `update` on `session`, [`ROOT`] or a child's.
+fn update(session: &str, update: Value) -> V2Step {
+    let session = (session != ROOT).then_some(session);
     serde_json::from_value(json!({"step": "update", "session": session, "update": update})).unwrap()
 }
 
-fn said(session: Option<&str>, text: &str) -> V2Step {
+fn said(session: &str, text: &str) -> V2Step {
     update(
         session,
         json!({"sessionUpdate": "agent_message_chunk", "messageId": "m", "content": {"type": "text", "text": text}}),
     )
 }
 
-/// The root's announcement of the child, in `state`.
-fn announced(state: Value) -> V2Step {
+/// `parent`'s announcement of its child `child`, titled `title`, in `state`.
+fn announces(parent: &str, child: &str, title: &str, state: Value) -> V2Step {
     update(
-        None,
+        parent,
         json!({
             "sessionUpdate": "subagent_update",
-            "sessionId": CHILD,
-            "title": "Reply pong",
+            "sessionId": child,
+            "title": title,
             "description": "general-purpose",
             "capabilities": {"cancel": {}},
             "state": state,
         }),
+    )
+}
+
+fn running() -> Value {
+    json!({"state": "running", "background": []})
+}
+
+/// `from`'s task, or reply, `text` for `to`, sent on `from`'s session as
+/// the agent sends a task, or on `to`'s as it hands a reply back.
+fn message(on: &str, from: &str, to: &str, text: &str) -> V2Step {
+    update(
+        on,
+        json!({
+            "sessionUpdate": "session_message",
+            "messageId": format!("{from}-{to}"),
+            "senderSessionId": from,
+            "recipientSessionId": to,
+            "content": [{"type": "text", "text": text}],
+        }),
+    )
+}
+
+fn goes_idle(session: &str) -> V2Step {
+    update(
+        session,
+        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []}),
     )
 }
 
@@ -194,16 +221,13 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
     let cases = [
         (
             "the child goes idle",
-            vec![update(
-                Some(CHILD),
-                json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []}),
-            )],
+            vec![goes_idle(CHILD)],
             RunState::Ok,
             vec![AttachmentEvent::Completed],
         ),
         (
             "the root mirrors the child's cancel",
-            vec![announced(idle("cancelled"))],
+            vec![announces(ROOT, CHILD, "Reply pong", idle("cancelled"))],
             RunState::Stopped,
             vec![AttachmentEvent::Cancelled],
         ),
@@ -218,40 +242,22 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
         let mut turn = vec![
             V2Step::Running,
-            announced(json!({"state": "running", "background": []})),
+            announces(ROOT, CHILD, "Reply pong", running()),
+            message(ROOT, ROOT, CHILD, "Reply pong"),
             update(
-                None,
-                json!({
-                    "sessionUpdate": "session_message",
-                    "messageId": "toolu_1",
-                    "senderSessionId": ROOT,
-                    "recipientSessionId": CHILD,
-                    "content": [{"type": "text", "text": "Reply pong"}],
-                }),
-            ),
-            update(
-                Some(CHILD),
+                CHILD,
                 json!({"sessionUpdate": "tool_call_update", "toolCallId": "toolu_c1", "name": "Bash", "title": "ls", "kind": "execute", "status": "in_progress"}),
             ),
-            said(Some(CHILD), "pong"),
+            said(CHILD, "pong"),
             update(
-                Some(CHILD),
+                CHILD,
                 json!({"sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": {"amount": 0.25, "currency": "USD"}}),
             ),
         ];
         turn.extend(ends);
         turn.extend([
-            update(
-                None,
-                json!({
-                    "sessionUpdate": "session_message",
-                    "messageId": "toolu_1:reply",
-                    "senderSessionId": CHILD,
-                    "recipientSessionId": ROOT,
-                    "content": [{"type": "text", "text": "pong"}],
-                }),
-            ),
-            said(None, "done"),
+            message(ROOT, CHILD, ROOT, "pong"),
+            said(ROOT, "done"),
             V2Step::Idle {
                 stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
             },
@@ -289,85 +295,69 @@ async fn a_subagent_is_recorded_as_a_run_of_its_own() {
     }
 }
 
-/// `parent`'s announcement of its child `child`, running.
-fn announces(parent: Option<&str>, child: &str, title: &str) -> V2Step {
-    update(
-        parent,
-        json!({
-            "sessionUpdate": "subagent_update",
-            "sessionId": child,
-            "title": title,
-            "capabilities": {"cancel": {}},
-            "state": {"state": "running", "background": []},
-        }),
-    )
-}
-
-/// `from`'s task for its child `to`, sent on `from`'s session.
-fn tasks(from: &str, to: &str, text: &str) -> V2Step {
-    update(
-        (from != ROOT).then_some(from),
-        json!({
-            "sessionUpdate": "session_message",
-            "messageId": format!("{from}-{to}"),
-            "senderSessionId": from,
-            "recipientSessionId": to,
-            "content": [{"type": "text", "text": text}],
-        }),
-    )
-}
-
-fn goes_idle(session: &str) -> V2Step {
-    update(
-        Some(session),
-        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []}),
-    )
-}
-
 // Covers: a subagent's own subagent, which the agent announces and tasks on
-// its parent's session, not the root's, is recorded by the host its parent's
-// record named, as a run of its own.
+// its parent's session, not the root's, is recorded as a run of its own by
+// the host its parent's run named, and by nobody when it named none; its
+// report handed back to its idle parent starts nothing.
 // Owner: v2 runtime children (acp_runtime/v2/children.rs).
 #[tokio::test]
 async fn a_subagents_own_subagent_is_recorded_by_its_parents_host() {
     const GRANDCHILD: &str = "child-2";
-    let dir = tempfile::tempdir().unwrap();
-    let turn = vec![
-        V2Step::Running,
-        announces(None, CHILD, "Ask a helper"),
-        tasks(ROOT, CHILD, "Ask a helper"),
-        announces(Some(CHILD), GRANDCHILD, "Reply ping"),
-        tasks(CHILD, GRANDCHILD, "Reply ping"),
-        said(Some(GRANDCHILD), "ping"),
-        goes_idle(GRANDCHILD),
-        said(Some(CHILD), "pong"),
-        goes_idle(CHILD),
-        said(None, "done"),
-        V2Step::Idle {
-            stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
-        },
-    ];
-    let nested = Recorded::new(dir.path().join("grandchildren"), None);
-    let host = Recorded::new(dir.path().join("children"), Some(nested.clone()));
-    run(dir.path(), turn, host.clone()).await;
-    let started = |host: &Recorded| -> Vec<String> {
-        let started = host.started.lock().unwrap();
-        started.iter().map(|child| child.id.clone()).collect()
+    let turn = || {
+        vec![
+            V2Step::Running,
+            announces(ROOT, CHILD, "Ask a helper", running()),
+            message(ROOT, ROOT, CHILD, "Ask a helper"),
+            announces(CHILD, GRANDCHILD, "Reply ping", running()),
+            message(CHILD, CHILD, GRANDCHILD, "Reply ping"),
+            // The grandchild works in the background: its parent goes idle
+            // first, and its report reaches it there, on both sessions.
+            said(CHILD, "pong"),
+            goes_idle(CHILD),
+            said(GRANDCHILD, "ping"),
+            message(GRANDCHILD, GRANDCHILD, CHILD, "ping"),
+            message(CHILD, GRANDCHILD, CHILD, "ping"),
+            goes_idle(GRANDCHILD),
+            message(ROOT, CHILD, ROOT, "pong"),
+            said(ROOT, "done"),
+            V2Step::Idle {
+                stop_reason: Some(agent_client_protocol::v2::schema::StopReason::EndTurn),
+            },
+        ]
     };
-    let reply = |dir: PathBuf| child_run(&dir).map(|run| (run.state, run.reply));
+    let ran = |state| Some((state, Some("ping".to_owned())));
+    // Whether the child's run names a host for its children, and the
+    // grandchild's run, if anyone recorded one.
+    let cases = [(true, ran(RunState::Ok)), (false, None)];
+    for (names_host, grandchild) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let deeper = Recorded::new(dir.path().join("deeper"), None);
+        let nested = Recorded::new(dir.path().join("grandchildren"), Some(deeper.clone()));
+        let host = Recorded::new(
+            dir.path().join("children"),
+            names_host.then(|| nested.clone()),
+        );
+        run(dir.path(), turn(), host.clone()).await;
+        let started = |host: &Recorded| -> Vec<String> {
+            let started = host.started.lock().unwrap();
+            started.iter().map(|child| child.id.clone()).collect()
+        };
+        let reply = |dir: PathBuf| child_run(&dir).map(|run| (run.state, run.reply));
 
-    assert_eq!(
-        (
-            started(&host),
-            started(&nested),
-            reply(dir.path().join("children").join(CHILD)),
-            reply(dir.path().join("grandchildren").join(GRANDCHILD)),
-        ),
-        (
-            vec![CHILD.to_owned()],
-            vec![GRANDCHILD.to_owned()],
-            Some((RunState::Ok, Some("pong".into()))),
-            Some((RunState::Ok, Some("ping".into()))),
-        )
-    );
+        assert_eq!(
+            (
+                started(&host),
+                started(&deeper),
+                reply(dir.path().join("children").join(CHILD)),
+                reply(dir.path().join("grandchildren").join(GRANDCHILD)),
+            ),
+            (
+                vec![CHILD.to_owned()],
+                Vec::<String>::new(),
+                Some((RunState::Ok, Some("pong".into()))),
+                grandchild,
+            ),
+            "names a host: {names_host}"
+        );
+    }
 }

@@ -72,6 +72,104 @@
         {
           "step": "update",
           "update": {
+            "sessionUpdate": "subagent_update",
+            "sessionId": "child-2",
+            "title": "Reply ping",
+            "description": "general-purpose",
+            "capabilities": {
+              "cancel": {}
+            },
+            "state": {
+              "state": "running",
+              "background": []
+            }
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "running",
+            "background": []
+          },
+          "session": "child-2"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "session_message",
+            "messageId": "toolu_2",
+            "senderSessionId": "child-1",
+            "recipientSessionId": "child-2",
+            "content": [
+              {
+                "type": "text",
+                "text": "Reply with only the word: ping"
+              }
+            ]
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m",
+            "content": {
+              "type": "text",
+              "text": "ping"
+            }
+          },
+          "session": "child-2"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "subagent_update",
+            "sessionId": "child-2",
+            "title": "Reply ping",
+            "description": "general-purpose",
+            "capabilities": {
+              "cancel": {}
+            },
+            "state": {
+              "state": "idle",
+              "stopReason": "end_turn",
+              "background": []
+            }
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "end_turn",
+            "background": []
+          },
+          "session": "child-2"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "session_message",
+            "messageId": "toolu_2:reply",
+            "senderSessionId": "child-2",
+            "recipientSessionId": "child-1",
+            "content": [
+              {
+                "type": "text",
+                "text": "ping"
+              }
+            ]
+          },
+          "session": "child-1"
+        },
+        {
+          "step": "update",
+          "update": {
             "sessionUpdate": "agent_message_chunk",
             "messageId": "m",
             "content": {

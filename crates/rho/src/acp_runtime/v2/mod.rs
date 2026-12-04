@@ -234,7 +234,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
             // The runs of subagents still working end with the run's.
             let label = policy.lock().expect("ACP policy").label();
-            let mut children = children::Children::new(runtime_children, cwd, label);
+            let mut children = children::Children::new(&session.session_id().to_string(), runtime_children, cwd, label);
             let ran = turns::run(&session, &policy, context, incoming, &mut children).await;
             children.end().await;
             ran.map(Driven::Ran)

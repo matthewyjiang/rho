@@ -113,5 +113,8 @@ shim answers `--cli auth status` and `--cli --version` itself (see
 - `session_v2_subagent.json`: `session_v2_steer.json`'s agent, whose one
   turn starts a subagent as claude-agent-acp 0.114.0 does for its Task tool:
   it announces child `child-1` (`Reply pong`, `general-purpose`) on the
-  root, hands it its task, `child-1` says `pong` and goes `idle`, the root
-  gets the reply back, says `rho-claude-v2-child-said-pong`, and goes `idle`.
+  root, hands it its task, `child-1` starts its own subagent `child-2`
+  (`Reply ping`) as the adapter does, announcing and tasking it on
+  `child-1`'s session, `child-2` says `ping` and goes `idle`, `child-1` says
+  `pong` and goes `idle`, the root gets the reply back, says
+  `rho-claude-v2-child-said-pong`, and goes `idle`.

@@ -304,7 +304,7 @@ async fn drive<P: AcpAgentPolicy>(
         person: request.overrides.person.as_ref(),
         prompt_results: &mut prompt.results,
         background_work: request.overrides.background_work,
-        runtime_children: request.overrides.runtime_children.as_deref(),
+        runtime_children: request.overrides.runtime_children.clone(),
         adapter: *adapter,
     };
     match protocol {

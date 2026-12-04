@@ -283,7 +283,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                 };
                 if notification.session_id.to_string() != session_id {
-                    if let Err(notice) = children.updated(notification, &rejected, &session_id).await {
+                    if let Err(notice) = children.updated(notification, &rejected).await {
                         render(renderer, sink, AgentEvent::Notice(notice));
                     }
                     continue;
@@ -319,11 +319,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         continue;
                     }
                     v2::SessionUpdate::SubagentUpdate(update) => {
-                        children.announced(update);
+                        children.announced(update, &session_id);
                         continue;
                     }
                     v2::SessionUpdate::SessionMessage(message) => {
-                        if let Err(notice) = children.messaged(&message, &session_id, &session_id).await {
+                        if let Err(notice) = children.messaged(&message, &session_id).await {
                             render(renderer, sink, AgentEvent::Notice(notice));
                         }
                         continue;

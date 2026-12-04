@@ -23,7 +23,7 @@ pub(super) fn for_turn(turns: &AcpTurns, mode: PermissionMode) -> Option<Arc<dyn
             turns.file.subagents_dir(),
         ),
         workspace: turns.workspace.clone(),
-        listed_in: turns.workspace.clone(),
+        indexed_under: turns.workspace.clone(),
         announce: Announce::Observer(turns.children.clone()?),
     };
     Some(children.host(&turns.agent.agent().artifact_identity(), mode))

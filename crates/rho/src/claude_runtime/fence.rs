@@ -28,8 +28,8 @@
 //! records the subagents they start, and even then only where no settings
 //! load or Claude runs `bypassPermissions` ([`ClaudeFence::nested_agents`]).
 //! A daemon session's runs record them; a run the `agent` tool delegates
-//! does only when its host follows it and its definition declares `Task` or
-//! `Agent` ([`declares_nested_agents`]).
+//! does only when its host follows it and its definition declares a bare
+//! `Task` or `Agent` ([`declares_nested_agents`]).
 //!
 //! Auto and Allow edits reproduce Claude `dontAsk`: Claude runs read-only
 //! tools and `allowedTools` entries without asking and asks Rho for anything
@@ -378,9 +378,7 @@ pub(crate) fn allowed_tool_entries(tools: &[String]) -> Vec<String> {
 /// tools, bare: a specifier such as `Task(Explore)` would limit them in a
 /// way Rho does not carry, so it declares nothing.
 pub(crate) fn declares_nested_agents(tools: &[String]) -> bool {
-    tools
-        .iter()
-        .any(|tool| tool_base_name(tool) == tool && is_nested_agent_tool(tool))
+    tools.iter().any(|tool| is_nested_agent_tool(tool))
 }
 
 fn is_nested_agent_tool(base: &str) -> bool {
