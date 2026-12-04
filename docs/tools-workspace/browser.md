@@ -131,7 +131,9 @@ crashed, the next call starts it again and tells the model that the session's
 earlier tabs and references are gone.
 
 You can take a session's browser over from a client such as rho-ui and drive
-its tabs yourself: click, type, scroll, navigate, and open or close tabs. While
+its tabs yourself: click, type, scroll, navigate, and open or close tabs. This
+works in any session rho's own loop runs, also one whose agent's `tools:` leave
+out the browser, such as the built-in `lead`; its agent still can't browse. While
 you drive it, the agent's browser calls wait. They go on once you hand the
 browser back or your client disconnects, and the model is told that a person
 drove the browser, so references from its earlier reads may be stale.

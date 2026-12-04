@@ -1,12 +1,13 @@
 //! A person driving a session's browser from a client: what they do to its
-//! tabs, which the session's browser tools carry out on the tabs they keep,
-//! so a tab a person opens is one the agent can use once it drives again.
+//! tabs, which the session's tool set carries out on the tabs it keeps,
+//! whether or not the agent has the browser tools, so a tab a person opens
+//! is one the agent's tools can use once it drives again.
 
 use futures_util::future::BoxFuture;
 use rho_protocol::{BrowserDestination, BrowserInput, BrowserTabAction};
 
-/// A person's actions on a session's tabs. The session's browser tools
-/// implement it on their tabs and register it with the session's
+/// A person's actions on a session's tabs. The session's tool set
+/// implements it on the tabs it keeps and registers it with the session's
 /// [`super::SessionBrowser`]. Each action runs at once, without waiting for
 /// the agent, which waits while a person drives, and leaves the session's
 /// [`super::view::BrowserView`] showing its tabs as they are after it.
@@ -41,9 +42,9 @@ pub(crate) trait PersonTabs: Send + Sync {
 pub(crate) enum Refused {
     /// The agent drives the browser: the person has not taken it over.
     NotDriver,
-    /// The session's browser tools are not running, as in a session that
+    /// The session's tabs are gone with its tool set, as in a session that
     /// is closing.
-    NoTools,
+    Closing,
     /// The session has no such tab.
     NoTab(String),
     /// The action was not one to carry out, as this says, such as a URL

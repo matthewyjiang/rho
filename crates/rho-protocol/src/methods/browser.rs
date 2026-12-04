@@ -84,9 +84,11 @@ pub const BROWSER_TAB: &str = "rho/browser/tab";
 ///
 /// Taking over a browser that is not running, as one that never started,
 /// unloaded or crashed, starts it as an agent's call would, and answers
-/// once it runs. A take-over that cannot give the person a browser changes
-/// nothing: a session without browser tools is
-/// [`crate::ErrorCode::InvalidParams`], and a browser that cannot start
+/// once it runs. A person may take over the browser of any session rho's
+/// own loop runs, whether or not its agent has the browser tools. A take-over
+/// that cannot give the person a browser changes nothing: a session that is
+/// closing is [`crate::ErrorCode::InvalidParams`], and a browser that
+/// cannot start
 /// [`crate::ErrorCode::InternalError`], saying why.
 ///
 /// A take-over may name the size the person views the browser at

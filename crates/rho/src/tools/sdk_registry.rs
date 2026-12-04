@@ -206,7 +206,9 @@ impl ToolSetOptions {
 
     /// Supplies the session's way to the daemon's browser, which the browser
     /// tools drive. Without it the capability alone registers no tool: only
-    /// a daemon session offers them.
+    /// a daemon session offers them. With it, the tool set keeps the
+    /// session's tabs for a person to drive, even when the capability is
+    /// absent.
     pub(crate) fn browser(mut self, browser: Option<crate::browser::SessionBrowser>) -> Self {
         self.browser = browser;
         self
@@ -484,11 +486,18 @@ impl AppToolSet {
             tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
             tool_set.pull_requests = Some(inbox);
         }
-        if let (true, Some(browser)) = (capabilities.contains(&ToolCapability::Browser), browser) {
+        if let Some(browser) = browser {
+            // A person drives the session's tabs from a client whether or
+            // not its agent has the browser tools.
             #[cfg(feature = "browser")]
-            for bundle in super::browser::bundles(browser, config.max_output_bytes, &config.browser)
             {
-                tool_set.add_bundle(bundle);
+                let tabs = super::browser::session_tabs(browser);
+                if capabilities.contains(&ToolCapability::Browser) {
+                    for bundle in tabs.agent_bundles(config.max_output_bytes, &config.browser) {
+                        tool_set.add_bundle(bundle);
+                    }
+                }
+                tool_set.add_bundle(tabs);
             }
             #[cfg(not(feature = "browser"))]
             match browser {}
@@ -564,6 +573,26 @@ impl AppToolSet {
         }
 
         tool_set
+    }
+
+    /// Keeps the session's tabs for a person to drive from a client, as a
+    /// tool set without tools does, such as a `--no-tools` launch's, when
+    /// the session has a `browser`.
+    pub(crate) fn with_person_browser(
+        self,
+        browser: Option<crate::browser::SessionBrowser>,
+    ) -> Self {
+        let Some(browser) = browser else {
+            return self;
+        };
+        #[cfg(feature = "browser")]
+        {
+            let mut tool_set = self;
+            tool_set.add_bundle(super::browser::session_tabs(browser));
+            tool_set
+        }
+        #[cfg(not(feature = "browser"))]
+        match browser {}
     }
 
     /// Attach MCP inventory and any live tool bundle from session assembly.
