@@ -247,6 +247,12 @@ pub(super) struct TurnDelivery {
 }
 
 impl TurnDelivery {
+    /// The port into the turn's run, which a person's steer goes through
+    /// too ([`super::acp_steer`]).
+    pub(super) fn messages(&self) -> ParentMessageHandle {
+        self.messages.clone()
+    }
+
     /// Starts delivering `delivery` into a turn whose agent's use of the
     /// served tools `activity` tells: the turn's side, and what its run
     /// takes, with what waits rendered for its prompt.

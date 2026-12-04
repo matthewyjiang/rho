@@ -157,9 +157,19 @@ pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
         events
             .iter()
             .flat_map(|event| mapped.map(event))
-            .map(without_terminals),
+            .map(without_terminals)
+            .map(unsteered),
     );
     feed.publish(mapped.cut_short());
+}
+
+/// `event` as history: a steer's user message replays as one, carrying no
+/// steer id, which marks a steer that just applied.
+fn unsteered(mut event: wire::SessionEvent) -> wire::SessionEvent {
+    if let wire::SessionEvent::UserMessage { steer, .. } = &mut event {
+        *steer = None;
+    }
+    event
 }
 
 /// `event` without the terminals it shows. A journal is read only as the

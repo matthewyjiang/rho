@@ -8,8 +8,8 @@
 //! - A run of an adapter that answered v1 to v2 starts on v1, rather than
 //!   paying a second process every turn ([`Adapter::start_on`]). When the
 //!   adapter then reports another version, the next run tries v2 again.
-//! - A daemon session tells its clients whether its adapter takes images
-//!   before a turn finds out ([`Adapters::known`]).
+//! - A daemon session tells its clients whether its adapter takes images,
+//!   and steers, before a turn finds out ([`Adapters::known`]).
 
 use std::{
     collections::HashMap,
@@ -37,6 +37,8 @@ struct Learned {
 /// What an adapter's last `initialize` said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AdapterFacts {
+    /// The protocol it answered on.
+    pub(crate) protocol: AcpProtocol,
     /// It takes image content blocks in prompts.
     pub(crate) images: bool,
 }
@@ -93,7 +95,7 @@ impl Adapter<'_> {
             (_, AcpProtocol::V1, Some(at)) if at == version => Some(at),
             _ => None,
         };
-        learned.said = Some(AdapterFacts { images });
+        learned.said = Some(AdapterFacts { protocol, images });
     }
 
     /// A v1 `initialize` of the adapter failed: one known to answer v1 to

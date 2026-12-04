@@ -14,8 +14,12 @@ use rho_protocol::{
 use rho_sdk::{SteeringId, SteeringRetraction};
 
 use super::Sessions;
-use crate::app::{
-    prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+use crate::{
+    agent::AgentRuntime,
+    app::{
+        prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+    },
+    cli_runtime::CliPrompt,
 };
 
 impl Sessions {
@@ -25,6 +29,8 @@ impl Sessions {
     /// call, a compaction, or the end of background work it holds its
     /// completion for. Attachments are checked as a prompt's blocks are, and
     /// an image needs the session to take attachments, as a prompt's does.
+    /// A session an agent of another runtime runs takes it into its turn's
+    /// run instead ([`super::acp_steer`]).
     pub(in crate::app::daemon_host) async fn steer(
         &self,
         query: SessionSteerQuery,
@@ -33,18 +39,32 @@ impl Sessions {
             .attachments
             .iter()
             .any(|block| matches!(block, ContentBlock::Image { .. }));
-        let input = steer_input(query.params.text, &query.attachments).map_err(|error| {
-            RpcError::new(
-                ErrorCode::InvalidParams,
-                format!("could not read the steer's attachments: {error}"),
-            )
-        })?;
+        let input =
+            steer_input(query.params.text.clone(), &query.attachments).map_err(|error| {
+                RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("could not read the steer's attachments: {error}"),
+                )
+            })?;
         let Some(session) = self.loaded_session(&query.params.session).await? else {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
         if attaches {
             session.require(SessionCapability::Attachments)?;
+        }
+        if session.runtime != AgentRuntime::Rho {
+            // What the agent reads, and what its clients see once it took it.
+            let content = CliPrompt::from_user_input(&input)
+                .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
+            let text = query.params.text;
+            let shown = (!text.is_empty())
+                .then_some(ContentBlock::Text { text })
+                .into_iter()
+                .chain(query.attachments)
+                .collect();
+            let id = session.acp_steers.steer(&content, shown)?;
+            return Ok(SessionSteerResponse { id });
         }
         let receipt = session
             .handle
@@ -69,6 +89,10 @@ impl Sessions {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
+        if session.runtime != AgentRuntime::Rho {
+            let outcome = session.acp_steers.unsteer(&params.id)?;
+            return Ok(SessionUnsteerResponse { outcome });
+        }
         let id = SteeringId::from_string(params.id.as_str())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "not a steer id"))?;
         let retraction = session
@@ -93,7 +117,7 @@ impl Sessions {
 
 /// The error a steer or unsteer answers while no model request is taking
 /// input.
-fn not_steerable() -> RpcError {
+pub(super) fn not_steerable() -> RpcError {
     RpcError::new(ErrorCode::NotSteerable, "no model request is taking input")
 }
 

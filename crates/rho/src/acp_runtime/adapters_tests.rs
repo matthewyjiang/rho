@@ -10,7 +10,7 @@ use AcpProtocol::{V1, V2};
 // Owner: ACP adapter cache (pure).
 #[test]
 fn the_cache_remembers_what_each_adapter_said() {
-    let facts = |images| Some(AdapterFacts { images });
+    let facts = |protocol, images| Some(AdapterFacts { protocol, images });
     // (case, its initializes: (requested, answered on, version), `None`
     // for a v1 one that failed; then the protocol a v2 run starts on and
     // what is known)
@@ -19,32 +19,32 @@ fn the_cache_remembers_what_each_adapter_said() {
         (
             "a v2 adapter",
             vec![Some((V2, V2, "0.114.0"))],
-            (V2, facts(true)),
+            (V2, facts(V2, true)),
         ),
         (
             "one that answered v1 to v2 starts on v1",
             vec![Some((V2, V1, "0.9.0")), Some((V1, V1, "0.9.0"))],
-            (V1, facts(true)),
+            (V1, facts(V1, true)),
         ),
         (
             "an upgrade tries v2 again",
             vec![Some((V2, V1, "0.9.0")), Some((V1, V1, "1.0.0"))],
-            (V2, facts(true)),
+            (V2, facts(V1, true)),
         ),
         (
             "an adapter that answers v2 later is not v1-only",
             vec![Some((V2, V1, "0.9.0")), Some((V2, V2, "1.0.0"))],
-            (V2, facts(true)),
+            (V2, facts(V2, true)),
         ),
         (
             "a failed v1 start asks for v2 again",
             vec![Some((V2, V1, "0.9.0")), None],
-            (V2, facts(true)),
+            (V2, facts(V1, true)),
         ),
         (
             "an adapter its policy runs on v1 is not v1-only",
             vec![Some((V1, V1, "1.5.23"))],
-            (V2, facts(true)),
+            (V2, facts(V1, true)),
         ),
     ];
     let path = Path::new("/bin/adapter");

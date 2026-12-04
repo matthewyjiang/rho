@@ -21,6 +21,14 @@ pub(crate) enum AttachmentEvent {
     /// text prompts stay [`Self::Prompt`]. Absent from old journals; old
     /// readers render unknown variants as a skipped-event notice.
     PromptContent(Vec<rho_protocol::ContentBlock>),
+    /// A person's steer of a daemon session's turn the agent took: its
+    /// `content`, under the id `steer` its steer request answered with.
+    /// Absent from old journals; old readers render unknown variants as a
+    /// skipped-event notice.
+    Steered {
+        steer: String,
+        content: Vec<rho_protocol::ContentBlock>,
+    },
     Message(Box<rho_protocol::display::NotificationCard>),
     AssistantTextDelta(String),
     ReasoningDelta(String),
@@ -214,6 +222,7 @@ impl AttachmentWriter {
             | AttachmentEvent::Failed(_) => self.flush_previews()?,
             AttachmentEvent::Prompt(_)
             | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)

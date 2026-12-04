@@ -62,7 +62,7 @@ use crate::{
         },
         title_agent::TitleRequest,
     },
-    cli_runtime::{status_sink::RunObserver, CliPrompt},
+    cli_runtime::{parent_messages::message_channel, status_sink::RunObserver, CliPrompt},
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance},
@@ -654,6 +654,16 @@ impl AcpTurns {
         // What the served tools' background work left, and leaves while the
         // turn runs, reaches the agent.
         let (delivery, mailbox) = background.unzip();
+        // A person's steer reaches the run through its inbox: the one
+        // background deliveries go through, if any, else one of its own.
+        let (steers, steer_inbox) = match &delivery {
+            Some(delivery) => (delivery.messages(), None),
+            None => {
+                let (steers, inbox) = message_channel();
+                (steers, Some(inbox))
+            }
+        };
+        view.session.acp_steers.open(steers);
         let guide = match &self.tools {
             Some(tools) => Some(tools.guide().await),
             None => None,
@@ -681,6 +691,8 @@ impl AcpTurns {
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             if let Some(mailbox) = mailbox {
                 mailbox.install(&mut launch);
+            } else {
+                *launch.parent_messages_mut() = steer_inbox;
             }
             launch.run().await.map(|()| unkept)
         };
@@ -718,6 +730,7 @@ impl AcpTurns {
             }
         };
         let (ran, held) = ran;
+        view.session.acp_steers.close();
         drop(served);
         if let Some(tools) = &mut self.tools {
             tools.keep_notices(held);

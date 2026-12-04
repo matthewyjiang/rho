@@ -84,3 +84,52 @@ fn hosted_messages_are_receipted_only_once_delivered() {
         (false, vec![card], true, false)
     );
 }
+
+/// Covers: a steer reads as its text then its attachments (an
+/// attachment-only steer sends no empty text), the run skips one its
+/// person withdrew, and its ticket says how far it got.
+/// Owner: steers on the parent-message port.
+#[test]
+fn steers_carry_attachments_and_skip_withdrawn() {
+    let image = PromptBlock::Image {
+        mime_type: "image/png".to_owned(),
+        data: "aGk=".to_owned(),
+    };
+    let text = PromptBlock::Text {
+        text: "look".to_owned(),
+    };
+    let (handle, mut inbox) = message_channel();
+    let mut tickets = Vec::new();
+    for content in [
+        vec![text.clone()],
+        vec![text.clone(), image.clone()],
+        vec![image.clone()],
+    ] {
+        let (message, ticket) = ParentMessage::steer(content, Vec::new(), String::new());
+        handle.send_message(message).unwrap();
+        tickets.push(ticket);
+    }
+    let withdrew = tickets[0].withdraw();
+    let first = inbox.take_next_or_close().map(|message| message.content());
+    let progress_after_send = tickets[1].withdraw();
+    let second = inbox.take_next_or_close().unwrap();
+    let content = second.content();
+    second.settle(Delivered::Steered);
+
+    assert_eq!(
+        (
+            withdrew,
+            first,
+            progress_after_send,
+            content,
+            tickets[2].withdraw()
+        ),
+        (
+            SteerProgress::Withdrawn,
+            Some(vec![text, image.clone()]),
+            SteerProgress::Sent,
+            vec![image],
+            SteerProgress::Delivered,
+        )
+    );
+}

@@ -220,7 +220,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steer, Steer::Ready) && (working || background.keeping()) && !awaiting && !cancelled_by_us => match text {
                 // While the agent works on its own, it is steered as in any turn.
                 Some(text) if working => {
-                    updates.prompt(session, vec![text.framed().into()])?;
+                    updates.prompt(session, connection::v2_blocks(text.content()))?;
                     steer = Steer::InFlight { text, late: false };
                 }
                 Some(text) => {
@@ -256,7 +256,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                     } else {
                                         // The turn it was sent into ended
                                         // waiting for it: it goes now.
-                                        updates.prompt(session, vec![text.framed().into()])?;
+                                        updates.prompt(session, connection::v2_blocks(text.content()))?;
                                         awaiting = true;
                                         connection::delivered(sink, text, Delivered::NextTurn);
                                     }
@@ -430,7 +430,7 @@ fn next_turn(
 ) -> Result<(), Error> {
     background.prompted();
     sink.turn_replied(renderer.result_text());
-    updates.prompt(session, vec![text.framed().into()])?;
+    updates.prompt(session, connection::v2_blocks(text.content()))?;
     connection::delivered(sink, text, Delivered::NextTurn);
     Ok(())
 }

@@ -75,6 +75,7 @@ const ANSWER_LIMIT: usize = rho_protocol::MAX_LINE_BYTES - 4 * 1024;
 mod acp_asks;
 mod acp_background;
 mod acp_instructions;
+mod acp_steer;
 mod acp_tools;
 mod acp_turns;
 mod agent_activity;
@@ -251,6 +252,9 @@ struct LoadedSession {
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
     runtime: crate::agent::AgentRuntime,
+    /// Where a steer reaches the running turn of an agent of another
+    /// runtime.
+    acp_steers: acp_steer::AcpSteers,
     handle: SessionHandle,
     /// The config the session's turns read: the one it opened with, which
     /// each turn brings up to date (see [`next_turn`]).
@@ -435,6 +439,7 @@ impl LoadedSession {
         Self {
             id: engine.session_id().clone(),
             runtime,
+            acp_steers: acp_steer::AcpSteers::default(),
             wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
