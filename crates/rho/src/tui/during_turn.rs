@@ -173,10 +173,16 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.submission_waits_for_attachments() {
+            return Ok(());
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
-        if prompt.is_empty() && self.input_ui.shell_mode().is_none() {
+        if prompt.is_empty()
+            && self.input_ui.attachment_slots().is_empty()
+            && self.input_ui.shell_mode().is_none()
+        {
             self.clear_submitted_input();
             return Ok(());
         }
@@ -189,7 +195,14 @@ impl App {
             return Ok(());
         }
 
-        match self.parse_input_command() {
+        let parsed = self.parse_input_command();
+        // What the daemon runs as a prompt, a steer or a follow-up, takes
+        // the composer's attachments with it.
+        let media = self
+            .input_ui
+            .take_ready_media()
+            .expect("pending attachments block submission");
+        match parsed {
             Ok(Some(invocation)) => {
                 self.clear_submitted_input();
                 // A command the daemon runs is queued as typed, with the
@@ -198,18 +211,18 @@ impl App {
                     == super::daemon_gate::CommandRoute::Prompt
                     && self.daemon_offers_built_in(invocation.id)
                 {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, Vec::new());
+                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
                 }
                 self.execute_command_during_turn(invocation, terminal)
                     .await?;
             }
             Ok(None) => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments)?;
+                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
             }
             Err(commands::CommandParseError::Unknown(name)) => {
                 self.clear_submitted_input();
                 if self.daemon_prompt_command_available(&name) {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, Vec::new());
+                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
                 }
                 self.daemon_command_unavailable(&name);
             }
@@ -222,6 +235,7 @@ impl App {
         prompt: String,
         display_prompt: String,
         paste_segments: Vec<PasteSegment>,
+        media: Vec<super::ChatMedia>,
     ) -> anyhow::Result<()> {
         self.reset_input_history_navigation();
         self.clear_submitted_input();
@@ -229,7 +243,7 @@ impl App {
             prompt,
             display_prompt,
             paste_segments,
-            media: Vec::new(),
+            media,
         });
         self.select_pending_recall_target();
         self.set_status(format!(
@@ -240,14 +254,21 @@ impl App {
     }
 
     pub(super) fn queue_prompt_after_turn(&mut self) -> anyhow::Result<()> {
+        if self.submission_waits_for_attachments() {
+            return Ok(());
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
-        if prompt.is_empty() {
+        if prompt.is_empty() && self.input_ui.attachment_slots().is_empty() {
             self.clear_submitted_input();
             return Ok(());
         }
-        self.queue_prompt(prompt, display_prompt, paste_segments, Vec::new())
+        let media = self
+            .input_ui
+            .take_ready_media()
+            .expect("pending attachments block submission");
+        self.queue_prompt(prompt, display_prompt, paste_segments, media)
     }
 
     pub(super) fn queue_prompt(

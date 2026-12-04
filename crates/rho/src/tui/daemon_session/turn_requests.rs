@@ -4,17 +4,19 @@
 
 use rho_protocol::{
     methods::{
-        SessionAnswer, SessionCancel, SessionHold, SessionSteer, SessionSurfaceAction,
+        SessionAnswer, SessionCancel, SessionHold, SessionSteerQueried, SessionSurfaceAction,
         SessionUnsteer,
     },
     ClientError, ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
-    SessionHoldParams, SessionSteerParams, SessionSurfaceActionParams, SessionUnsteerParams,
-    SteerId, UnsteerOutcome,
+    SessionHoldParams, SessionSteerParams, SessionSteerQuery, SessionSurfaceActionParams,
+    SessionUnsteerParams, SteerId, UnsteerOutcome,
 };
 use rho_sdk::SteeringId;
 
 use super::{DaemonSession, Following, LOST};
-use crate::tui::{daemon_events::DaemonView, daemon_inputs::AnswerRefusal};
+use crate::tui::{
+    daemon_events::DaemonView, daemon_inputs::AnswerRefusal, daemon_prompt::steer_parts, ChatMedia,
+};
 
 impl DaemonSession {
     /// Asks the turn under way, if any, to stop. A closed connection
@@ -30,15 +32,22 @@ impl DaemonSession {
         Ok(())
     }
 
-    /// Hands `text` to the running turn's next model request; returns
-    /// the steer's id, which its user message carries once it applies.
-    pub(in crate::tui) async fn steer(&self, text: String) -> anyhow::Result<SteeringId> {
+    /// Hands `text` and `media` to the running turn's next model request;
+    /// returns the steer's id, which its user message carries once it
+    /// applies. A daemon that would drop images refuses it here instead.
+    pub(in crate::tui) async fn steer(
+        &self,
+        text: String,
+        media: &[ChatMedia],
+    ) -> anyhow::Result<SteeringId> {
         let session = self.opened_id()?;
-        let steered = self
-            .attached_link()
-            .await?
-            .request::<SessionSteer>(&SessionSteerParams { session, text })
-            .await;
+        let link = self.attached_link().await?;
+        let (text, attachments) = steer_parts(text, media);
+        if !attachments.is_empty() && !link.steers_attachments() {
+            anyhow::bail!("this rho daemon steers with text alone");
+        }
+        let query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
+        let steered = link.request::<SessionSteerQueried>(&query).await;
         let id = match steered {
             Ok(response) => response.id,
             Err(error) => return Err(steer_refused(error)),

@@ -40,6 +40,17 @@ pub(super) enum HeldOrigin {
 }
 
 impl App {
+    /// Whether a submission must wait for an attachment still being read,
+    /// which it says. Every submission path asks before taking the
+    /// composer's attachments.
+    pub(super) fn submission_waits_for_attachments(&mut self) -> bool {
+        let waits = self.input_ui.has_pending_attachments();
+        if waits {
+            self.notify_status("wait for document extraction to finish before submitting");
+        }
+        waits
+    }
+
     fn take_command_submission(
         &mut self,
         invocation: super::CommandInvocation,
@@ -224,8 +235,7 @@ impl App {
     }
 
     async fn submit_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
-        if self.input_ui.has_pending_attachments() {
-            self.notify_status("wait for document extraction to finish before submitting");
+        if self.submission_waits_for_attachments() {
             return Ok(());
         }
         let mut turn = TurnPrompt::standard(

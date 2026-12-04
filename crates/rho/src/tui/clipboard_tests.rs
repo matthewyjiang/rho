@@ -110,16 +110,6 @@ fn clipboard_text_paste_empty_and_error() {
     );
 }
 
-#[test]
-fn image_paste_is_unavailable_while_running() {
-    let mut app = test_app();
-    app.begin_provider_turn_ui();
-
-    app.paste_clipboard_image();
-
-    assert!(app.input_ui.attachments().is_empty());
-}
-
 #[tokio::test]
 async fn attachment_task_poll_is_cancellation_safe() {
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();

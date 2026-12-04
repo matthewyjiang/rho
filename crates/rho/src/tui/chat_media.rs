@@ -103,7 +103,9 @@ impl ChatTextDocument {
         )
     }
 
-    fn model_text(self) -> String {
+    /// The document as the model reads it: its name, type and any
+    /// extraction notes, then its text.
+    pub(super) fn model_text(self) -> String {
         let mut header = format!("Attached file: {} ({})", self.name, self.mime);
         if self.truncated {
             header.push_str("\nExtraction notice: content was truncated to the attachment limit.");

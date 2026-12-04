@@ -148,7 +148,32 @@ pub(super) fn intercept(
             "steering applied exactly once: fixture steer detail",
         ));
     }
+    if prompt.starts_with("fixture steer with attachments") {
+        return Some(completed(steer_attachments_reply(request, &prompt)));
+    }
     None
+}
+
+/// What reached the model with a steer that carries attachments: the
+/// images in its user message, and the files the TUI folded into its text.
+/// Released by rho-tui-pty/src/scenarios/steering.rs.
+fn steer_attachments_reply(request: &ModelRequest<'_>, prompt: &str) -> String {
+    let images = request
+        .messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            Message::User(content) => Some(content),
+            _ => None,
+        })
+        .map_or(0, |content| {
+            content
+                .iter()
+                .filter(|block| matches!(block, ContentBlock::Image(_)))
+                .count()
+        });
+    let files = prompt.matches("Attached file: ").count();
+    format!("steer reached the model with {images} image(s) and {files} file(s)")
 }
 
 fn questionnaire_completion(

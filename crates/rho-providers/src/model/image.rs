@@ -1,9 +1,16 @@
 pub use crate::provider_backend::ImageContent;
 
+/// The image's type and size, as its label shows it. The size comes from
+/// the padded base64's length, so a label never decodes the image, which a
+/// queued prompt's label does on every paint.
 pub fn image_summary(image: &ImageContent) -> String {
-    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &image.data)
-        .map(|bytes| bytes.len())
-        .unwrap_or_default();
+    let padding = image
+        .data
+        .bytes()
+        .rev()
+        .take_while(|&byte| byte == b'=')
+        .count();
+    let bytes = (image.data.len() / 4 * 3).saturating_sub(padding.min(2));
     format!("{} {}", image.mime_type, format_bytes(bytes))
 }
 

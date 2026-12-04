@@ -25,13 +25,9 @@ impl App {
         &mut self,
         resource: &McpResource,
     ) -> anyhow::Result<()> {
-        // The same two guards a pasted file gets, for the same reason: an
-        // attachment belongs to the message being written, and there is no
-        // message being written in either of these states.
-        if self.is_ui_busy() {
-            self.notify_status("resources cannot be attached while a model turn is running");
-            return Ok(());
-        }
+        // The guard a pasted file gets, for the same reason: an attachment
+        // belongs to the message being written, and outside the message box
+        // there is none. During a turn, that message steers it.
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             self.notify_status("resources can only be attached from the message box");
             return Ok(());

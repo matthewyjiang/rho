@@ -8,28 +8,44 @@
 //! loads a session: one that is not loaded has no turn to steer.
 
 use rho_protocol::{
-    ErrorCode, RpcError, SessionCapability, SessionSteerParams, SessionSteerResponse,
+    ContentBlock, ErrorCode, RpcError, SessionCapability, SessionSteerQuery, SessionSteerResponse,
     SessionUnsteerParams, SessionUnsteerResponse, UnsteerOutcome,
 };
-use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
+use rho_sdk::{SteeringId, SteeringRetraction};
 
 use super::Sessions;
-use crate::app::{session_events::steer_to_wire, session_runtime::SteerError};
+use crate::app::{
+    prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+};
 
 impl Sessions {
-    /// Stages `text` for the running turn's next model request, and answers
-    /// with the id it applies under as soon as the run staged it, which it
-    /// does whatever it is waiting on: a tool call, a compaction, or the end
-    /// of background work it holds its completion for.
+    /// Stages the steer's text and attachments for the running turn's next
+    /// model request, and answers with the id it applies under as soon as
+    /// the run staged it, which it does whatever it is waiting on: a tool
+    /// call, a compaction, or the end of background work it holds its
+    /// completion for. Attachments are checked as a prompt's blocks are, and
+    /// an image needs the session to take attachments, as a prompt's does.
     pub(in crate::app::daemon_host) async fn steer(
         &self,
-        params: SessionSteerParams,
+        query: SessionSteerQuery,
     ) -> Result<SessionSteerResponse, RpcError> {
-        let Some(session) = self.loaded_session(&params.session).await? else {
+        let attaches = query
+            .attachments
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Image { .. }));
+        let input = steer_input(query.params.text, &query.attachments).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("could not read the steer's attachments: {error}"),
+            )
+        })?;
+        let Some(session) = self.loaded_session(&query.params.session).await? else {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
-        let input = UserInput::text(params.text);
+        if attaches {
+            session.require(SessionCapability::Attachments)?;
+        }
         let receipt = session
             .handle
             .steer(input.clone())
