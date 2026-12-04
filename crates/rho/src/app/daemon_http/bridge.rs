@@ -18,7 +18,13 @@
 //! daemon has answered what it already read when that matters, and the writer
 //! sends it last.
 
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    io,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
 
 use futures_util::{
     stream::{SplitSink, SplitStream},
@@ -34,15 +40,15 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
     sync::mpsc,
-    time::Instant,
+    time::{Instant, Sleep},
 };
 use tokio_tungstenite::{
     tungstenite::{
         protocol::{
             frame::{coding::CloseCode, CloseFrame},
-            WebSocketConfig,
+            Role, WebSocketConfig,
         },
         Error as WsError, Message as WsMessage,
     },
@@ -65,11 +71,19 @@ const OUTGOING_QUEUE: usize = 16;
 // `proxy_read_timeout`, AWS ALB `idle_timeout`).
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How long the bridge waits to hear anything from the client, a frame or
-/// the pong to a keepalive ping, before treating the connection as dead.
+/// How long the bridge waits to hear from the client, before treating the
+/// connection as dead: any byte it sends (part of a frame, or the pong to a
+/// keepalive ping), or room it makes by taking what the bridge sends it.
 //
-// Two ping intervals: a live client answers each ping within one.
-const IDLE_TIMEOUT: Duration = PING_INTERVAL.saturating_mul(2);
+// Silence on a live, lossy link is TCP's retransmission backoff: a pong
+// lost k times in a row lands about 2^k - 1 RTOs late (RTO about 1 s at a
+// 760 ms RTT). Measured on plane-geo, 2026-12-03 (netem, 760 ms RTT, one
+// flow per network namespace, a ping every 30 s and its echo, 60 min):
+// the longest silence was 34.0 s over 4 flows at `loss 3.1%`, and 91.6 s
+// over 8 at `loss gemodel 0.8% 25% 100% 0%` (one pong 62.3 s late, 6
+// losses). 300 s covers 8 losses in a row (about 255 s) after a 30 s ping
+// gap; past that, the client should reconnect.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
@@ -96,21 +110,22 @@ const ENVIRONMENT_METHODS: [&str; 19] = [
 ];
 
 /// WebSocket configuration sized to match `rho-protocol`'s 16 MiB message cap.
-pub(super) fn websocket_config() -> WebSocketConfig {
+fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_LINE_BYTES))
         .max_frame_size(Some(MAX_LINE_BYTES))
 }
 
-/// Relays one authenticated WebSocket connection to `daemon` until either
-/// side closes, `draining` resolves, or `cut_off` does. Draining stops
+/// Relays one authenticated WebSocket connection, upgraded on `socket`, to
+/// `daemon` until either side closes, the client falls silent for
+/// [`IDLE_TIMEOUT`], `draining` resolves, or `cut_off` does. Draining stops
 /// reading the client, delivers every answer the daemon still sends for
 /// requests it already read, then closes with `Away` so the client
 /// reconnects. `cut_off` resolves with a close, as when the connection's
 /// token was revoked: relaying stops at once and the client gets that
 /// close.
 pub(super) async fn relay_websocket<S, D>(
-    ws: WebSocketStream<S>,
+    socket: S,
     daemon: D,
     host_env: &Map<String, Value>,
     draining: impl Future<Output = ()>,
@@ -119,6 +134,12 @@ pub(super) async fn relay_websocket<S, D>(
     S: AsyncRead + AsyncWrite + Unpin,
     D: AsyncRead + AsyncWrite + Unpin,
 {
+    let ws = WebSocketStream::from_raw_socket(
+        ClientSocket::new(socket),
+        Role::Server,
+        Some(websocket_config()),
+    )
+    .await;
     let (ws_sink, ws_stream) = ws.split();
     let (daemon_read, daemon_write) = tokio::io::split(daemon);
     let (frames, outgoing) = mpsc::channel::<WsMessage>(OUTGOING_QUEUE);
@@ -192,9 +213,9 @@ async fn write_frames<S>(
 }
 
 /// Forwards client text frames to the daemon, one NDJSON line each, until
-/// the client stops, breaks the wire contract, `draining` resolves, or
-/// `cut_off` does. Shuts the daemon write half on the way out, so the daemon
-/// answers what it already read and then closes its side.
+/// the client stops, breaks the wire contract, falls silent, `draining`
+/// resolves, or `cut_off` does. Shuts the daemon write half on the way out,
+/// so the daemon answers what it already read and then closes its side.
 async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
@@ -213,25 +234,20 @@ where
             biased;
             close = &mut cut_off => break Inbound::Refused(close),
             () = &mut draining => break Inbound::Draining,
-            next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
+            next = stream.next() => next,
         };
         let message = match next {
-            Err(_) => {
-                tracing::debug!(
-                    "WebSocket client silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT); dropping it"
-                );
-                break Inbound::ClientGone;
-            }
-            Ok(None) => break Inbound::ClientGone,
-            Ok(Some(Err(WsError::Capacity(error)))) => {
+            None => break Inbound::ClientGone,
+            Some(Err(WsError::Capacity(error))) => {
                 tracing::debug!(%error, "WebSocket client sent an oversized message");
                 break Inbound::Refused(too_large("message"));
             }
-            Ok(Some(Err(error))) => {
+            // Also how a silent client ends: its socket fails the read.
+            Some(Err(error)) => {
                 tracing::debug!(%error, "WebSocket read failed");
                 break Inbound::ClientGone;
             }
-            Ok(Some(Ok(message))) => message,
+            Some(Ok(message)) => message,
         };
         match message {
             WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), host_env) {
@@ -251,12 +267,109 @@ where
                 ));
             }
             WsMessage::Close(_) => break Inbound::ClientGone,
-            // tungstenite answers pings itself; any frame proves the client lives.
+            // tungstenite answers pings itself; `ClientSocket` saw the bytes.
             WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Frame(_) => {}
         }
     };
     let _ = daemon.shutdown().await;
     ended
+}
+
+/// The client's socket, which fails a read once the client has been silent
+/// for [`IDLE_TIMEOUT`]. Bytes count rather than frames: on a slow uplink
+/// one large frame takes longer than that to arrive whole, and a client
+/// mid-frame can send no pong. So does a write that waited for room, since
+/// only the client taking bytes makes room: on a slow downlink the bridge
+/// may send one large frame for longer than that, and a client mid-frame
+/// gets no ping to answer. A write that never waits proves nothing; pings
+/// to a dead client fit in the kernel's buffer.
+struct ClientSocket<S> {
+    socket: S,
+    silence: Pin<Box<Sleep>>,
+    /// The last write waited for room.
+    write_waited: bool,
+}
+
+impl<S> ClientSocket<S> {
+    fn new(socket: S) -> Self {
+        Self {
+            socket,
+            silence: Box::pin(tokio::time::sleep(IDLE_TIMEOUT)),
+            write_waited: false,
+        }
+    }
+
+    fn heard(&mut self) {
+        self.silence.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
+    }
+
+    fn wrote(&mut self, written: &Poll<io::Result<usize>>) {
+        match written {
+            Poll::Pending => self.write_waited = true,
+            Poll::Ready(Ok(bytes)) if *bytes > 0 && self.write_waited => {
+                self.write_waited = false;
+                self.heard();
+            }
+            Poll::Ready(_) => self.write_waited = false,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let read = Pin::new(&mut this.socket).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            this.heard();
+        } else if read.is_pending() && this.silence.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("the client was silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT)"),
+            )));
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let written = Pin::new(&mut this.socket).poll_write(cx, buf);
+        this.wrote(&written);
+        written
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let written = Pin::new(&mut this.socket).poll_write_vectored(cx, bufs);
+        this.wrote(&written);
+        written
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.socket.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
 }
 
 /// Forwards daemon NDJSON lines to the client, one text frame each, until

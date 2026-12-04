@@ -15,16 +15,13 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
 };
-use tokio_tungstenite::{
-    tungstenite::{
-        handshake::derive_accept_key,
-        protocol::{frame::coding::CloseCode, CloseFrame, Role},
-    },
-    WebSocketStream,
+use tokio_tungstenite::tungstenite::{
+    handshake::derive_accept_key,
+    protocol::{frame::coding::CloseCode, CloseFrame},
 };
 
 use super::{
-    bridge::{close_frame, relay_websocket, websocket_config},
+    bridge::{close_frame, relay_websocket},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
@@ -396,14 +393,15 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         match upgrade.await {
             Ok(upgraded) => {
                 tracing::debug!(token = %token_name, "accepted daemon WebSocket client");
-                let ws = WebSocketStream::from_raw_socket(
+                let cut_off = until_cut_off(&state.tokens, &presented, &token_name);
+                relay_websocket(
                     TokioIo::new(upgraded),
-                    Role::Server,
-                    Some(websocket_config()),
+                    daemon_stream,
+                    &state.host_env,
+                    draining,
+                    cut_off,
                 )
                 .await;
-                let cut_off = until_cut_off(&state.tokens, &presented, &token_name);
-                relay_websocket(ws, daemon_stream, &state.host_env, draining, cut_off).await;
                 tracing::debug!(token = %token_name, "daemon WebSocket client disconnected");
             }
             Err(error) => {
