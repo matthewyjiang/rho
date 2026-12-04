@@ -15,12 +15,15 @@ use std::{
 use rho_protocol::{
     methods::{HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_RESULT, HOST_INFO},
     Caller, ClientEnvironment, DaemonUpdateParams, DaemonUpdateResponse, DaemonUpdateResult,
-    DaemonUpdateResultParams, ErrorCode, FsService, GitService, HostInfo, HostInfoParams, HostPath,
-    HostService, HostStreamWriter, RpcError,
+    DaemonUpdateResultParams, ErrorCode, ForgeService, FsService, GitService, HostInfo,
+    HostInfoParams, HostPath, HostService, HostStreamWriter, RpcError,
 };
 use tokio::sync::OnceCell;
 
-use super::machine_update::{Daemon, RhoInstall, Updates};
+use super::{
+    machine_forge::Web,
+    machine_update::{Daemon, RhoInstall, Updates},
+};
 
 /// How long the login shell may take to print its environment.
 //
@@ -28,7 +31,7 @@ use super::machine_update::{Daemon, RhoInstall, Updates};
 // Here `zsh -l -c env` took 10 ms or less (5 runs), and 2.1 s over a fresh
 // ssh connection; 30 s catches a login profile that waits for input or a
 // home directory that hangs.
-const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
+pub(super) const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
 
 /// What the login shell prints before its `env`, after whatever its login
 /// files print.
@@ -54,15 +57,42 @@ const LOGIN_VARIABLES: &[&str] = &[
 /// The daemon's machine.
 pub(super) struct Machine {
     rho_home: PathBuf,
-    /// The user's home and login shell, as the passwd database names them,
-    /// which sshd starts too: an auto-started daemon's environment has no
-    /// `SHELL`. None on Windows, or when the lookup failed.
-    login: Option<Login>,
-    /// What the login shell printed the first time a call needed it, kept
-    /// until the daemon restarts. A shell that failed fast is asked again;
-    /// one that hung keeps its fallback, so no call waits on it twice.
-    login_environment: OnceCell<ClientEnvironment>,
+    /// Where the environment its calls run programs with comes from.
+    environment: Environment,
+    /// How `rho/forge/fetch` reaches the web, its client made on the first
+    /// fetch.
+    forge_web: Web,
     updates: Updates,
+}
+
+/// Where the environment a machine's calls run programs with comes from.
+enum Environment {
+    /// The user's login, as the passwd database names it, which sshd starts
+    /// too: an auto-started daemon's environment has no `SHELL`. The cell
+    /// keeps what its shell printed the first time a call needed it, until
+    /// the daemon restarts. A shell that failed fast is asked again; one
+    /// that hung keeps its fallback, so no call waits on it twice.
+    Login(Login, OnceCell<(ClientEnvironment, Origin)>),
+    /// No login, as on Windows or when the lookup failed: the daemon's own.
+    Daemon,
+    /// A test's, standing for what a login shell printed.
+    #[cfg(test)]
+    Given(ClientEnvironment),
+}
+
+/// Where a machine's environment came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// The login shell printed it, so its `PATH` finds what a terminal's
+    /// does.
+    LoginShell,
+    /// The login shell failed fast, and this is what it starts from, or
+    /// there is no login and this is the daemon's own: a terminal may find
+    /// programs this `PATH` doesn't, and the shell is asked again next time.
+    Fallback,
+    /// The login shell hung, and this is what it starts from until the
+    /// daemon restarts: nothing asks that shell again.
+    Hung,
 }
 
 /// Where the user logs in, and with what.
@@ -105,11 +135,27 @@ impl Machine {
         Self::with_login(rho_home, None, Daemon::idle())
     }
 
+    /// A machine whose calls run with `environment` alone, as if its login
+    /// shell printed it, not the test process's: for tests of calls that
+    /// run programs the login's `PATH` finds, as `gh`.
+    #[cfg(test)]
+    pub(super) fn with_environment(rho_home: &Path, environment: ClientEnvironment) -> Self {
+        Self::with(rho_home, Environment::Given(environment), Daemon::idle())
+    }
+
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
+        let environment = match login {
+            Some(login) => Environment::Login(login, OnceCell::new()),
+            None => Environment::Daemon,
+        };
+        Self::with(rho_home, environment, daemon)
+    }
+
+    fn with(rho_home: &Path, environment: Environment, daemon: Daemon) -> Self {
         Self {
             rho_home: rho_home.to_path_buf(),
-            login,
-            login_environment: OnceCell::new(),
+            environment,
+            forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
         }
     }
@@ -119,39 +165,60 @@ impl Machine {
         &self.updates
     }
 
+    /// The user's login, if the daemon knows it.
+    fn login(&self) -> Option<&Login> {
+        match &self.environment {
+            Environment::Login(login, _) => Some(login),
+            _ => None,
+        }
+    }
+
+    /// How `rho/forge/fetch` reaches the web.
+    pub(super) fn forge_web(&self) -> &Web {
+        &self.forge_web
+    }
+
     /// The environment a login shell starts with: what the user's login
     /// shell printed or, when it failed, what it would have started from.
-    /// With no login shell, the daemon's own. The `rho/fs/*` calls run git
-    /// with it, so git is the one the user's shell would find.
+    /// With no login shell, the daemon's own. The `rho/fs/*`, `rho/git/*`
+    /// and `rho/forge/*` calls run git and `gh` with it, so each is the one
+    /// the user's shell would find.
     pub(super) async fn login_environment(&self) -> ClientEnvironment {
-        let Some(login) = &self.login else {
-            return ClientEnvironment::of_this_process();
+        self.login_environment_and_origin().await.0
+    }
+
+    /// [`Self::login_environment`], and where it came from.
+    pub(super) async fn login_environment_and_origin(&self) -> (ClientEnvironment, Origin) {
+        let (login, read) = match &self.environment {
+            Environment::Login(login, read) => (login, read),
+            Environment::Daemon => return (ClientEnvironment::of_this_process(), Origin::Fallback),
+            #[cfg(test)]
+            Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
         };
-        let read = self
-            .login_environment
+        let read = read
             .get_or_try_init(|| async {
                 match login_shell_environment(login).await {
-                    Ok(environment) => Ok(environment),
+                    Ok(environment) => Ok((environment, Origin::LoginShell)),
                     Err(ShellFailed::Hung) => {
                         tracing::warn!(
                             shell = %login.shell.display(),
                             "the login shell printed no environment within {} s, so host info gives the one it starts from until the daemon restarts",
                             LOGIN_SHELL_DEADLINE.as_secs()
                         );
-                        Ok(starting_environment(login))
+                        Ok((starting_environment(login), Origin::Hung))
                     }
                     Err(ShellFailed::Failed(why)) => Err(why),
                 }
             })
             .await;
         match read {
-            Ok(environment) => environment.clone(),
+            Ok(read) => read.clone(),
             Err(why) => {
                 tracing::warn!(
                     shell = %login.shell.display(),
                     "the login shell printed no environment, so host info gives the one it starts from: {why}"
                 );
-                starting_environment(login)
+                (starting_environment(login), Origin::Fallback)
             }
         }
     }
@@ -165,7 +232,7 @@ impl HostService for Machine {
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         log_call(&caller, HOST_INFO, []);
         let home = crate::paths::home_dir()
-            .or_else(|| Some(self.login.as_ref()?.home.clone()))
+            .or_else(|| Some(self.login()?.home.clone()))
             .ok_or_else(|| {
                 RpcError::new(
                     ErrorCode::InternalError,
@@ -173,8 +240,7 @@ impl HostService for Machine {
                 )
             })?;
         let shell = self
-            .login
-            .as_ref()
+            .login()
             .map(|login| host_path(&login.shell))
             .transpose()?;
         Ok(HostInfo::new(
@@ -213,6 +279,11 @@ impl HostService for Machine {
 
     /// Answered in `machine_git/`.
     fn git(&self) -> &impl GitService {
+        self
+    }
+
+    /// Answered in `machine_forge/`.
+    fn forge(&self) -> &impl ForgeService {
         self
     }
 }
@@ -300,6 +371,20 @@ pub(super) fn kill_group(leader: Option<u32>) {
         // process takes its id while the group has members, and once it
         // has none, killpg finds nothing to kill.
         unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+}
+
+/// `path` as a path, refusing a relative one, which would name a file in
+/// wherever the daemon happens to run.
+pub(super) fn absolute(path: &HostPath) -> Result<&Path, RpcError> {
+    let local = Path::new(path.as_str());
+    if local.is_absolute() {
+        Ok(local)
+    } else {
+        Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("{path} isn't an absolute path"),
+        ))
     }
 }
 

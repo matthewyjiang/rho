@@ -5,7 +5,12 @@
 //! child suspended, assigns it to the job, and only then resumes its primary
 //! thread. Dropping the owner terminates descendants, including on cancellation.
 
-use tokio::process::Command;
+use std::{
+    io,
+    process::{Output, Stdio},
+};
+
+use tokio::{io::AsyncWriteExt as _, process::Command};
 
 /// Terminates a supervised process tree.
 ///
@@ -67,6 +72,45 @@ impl Drop for SupervisedTree {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Runs `command` to its end with its output piped, in a [`SupervisedTree`]
+/// of its own: on Unix a session with no terminal, so nothing in it can
+/// prompt on one, and everything in it is killed once it ends or the caller
+/// stops waiting, as at a deadline.
+pub(crate) async fn supervised_output(command: &mut Command) -> io::Result<Output> {
+    run_supervised(command, None).await
+}
+
+/// [`supervised_output`] with `input` written to the command's standard
+/// input, which then closes, while its output is read, so neither waits on
+/// a full pipe.
+pub(crate) async fn supervised_output_with_input(
+    command: &mut Command,
+    input: Vec<u8>,
+) -> io::Result<Output> {
+    run_supervised(command, Some(input)).await
+}
+
+async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Result<Output> {
+    SupervisedTree::prepare(command);
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let _tree = SupervisedTree::attach(&child)?;
+    let stdin = child.stdin.take();
+    let write = async move {
+        if let (Some(input), Some(mut stdin)) = (input, stdin) {
+            // A child that exits without reading all of it says why itself.
+            let _ = stdin.write_all(&input).await;
+        }
+    };
+    let ((), output) = tokio::join!(write, child.wait_with_output());
+    output
 }
 
 /// Test probe for whether a killed tree's member is still running.

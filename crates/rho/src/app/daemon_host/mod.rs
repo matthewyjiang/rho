@@ -51,6 +51,7 @@ mod job_feed;
 mod jobs;
 mod logins;
 mod machine;
+mod machine_forge;
 mod machine_fs;
 mod machine_git;
 #[cfg(test)]
@@ -180,6 +181,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::DeferredToolOutput,
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,
+        DaemonFeature::HostForge,
         DaemonFeature::HostFs,
         DaemonFeature::HostGit,
         DaemonFeature::JobChanges,

@@ -28,10 +28,7 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
-use crate::{
-    config::Config,
-    process_tree::{ProcessTree as _, SupervisedTree},
-};
+use crate::{config::Config, process_tree::supervised_output};
 
 mod squash;
 mod unowned;
@@ -719,15 +716,7 @@ async fn remote(
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<String, WorktreeError> {
     let mut command = command(dir, args, &[]);
-    SupervisedTree::prepare(&mut command);
-    let child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(WorktreeError::NoGit)?;
-    let _tree = SupervisedTree::attach(&child).map_err(WorktreeError::NoGit)?;
-    let output = child
-        .wait_with_output()
+    let output = supervised_output(&mut command)
         .await
         .map_err(WorktreeError::NoGit)?;
     match ran(&output) {

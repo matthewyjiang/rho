@@ -8,18 +8,22 @@ use std::{
     io,
     path::PathBuf,
     pin::Pin,
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::{Mutex, PoisonError},
     time::Duration,
 };
 
+use rho_protocol::{methods::FORGE_DEADLINE_SECS, ClientEnvironment, GhFoundBy};
 use tokio::process::Command;
 
 use super::{
     gh_query,
     model::{Batch, FetchPlan},
 };
-use crate::executable::{find_on, is_executable_file};
+use crate::{
+    executable::{find_on, is_executable_file},
+    process_tree::supervised_output,
+};
 
 /// Reads pull requests from a forge host.
 ///
@@ -73,9 +77,7 @@ pub(crate) fn classify(ended: Ended<'_>) -> ReadError {
         }
         Ended::Unstarted(error) => ReadError::Failed(error.to_string()),
         Ended::Said(why) => {
-            let line = why.lines().map(str::trim).find(|line| !line.is_empty());
-            let line = line.unwrap_or_default();
-            let line = line.strip_prefix("gh: ").unwrap_or(line).to_owned();
+            let line = gh_said(why).to_owned();
             let signed_out = why.contains("401")
                 || why.contains("Bad credentials")
                 || why.contains("gh auth login");
@@ -88,12 +90,36 @@ pub(crate) fn classify(ended: Ended<'_>) -> ReadError {
     }
 }
 
+/// What `gh` said, in a line: the first of `why` that isn't blank, without
+/// the `gh: ` it may start with, as its errors do. A read's failure and
+/// `rho/forge/pull_request/act`'s say this.
+pub(crate) fn gh_said(why: &str) -> &str {
+    let line = why.lines().map(str::trim).find(|line| !line.is_empty());
+    let line = line.unwrap_or_default();
+    line.strip_prefix("gh: ").unwrap_or(line)
+}
+
+/// Why a `gh` that exited as `status` failed, for people: [`gh_said`] of
+/// its `stderr`, or how it exited when that is blank. A read's failure and
+/// `rho/forge/pull_request/act`'s say this.
+pub(crate) fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
+    let said = String::from_utf8_lossy(stderr);
+    match gh_said(&said) {
+        "" => match status.code() {
+            Some(code) => format!("gh exited with status {code} and said nothing."),
+            None => "gh was stopped by a signal and said nothing.".to_owned(),
+        },
+        said => said.to_owned(),
+    }
+}
+
 /// How long `gh` may take to answer before a read fails: a tripwire, not a
 /// guess. rho-ui measured a batched PR query at 0.6 to 0.9 s, and the
 /// dearest query the poller sends (25 full details) answered in 4.9 s on
 /// 2026-11-22, a twelfth of this. It covers finding `gh` through the login
-/// shell too.
-pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
+/// shell too. The daemon's `rho/forge/*` calls on `gh` have the same
+/// ([`FORGE_DEADLINE_SECS`]), from the same receipt.
+pub(crate) const DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 
 /// What `gh` runs with: never asking, without update notices, spinners or
 /// colors.
@@ -103,6 +129,13 @@ const QUIET: [(&str, &str); 4] = [
     ("GH_SPINNER_DISABLED", "1"),
     ("NO_COLOR", "1"),
 ];
+
+/// Makes `command`, a `gh`, run as rho always runs it: [`QUIET`], with no
+/// input, and killed when dropped. A command that sets its environment
+/// whole (`env_clear`) does so first, which would forget [`QUIET`].
+pub(crate) fn quiet_gh(command: &mut Command) -> &mut Command {
+    command.envs(QUIET).stdin(Stdio::null()).kill_on_drop(true)
+}
 
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
 /// the account `gh` is signed in to for each host.
@@ -146,17 +179,29 @@ impl GhCli {
         }
     }
 
-    /// Where `gh` is: on the `PATH`, else where the login shell finds it,
-    /// else among mise's shims. rho-ui finds its own `gh` the same way.
-    pub(crate) async fn find(&self) -> Option<PathBuf> {
-        if let Some(gh) = find_on("gh", self.path.as_deref()) {
-            return Some(gh);
+    /// Where `gh` is, and how it was found: on the `PATH`, else where the
+    /// login shell finds it, else among mise's shims; never
+    /// [`GhFoundBy::Setting`]. rho-ui finds its own `gh` the same way, and
+    /// `rho/forge/status` says how.
+    pub(crate) async fn find(&self) -> Option<(PathBuf, GhFoundBy)> {
+        if let Some(gh) = self.on_path() {
+            return Some((gh, GhFoundBy::Path));
         }
         if let Some(shell) = &self.shell {
-            if let Some(gh) = login_shell_gh(shell).await {
-                return Some(gh);
+            if let Some(gh) = login_shell_gh(shell, None).await {
+                return Some((gh, GhFoundBy::LoginShell));
             }
         }
+        self.among_mise().map(|gh| (gh, GhFoundBy::Mise))
+    }
+
+    /// `gh` on the `PATH`, [`Self::find`]'s first place.
+    pub(crate) fn on_path(&self) -> Option<PathBuf> {
+        find_on("gh", self.path.as_deref())
+    }
+
+    /// `gh` among mise's shims, [`Self::find`]'s last place.
+    pub(crate) fn among_mise(&self) -> Option<PathBuf> {
         self.mise_gh.clone().filter(|gh| is_executable_file(gh))
     }
 
@@ -170,7 +215,7 @@ impl GhCli {
         if remembered.is_some() {
             return remembered;
         }
-        let found = self.find().await?;
+        let (found, _) = self.find().await?;
         *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(found.clone());
         Some(found)
     }
@@ -184,14 +229,10 @@ impl GhCli {
         };
         let query = gh_query::query(plan);
         let mut command = Command::new(&gh);
-        command
+        quiet_gh(&mut command)
             .args(["api", "graphql", "--hostname", host, "-f"])
-            .arg(format!("query={query}"))
-            .envs(QUIET)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        // `output` pipes stdout and stderr.
-        let output = match command.output().await {
+            .arg(format!("query={query}"));
+        let output = match supervised_output(&mut command).await {
             Ok(output) => output,
             Err(error) => {
                 if error.kind() == io::ErrorKind::NotFound {
@@ -202,10 +243,7 @@ impl GhCli {
         };
         let stderr = String::from_utf8_lossy(&output.stderr);
         if output.stdout.trim_ascii().is_empty() && stderr.trim().is_empty() {
-            return Err(ReadError::Failed(match output.status.code() {
-                Some(code) => format!("gh exited with status {code} and printed nothing"),
-                None => "gh was stopped by a signal and printed nothing".to_owned(),
-            }));
+            return Err(ReadError::Failed(gh_failure(&output.stderr, output.status)));
         }
         // `gh` exits 1 when part of the query failed, as when a repository
         // isn't found, yet prints the rest of the answer: its status says
@@ -272,18 +310,26 @@ fn default_mise_data(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
 
 /// Where the login shell `shell` finds `gh`: its last line, after whatever
 /// its login files print, if that is an absolute path to a program (an
-/// alias or function prints something else). Unix only, as `$SHELL` is.
-async fn login_shell_gh(shell: &OsStr) -> Option<PathBuf> {
+/// alias or function prints something else). Unix only, as `$SHELL` is. It
+/// runs with `environment`, or the daemon's own when `None`, in a process
+/// tree of its own, killed once it ends or the caller stops waiting, so
+/// nothing its login files start outlives it.
+pub(crate) async fn login_shell_gh(
+    shell: &OsStr,
+    environment: Option<&ClientEnvironment>,
+) -> Option<PathBuf> {
     if cfg!(windows) {
         return None;
     }
-    let output = Command::new(shell)
+    let mut command = Command::new(shell);
+    if let Some(environment) = environment {
+        command.env_clear().envs(environment.iter());
+    }
+    command
         .args(["-l", "-c", "command -v gh"])
         .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
+        .kill_on_drop(true);
+    let output = supervised_output(&mut command).await.ok()?;
     let line = output
         .stdout
         .split(|&byte| byte == b'\n')

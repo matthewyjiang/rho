@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{FsRead, FsReadParams, HostStreamEnd, GIT_DIFF_MAX_BYTES},
-    FsService,
+    ErrorCode, FsService,
 };
 
 use super::*;

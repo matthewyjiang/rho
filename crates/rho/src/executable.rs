@@ -77,6 +77,21 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
     path.is_file()
 }
 
+/// Writes `script` to `path` as a program, for tests. A child process
+/// writes it: a write fd held by this test binary can be inherited across a
+/// concurrent test's fork, and exec of the fresh script would then fail with
+/// ETXTBSY.
+#[cfg(all(test, unix))]
+pub(crate) fn write_program(path: &Path, script: &str) {
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
+        .arg(script)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(written.success(), "writing {}", path.display());
+}
+
 #[cfg(test)]
 #[path = "executable_tests.rs"]
 mod tests;

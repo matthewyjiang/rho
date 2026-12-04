@@ -42,7 +42,7 @@ mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
-    gh::{Forge, GhCli},
+    gh::{gh_failure, login_shell_gh, quiet_gh, Forge, GhCli},
     inbox::{
         resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,
         PullRequestError, PullRequestInbox, Unlinked, Unwatched, Watched,
