@@ -253,7 +253,7 @@ impl TestHarness {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let mut set = DaemonTokenSet::default();
-        let secret = set.rotate("test-client").unwrap();
+        let secret = set.rotate("test-client").unwrap().secret().to_owned();
         let tokens = Arc::new(Mutex::new(set));
         let daemon = Arc::new(FakeDaemon::new());
         let (shutdown, stopped) = oneshot::channel::<()>();
@@ -580,8 +580,8 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
     let (rotated_secret, kept_secret) = {
         let mut tokens = harness.tokens.lock().unwrap();
         (
-            tokens.rotate("rotated").unwrap(),
-            tokens.rotate("kept").unwrap(),
+            tokens.rotate("rotated").unwrap().secret().to_owned(),
+            tokens.rotate("kept").unwrap().secret().to_owned(),
         )
     };
     let plain = HandshakeOptions::default;
@@ -650,7 +650,7 @@ impl TokenLoader for CheckedOnceLoader {
 #[tokio::test]
 async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket() {
     let mut admitting = DaemonTokenSet::default();
-    let secret = admitting.rotate("checked").unwrap();
+    let secret = admitting.rotate("checked").unwrap().secret().to_owned();
     let cases = [
         (
             "revoked while it opened",
@@ -750,7 +750,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let mut set = DaemonTokenSet::default();
-    let secret = set.rotate("upgrade-test").unwrap();
+    let secret = set.rotate("upgrade-test").unwrap().secret().to_owned();
     let daemon = Arc::new(FakeDaemon::new());
     let (entered_tx, entered) = oneshot::channel();
     let (release, release_rx) = oneshot::channel();

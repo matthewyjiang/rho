@@ -52,54 +52,105 @@ pub(crate) struct ServiceFiles {
 /// `xdg_config_home` is `XDG_CONFIG_HOME`; a relative value is invalid there
 /// and is ignored.
 pub(crate) fn find_services(home: &Path, xdg_config_home: Option<PathBuf>) -> Vec<ServiceFiles> {
-    let mut found = Vec::new();
-    let units = xdg_config_home
+    let xdg_config_home = xdg_config_home.as_deref();
+    let systemd = SYSTEMD_UNITS.map(|unit| (ServiceManager::Systemd, unit));
+    let launchd = LAUNCHD_LABELS.map(|label| (ServiceManager::Launchd, label));
+    systemd
+        .into_iter()
+        .chain(launchd)
+        .map(|(manager, unit)| ServiceFiles::locate(manager, unit, home, xdg_config_home))
+        .filter(|service| service.definition.exists())
+        .collect()
+}
+
+fn systemd_user_dir(home: &Path, xdg_config_home: Option<&Path>) -> PathBuf {
+    xdg_config_home
         .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
-        .join("systemd/user");
-    for unit_name in SYSTEMD_UNITS {
-        let unit = units.join(unit_name);
-        if unit.exists() {
-            // A target's `.wants` or `.requires` directory links to the unit.
-            // The link's target may be anywhere, so only its own existence
-            // counts.
-            let mut enabled_by: Vec<PathBuf> = fs::read_dir(&units)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|dir| {
-                    dir.extension()
-                        .is_some_and(|extension| extension == "wants" || extension == "requires")
-                })
-                .map(|dir| dir.join(unit_name))
-                .filter(|link| link.symlink_metadata().is_ok())
-                .collect();
-            enabled_by.sort();
-            found.push(ServiceFiles {
-                manager: ServiceManager::Systemd,
-                unit: unit_name,
-                definition: unit,
-                enabled_by,
-            });
-        }
-    }
-    let agents = home.join("Library/LaunchAgents");
-    for label in LAUNCHD_LABELS {
-        let agent = agents.join(format!("{label}.plist"));
-        if agent.exists() {
-            found.push(ServiceFiles {
-                manager: ServiceManager::Launchd,
-                unit: label,
-                definition: agent,
-                enabled_by: Vec::new(),
-            });
-        }
-    }
-    found
+        .map_or_else(|| home.join(".config"), Path::to_path_buf)
+        .join("systemd/user")
 }
 
 impl ServiceFiles {
+    /// Where `manager` keeps `unit`, a unit name or launchd label, in `home`,
+    /// whether or not it is saved; see [`find_services`] for
+    /// `xdg_config_home`.
+    fn locate(
+        manager: ServiceManager,
+        unit: &'static str,
+        home: &Path,
+        xdg_config_home: Option<&Path>,
+    ) -> Self {
+        let (definition, enabled_by) = match manager {
+            ServiceManager::Systemd => {
+                let units = systemd_user_dir(home, xdg_config_home);
+                // A target's `.wants` or `.requires` directory links to the
+                // unit. The link's target may be anywhere, so only its own
+                // existence counts.
+                let mut enabled_by: Vec<PathBuf> = fs::read_dir(&units)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|dir| {
+                        dir.extension().is_some_and(|extension| {
+                            extension == "wants" || extension == "requires"
+                        })
+                    })
+                    .map(|dir| dir.join(unit))
+                    .filter(|link| link.symlink_metadata().is_ok())
+                    .collect();
+                enabled_by.sort();
+                (units.join(unit), enabled_by)
+            }
+            ServiceManager::Launchd => (
+                home.join("Library/LaunchAgents")
+                    .join(format!("{unit}.plist")),
+                Vec::new(),
+            ),
+        };
+        Self {
+            manager,
+            unit,
+            definition,
+            enabled_by,
+        }
+    }
+
+    /// The service of `rho daemon serve --http` under `manager`, saved or
+    /// not, as `rho daemon bridge setup` installs it.
+    #[cfg(unix)]
+    pub(crate) fn daemon_http(
+        manager: ServiceManager,
+        home: &Path,
+        xdg_config_home: Option<&Path>,
+    ) -> Self {
+        let unit = match manager {
+            ServiceManager::Systemd => DAEMON_HTTP_SYSTEMD_UNIT,
+            ServiceManager::Launchd => DAEMON_HTTP_LAUNCHD_LABEL,
+        };
+        Self::locate(manager, unit, home, xdg_config_home)
+    }
+
+    /// Writes `text` as the service's definition and has its manager start
+    /// it now and at every login. Stop an earlier definition first.
+    #[cfg(unix)]
+    pub(crate) fn install(&self, text: &str) -> io::Result<()> {
+        if let Some(dir) = self.definition.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.definition, text)?;
+        self.start()
+    }
+
+    /// Has the manager read the saved service's definition again, in case
+    /// an earlier write was never loaded, and start it, now and at every
+    /// login, unless it runs already.
+    #[cfg(unix)]
+    pub(crate) fn start(&self) -> io::Result<()> {
+        platform::reload_services(self.manager)?;
+        platform::start_service(self.manager, self.unit, &self.definition)
+    }
+
     /// Every file of the service, the links before what they point to.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.enabled_by
@@ -114,6 +165,13 @@ impl ServiceFiles {
     /// same, and the error says what is left to do by hand.
     pub(crate) fn stop(&self) -> io::Result<()> {
         platform::stop_service(self.manager, self.unit)
+    }
+
+    /// Has the manager forget the service once its files are deleted, so it
+    /// is not left listed as `not-found`.
+    #[cfg(unix)]
+    pub(crate) fn forget(&self) -> io::Result<()> {
+        platform::reload_services(self.manager)
     }
 
     /// Deletes the service's files. One already gone is not an error: the

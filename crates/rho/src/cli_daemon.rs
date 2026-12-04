@@ -85,6 +85,52 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonTokenCommand,
     },
+    /// Set this machine up for rho-ui to reach over the WebSocket bridge, or
+    /// undo it.
+    Bridge {
+        #[command(subcommand)]
+        command: DaemonBridgeCommand,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum DaemonBridgeCommand {
+    /// Run `rho daemon serve --http` as a service that survives reboots
+    /// (systemd on Linux, launchd on macOS) and print a pairing string for
+    /// rho-ui, once.
+    ///
+    /// Listens on this machine's Tailscale or NetBird address, port 8766,
+    /// unless --http or --url says otherwise. Running it again rotates the
+    /// token and prints a new pairing string; the old one stops working.
+    Setup(BridgeSetupArgs),
+    /// Stop and delete the bridge's service, and revoke its token.
+    Remove {
+        /// The token to revoke.
+        #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
+        token: String,
+    },
+}
+
+/// The token `rho daemon bridge` pairs and revokes unless told another.
+const BRIDGE_TOKEN: &str = "rho-ui";
+
+#[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
+pub struct BridgeSetupArgs {
+    /// Listen on this address instead of the overlay's: loopback or this
+    /// machine's private address, such as 192.168.1.20:8766.
+    #[arg(long, value_name = "ADDR")]
+    pub http: Option<SocketAddr>,
+    /// Pair through a TLS proxy at this wss:// address, which forwards to the
+    /// bridge on loopback (127.0.0.1:8766 unless --http names another).
+    #[arg(long, value_name = "URL")]
+    pub url: Option<String>,
+    /// Also accept this `Host` header. May be repeated.
+    #[arg(long, value_name = "HOST")]
+    pub allow_host: Vec<String>,
+    /// The token the pairing string carries, which `rho daemon token list`
+    /// shows. Pair a second client under another name.
+    #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
+    pub token: String,
 }
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]

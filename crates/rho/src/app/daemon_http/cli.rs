@@ -1,5 +1,5 @@
-//! `rho daemon serve` and `rho daemon token`: the CLI over the HTTP
-//! WebSocket bridge and its bearer tokens.
+//! `rho daemon serve`, `rho daemon token` and `rho daemon bridge`: the CLI
+//! over the HTTP WebSocket bridge, its bearer tokens, and its setup.
 
 use rho_protocol::ClientEnvironment;
 
@@ -12,7 +12,7 @@ use crate::{
         config_repository::ConfigRepository, http_upgrade, mcp_server::token_store,
         shutdown_signal::ShutdownSignals,
     },
-    cli::{Cli, DaemonServeArgs, DaemonTokenCommand},
+    cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     credential_store::UntrackedCredentialStore,
     daemon::Executable,
 };
@@ -58,6 +58,23 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     .await
 }
 
+/// Why `rho daemon bridge` refuses on an OS without systemd or launchd.
+pub(super) const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd or launchd service, which this OS has neither of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
+
+/// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
+pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    match command {
+        DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
+        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (command, cli);
+        anyhow::bail!("{NO_SERVICE_MANAGER}")
+    }
+}
+
 /// `rho daemon token`: manages bearer tokens for `rho daemon serve --http`.
 pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<()> {
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;
@@ -65,7 +82,7 @@ pub(crate) fn token(command: &DaemonTokenCommand, cli: &Cli) -> anyhow::Result<(
         DaemonTokenCommand::Rotate { name } => {
             let secret = token_store::update(|tokens: &mut DaemonTokenSet| tokens.rotate(name))?;
             // The secret alone on stdout, so a script can capture it.
-            println!("{secret}");
+            println!("{}", secret.secret());
             eprintln!(
                 "saved daemon token {name:?}; this is the only time its secret is shown. Send it as `Authorization: Bearer <secret>`. A running `rho daemon serve --http` closes connections that use its old secret within {} s.",
                 RECHECK_INTERVAL.as_secs()

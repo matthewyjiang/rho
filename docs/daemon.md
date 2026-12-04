@@ -15,6 +15,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
+| `rho daemon bridge setup` | Run the bridge as a service for rho-ui and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
 | `rho worktrees prune [--dry-run]` | Remove worktrees that are clean and merged ([Sessions in worktrees](#sessions-in-worktrees)). |
 | `rho worktrees status` | Show each worktree's size and what a prune would free. |
@@ -310,7 +311,7 @@ On Windows, the daemon listens on a named pipe that only your user can open. `Ct
 
 ## Over HTTP {#over-http}
 
-To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it:
+To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For rho-ui, [`rho daemon bridge setup`](/bridge) does all of this in one command: it installs the bridge as a service and prints a pairing string. By hand:
 
 ```bash
 rho daemon token rotate laptop
@@ -333,7 +334,7 @@ The log can contain provider error messages that echo credentials, so keep it pr
 
 The daemon doesn't need a service. Rho starts it on demand. To have it running before anything connects, for example in a script, run `rho daemon start`.
 
-You need a service only for [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http), which have to listen before any client shows up. All examples below:
+You need a service only for [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http), which have to listen before any client shows up. On Linux and macOS, [`rho daemon bridge setup`](/bridge) writes and starts the bridge's service for you. All examples below:
 
 - Leave the daemon running when you stop or restart the service. Stop the daemon itself with `rho daemon stop`.
 - Set `PATH`. A service doesn't get your shell's environment, and the sessions it starts look up tools, MCP servers, and CLI subagents on this `PATH`. Add the directories your tools live in, and any variable your sessions need, such as a provider key. On Linux, keep `/usr/bin` in it.

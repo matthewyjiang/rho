@@ -12,7 +12,9 @@ use crate::{
 #[path = "cli_daemon.rs"]
 mod daemon;
 
-pub use daemon::{DaemonCommand, DaemonServeArgs, DaemonTokenCommand};
+pub use daemon::{
+    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonServeArgs, DaemonTokenCommand,
+};
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()

@@ -13,7 +13,7 @@
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Memory | [`release_freed_memory`] |
 //! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
-//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`] |
+//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`]; on Unix `start_service`, `reload_services`, `keep_user_services_running` |
 //!
 //! What each must guarantee:
 //!
@@ -51,7 +51,8 @@
 //!   new file at the daemon's path while the daemon runs, which decides
 //!   whether an update restarts the daemon after installing or stops it
 //!   before. [`stop_service`] asks the manager of a saved
-//!   `rho mcp serve --http` service to stop it and not start it again.
+//!   `rho mcp serve --http` service to stop it and not start it again;
+//!   `start_service` to start one now and at every login.
 
 #[cfg(unix)]
 mod unix;
@@ -75,6 +76,11 @@ pub(super) use imp::{
 
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
+// Installing a service, which only systemd and launchd run.
+#[cfg(unix)]
+pub(crate) use imp::keep_user_services_running;
+#[cfg(unix)]
+pub(super) use imp::{reload_services, start_service};
 // Taking over from a process that exits for this one, as an upgraded HTTP
 // server does on Windows.
 #[cfg(windows)]
