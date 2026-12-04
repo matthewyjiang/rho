@@ -13,14 +13,15 @@ use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::Watches;
 use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
+use moves::Moves;
 use rho_browser::cdp::BrowserContextId;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::tab::Viewport;
 use rho_browser::{CloseReason, Connection};
 use rho_protocol::{
-    BrowserDestination, BrowserFrames, BrowserInput, BrowserTabAction, BrowserWatchId,
-    BrowserWatchResponse, ConnectionId,
+    BrowserDestination, BrowserFrames, BrowserTabAction, BrowserWatchId, BrowserWatchResponse,
+    ConnectionId,
 };
 use rho_sdk::SessionId;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,7 @@ impl Browsers {
             control: Arc::default(),
             person_tabs: Arc::default(),
             following: Arc::default(),
+            moves: Arc::default(),
         })
     }
 
@@ -171,6 +173,8 @@ pub(crate) struct SessionBrowser {
     /// Whether the view follows a person's driving
     /// ([`PersonTabs::follow`]).
     following: Arc<AtomicBool>,
+    /// A person's input on its way to the tabs, their moves merged.
+    moves: Arc<Moves>,
 }
 
 /// The person in control of a session's browser, and how often one took
@@ -285,18 +289,6 @@ impl SessionBrowser {
     /// session runs: the newest one's.
     fn person_tabs(&self) -> Option<Arc<dyn PersonTabs>> {
         lock(&self.person_tabs).iter().rev().find_map(Weak::upgrade)
-    }
-
-    /// Sends a person's `input` to tab `tab`.
-    pub(crate) async fn person_input(
-        &self,
-        tab: String,
-        input: BrowserInput,
-    ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
-        tabs.input(tab, input).await?;
-        self.follow_person();
-        Ok(())
     }
 
     /// Starts tab `tab` loading `to` for a person.
@@ -631,3 +623,6 @@ fn closed_state(reason: &CloseReason) -> BrowserState {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[path = "service_moves.rs"]
+mod moves;
