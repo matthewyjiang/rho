@@ -2,6 +2,7 @@
 //! their input, navigation and tab actions act on the same tabs the agent's
 //! calls use, and the session's view follows what their driving does.
 
+use super::cursor;
 use super::tabs::{answer, Held, Loading, SessionTabs};
 use super::text::{self, Destination};
 use super::{keys, schema::NAVIGATION_LIMIT};
@@ -19,8 +20,8 @@ use rho_browser::cdp::target::{
 use rho_browser::cdp::{BrowserContextId, TargetId};
 use rho_browser::tab::{Step, Tab};
 use rho_protocol::{
-    BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
-    BrowserMouseButton, BrowserTabAction,
+    BrowserCursor, BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers,
+    BrowserMouseAction, BrowserMouseButton, BrowserTabAction,
 };
 use std::time::Duration;
 
@@ -34,10 +35,20 @@ use std::time::Duration;
 const TITLES_EVERY: Duration = Duration::from_millis(250);
 
 impl PersonTabs for SessionTabs {
-    fn input(&self, tab: String, input: BrowserInput) -> BoxFuture<'_, Result<(), Refused>> {
+    fn input(
+        &self,
+        tab: String,
+        input: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move {
             let mut held = self.person_hold(&tab).await?;
             let takeovers = held.browser.takeovers();
+            // Where the pointer went, after mouse input; the wheel, see
+            // `cursor`.
+            let at = match &input {
+                BrowserInput::Mouse { x, y, .. } => Some((*x, *y)),
+                _ => None,
+            };
             let command = command(input, held.tabs.person_button.under(takeovers));
             let open = held.tabs.get(Some(&tab)).map_err(|_| Refused::NoTab(tab))?;
             let sent = match command {
@@ -45,7 +56,11 @@ impl PersonTabs for SessionTabs {
                 Command::Key(event) => open.call(&event).await.map(drop),
                 Command::Text(event) => open.call(&event).await.map(drop),
             };
-            sent.map_err(|error| Refused::Browser(error.message().to_owned()))
+            sent.map_err(|error| Refused::Browser(error.message().to_owned()))?;
+            let Some((x, y)) = at else {
+                return Ok(None);
+            };
+            Ok(cursor::under(open, x, y).await)
         })
     }
 

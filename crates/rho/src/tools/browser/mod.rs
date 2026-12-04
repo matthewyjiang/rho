@@ -12,6 +12,7 @@
 
 mod actions;
 mod calls;
+mod cursor;
 mod inputs;
 mod keys;
 mod opt_in;

@@ -1,13 +1,14 @@
-use super::super::{Browsers, SessionBrowser};
+use super::super::{lock, Browsers, SessionBrowser};
 use crate::browser::config::BrowserConfig;
 use crate::browser::drive::{PersonTabs, Refused};
 use crate::browser::view::{Driver, ViewTab};
+use crate::browser::watch::Pointer;
 use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::TargetId;
 use rho_protocol::{
-    BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
-    BrowserMouseButton, BrowserTabAction, ConnectionId,
+    BrowserCursor, BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers,
+    BrowserMouseAction, BrowserMouseButton, BrowserTabAction, ConnectionId,
 };
 use rho_sdk::SessionId;
 use std::sync::{Arc, Mutex};
@@ -38,12 +39,16 @@ async fn soon<F: std::future::Future>(future: F) -> Result<F::Output, tokio::tim
 }
 
 impl PersonTabs for Gated {
-    fn input(&self, _: String, input: BrowserInput) -> BoxFuture<'_, Result<(), Refused>> {
+    fn input(
+        &self,
+        _: String,
+        input: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move {
             self.got.lock().unwrap().push(name(&input));
             self.dispatching.notify_one();
             self.gate.acquire().await.unwrap().forget();
-            Ok(())
+            Ok(Some(BrowserCursor::Pointer))
         })
     }
 
@@ -173,5 +178,73 @@ async fn moves_merge_and_other_input_keeps_its_place() {
     assert_eq!(
         *gated.got.lock().unwrap(),
         ["Moved 1", "Moved 4", "Pressed 4", "Down a"]
+    );
+}
+
+/// Resolves once no task sends the session's waiting moves.
+async fn drained(session: &SessionBrowser) {
+    soon(async {
+        while lock(&session.moves.waiting).draining {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the moves are sent");
+}
+
+// Covers: the page's cursor after a person's input goes to the watches of
+// its tab once per change; a hand-back clears it; and one the page answers
+// after the person handed the browser back, whether or not they took it
+// over again since, does not show. Otherwise a watch sends the cursor
+// again on every move, or the cursor of a turn that ended shows in the
+// agent's or the next, which starts from none.
+// Owner: daemon browser service (person input)
+#[tokio::test]
+async fn a_cursor_shows_once_and_only_in_the_turn_it_came_in() {
+    let home = tempfile::tempdir().unwrap();
+    let gated = Arc::new(Gated::closed());
+    let tabs: Arc<dyn PersonTabs> = gated.clone();
+    let session = driven(&home, &tabs);
+    let mut pointer = session.pointer.subscribe();
+    let connection = ConnectionId::new(1);
+    let move_to = |x| session.person_input("tab-1".into(), mouse(BrowserMouseAction::Moved, x));
+
+    gated.gate.add_permits(1);
+    move_to(1.0).await.unwrap();
+    drained(&session).await;
+    let shown = pointer.borrow_and_update().clone();
+    gated.gate.add_permits(1);
+    move_to(2.0).await.unwrap();
+    drained(&session).await;
+    let shown_again = pointer.has_changed().unwrap();
+    session.control(Driver::Agent, connection);
+    let handed_back = pointer.borrow_and_update().clone();
+
+    // The page answers a move's cursor after a hand-back, then after a
+    // hand-back and a new takeover.
+    let mut late = Vec::new();
+    for retake in [false, true] {
+        session.control(Driver::Person, connection);
+        pointer.borrow_and_update();
+        move_to(3.0).await.unwrap();
+        soon(gated.dispatching.notified())
+            .await
+            .expect("the move reaches the tab");
+        session.control(Driver::Agent, connection);
+        if retake {
+            session.control(Driver::Person, connection);
+        }
+        gated.gate.add_permits(1);
+        drained(&session).await;
+        late.push(pointer.borrow_and_update().clone());
+    }
+
+    let pointed = Some(Pointer {
+        target: TargetId::from("tab-1"),
+        cursor: BrowserCursor::Pointer,
+    });
+    assert_eq!(
+        (shown, shown_again, handed_back, late),
+        (pointed, false, None, vec![None, None])
     );
 }

@@ -1009,7 +1009,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "A CSS `cursor` keyword, as the page under the pointer computes it. The\ndaemon resolves `auto` as a browser does for the common cases, `text`\nover text and editable fields and `default` elsewhere, and an image\ncursor (`url(...)`) to the keyword it falls back to. Under an iframe\nfrom another origin, it is the iframe's own `cursor`."
+      "description": "A CSS `cursor` keyword, as the page under the pointer computes it. The\ndaemon resolves `auto` as a browser does for the common cases, `text`\nover text and editable fields and `default` elsewhere, and an image\ncursor (`url(...)`) to the keyword it falls back to. Under an iframe,\nit is the iframe's own `cursor`."
     },
     "BrowserCursorParams": {
       "description": "Params of the [`BROWSER_CURSOR`] notification.",
