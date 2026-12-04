@@ -44,6 +44,22 @@ pub(crate) struct CliSessionOverrides {
     /// Rho's tools the run serves its ACP agent, when its host offers
     /// them ([`crate::acp_runtime::agent_tools`]).
     pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,
+    /// What the run does with work its agent leaves running after the
+    /// prompted turn, where the agent reports it (ACP v2).
+    pub(crate) background_work: BackgroundWork,
+}
+
+/// What a run does with work its agent leaves running after the prompted
+/// turn, such as a Bash command or a subagent in the background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BackgroundWork {
+    /// Keep the agent until the work reported, within a budget: the run's
+    /// answer is the agent's report, not its placeholder.
+    #[default]
+    Await,
+    /// End the run with the prompted turn, as a turn of a daemon session
+    /// does, which the session would otherwise hold busy.
+    Leave,
 }
 
 pub(crate) type BeforeSpawn =

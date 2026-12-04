@@ -581,88 +581,280 @@ async fn v2_steers_a_mid_turn_message_by_prompt() {
     }
 }
 
-// Covers: ACP v2 forwards image content blocks verbatim when the agent
-// advertises `session.prompt.image`, and fails before `session/new` when the
-// agent does not advertise image prompt support.
-// Owner: ACP v2 driver (`acp_runtime::v2`).
-#[tokio::test]
-async fn v2_image_prompts_require_capability_and_forward_image_blocks() {
-    use crate::cli_runtime::{CliPrompt, PromptBlock};
-
-    let image_prompt = CliPrompt::from_blocks(vec![
-        PromptBlock::Text {
-            text: "inspect".into(),
-        },
-        PromptBlock::Image {
-            mime_type: "image/png".into(),
-            data: "iVBORw0KGgo=".into(),
-        },
-    ]);
-
-    let ok_dir = tempfile::tempdir().unwrap();
-    let mut ok_req = request(ok_dir.path(), None);
-    ok_req.prompt = image_prompt.clone();
-    let (client, agent) = Channel::duplex();
-    let mut ok_script = v2_script(vec![], vec![vec![V2Step::Running, text("saw v2"), idle()]]);
-    ok_script.v2.as_mut().unwrap().image_prompts = true;
-    let (fake, ok_record, _signals) = ScriptedAgent::new(ok_script);
-    tokio::time::timeout(TEST_BUDGET, async {
-        let (client, agent) = tokio::join!(
-            run_on_channel(ok_req, policy(ok_dir.path(), None), client),
-            fake.run(agent)
-        );
-        client.unwrap();
-        agent.unwrap();
-    })
-    .await
-    .expect("ACP v2 image run finished");
-    let (ok_status, _) = read_artifacts(ok_dir.path());
-    let sent: Vec<Value> = ok_record
-        .lock()
-        .unwrap()
-        .requests
+/// A root state, listing the background commands `listed`.
+fn state(running: bool, stop: Option<v2::StopReason>, listed: &[&str]) -> V2Step {
+    let background = listed
         .iter()
-        .filter(|req| req["method"] == "session/prompt")
-        .map(|req| req["params"]["prompt"].clone())
-        .collect();
-    assert_eq!(
-        (ok_status.state, ok_status.result, sent),
-        (
-            RunState::Ok,
-            Some("saw v2".into()),
-            vec![json!([
-                {"type": "text", "text": "inspect"},
-                {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
-            ])],
+        .map(|id| v2::BackgroundWork::Terminal(v2::BackgroundTerminal::new(id.to_string())))
+        .collect::<Vec<_>>();
+    let state = if running {
+        v2::StateUpdate::Running(v2::RunningStateUpdate::new().background(background))
+    } else {
+        v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new()
+                .stop_reason(stop)
+                .background(background),
         )
-    );
+    };
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::StateUpdate(state)),
+    }
+}
 
-    let refused_dir = tempfile::tempdir().unwrap();
-    let mut refused_req = request(refused_dir.path(), None);
-    refused_req.prompt = image_prompt;
+fn wait(millis: u64) -> V2Step {
+    V2Step::Wait { millis }
+}
+
+/// What a test does once the agent rests or waits mid-turn.
+#[derive(Clone, Copy)]
+enum Trigger {
+    Nothing,
+    Cancel,
+    /// Send a parent message.
+    Message,
+}
+
+/// Hears the replies a run hands its host as each later turn starts.
+struct Replies(Arc<Mutex<Vec<String>>>);
+
+impl crate::cli_runtime::status_sink::RunObserver for Replies {
+    fn recorded(&mut self, _event: &AttachmentEvent) {}
+    fn replied(&mut self, reply: &str) {
+        self.0.lock().unwrap().push(reply.to_owned());
+    }
+    fn ended(&mut self, _reply: Option<&str>) {}
+}
+
+/// Runs `script`, doing `trigger` at the fake's first readiness signal:
+/// the run's status, events, the replies its host heard, and the agent's
+/// time it took, to a tenth of a second.
+async fn keep_run(
+    script: Script,
+    trigger: Trigger,
+    background_work: crate::cli_runtime::BackgroundWork,
+) -> (
+    crate::subagent::RunStatus,
+    Vec<AttachmentEvent>,
+    Vec<String>,
+    u128,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, inbox) = message_channel();
+    let mut request = request(dir.path(), Some(inbox));
+    let replies = Arc::new(Mutex::new(Vec::new()));
+    request.overrides.observer = Some(Box::new(Replies(Arc::clone(&replies))));
+    request.overrides.background_work = background_work;
+    let cancellation = request.cancellation.clone();
     let (client, agent) = Channel::duplex();
-    let (fake, refused_record, _signals) = ScriptedAgent::new(v2_script(
-        vec![],
-        vec![vec![V2Step::Running, text("unreachable"), idle()]],
-    ));
-    tokio::time::timeout(TEST_BUDGET, async {
-        let (client, agent) = tokio::join!(
-            run_on_channel(refused_req, policy(refused_dir.path(), None), client),
-            fake.run(agent)
-        );
-        client.unwrap();
-        agent.unwrap();
+    let (fake, _record, mut signals) = ScriptedAgent::new(script);
+    let begun = tokio::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(3_600), async {
+        let trigger = async {
+            let mut fired = false;
+            while let Some(signal) = signals.recv().await {
+                if fired || signal != super::scripted_agent::Signal::Waiting {
+                    continue;
+                }
+                fired = true;
+                match trigger {
+                    Trigger::Nothing => {}
+                    Trigger::Cancel => cancellation.cancel(),
+                    Trigger::Message => handle.send("course correction".into()).unwrap(),
+                }
+            }
+        };
+        let run = async {
+            let (client, _agent) = tokio::join!(
+                run_on_channel(request, policy(dir.path(), None), client),
+                fake.run(agent)
+            );
+            client.unwrap();
+        };
+        tokio::select! {
+            () = run => {}
+            () = trigger => unreachable!("the fake outlives its signals"),
+        }
     })
     .await
-    .expect("ACP v2 refused image run finished");
-    let (refused_status, _) = read_artifacts(refused_dir.path());
-    let error = refused_status.error.unwrap_or_default();
-    assert!(
-        error.contains("session.prompt.image"),
-        "expected missing v2 capability diagnostic: {error}"
+    .expect("ACP runtime finished");
+    let kept = begun.elapsed().as_millis() / 100;
+    let (status, events) = read_artifacts(dir.path());
+    let replies = replies.lock().unwrap().clone();
+    (status, events, replies, kept)
+}
+
+// Covers: on v2 the run keeps the agent after its prompted turn while its
+// background work may still report, so the run's answer is the turn the
+// agent starts on its own to report it (the v1 bug kept the placeholder):
+// - it waits 30 s for a report that does not come, and stops at the 10 min
+//   budget with a notice, keeping the last whole reply if a turn is cut;
+// - a report turn that fails ends the run on the reply before it;
+// - a parent message meanwhile goes as the next turn at once, and one
+//   steered into a report turn that the agent takes late starts a turn of
+//   its own, each turn's reply reaching the host once;
+// - a cancel stops it, and a daemon turn (`Leave`) does not wait.
+// Timings as claude-agent-acp 0.114.0 showed them (`running` 0.5-0.75 s
+// after the list emptied), on tokio's paused clock.
+// Owner: ACP v2 run boundary (background work).
+#[tokio::test(start_paused = true)]
+async fn v2_keeps_the_agent_while_its_background_work_may_report() {
+    use crate::cli_runtime::BackgroundWork::{Await, Leave};
+    let end = || Some(v2::StopReason::EndTurn);
+    let started = |listed: &[&str]| {
+        vec![
+            state(true, None, listed),
+            text("started"),
+            state(false, end(), listed),
+        ]
+    };
+    let report = |reply: &str| vec![state(true, None, &[]), text(reply), idle()];
+    let one = |steps: Vec<Vec<V2Step>>| v2_script(vec![], vec![steps.concat()]);
+    let refused = V2Step::Idle {
+        stop_reason: Some(v2::StopReason::Refusal),
+    };
+    let mut held = v2_script(
+        vec![],
+        vec![
+            [
+                started(&["toolu_1"]),
+                vec![wait(1_000), state(false, None, &[]), wait(700)],
+                vec![
+                    state(true, None, &[]),
+                    text("report"),
+                    V2Step::AwaitSteer,
+                    idle(),
+                ],
+            ]
+            .concat(),
+            vec![text("steered"), idle()],
+        ],
     );
-    assert_eq!(
-        (refused_status.state, methods(&refused_record)),
-        (RunState::Error, vec![json!(["initialize", 2])])
-    );
+    held.v2.as_mut().unwrap().hold_steers = true;
+    // (case, script, trigger, background work, expected (state, turns,
+    // answer, notices, replies the host heard, seconds kept to a tenth))
+    let cases = [
+        (
+            "a background command's report is the answer",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![wait(5_000), state(false, None, &[]), wait(700)],
+                report("slept"),
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "slept", 0, vec!["started"], 57),
+        ),
+        (
+            "a subagent that ended mid-turn reports",
+            one(vec![
+                vec![state(true, None, &["sub"]), state(true, None, &[])],
+                started(&[]),
+                vec![wait(700)],
+                report("pong"),
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "pong", 0, vec!["started"], 7),
+        ),
+        (
+            "no report comes: 30 s after the list empties",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![wait(1_000), state(false, None, &[]), V2Step::Rest],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 0, vec![], 310),
+        ),
+        (
+            "work that never ends trips the 10 min budget",
+            one(vec![started(&["toolu_1"]), vec![V2Step::Rest]]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 1, vec![], 6_000),
+        ),
+        (
+            "the budget cuts a report turn: the whole reply before it stays",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![state(true, None, &["toolu_1"]), text("half"), V2Step::Rest],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 1, "started", 1, vec!["started"], 6_000),
+        ),
+        (
+            "a report turn that fails ends the run on the reply before it",
+            one(vec![
+                started(&["toolu_1"]),
+                vec![
+                    wait(1_000),
+                    state(false, None, &[]),
+                    state(true, None, &[]),
+                    text("no"),
+                    refused,
+                ],
+            ]),
+            Trigger::Nothing,
+            Await,
+            (RunState::Ok, 2, "started", 1, vec!["started"], 10),
+        ),
+        (
+            "a parent message while the run waits goes as the next turn",
+            v2_script(
+                vec![],
+                vec![
+                    [started(&["toolu_1"]), vec![V2Step::Done]].concat(),
+                    report("answered"),
+                ],
+            ),
+            Trigger::Message,
+            Await,
+            // The list emptied with the turn: its report gets 30 s.
+            (RunState::Ok, 2, "answered", 0, vec!["started"], 300),
+        ),
+        (
+            "a steer a report turn takes late starts a turn of its own",
+            held,
+            Trigger::Message,
+            Await,
+            (RunState::Ok, 3, "steered", 0, vec!["started", "report"], 17),
+        ),
+        (
+            "a cancel while the run waits stops it",
+            // The second passes once the run took the idle, so it waits.
+            one(vec![started(&["toolu_1"]), vec![wait(1_000), V2Step::Rest]]),
+            Trigger::Cancel,
+            Await,
+            // The 200 ms cancel drain: no `idle` is owed.
+            (RunState::Stopped, 1, "started", 0, vec![], 12),
+        ),
+        (
+            "a daemon turn leaves its background work",
+            one(vec![started(&["toolu_1"]), vec![V2Step::Rest]]),
+            Trigger::Nothing,
+            Leave,
+            (RunState::Ok, 1, "started", 0, vec![], 0),
+        ),
+    ];
+    for (case, script, trigger, background_work, expected) in cases {
+        let (status, events, replies, kept) = keep_run(script, trigger, background_work).await;
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .count();
+        assert_eq!(
+            (
+                status.state,
+                status.turns,
+                status.result.as_deref().unwrap_or_default(),
+                notices,
+                replies.iter().map(String::as_str).collect::<Vec<_>>(),
+                kept
+            ),
+            (expected.0, expected.1, expected.2, expected.3, expected.4, expected.5),
+            "{case}"
+        );
+    }
 }

@@ -27,7 +27,7 @@ mod windows_shim_args;
 pub(crate) use child::OwnedChild;
 pub(crate) use executable::{CliExecutable, CliExecutableError};
 pub(crate) use log_tail::read_log_tail;
-pub(crate) use overrides::{BeforeSpawn, CliSessionOverrides};
+pub(crate) use overrides::{BackgroundWork, BeforeSpawn, CliSessionOverrides};
 #[cfg(all(test, unix))]
 pub(crate) use probe::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};
 pub(crate) use probe::{run_bounded_probe, BoundedOutput, ProbeError};

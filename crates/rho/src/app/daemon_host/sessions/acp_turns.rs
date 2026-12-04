@@ -675,6 +675,7 @@ impl AcpTurns {
             overrides.prompt_record = record;
             overrides.person = person;
             overrides.agent_tools = agent_tools;
+            overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             if let Some(mailbox) = mailbox {
                 mailbox.install(&mut launch);

@@ -83,6 +83,15 @@ pub(crate) enum V2Step {
     /// Signal readiness, await `session/cancel`, then report `idle` with
     /// `cancelled`.
     Hang,
+    /// Let `millis` of the agent's time pass, on tokio's clock, which a
+    /// test pauses so the time passes at once.
+    Wait { millis: u64 },
+    /// Signal readiness, then send nothing more, as an agent whose
+    /// background work never ends.
+    Rest,
+    /// End the turn's play without a state of its own, as after a scripted
+    /// `idle` update: a prompt then plays the next turn. Signals readiness.
+    Done,
     /// Ask permission, to allow or reject once, for what `title` names,
     /// about the tool call `call` when set, recording the answer.
     Permission {
@@ -347,6 +356,20 @@ async fn play_turn(
             V2Step::AwaitSteer => {
                 let _ = signals.send(Signal::Waiting);
                 steering.steered.notified().await;
+            }
+            V2Step::Wait { millis } => {
+                tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+            }
+            V2Step::Done => {
+                steering
+                    .playing
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                let _ = signals.send(Signal::Waiting);
+                return Ok(());
+            }
+            V2Step::Rest => {
+                let _ = signals.send(Signal::Waiting);
+                std::future::pending::<()>().await;
             }
             V2Step::Hang => {
                 let _ = signals.send(Signal::Waiting);

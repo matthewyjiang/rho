@@ -276,6 +276,7 @@ async fn drive<P: AcpAgentPolicy>(
         sink,
         person: request.overrides.person.as_ref(),
         prompt_results: &mut prompt.results,
+        background_work: request.overrides.background_work,
     };
     match protocol {
         AcpProtocol::V1 => driver::run(transport, policy, context, tools)
