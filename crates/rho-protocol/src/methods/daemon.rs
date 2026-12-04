@@ -320,6 +320,11 @@ pub enum DaemonFeature {
     /// with [`crate::ErrorCode::MethodNotFound`], so no shell's input or
     /// resize reaches it.
     HostShell,
+    /// It takes [`super::HostStreamReadParams::queue`]: a read of a host
+    /// stream may wait behind another, and every read's answer says its
+    /// [`super::HostStreamReadResponse::offset`]. An earlier daemon refuses
+    /// a second read of a stream while one waits.
+    HostStreamQueuedReads,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

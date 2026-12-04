@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, watch, Notify, Semaphore, TryAcquireError};
 
 use crate::methods::{
     HostStreamEnd, HostStreamId, HostStreamLimit, HostStreamReadParams, HostStreamReadResponse,
-    HOST_STREAM_LIMIT, HOST_STREAM_READ_MAX_BYTES,
+    HOST_STREAM_LIMIT, HOST_STREAM_READS_WAITING, HOST_STREAM_READ_MAX_BYTES,
 };
 use crate::{ErrorCode, RpcError};
 
@@ -136,6 +136,22 @@ struct Slot {
     reader: Option<Reader>,
     /// Tells a waiting read the stream closed.
     closed: Arc<Notify>,
+    /// How many [queued](HostStreamReadParams::queue) reads wait for the
+    /// reader.
+    queued: u32,
+    /// Tells the queued reads the reader came back, or the stream closed.
+    returned: Arc<Notify>,
+}
+
+impl Slot {
+    fn new(reader: Reader) -> Self {
+        Self {
+            reader: Some(reader),
+            closed: Arc::default(),
+            queued: 0,
+            returned: Arc::default(),
+        }
+    }
 }
 
 /// What reads take from: the writer's pieces, the bytes of those a read
@@ -192,13 +208,7 @@ impl HostStreams {
             offset: 0,
             pacing,
         };
-        table.open.insert(
-            id.clone(),
-            Slot {
-                reader: Some(reader),
-                closed: Arc::default(),
-            },
-        );
+        table.open.insert(id.clone(), Slot::new(reader));
         Ok(HostStreamWriter {
             id,
             pieces,
@@ -208,7 +218,7 @@ impl HostStreams {
     }
 
     /// Answers `rho/host/stream/read`: once `params.stream` has bytes, or
-    /// has ended, or closes.
+    /// has ended, or closes. A queued read first waits its turn.
     pub(crate) async fn read(
         &self,
         params: HostStreamReadParams,
@@ -217,23 +227,58 @@ impl HostStreams {
             stream,
             offset,
             max_bytes,
+            queue,
         } = params;
-        let (reader, closed) = {
-            let mut table = self.table();
-            let slot = table.open.get_mut(&stream).ok_or_else(|| {
-                RpcError::new(
-                    ErrorCode::InvalidParams,
-                    format!("this connection has no open host stream {stream}"),
-                )
-            })?;
-            let reader = slot.reader.take().ok_or_else(|| {
-                RpcError::new(
-                    ErrorCode::InvalidParams,
-                    format!("a read of host stream {stream} is already waiting"),
-                )
-            })?;
-            (reader, Arc::clone(&slot.closed))
+        let mut turn = Turn {
+            streams: self,
+            stream: &stream,
+            queued: false,
         };
+        let (reader, closed) = loop {
+            let returned = {
+                let mut table = self.table();
+                let Some(slot) = table.open.get_mut(&stream) else {
+                    if turn.queued {
+                        // It closed while this read waited its turn.
+                        turn.queued = false;
+                        let closed =
+                            HostStreamReadResponse::new(String::new(), Some(HostStreamEnd::Closed));
+                        return Ok(closed.at(offset));
+                    }
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        format!("this connection has no open host stream {stream}"),
+                    ));
+                };
+                if let Some(reader) = slot.reader.take() {
+                    if turn.queued {
+                        turn.queued = false;
+                        slot.queued -= 1;
+                    }
+                    break (reader, Arc::clone(&slot.closed));
+                }
+                if !turn.queued {
+                    if !queue || slot.queued + 1 >= HOST_STREAM_READS_WAITING {
+                        return Err(RpcError::new(
+                            ErrorCode::InvalidParams,
+                            format!(
+                                "{} of host stream {stream} already waiting, the most that may (HOST_STREAM_READS_WAITING is {HOST_STREAM_READS_WAITING}, and only a queued read waits behind another)",
+                                slot.queued + 1
+                            ),
+                        ));
+                    }
+                    slot.queued += 1;
+                    turn.queued = true;
+                }
+                // Waiting already, so a reader handed back before this
+                // read awaits still wakes it.
+                let mut returned = Box::pin(Arc::clone(&slot.returned).notified_owned());
+                returned.as_mut().enable();
+                returned
+            };
+            returned.await;
+        };
+        drop(turn);
         // Hands the reader back however this read ends, dropped included.
         let mut taken = Taken {
             streams: self,
@@ -241,7 +286,8 @@ impl HostStreams {
             reader: Some(reader),
         };
         let at = taken.reader().offset;
-        if offset != at {
+        let behind = queue && offset < at;
+        if offset != at && !behind {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 format!(
@@ -261,7 +307,7 @@ impl HostStreams {
             };
             match piece {
                 Some(piece) => taken.reader().take(piece),
-                None => return Ok(taken.end(String::new(), HostStreamEnd::Closed)),
+                None => return Ok(taken.end(String::new(), HostStreamEnd::Closed).at(at)),
             }
         }
         let most = max_bytes.get().min(HOST_STREAM_READ_MAX_BYTES) as usize;
@@ -283,13 +329,14 @@ impl HostStreams {
         let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
         if reader.held.is_empty() {
             if let Some(end) = reader.end.take() {
-                return Ok(taken.end(data, end));
+                return Ok(taken.end(data, end).at(at));
             }
         }
-        Ok(match taken.put_back() {
+        let answer = match taken.put_back() {
             Kept::Open => HostStreamReadResponse::new(data, None),
             Kept::Closed => HostStreamReadResponse::new(data, Some(HostStreamEnd::Closed)),
-        })
+        };
+        Ok(answer.at(at))
     }
 
     /// Whether `stream` is one of the connection's open streams.
@@ -302,6 +349,7 @@ impl HostStreams {
     pub(crate) fn close(&self, stream: &HostStreamId) {
         if let Some(slot) = self.table().open.remove(stream) {
             slot.closed.notify_one();
+            slot.returned.notify_waiters();
         }
     }
 
@@ -312,6 +360,7 @@ impl HostStreams {
         table.left.send_replace(true);
         for (_, slot) in table.open.drain() {
             slot.closed.notify_one();
+            slot.returned.notify_waiters();
         }
     }
 }
@@ -323,6 +372,25 @@ impl HostStreams {
         async move {
             // An error means the table is gone, with its connection.
             let _ = left.wait_for(|left| *left).await;
+        }
+    }
+}
+
+/// A queued read's place in line, given up as it drops, the read dropped
+/// included.
+struct Turn<'a> {
+    streams: &'a HostStreams,
+    stream: &'a HostStreamId,
+    /// Whether the read waits in the stream's queue.
+    queued: bool,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if self.queued {
+            if let Some(slot) = self.streams.table().open.get_mut(self.stream) {
+                slot.queued -= 1;
+            }
         }
     }
 }
@@ -355,6 +423,7 @@ impl Taken<'_> {
         match self.streams.table().open.get_mut(self.stream) {
             Some(slot) => {
                 slot.reader = reader;
+                slot.returned.notify_waiters();
                 Kept::Open
             }
             None => Kept::Closed,
@@ -362,10 +431,20 @@ impl Taken<'_> {
     }
 
     /// The read that ends the stream as `end`, after `data`: the stream is
-    /// gone.
+    /// gone, once the reads queued behind this one answered `end` too.
     fn end(mut self, data: String, end: HostStreamEnd) -> HostStreamReadResponse {
-        self.reader = None;
-        self.streams.table().open.remove(self.stream);
+        let reader = self.reader.take();
+        let mut table = self.streams.table();
+        match (table.open.get_mut(self.stream), reader) {
+            (Some(slot), Some(mut reader)) if slot.queued > 0 => {
+                reader.end = Some(end.clone());
+                slot.reader = Some(reader);
+                slot.returned.notify_waiters();
+            }
+            _ => {
+                table.open.remove(self.stream);
+            }
+        }
         HostStreamReadResponse::new(data, Some(end))
     }
 }

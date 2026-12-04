@@ -341,3 +341,126 @@ async fn a_failed_host_call_closes_the_streams_it_opened() {
 
     assert!(streams.open(StreamPacing::Bulk).is_ok());
 }
+
+/// Starts `params` reading `streams` on a task of its own, and lets it
+/// take its place before going on: the test's runtime has one thread.
+async fn waiting(
+    streams: &HostStreams,
+    params: HostStreamReadParams,
+) -> tokio::task::JoinHandle<Result<HostStreamReadResponse, RpcError>> {
+    let read = tokio::spawn({
+        let streams = streams.clone();
+        async move { streams.read(params).await }
+    });
+    tokio::task::yield_now().await;
+    read
+}
+
+/// What a read answered, with where its bytes started.
+async fn answered_at(
+    read: tokio::task::JoinHandle<Result<HostStreamReadResponse, RpcError>>,
+) -> (Vec<u8>, Option<HostStreamEnd>, Option<u64>) {
+    let response = read.await.unwrap().unwrap();
+    let offset = response.offset;
+    let (bytes, end) = answered(response);
+    (bytes, end, offset)
+}
+
+// Covers: a queued read waits behind the read that waits already and
+// takes the bytes after it, from an `offset` behind where it starts, and
+// each answer says where its bytes start; past HOST_STREAM_READS_WAITING
+// reads, or without `queue`, a read is still refused, and one from past
+// the stream's place too.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn a_queued_read_takes_the_bytes_after_the_read_ahead_of_it() {
+    let streams = HostStreams::default();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
+    let stream = writer.id().clone();
+    let mut reads = vec![waiting(&streams, read(&stream, 0, 10)).await];
+    for _ in 1..HOST_STREAM_READS_WAITING {
+        reads.push(waiting(&streams, read(&stream, 0, 10).queued()).await);
+    }
+
+    let over = streams
+        .read(read(&stream, 0, 10).queued())
+        .await
+        .unwrap_err();
+    let mut answers = Vec::new();
+    for (index, read) in reads.into_iter().enumerate() {
+        writer.write(vec![b'a' + index as u8; 2]).await.unwrap();
+        answers.push(answered_at(read).await);
+    }
+    let ahead = streams
+        .read(read(&stream, 99, 10).queued())
+        .await
+        .unwrap_err();
+
+    assert_eq!(code(&over), Some(ErrorCode::InvalidParams));
+    assert_eq!(
+        answers,
+        (0..HOST_STREAM_READS_WAITING as u8)
+            .map(|index| (vec![b'a' + index; 2], None, Some(2 * u64::from(index))))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(code(&ahead), Some(ErrorCode::InvalidParams));
+}
+
+// Covers: the reads queued behind the one that answers a stream's end
+// answer that end too, with no bytes, and closing a stream answers every
+// read waiting on it, queued ones included; neither leaves a read waiting.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn every_waiting_read_hears_how_the_stream_ended() {
+    let streams = HostStreams::default();
+    let mut ending = streams.open(StreamPacing::Bulk).unwrap();
+    let closing = streams.open(StreamPacing::Bulk).unwrap();
+    let (ended, closed) = (ending.id().clone(), closing.id().clone());
+    let reads = [
+        waiting(&streams, read(&ended, 0, 10)).await,
+        waiting(&streams, read(&ended, 0, 10).queued()).await,
+        waiting(&streams, read(&closed, 0, 10)).await,
+        waiting(&streams, read(&closed, 0, 10).queued()).await,
+    ];
+
+    ending.write(b"last".to_vec()).await.unwrap();
+    ending.finish();
+    streams.close(&closed);
+    let mut answers = Vec::new();
+    for read in reads {
+        answers.push(answered_at(read).await);
+    }
+
+    assert_eq!(
+        answers,
+        [
+            (b"last".to_vec(), Some(HostStreamEnd::Done), Some(0)),
+            (Vec::new(), Some(HostStreamEnd::Done), Some(4)),
+            (Vec::new(), Some(HostStreamEnd::Closed), Some(0)),
+            (Vec::new(), Some(HostStreamEnd::Closed), Some(0)),
+        ]
+    );
+    assert!(!streams.is_open(&ended));
+}
+
+// Covers: a queued read the client stopped waiting on, as a dropped call,
+// gives its place in line back, so the stream takes another.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn a_queued_read_dropped_while_waiting_gives_its_place_back() {
+    let streams = HostStreams::default();
+    let mut writer = streams.open(StreamPacing::Bulk).unwrap();
+    let stream = writer.id().clone();
+    let first = waiting(&streams, read(&stream, 0, 10)).await;
+    let dropped = waiting(&streams, read(&stream, 0, 10).queued()).await;
+    dropped.abort();
+    let _ = dropped.await;
+
+    let again = waiting(&streams, read(&stream, 0, 10).queued()).await;
+    writer.write(b"ab".to_vec()).await.unwrap();
+    let first = answered_at(first).await;
+    writer.write(b"cd".to_vec()).await.unwrap();
+
+    assert_eq!(first, (b"ab".to_vec(), None, Some(0)));
+    assert_eq!(answered_at(again).await, (b"cd".to_vec(), None, Some(2)));
+}

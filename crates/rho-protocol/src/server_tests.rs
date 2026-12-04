@@ -1122,7 +1122,7 @@ async fn a_host_call_reaches_the_host_and_its_stream_reads_out() {
     assert_eq!(read_id, id(4));
     assert_eq!(
         outcome.unwrap(),
-        serde_json::json!({"data": "aGVsbG8=", "end": {"kind": "done"}})
+        serde_json::json!({"data": "aGVsbG8=", "end": {"kind": "done"}, "offset": 0})
     );
     let client = ClientInfo {
         name: "test".to_owned(),
@@ -1189,7 +1189,7 @@ async fn a_refused_frontend_reads_the_progress_of_the_update_it_started() {
     assert_eq!(read_id, id(4));
     assert_eq!(
         outcome.unwrap(),
-        serde_json::json!({"data": "dXBkYXRpbmc=", "end": {"kind": "done"}})
+        serde_json::json!({"data": "dXBkYXRpbmc=", "end": {"kind": "done"}, "offset": 0})
     );
 }
 

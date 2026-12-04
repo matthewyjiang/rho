@@ -3623,6 +3623,11 @@
           "type": "string"
         },
         {
+          "const": "host_stream_queued_reads",
+          "description": "It takes [`super::HostStreamReadParams::queue`]: a read of a host\nstream may wait behind another, and every read's answer says its\n[`super::HostStreamReadResponse::offset`]. An earlier daemon refuses\na second read of a stream while one waits.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6930,10 +6935,14 @@
           "type": "integer"
         },
         "offset": {
-          "description": "How many of the stream's bytes the client has read: where this read\nstarts. One other than the daemon answered is\n[`crate::ErrorCode::InvalidParams`], so a client that dropped a read\nwhose bytes the daemon sent anyway learns it lost them, rather than\nreading on past a hole.",
+          "description": "How many of the stream's bytes the client has read: where this read\nstarts. One other than the daemon answered is\n[`crate::ErrorCode::InvalidParams`], so a client that dropped a read\nwhose bytes the daemon sent anyway learns it lost them, rather than\nreading on past a hole. A [queued](Self::queue) read starts where\nthe reads ahead of it stop, which its client cannot know yet: its\n`offset` may be behind that, not past it, and its answer's\n[`HostStreamReadResponse::offset`] says where it started.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "queue": {
+          "description": "Wait behind a read of the stream that waits already, rather than be\nrefused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next\nbytes find a read waiting on the daemon instead of one crossing the\nlink: a terminal's echo comes back a round trip sooner. Answers come\nin the order the reads take their bytes, but may cross the link in\nanother, so the client places each by its\n[`HostStreamReadResponse::offset`]. Needs the\n[`super::DaemonFeature::HostStreamQueuedReads`] feature; an earlier\ndaemon ignores it and refuses the read as waiting already.",
+          "type": "boolean"
         },
         "stream": {
           "$ref": "#/$defs/HostStreamId"
@@ -6963,6 +6972,15 @@
             }
           ],
           "description": "How the stream ended, on the read that answers its last bytes.\nAfter it, the stream is gone."
+        },
+        "offset": {
+          "description": "Where in the stream `data` starts. Every answer of a daemon that\nnames [`super::DaemonFeature::HostStreamQueuedReads`] has it; an\nearlier daemon's has not, and starts where the read's `offset` said.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
