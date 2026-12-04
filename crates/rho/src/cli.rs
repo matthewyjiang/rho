@@ -759,6 +759,10 @@ pub struct McpServeArgs {
     /// handed this one.
     #[arg(long, value_name = "FD", requires = "http", hide = true)]
     pub listener_fd: Option<i32>,
+    /// Internal: on Windows, the server that upgraded in place to this one,
+    /// whose exit this one waits for before it listens.
+    #[arg(long, value_name = "PID", requires = "http", hide = true)]
+    pub predecessor: Option<u32>,
 }
 
 #[derive(Subcommand, Clone, Debug)]

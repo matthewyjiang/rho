@@ -7,14 +7,12 @@
 
 use std::sync::Arc;
 
-use anyhow::Context;
-
 use rho_protocol::ClientEnvironment;
 
 use crate::{
     app::{
         config_repository::ConfigRepository,
-        http_upgrade::{inherit_listener, Upgrade},
+        http_upgrade::{take_over, Upgrade},
         mcp_server::{
             self, token_store,
             tokens::{Rotation, TokenSet},
@@ -30,13 +28,7 @@ use crate::{
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.
-    let inherited_listener = args
-        .listener_fd
-        .map(|fd| {
-            inherit_listener(fd)
-                .with_context(|| format!("could not take over the listening socket {fd}"))
-        })
-        .transpose()?;
+    let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
     let defaults = Limits::default();
     let max_sessions = args.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
     let limits = Limits {
@@ -93,7 +85,11 @@ fn upgrade() -> Option<Upgrade> {
             tracing::warn!(%error, "could not find the server's executable; it will not upgrade in place");
         })
         .ok()?;
-    Upgrade::new("rho mcp serve", executable, std::env::args_os().skip(1))
+    Some(Upgrade::new(
+        "rho mcp serve",
+        executable,
+        std::env::args_os().skip(1),
+    ))
 }
 
 pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Result<()> {
