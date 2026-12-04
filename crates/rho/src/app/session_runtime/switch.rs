@@ -160,6 +160,7 @@ impl SessionRuntime {
             );
         }
         self.auth = next.auth.clone();
+        self.publish_running_on();
         Ok(())
     }
 }

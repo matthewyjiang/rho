@@ -104,6 +104,7 @@ impl SessionRuntime {
             .host
             .cache_warming
             .reasoning_changed(&self.built.provider.identity());
+        self.publish_running_on();
         Ok(())
     }
 

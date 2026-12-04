@@ -362,6 +362,18 @@ impl SessionRuntime {
         }
     }
 
+    /// Tells the `rho` tool's `info` the model and reasoning level the
+    /// session's turns run on now. Its diagnostics start from the config the
+    /// session was built with, so every model or reasoning change calls this.
+    fn publish_running_on(&self) {
+        let identity = self.built.provider.identity();
+        self.built.diagnostics.record_running_on(
+            &identity.provider,
+            &identity.model,
+            self.built.session.reasoning_level(),
+        );
+    }
+
     /// Which model prompt file the session runs on, as a notice names it.
     /// `None` for a session whose prompt does not follow its model.
     pub(crate) fn model_prompt_notice(&self) -> Option<String> {
