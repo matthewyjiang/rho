@@ -4,8 +4,11 @@
 //! A steer answers with the id the run accepted it under, and the session's
 //! live mapper keeps its content until the run applies it, which shows as a
 //! user message carrying that id (see
-//! [`crate::app::session_events::LiveEvents::steered`]). Neither request
-//! loads a session: one that is not loaded has no turn to steer.
+//! [`crate::app::session_events::LiveEvents::steered`]). A session an agent
+//! of another runtime runs takes the steer into its turn's run instead, which
+//! journals it as [`crate::run_artifacts::AttachmentEvent::Steered`] once the
+//! agent took it ([`super::acp_steer`]). Neither request loads a session:
+//! one that is not loaded has no turn to steer.
 
 use rho_protocol::{
     ContentBlock, ErrorCode, RpcError, SessionCapability, SessionSteerQuery, SessionSteerResponse,
@@ -13,9 +16,16 @@ use rho_protocol::{
 };
 use rho_sdk::{SteeringId, SteeringRetraction};
 
-use super::Sessions;
-use crate::app::{
-    prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+use super::{
+    acp_steer::{AcpSteerError, STEER_SLOTS},
+    Sessions,
+};
+use crate::{
+    agent::AgentRuntime,
+    app::{
+        prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+    },
+    cli_runtime::CliPrompt,
 };
 
 impl Sessions {
@@ -25,6 +35,8 @@ impl Sessions {
     /// call, a compaction, or the end of background work it holds its
     /// completion for. Attachments are checked as a prompt's blocks are, and
     /// an image needs the session to take attachments, as a prompt's does.
+    /// A session an agent of another runtime runs takes it into its turn's
+    /// run instead ([`super::acp_steer`]).
     pub(in crate::app::daemon_host) async fn steer(
         &self,
         query: SessionSteerQuery,
@@ -45,6 +57,15 @@ impl Sessions {
         session.require(SessionCapability::Steer)?;
         if attaches {
             session.require(SessionCapability::Attachments)?;
+        }
+        match session.runtime {
+            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
+                let content = CliPrompt::from_user_input(&input)
+                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
+                let id = session.acp_steers.steer(content).map_err(acp_refused)?;
+                return Ok(SessionSteerResponse { id });
+            }
         }
         let receipt = session
             .handle
@@ -69,6 +90,16 @@ impl Sessions {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
+        match session.runtime {
+            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
+                let outcome = session
+                    .acp_steers
+                    .unsteer(&params.id)
+                    .map_err(acp_refused)?;
+                return Ok(SessionUnsteerResponse { outcome });
+            }
+        }
         let id = SteeringId::from_string(params.id.as_str())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "not a steer id"))?;
         let retraction = session
@@ -106,6 +137,21 @@ fn refused(error: SteerError, action: &str) -> RpcError {
         SteerError::Refused(error) => RpcError::new(
             ErrorCode::SteerRefused,
             format!("could not {action}: {error}"),
+        ),
+    }
+}
+
+/// The error a steer or unsteer of an agent of another runtime's turn
+/// answers: `NotSteerable` once no turn takes it, else `SteerRefused`
+/// naming the limit it hit.
+fn acp_refused(error: AcpSteerError) -> RpcError {
+    match error {
+        AcpSteerError::NoTurn => not_steerable(),
+        AcpSteerError::QueueFull => RpcError::new(
+            ErrorCode::SteerRefused,
+            format!(
+                "could not steer session: the running turn holds {STEER_SLOTS} steers the agent has not taken, its limit; wait for it to take one"
+            ),
         ),
     }
 }

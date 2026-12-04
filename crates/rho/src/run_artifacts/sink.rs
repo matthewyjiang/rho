@@ -346,6 +346,7 @@ impl RunArtifactSink {
             | AttachmentEvent::ToolUpdated { .. } => true,
             AttachmentEvent::Prompt(_)
             | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::ToolStarted { .. }
             | AttachmentEvent::ToolFinished { .. }

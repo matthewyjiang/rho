@@ -207,13 +207,31 @@ enum Moment {
 }
 
 /// What one turn's run takes for the session's background results: the
-/// inbox the run reads them from, and those its first prompt carries.
+/// inbox the run reads them from, the port into it, which a person's steer
+/// goes through too ([`super::acp_steer`]), and the results its first
+/// prompt carries.
 pub(super) struct TurnMailbox {
     inbox: ParentMessageInbox,
+    messages: ParentMessageHandle,
     prompt_results: Option<ParentMessage>,
 }
 
 impl TurnMailbox {
+    /// The mailbox of a turn no background results reach: steers alone.
+    pub(super) fn steers_only() -> Self {
+        let (messages, inbox) = message_channel();
+        Self {
+            inbox,
+            messages,
+            prompt_results: None,
+        }
+    }
+
+    /// The port into the turn's run.
+    pub(super) fn messages(&self) -> ParentMessageHandle {
+        self.messages.clone()
+    }
+
     /// The results that wait, which the turn's prompt carries, if any.
     pub(super) fn prompt_results(&self) -> Option<&ParentMessage> {
         self.prompt_results.as_ref()
@@ -224,6 +242,7 @@ impl TurnMailbox {
         let Self {
             inbox,
             prompt_results,
+            ..
         } = self;
         *launch.parent_messages_mut() = Some(inbox);
         launch.overrides_mut().prompt_results = prompt_results;
@@ -257,7 +276,7 @@ impl TurnDelivery {
         let (messages, inbox) = message_channel();
         let mut turn = Self {
             delivery,
-            messages,
+            messages: messages.clone(),
             in_flight: None,
             activity,
         };
@@ -269,6 +288,7 @@ impl TurnDelivery {
             turn,
             TurnMailbox {
                 inbox,
+                messages,
                 prompt_results,
             },
         )

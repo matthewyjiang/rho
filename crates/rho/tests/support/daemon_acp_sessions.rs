@@ -247,7 +247,12 @@ async fn ask(
 
 /// A person's prompt `text` to `session`, from `environment`, which the
 /// session's runs inherit.
-async fn prompt(client: &Client, session: &SessionId, text: &str, environment: &ClientEnvironment) {
+pub(super) async fn prompt(
+    client: &Client,
+    session: &SessionId,
+    text: &str,
+    environment: &ClientEnvironment,
+) {
     client
         .request::<SessionPrompt>(&SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
@@ -798,7 +803,7 @@ fn walkdir(root: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// A daemon session on Claude Code, opened by a person from `environment`.
-async fn new_claude_session(
+pub(super) async fn new_claude_session(
     sandbox: &Sandbox,
     client: &Client,
     environment: ClientEnvironment,
@@ -813,7 +818,7 @@ async fn new_claude_session(
 /// The environment of a client whose `claude-agent-acp` plays `script`, a
 /// file among the committed ones in `tests/fixtures/claude_acp`, signed
 /// in, appending what it heard and answered to [`fake_claude_journal`].
-fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
+pub(super) fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_acp");
@@ -847,7 +852,7 @@ const CLAUDE_MODELS: &str = "models";
 
 /// Where the scripted Claude of [`fake_claude_playing`] appends what it
 /// heard and answered, as JSON lines.
-fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
+pub(super) fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
     sandbox
         .workspace
         .parent()
@@ -857,7 +862,7 @@ fn fake_claude_journal(sandbox: &Sandbox) -> std::path::PathBuf {
 
 /// What [`journaled`] reads of each entry for a method.
 #[derive(Clone, Copy)]
-enum Part<'a> {
+pub(super) enum Part<'a> {
     /// The request's `params` at this field.
     Param(&'a str),
     /// The result the agent's reply carried.
@@ -865,7 +870,7 @@ enum Part<'a> {
 }
 
 /// What the scripted agent's journal shows of `method`, as `part` says.
-fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
+pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
         .lines()

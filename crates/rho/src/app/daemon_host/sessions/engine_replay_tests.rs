@@ -145,3 +145,32 @@ fn a_replayed_journal_shows_no_terminal_of_a_served_process() {
 
     assert_eq!(shown, vec![vec![started]]);
 }
+
+// Covers: a replayed journal shows a person's steer as history, a user
+// message with no steer id, which marks only a steer that just applied.
+// Owner: daemon session observe (engine replay).
+#[test]
+fn a_replayed_journal_shows_a_steer_as_a_plain_user_message() {
+    let content = vec![wire::ContentBlock::Text {
+        text: "go left".into(),
+    }];
+    let events = [AttachmentEvent::Steered {
+        steer: wire::SteerId::new("acp-steer-1"),
+        content: content.clone(),
+    }];
+    let shown: Vec<_> = replay(
+        &RunStatus::default(),
+        &events,
+        wire::PermissionMode::Bypass,
+        /*ended*/ None,
+    )
+    .buffered_for_tests()
+    .into_iter()
+    .filter_map(|event| match event {
+        wire::SessionEvent::UserMessage { content, steer, .. } => Some((content.clone(), steer)),
+        _ => None,
+    })
+    .collect();
+
+    assert_eq!(shown, vec![(content, None)]);
+}

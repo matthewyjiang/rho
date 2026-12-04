@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol as wire;
 use rho_sdk::{
-    model::{Message, ModelIdentity},
+    model::{ContentBlock, ImageContent, Message, ModelIdentity},
     CancellationToken, SessionId,
 };
 use rho_tools::cancellation::RunCancellation;
@@ -479,7 +479,7 @@ impl AcpTurns {
                 );
             }
         }
-        let (status, replies, left_plan_for) = ended?;
+        let (status, said, left_plan_for) = ended?;
         // The agent left plan mode as the person approved: so do its later
         // turns, and the session's clients see it.
         if let Some(mode) = left_plan_for {
@@ -495,14 +495,11 @@ impl AcpTurns {
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());
         }
-        // Every reply the run gave, in order: a follow-up turn the run sent
-        // for background results adds one after the first. The journal still
-        // holds the replies, which a reopen shows.
-        let answered: Vec<Message> = replies
-            .iter()
-            .map(|reply| Message::assistant_text(reply.as_str()))
-            .collect();
-        if let Err(error) = self.save_messages(answered) {
+        // Every reply the run gave, and every steer the agent took, in
+        // order: a follow-up turn the run sent for background results adds
+        // a reply after the first. The journal still holds them, which a
+        // reopen shows.
+        if let Err(error) = self.save_messages(said) {
             tracing::warn!(
                 session = %self.id,
                 error = format!("{error:#}"),
@@ -654,6 +651,9 @@ impl AcpTurns {
         // What the served tools' background work left, and leaves while the
         // turn runs, reaches the agent.
         let (delivery, mailbox) = background.unzip();
+        // A person's steer reaches the run through the same inbox.
+        let mailbox = mailbox.unwrap_or_else(acp_background::TurnMailbox::steers_only);
+        view.session.acp_steers.open(mailbox.messages());
         let guide = match &self.tools {
             Some(tools) => Some(tools.guide().await),
             None => None,
@@ -679,9 +679,7 @@ impl AcpTurns {
             overrides.agent_tools = agent_tools;
             overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
-            if let Some(mailbox) = mailbox {
-                mailbox.install(&mut launch);
-            }
+            mailbox.install(&mut launch);
             launch.run().await.map(|()| unkept)
         };
         let run = acp_background::alongside(delivery, run);
@@ -718,6 +716,7 @@ impl AcpTurns {
             }
         };
         let (ran, held) = ran;
+        view.session.acp_steers.close();
         drop(served);
         if let Some(tools) = &mut self.tools {
             tools.keep_notices(held);
@@ -733,7 +732,7 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
-        let Told { replies, prompted } = of_run;
+        let Told { said, prompted } = of_run;
         let ended = ran
             .map_err(|error| failed(format!("{error:#}")))
             .map(|unkept| {
@@ -741,7 +740,7 @@ impl AcpTurns {
                 if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
                     unkept.keep();
                 }
-                (status, replies, left_plan_for)
+                (status, said, left_plan_for)
             });
         RunEnd { prompted, ended }
     }
@@ -772,10 +771,38 @@ enum PromptSave {
 struct RunEnd {
     /// Whether the run sent the agent its prompt.
     prompted: bool,
-    /// Its final status, its replies, one for each of its turns that gave
-    /// one, and the mode a plan the person approved moved it to; or why it
-    /// failed to run.
-    ended: Result<(RunStatus, Vec<String>, Option<PermissionMode>), wire::TurnError>,
+    /// Its final status, what was said in it after its prompt (its replies,
+    /// one for each of its turns that gave one, and the steers the agent
+    /// took), and the mode a plan the person approved moved it to; or why
+    /// it failed to run.
+    ended: Result<(RunStatus, Vec<Message>, Option<PermissionMode>), wire::TurnError>,
+}
+
+/// The user message a steer the agent took saves as, if `event` shows one:
+/// its text and images, the only blocks a steer's content holds.
+fn steered(event: &wire::SessionEvent) -> Option<Message> {
+    let wire::SessionEvent::UserMessage {
+        content,
+        steer: Some(_),
+        ..
+    } = event
+    else {
+        return None;
+    };
+    let blocks: Vec<ContentBlock> = content
+        .iter()
+        .filter_map(|block| match block {
+            wire::ContentBlock::Text { text } => Some(ContentBlock::Text(text.clone())),
+            wire::ContentBlock::Image { mime_type, data } => {
+                Some(ContentBlock::Image(ImageContent {
+                    mime_type: mime_type.clone(),
+                    data: data.clone(),
+                }))
+            }
+            _ => None,
+        })
+        .collect();
+    Some(Message::User(blocks.into()))
 }
 
 /// What a turn's run tells the turn as it records it.
@@ -786,20 +813,22 @@ enum TurnNews {
     Replied(String),
 }
 
-/// What the turn heard of its run: the replies the run gave, and whether
-/// it sent its prompt.
+/// What the turn heard of its run: what was said after its prompt, the
+/// run's replies and the steers the agent took, in order, and whether it
+/// sent its prompt.
 #[derive(Default)]
 struct Told {
-    replies: Vec<String>,
+    said: Vec<Message>,
     prompted: bool,
 }
 
 impl Told {
-    /// Shows `news` to the turn's clients through `view`, noting each reply
-    /// and the prompt's going out.
+    /// Shows `news` to the turn's clients through `view`, noting each reply,
+    /// each steer, and the prompt's going out.
     fn show(&mut self, view: &mut DaemonView, news: TurnNews) {
         match news {
             TurnNews::Shown(events) => {
+                self.said.extend(events.iter().filter_map(steered));
                 let prompt = events
                     .iter()
                     .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
@@ -812,10 +841,13 @@ impl Told {
             }
             TurnNews::Prompted => {
                 self.prompted = true;
+                // The run has met its adapter: its clients learn what it
+                // takes, images and steers, for this turn already.
+                view.session.engine();
                 // A prompt the journal hides begins its turn as it goes out.
                 view.began();
             }
-            TurnNews::Replied(text) => self.replies.push(text),
+            TurnNews::Replied(text) => self.said.push(Message::assistant_text(text)),
         }
     }
 }

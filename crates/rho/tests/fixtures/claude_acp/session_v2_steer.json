@@ -1,0 +1,67 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "mode",
+        "name": "mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "default"
+          },
+          {
+            "value": "plan",
+            "name": "plan"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "bypassPermissions"
+          }
+        ]
+      }
+    ],
+    "image_prompts": true,
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-working"
+            }
+          }
+        },
+        {
+          "step": "await_steer"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-steered"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

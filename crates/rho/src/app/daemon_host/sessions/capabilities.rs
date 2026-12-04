@@ -9,12 +9,15 @@
 //! does. An agent of another runtime keeps its own conversation, tools and
 //! context, so rho can do none of what needs them (see `acp_turns.rs`); it
 //! takes image attachments, unless its adapter said it takes no images,
-//! and a model of its own runtime and a permission mode from its next turn
-//! on.
+//! steers once its adapter answered ACP v2, and a model of its own runtime
+//! and a permission mode from its next turn on.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
-use crate::{acp_runtime::adapters::AdapterFacts, agent::AgentRuntime};
+use crate::{
+    acp_runtime::{adapters::AdapterFacts, policy::AcpProtocol},
+    agent::AgentRuntime,
+};
 
 /// What runs a session: its runtime, and for an ACP runtime what its
 /// adapter said, once this daemon ran it.
@@ -102,9 +105,15 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         (ClaudeCli | Antigravity, Can::ContextReports) => {
             format!("{agent} keeps its own context, which rho can't report on")
         }
-        (ClaudeCli | Antigravity, Can::Steer) => {
-            format!("{agent} takes a message only between its turns")
+        // A steer goes into the turn as another prompt, which ACP v2 takes.
+        (ClaudeCli | Antigravity, Can::Steer)
+            if adapter.is_some_and(|adapter| adapter.protocol == AcpProtocol::V2) =>
+        {
+            return None
         }
+        (ClaudeCli | Antigravity, Can::Steer) => format!(
+            "{agent} takes a message mid-turn only over ACP v2, which its adapter has not been seen to speak"
+        ),
         // `Unknown`, which this daemon never asks about.
         (ClaudeCli | Antigravity, _) => format!("{agent} can't do that"),
     };

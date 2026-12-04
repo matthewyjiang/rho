@@ -1,15 +1,17 @@
-//! Bounded parent → child text queue, independent of the child's wire protocol.
+//! Bounded parent → child message queue, independent of the child's wire protocol.
 //!
 //! A message is a parent's course correction ([`ParentMessage::parent`]),
-//! framed and shown as one, or a message its host framed and renders
+//! framed and shown as one, a message its host framed and renders
 //! ([`ParentMessage::hosted`]), which tells the host once the run delivered
-//! it.
+//! it, or a person's steer of a session's turn ([`ParentMessage::steer`]),
+//! text and attachments, which they may withdraw until the run takes it.
 
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
 use rho_protocol::display::NotificationDelivery;
 
+use super::PromptBlock;
 use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 
 /// Existing Claude receipt: eight course-corrections provide a small backlog
@@ -33,6 +35,18 @@ enum MessageKind {
         /// Told once the run delivered it; dropped unsent when it never
         /// did.
         delivered: oneshot::Sender<()>,
+    },
+    /// A person's steer of a session's turn, which they may withdraw until
+    /// the run takes it.
+    Steer {
+        /// The steer as the agent reads it: text and images, in order.
+        content: Vec<PromptBlock>,
+        /// Where its person withdraws it, which says how far it got.
+        ticket: SteerTicket,
+        /// What the run records as it delivers it.
+        shown: Vec<AttachmentEvent>,
+        /// What the run says if it never delivers it.
+        undelivered: String,
     },
 }
 
@@ -74,11 +88,61 @@ impl ParentMessage {
         )
     }
 
-    /// The message as the agent reads it.
+    /// A person's steer the agent reads as `content`, text and images in
+    /// order, which the run records as `shown` once it delivered it, or
+    /// tells of with the notice `undelivered` if it never does; and the
+    /// ticket to withdraw it by, which also says how far it got.
+    pub(crate) fn steer(
+        content: Vec<PromptBlock>,
+        shown: Vec<AttachmentEvent>,
+        undelivered: String,
+    ) -> (Self, SteerTicket) {
+        let ticket = SteerTicket::default();
+        let message = Self(MessageKind::Steer {
+            content,
+            ticket: ticket.clone(),
+            shown,
+            undelivered,
+        });
+        (message, ticket)
+    }
+
+    /// The message's text as the agent reads it. A steer's is its text
+    /// blocks alone, which an ACP v1 run would send; a session steers only
+    /// over v2, which takes [`Self::content`].
     pub(crate) fn framed(&self) -> String {
         match &self.0 {
             MessageKind::Parent(text) => frame_parent_message(text),
             MessageKind::Hosted { framed, .. } => framed.clone(),
+            MessageKind::Steer { content, .. } => content
+                .iter()
+                .filter_map(|block| match block {
+                    PromptBlock::Text { text } => Some(text.as_str()),
+                    PromptBlock::Image { .. } => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        }
+    }
+
+    /// The message as the agent reads it, images included.
+    pub(crate) fn content(&self) -> Vec<PromptBlock> {
+        match &self.0 {
+            MessageKind::Parent(_) | MessageKind::Hosted { .. } => {
+                vec![PromptBlock::Text {
+                    text: self.framed(),
+                }]
+            }
+            MessageKind::Steer { content, .. } => content.clone(),
+        }
+    }
+
+    /// The run takes the message to deliver: `false` for a steer its
+    /// person withdrew, which the run then drops.
+    fn take(&self) -> bool {
+        match &self.0 {
+            MessageKind::Parent(_) | MessageKind::Hosted { .. } => true,
+            MessageKind::Steer { ticket, .. } => ticket.take(),
         }
     }
 
@@ -109,6 +173,10 @@ impl ParentMessage {
                 let _ = delivered.send(());
                 shown
             }
+            MessageKind::Steer { shown, ticket, .. } => {
+                ticket.applied();
+                shown
+            }
         }
     }
 
@@ -118,7 +186,9 @@ impl ParentMessage {
             MessageKind::Parent(_) => {
                 "acp: a parent message was not delivered: the run ended before its next turn"
             }
-            MessageKind::Hosted { undelivered, .. } => undelivered,
+            MessageKind::Hosted { undelivered, .. } | MessageKind::Steer { undelivered, .. } => {
+                undelivered
+            }
         }
     }
 }
@@ -131,12 +201,8 @@ pub(crate) struct ParentMessageHandle {
 
 impl std::fmt::Debug for ParentMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = match &self.0 {
-            MessageKind::Parent(text) => text,
-            MessageKind::Hosted { framed, .. } => framed,
-        };
         f.debug_struct("ParentMessage")
-            .field("text", text)
+            .field("text", &self.framed())
             .finish_non_exhaustive()
     }
 }
@@ -179,25 +245,96 @@ impl ParentMessageInbox {
     /// The next queued message, or close the port when none is queued.
     /// Atomic with [`ParentMessageHandle::send_message`]: a racing send is
     /// either returned here (and the port stays open) or rejected as closed.
+    /// A steer its person withdrew is skipped.
     pub(crate) fn take_next_or_close(&mut self) -> Option<ParentMessage> {
         let mut gate = self.gate.lock().expect("parent message gate");
-        match self.receiver.try_recv() {
-            Ok(message) => Some(message),
-            Err(_) => {
-                *gate = None;
-                None
+        loop {
+            match self.receiver.try_recv() {
+                Ok(message) if message.take() => return Some(message),
+                Ok(_) => {}
+                Err(_) => {
+                    *gate = None;
+                    return None;
+                }
             }
         }
     }
 
+    /// The next message, once one is queued; a steer its person withdrew
+    /// is skipped.
     pub(crate) async fn recv(&mut self) -> Option<ParentMessage> {
-        self.receiver.recv().await
+        loop {
+            let message = self.receiver.recv().await?;
+            if message.take() {
+                return Some(message);
+            }
+        }
     }
 }
 
 impl Drop for ParentMessageInbox {
     fn drop(&mut self) {
         self.seal();
+    }
+}
+
+/// How far a steer got, which its person withdraws it by
+/// ([`ParentMessage::steer`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SteerTicket(Arc<Mutex<SteerProgress>>);
+
+/// Where a steer stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SteerProgress {
+    /// In the run's queue: withdrawing removes it.
+    #[default]
+    Queued,
+    /// Withdrawn before the run took it: it never reaches the agent, and
+    /// holds its place in the queue until the run skips it.
+    Withdrawn,
+    /// Withdrawn, and skipped by the run: out of the queue.
+    Dropped,
+    /// Sent to the agent, which has yet to take it.
+    Sent,
+    /// The agent took it.
+    Applied,
+}
+
+impl SteerTicket {
+    /// Withdraws the steer if the run has not taken it yet, and says where
+    /// it stands now.
+    pub(crate) fn withdraw(&self) -> SteerProgress {
+        let mut progress = self.0.lock().expect("steer ticket");
+        if *progress == SteerProgress::Queued {
+            *progress = SteerProgress::Withdrawn;
+        }
+        *progress
+    }
+
+    /// Whether it still holds a place in the run's queue.
+    pub(crate) fn queued(&self) -> bool {
+        matches!(
+            *self.0.lock().expect("steer ticket"),
+            SteerProgress::Queued | SteerProgress::Withdrawn
+        )
+    }
+
+    /// The run takes it out of the queue: to send it, unless it was
+    /// withdrawn.
+    fn take(&self) -> bool {
+        let mut progress = self.0.lock().expect("steer ticket");
+        let (next, sends) = match *progress {
+            SteerProgress::Withdrawn | SteerProgress::Dropped => (SteerProgress::Dropped, false),
+            SteerProgress::Queued | SteerProgress::Sent | SteerProgress::Applied => {
+                (SteerProgress::Sent, true)
+            }
+        };
+        *progress = next;
+        sends
+    }
+
+    fn applied(&self) {
+        *self.0.lock().expect("steer ticket") = SteerProgress::Applied;
     }
 }
 
