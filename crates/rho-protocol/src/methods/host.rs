@@ -38,6 +38,19 @@ pub const HOST_STREAM_READ_MAX_BYTES: u32 = ((MAX_LINE_BYTES - 64 * 1024) / 4 * 
 // several times over.
 pub const HOST_STREAM_LIMIT: u32 = 64;
 
+/// The most reads of one stream that wait at once: the read the stream
+/// answers next and the [queued](HostStreamReadParams::queue) ones behind
+/// it. One more gets [`crate::ErrorCode::InvalidParams`].
+//
+// Through a proxy delaying each way 32.5 ms (65 ms round trip), the echo
+// of keys typed 30 ms apart into `cat` under a shell's stream came back,
+// p50/p90 over 200 keys, 3 runs: one read waiting 104-107/131-136 ms, two
+// 85-86/99-101 ms, three 73-74/74 ms, as ssh through the same proxy does
+// in 67/67-68 ms (the rest is the 5 ms linger). Keys 150 ms apart came
+// back in 74/74-75 ms whatever waited. A client keeps about one read per
+// key it types in a round trip, plus one.
+pub const HOST_STREAM_READS_WAITING: u32 = 3;
+
 /// The most bytes of the words an ending carries, a
 /// [`HostStreamEnd::Failed`] message or a [`HostStreamEnd::Signaled`]
 /// signal, which [`HostStreamEnd::failed`] and [`HostStreamEnd::signaled`]
@@ -191,7 +204,10 @@ pub struct HostStreamReadParams {
     /// starts. One other than the daemon answered is
     /// [`crate::ErrorCode::InvalidParams`], so a client that dropped a read
     /// whose bytes the daemon sent anyway learns it lost them, rather than
-    /// reading on past a hole.
+    /// reading on past a hole. A [queued](Self::queue) read starts where
+    /// the reads ahead of it stop, which its client cannot know yet: its
+    /// `offset` may be behind that, not past it, and its answer's
+    /// [`HostStreamReadResponse::offset`] says where it started.
     pub offset: u64,
     /// The most bytes to answer. The daemon answers no more than
     /// [`HOST_STREAM_READ_MAX_BYTES`] whatever this asks. A read's bytes
@@ -200,6 +216,22 @@ pub struct HostStreamReadParams {
     /// client it hears nothing from for 60 s, so a client asks for what its
     /// link carries in a few seconds.
     pub max_bytes: NonZeroU32,
+    /// Wait behind a read of the stream that waits already, rather than be
+    /// refused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next
+    /// bytes find a read waiting on the daemon instead of one crossing the
+    /// link: a terminal's echo comes back a round trip sooner. A client
+    /// that keeps several reads of a stream sets it on every one, the
+    /// first included, since reads sent together may start in any order.
+    /// Answers may cross the link in another order than the reads took
+    /// their bytes, so the client places each by its
+    /// [`HostStreamReadResponse::offset`]. A queued read that finds the
+    /// stream gone, as after another read answered its end, answers no
+    /// bytes, [`HostStreamEnd::Closed`] and no `offset`: the stream's own
+    /// ending is the one an answer with an `offset` carried, if any. Needs
+    /// the [`super::DaemonFeature::HostStreamQueuedReads`] feature; an
+    /// earlier daemon ignores it and refuses the read as waiting already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
 }
 
 impl HostStreamReadParams {
@@ -209,7 +241,14 @@ impl HostStreamReadParams {
             stream,
             offset,
             max_bytes,
+            queue: false,
         }
+    }
+
+    /// The same read, [queued](Self::queue) behind one that waits already.
+    pub fn queued(mut self) -> Self {
+        self.queue = true;
+        self
     }
 }
 
@@ -225,12 +264,28 @@ pub struct HostStreamReadResponse {
     /// After it, the stream is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<HostStreamEnd>,
+    /// Where in the stream `data` starts. Every answer of a daemon that
+    /// names [`super::DaemonFeature::HostStreamQueuedReads`] has it, but a
+    /// queued read's that found the stream gone; an earlier daemon's has
+    /// not, and starts where the read's `offset` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
 }
 
 impl HostStreamReadResponse {
     /// `data`, base64-encoded, which `end` ends if set.
     pub fn new(data: String, end: Option<HostStreamEnd>) -> Self {
-        Self { data, end }
+        Self {
+            data,
+            end,
+            offset: None,
+        }
+    }
+
+    /// The same answer, its `data` starting at `offset` in the stream.
+    pub fn at(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
     }
 }
 

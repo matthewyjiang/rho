@@ -129,8 +129,9 @@ impl Caller {
     /// # Errors
     ///
     /// [`ErrorCode::InvalidParams`] for a stream the connection has not
-    /// open, one a read is waiting on, or a read from another offset than
-    /// the one the stream is at.
+    /// open, one the most reads wait on, or one a read waits on unless
+    /// this one is queued, or a read from another offset than the one the
+    /// stream is at (past it, for a queued read).
     pub async fn read_stream(
         &self,
         params: HostStreamReadParams,
