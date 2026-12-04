@@ -40,7 +40,10 @@ daemon and its frontends: the Rho TUI, rho-ui, the `rho acp` adapter, and MCP.
 - Builds for `wasm32-unknown-unknown` without `LocalDaemon` or
   `DaemonEndpoint`, for a frontend in
   a browser: `Client::handshake_with_io` returns the connection's I/O as a
-  future for the caller's executor instead of spawning it on Tokio.
+  future for the caller's executor instead of spawning it on Tokio. That
+  build decodes the daemon's zstd stream with zstd's C library, so it needs
+  a clang with the wasm32 target and `llvm-ar` (on macOS, Homebrew `llvm`,
+  named by `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`).
 - The [`methods`](https://docs.rs/rho-protocol/latest/rho_protocol/methods/)
   module lists every method and notification with its params and result. A
   session's turns run in the daemon and outlive the client that started them.

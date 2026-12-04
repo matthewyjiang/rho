@@ -7,8 +7,9 @@
 /// [`crate::HandshakeOptions::compressed`] offers nothing.
 pub const COMPRESSION_ENV: &str = "RHO_PROTOCOL_COMPRESSION";
 
-/// Whether this process compresses, by [`COMPRESSION_ENV`]. A browser
-/// build, which links no zstd, never does.
+/// Whether this process compresses, or asks to, by [`COMPRESSION_ENV`].
+/// On wasm32-unknown-unknown the variable is never set, so a browser
+/// client always asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Switch {
     On,
@@ -17,9 +18,8 @@ pub(crate) enum Switch {
 
 impl Switch {
     pub(crate) fn from_env() -> Self {
-        let off = cfg!(target_family = "wasm")
-            || std::env::var_os(COMPRESSION_ENV)
-                .is_some_and(|value| value.eq_ignore_ascii_case("off"));
+        let off = std::env::var_os(COMPRESSION_ENV)
+            .is_some_and(|value| value.eq_ignore_ascii_case("off"));
         if off {
             Self::Off
         } else {

@@ -21,6 +21,10 @@ schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# Compresses what the daemon sends a client that asks (`Compression::Zstd`),
+# and decodes it in the client, a browser's too. It is C: a browser build
+# needs a clang that targets wasm32, and links zstd's own wasm shim for libc.
+zstd = { version = "0.14", default-features = false }
 # 1.36 adds `JoinSet::try_join_next`, which reaps a connection's finished
 # request tasks. `time` bounds a closing connection's writes, and paces
 # `LocalDaemon`'s wait for a busy pipe on Windows.
@@ -34,10 +38,6 @@ tokio = { version = "1.36", features = ["io-util", "macros", "rt", "sync", "time
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Names a rho home's daemon endpoint (`DaemonEndpoint`).
 sha2 = "0.11"
-# Compresses what the daemon sends a client that asks (`Compression::Zstd`),
-# and decodes it in the client. It is C, which a browser build cannot link,
-# so a browser client offers no compression.
-zstd = { version = "0.14", default-features = false }
 tokio = { version = "1.36", features = ["net", "process"] }
 
 # `LocalDaemon` checks that the daemon's named pipe is the current user's

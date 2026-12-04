@@ -109,14 +109,14 @@ pub(crate) fn offer(params: Option<&Value>) -> Vec<Compression> {
 
 /// Whether to compress a connection whose client offered `offer`, with
 /// the daemon's `switch`: a slot of `slots` to compress it with, nothing
-/// when the client offered no codec this daemon writes, or why the daemon
-/// declined.
+/// when the client offered no codec this daemon writes, which a browser
+/// build, with no encoder, never does, or why the daemon declined.
 pub(crate) fn choose(
     offer: &[Compression],
     switch: Switch,
     slots: &'static Slots,
 ) -> Result<Option<Compressing>, CompressionDeclined> {
-    if !offer.contains(&Compression::Zstd) {
+    if cfg!(target_family = "wasm") || !offer.contains(&Compression::Zstd) {
         return Ok(None);
     }
     if switch == Switch::Off {

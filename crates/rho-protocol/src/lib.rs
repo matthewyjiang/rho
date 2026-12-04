@@ -61,7 +61,8 @@
 //! has no `LocalDaemon` or `DaemonEndpoint`. A frontend there brings its own
 //! stream, such as a WebSocket that a native server relays to the daemon,
 //! and runs the client's I/O on its own executor
-//! ([`Client::handshake_with_io`]).
+//! ([`Client::handshake_with_io`]). It decodes a compressed stream with
+//! zstd's C library, so that build needs a clang with the wasm32 target.
 //!
 //! # Methods
 //!
@@ -124,8 +125,11 @@ mod server_sync;
 mod subscription;
 mod transport;
 mod version;
-#[cfg(not(target_family = "wasm"))]
 mod zstd_codec;
+// Only a daemon encodes: leaving the encoder out keeps a browser client
+// about 38 KB gzipped over one without zstd, where both cost 119 KB.
+#[cfg(not(target_family = "wasm"))]
+mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;

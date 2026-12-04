@@ -296,7 +296,6 @@ pub struct MessageReader<R> {
     inner: BufReader<R>,
     /// Decodes what follows a hello answer that named
     /// [`crate::Compression::Zstd`], once [`Self::decompress`] switched.
-    #[cfg(not(target_family = "wasm"))]
     zstd: Option<crate::zstd_codec::Decoding>,
 }
 
@@ -304,7 +303,6 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
     pub fn new(reader: R) -> Self {
         Self {
             inner: BufReader::new(reader),
-            #[cfg(not(target_family = "wasm"))]
             zstd: None,
         }
     }
@@ -312,15 +310,9 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
     /// Decodes everything read from here on as a zstd stream
     /// ([`crate::Compression::Zstd`]): what follows the hello answer that
     /// named it.
-    /// A browser build cannot, and fails.
     pub(crate) fn decompress(&mut self) -> Result<(), FrameError> {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.zstd = Some(crate::zstd_codec::Decoding::new()?);
-            Ok(())
-        }
-        #[cfg(target_family = "wasm")]
-        Err(unsupported_in_browser())
+        self.zstd = Some(crate::zstd_codec::Decoding::new()?);
+        Ok(())
     }
 
     /// Reads the next line without its newline (and without a trailing `\r`).
@@ -371,7 +363,6 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
     ///
     /// On a reader that decompresses, which only this crate can make.
     pub fn into_parts(self) -> (R, Vec<u8>) {
-        #[cfg(not(target_family = "wasm"))]
         assert!(self.zstd.is_none(), "a decompressing reader's parts");
         let buffered = self.inner.buffer().to_vec();
         (self.inner.into_inner(), buffered)
@@ -380,7 +371,6 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
     /// The bytes of the stream read but not taken, decompressed once
     /// [`Self::decompress`] switched; empty at end of stream.
     async fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-        #[cfg(not(target_family = "wasm"))]
         if let Some(zstd) = &mut self.zstd {
             return zstd.fill_buf(&mut self.inner).await;
         }
@@ -389,7 +379,6 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
 
     /// Marks `amount` bytes of [`Self::fill_buf`] taken.
     fn consume(&mut self, amount: usize) {
-        #[cfg(not(target_family = "wasm"))]
         if let Some(zstd) = &mut self.zstd {
             return zstd.consume(amount);
         }
@@ -401,9 +390,10 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
 pub struct MessageWriter<W> {
     inner: W,
     /// Compresses what follows the hello answer, once
-    /// [`Self::compress`] switched.
+    /// [`Self::compress`] switched. Only a daemon compresses, so a browser
+    /// build has no encoder.
     #[cfg(not(target_family = "wasm"))]
-    zstd: Option<crate::zstd_codec::ZstdEncoder>,
+    zstd: Option<crate::zstd_encoder::ZstdEncoder>,
 }
 
 /// Whether a message shares compression context with the rest of a
@@ -427,11 +417,11 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
     /// Compresses every message written from here on as a zstd stream
     /// ([`crate::Compression::Zstd`]): what follows a hello answer that
     /// named it.
-    /// A browser build cannot, and fails.
+    /// A browser build, which serves no client, cannot, and fails.
     pub(crate) fn compress(&mut self) -> Result<(), FrameError> {
         #[cfg(not(target_family = "wasm"))]
         {
-            self.zstd = Some(crate::zstd_codec::ZstdEncoder::new()?);
+            self.zstd = Some(crate::zstd_encoder::ZstdEncoder::new()?);
             Ok(())
         }
         #[cfg(target_family = "wasm")]
@@ -477,13 +467,13 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
     }
 }
 
-/// Why a browser build fails to compress or decompress: zstd is C, which
-/// it cannot link.
+/// Why a browser build fails to compress: it decodes what a daemon sends
+/// but, serving no client, has no encoder.
 #[cfg(target_family = "wasm")]
 fn unsupported_in_browser() -> FrameError {
     std::io::Error::new(
         std::io::ErrorKind::Unsupported,
-        "a browser build of rho-protocol cannot read or write zstd",
+        "a browser build of rho-protocol decodes zstd but does not encode it",
     )
     .into()
 }

@@ -1,8 +1,12 @@
 use pretty_assertions::assert_eq;
 use tokio::io::{duplex, AsyncWriteExt};
+use zstd::stream::raw::{CParameter, Encoder};
 
 use super::*;
-use crate::{FrameError, MessageReader, MAX_LINE_BYTES};
+use crate::{
+    jsonrpc::CompressionContext, zstd_encoder::ZstdEncoder, FrameError, MessageReader,
+    MAX_LINE_BYTES,
+};
 
 /// What `decoder` makes of `stream`, fed in `piece`-byte pieces.
 fn decoded(decoder: &mut ZstdDecoder, stream: &[u8], piece: usize) -> io::Result<Vec<u8>> {
@@ -71,7 +75,7 @@ fn each_message_decodes_as_soon_as_it_arrives() {
 // Owner: protocol zstd codec.
 #[test]
 fn a_frame_with_a_larger_window_fails() {
-    let mut raw = Encoder::new(LEVEL).unwrap();
+    let mut raw = Encoder::new(/*level: zstd's default*/ 0).unwrap();
     raw.set_parameter(CParameter::WindowLog(WINDOW_LOG + 1))
         .unwrap();
     raw.set_parameter(CParameter::ContentSizeFlag(false))
