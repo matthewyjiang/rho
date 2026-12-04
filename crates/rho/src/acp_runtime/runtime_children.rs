@@ -30,12 +30,13 @@ use crate::{
 pub(crate) trait RuntimeChildren: Send + Sync {
     /// Child `child` got its task. Answers where and as what its run is
     /// recorded, which the run opens then, marks running, and ends as the
-    /// child does; `None` leaves the child unrecorded.
+    /// child does, or why the host could not record it, which the run shows.
     fn started(&self, child: RuntimeChild) -> StartedChild<'_>;
 }
 
 /// What [`RuntimeChildren::started`] answers.
-pub(crate) type StartedChild<'a> = Pin<Box<dyn Future<Output = Option<ChildRecord>> + Send + 'a>>;
+pub(crate) type StartedChild<'a> =
+    Pin<Box<dyn Future<Output = Result<ChildRecord, String>> + Send + 'a>>;
 
 /// A child the agent started, as it got its task.
 #[derive(Clone, Debug, PartialEq, Eq)]

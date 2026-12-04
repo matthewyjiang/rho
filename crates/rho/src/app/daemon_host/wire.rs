@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 use rho_protocol as wire;
 
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
-use crate::app::agent_concurrency::{Budget, QueuePlace};
+use crate::app::{
+    agent_concurrency::{Budget, QueuePlace},
+    subagent_pool::StartedBy,
+};
 
 /// A session id as the wire sends it.
 pub(super) fn session_to_wire(id: rho_sdk::SessionId) -> wire::SessionId {
@@ -224,8 +227,9 @@ impl ParentJob {
 }
 
 /// What a job running `subject` is to its parent: `None` for a job a client
-/// started, and for a workflow run's drive. A subagent whose parent the
-/// daemon forgot is taken for a delegated one: retention never forgets a
+/// started, and for a workflow run's drive. A subagent its parent's agent
+/// runtime started is that runtime's; one of Rho's whose parent the daemon
+/// forgot is taken for a delegated one: retention never forgets a
 /// job a kept job descends from (`jobs/retention.rs`), so a workflow node's
 /// drive outlives it.
 fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole> {
@@ -235,6 +239,13 @@ fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole
             JobSubject::Session { .. },
             ParentJob::Forgotten | ParentJob::Workflow | ParentJob::Agent,
         ) => Some(wire::ChildRole::Started),
+        (
+            JobSubject::Subagent {
+                started_by: StartedBy::Runtime,
+                ..
+            },
+            _,
+        ) => Some(wire::ChildRole::Runtime),
         (JobSubject::Subagent { .. }, ParentJob::Workflow) => Some(wire::ChildRole::WorkflowNode),
         (JobSubject::Subagent { .. }, ParentJob::Forgotten | ParentJob::Agent) => {
             Some(wire::ChildRole::Delegated)

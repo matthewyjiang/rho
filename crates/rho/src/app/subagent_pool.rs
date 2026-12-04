@@ -47,6 +47,14 @@ pub(crate) enum SubagentPool {
 }
 
 impl SubagentPool {
+    /// What hears of the runs started here, if anyone does.
+    pub(crate) fn child_observer(&self) -> Option<Arc<dyn ChildObserver>> {
+        match self {
+            Self::Own => None,
+            Self::Shared { observer, .. } => Some(Arc::clone(observer)),
+        }
+    }
+
     /// The pool runs take capacity from, an own one sized to
     /// `agent_concurrency`, and the observer that hears of them, if any.
     pub(crate) fn into_parts(
@@ -286,6 +294,27 @@ pub(crate) struct StartedSubagent {
     /// What the run shows as until it titles itself, from the moment it
     /// queues: its task's [`crate::title::placeholder`].
     pub(crate) task: Option<String>,
+    pub(crate) started_by: StartedBy,
+}
+
+/// What started a subagent run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StartedBy {
+    /// Rho: the `agent` tool of its parent, or the workflow run it is an
+    /// agent node of.
+    #[default]
+    Rho,
+    /// The agent runtime of its parent's session, on its own, as Claude
+    /// Code starts a subagent with its Task tool (see
+    /// `acp_runtime::runtime_children`). Nobody prompts or resumes it.
+    Runtime,
+}
+
+impl StartedBy {
+    pub(crate) fn is_rho(&self) -> bool {
+        *self == Self::Rho
+    }
 }
 
 /// The session a child run shows its events under, and what it holds.
@@ -327,6 +356,7 @@ impl StartedSubagent {
             queue: handle.queue(),
             events,
             task,
+            started_by: StartedBy::Rho,
         }
     }
 }

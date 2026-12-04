@@ -136,9 +136,10 @@ impl<'a> Children<'a> {
         let Some(host) = self.host else {
             return Ok(());
         };
-        let Some(record) = host.started(started).await else {
-            return Ok(());
-        };
+        let record = host
+            .started(started)
+            .await
+            .map_err(|error| format!("acp: could not record a subagent's run: {error}"))?;
         let ChildRecord {
             output_file,
             identity,

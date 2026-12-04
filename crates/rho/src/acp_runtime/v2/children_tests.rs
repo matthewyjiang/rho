@@ -36,7 +36,7 @@ impl RuntimeChildren for Recorded {
         let dir = self.dir.join(&child.id);
         std::fs::create_dir_all(&dir).unwrap();
         self.started.lock().unwrap().push(child);
-        Box::pin(std::future::ready(Some(ChildRecord {
+        Box::pin(std::future::ready(Ok(ChildRecord {
             output_file: dir.join("result.json"),
             identity: request(&dir, None).identity,
             status_tx: None,
