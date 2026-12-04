@@ -1,7 +1,7 @@
 name: CI
 
-# PROBE ONLY - never merge. Where do the ~33 s between "Updating crates.io
-# index" and the first compile go on Windows (Linux: ~3 s)?
+# PROBE ONLY - never merge. Why does a sparse-index revalidation of ~690
+# entries take ~40 s on Windows and ~4 s on Linux?
 on:
   pull_request:
 
@@ -12,63 +12,36 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
-  BUILD: cargo nextest archive --workspace --all-targets --locked --build-jobs 8 --archive-file nextest-archive.tar.zst
-
 jobs:
   index:
-    name: probe ${{ matrix.os }} ${{ matrix.mode }}
-    runs-on: ${{ matrix.os }}
+    name: probe ${{ matrix.mode }}
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            mode: fetch-then-offline
-          - os: ubuntu-latest
-            mode: fetch-then-offline
+          - mode: base-traced
+            env: CARGO_HTTP_DEBUG=true CARGO_LOG=network=debug
+          - mode: no-check-revoke
+            env: CARGO_HTTP_CHECK_REVOKE=false
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo registry
-        id: cache
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: workspace-tests-${{ matrix.os }}
+          shared-key: workspace-tests-windows-latest
           save-if: false
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Index and cache state
+      - name: Fetch
         shell: bash
         run: |
-          echo "cache-hit=${{ steps.cache.outputs.cache-hit }} CARGO_HOME=${CARGO_HOME:-unset}"
-          du -sh ~/.cargo/registry/index ~/.cargo/registry/cache 2>&1 || true
-          cargo -V; cargo config get --format json-value registries 2>/dev/null || true
-      - name: Index layout after restore
-        shell: bash
-        run: |
-          cd ~/.cargo/registry/index && ls -la
-          for d in */; do echo "$d files=$(find "$d" -type f | wc -l)"; find "$d" -maxdepth 2 | head -8; done
-          find . -path '*agent-client-protocol*' | head; find . -type f -name 'config.json' | head
-          ls -la ~/.cargo/registry/cache/ | head
-      - name: Fetch, first
-        if: matrix.mode == 'fetch-then-offline'
-        shell: bash
-        run: time cargo fetch --locked -v
-      - name: Fetch, second
-        if: matrix.mode == 'fetch-then-offline'
-        shell: bash
-        run: |
-          time cargo fetch --locked
-          cd ~/.cargo/registry/index && for d in */; do echo "$d files=$(find "$d" -type f | wc -l)"; done
-          find . -path '*agent-client-protocol*' | head
-      - name: Offline build
-        shell: bash
-        env:
-          CARGO_NET_OFFLINE: 'true'
-        run: echo "PROBE-START" && $BUILD && echo "PROBE-END"
+          start=$(date +%s.%N)
+          env ${{ matrix.env }} cargo fetch --locked 2> "$RUNNER_TEMP/fetch.log"
+          end=$(date +%s.%N)
+          echo "PROBE-FETCH-SECONDS $(echo "$end - $start" | bc)"
+          echo "lines $(wc -l < "$RUNNER_TEMP/fetch.log")"
+          grep -ciE 'Connected to|Connection #[0-9]+ to host' "$RUNNER_TEMP/fetch.log" || true
+          grep -oiE 'Connected to [^ ]+|Re-using existing connection|Connection #[0-9]+' "$RUNNER_TEMP/fetch.log" | sort | uniq -c | sort -rn | head -10
+          grep -iE 'revocation|schannel|HTTP/2|ALPN|multiplex' "$RUNNER_TEMP/fetch.log" | sort | uniq -c | sort -rn | head -10
+          head -c 3000 "$RUNNER_TEMP/fetch.log"
