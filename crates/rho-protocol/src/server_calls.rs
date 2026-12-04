@@ -97,6 +97,18 @@ pub(crate) enum ServiceCall {
     Host(HostCall),
 }
 
+/// How a connection runs a call it read ([`ServiceCall::schedule`]).
+pub(crate) enum Schedule {
+    /// In the connection's ordered lane, once the lane's earlier calls
+    /// answered.
+    Lane,
+    /// In a task of its own, lined up on the session it takes in turn as
+    /// it is read.
+    InTurn(SessionId),
+    /// At once, in a task of its own.
+    OwnTask,
+}
+
 impl ServiceCall {
     /// Decodes a post-handshake request for the service, or refuses a method
     /// the protocol does not define.
@@ -329,10 +341,99 @@ impl ServiceCall {
         }
     }
 
-    /// Whether the connection runs the call in its ordered lane, after the
-    /// lane's earlier calls end, rather than at once in a task of its own.
-    pub(crate) fn in_order(&self) -> bool {
-        matches!(self, Self::Browser(call) if call.drives())
+    /// How the connection runs the call: in the ordered lane, lined up on
+    /// the session it takes in turn, or at once in a task of its own.
+    pub(crate) fn schedule(&self) -> Schedule {
+        match self {
+            // Driving a browser for a person: each input after the last.
+            Self::Browser(call) if call.drives() => Schedule::Lane,
+            Self::Browser(_) => Schedule::OwnTask,
+            // Behind the changes and turns read before it
+            // ([`crate::SessionOrder`]).
+            Self::PromptSession(SessionPromptParams { session, .. })
+            | Self::ConfigureSession(SessionConfigureParams { session, .. })
+            | Self::RewindSession(SessionRewindParams { session, .. }) => {
+                Schedule::InTurn(session.clone())
+            }
+            Self::Status
+            | Self::Stop
+            | Self::Restart
+            | Self::Replace(_)
+            | Self::NewSession(_)
+            | Self::ForkSession(_)
+            // Starts nothing: it reads what an earlier prompt started.
+            | Self::PromptSent(_)
+            | Self::CancelSession(_)
+            // Joins the running turn, not the session's queue.
+            | Self::SteerSession(_)
+            | Self::UnsteerSession(_)
+            | Self::AnswerSession(_)
+            | Self::AnswerQuestion(_)
+            | Self::AnswerQuestionByAgent(_)
+            // Holds input timeouts; queues nothing on the runtime.
+            | Self::HoldSession(_)
+            | Self::SurfaceAction(_)
+            | Self::SessionMcp(_)
+            | Self::SessionMcpCatalog(_)
+            | Self::SessionMcpResource(_)
+            | Self::SessionMcpComplete(_)
+            | Self::SessionMcpReload(_)
+            | Self::SessionProcesses(_)
+            | Self::ListSessionBackground
+            | Self::SessionBackgroundStop(_)
+            | Self::SessionBackgroundHold(_)
+            | Self::ListSessionPullRequests(_)
+            | Self::ShowSessionPullRequest(_)
+            | Self::LinkSessionPullRequest(_)
+            | Self::UnlinkSessionPullRequest(_)
+            | Self::InspectSession(_)
+            | Self::ReportSession(_)
+            | Self::SessionTree(_)
+            | Self::SessionHistory(_)
+            | Self::SessionToolOutput(_)
+            // Reads the tree between turns; changes nothing.
+            | Self::PreviewSessionRewind(_)
+            | Self::ReloadSessionHooks(_)
+            | Self::ListSessions(_)
+            | Self::ListSessionsDetailed(_)
+            | Self::ListOwnedSessions(_)
+            | Self::SearchSessions(_)
+            | Self::RenameSession(_)
+            | Self::MarkSession(_)
+            | Self::DeleteSession(_)
+            | Self::PruneWorktrees(_)
+            | Self::ListRuntimes(_)
+            | Self::ListProviders(_)
+            | Self::SaveAuthKey(_)
+            | Self::LogoutAuth(_)
+            | Self::ListAuths(_)
+            | Self::ListMcpServers(_)
+            | Self::GetMcpConfig(_)
+            | Self::SetMcpConfig(_)
+            | Self::SetMcpSecret(_)
+            | Self::DeleteMcpSecret(_)
+            | Self::ProbeMcpServer(_)
+            | Self::ListHooks(_)
+            | Self::ReadHooksFile(_)
+            | Self::WriteHooksFile(_)
+            | Self::GetHooksConfig(_)
+            | Self::SetHooksConfig(_)
+            | Self::ListPlugins(_)
+            | Self::InstallPlugin(_)
+            | Self::UpdatePlugins(_)
+            | Self::SetPluginEnabled(_)
+            | Self::RemovePlugin(_)
+            | Self::CancelLogin(_)
+            | Self::ChooseStore(_)
+            | Self::ConfigSchema
+            | Self::RegisterConfig(_)
+            | Self::SetConfig(_)
+            | Self::GetConfigTable(_)
+            | Self::SetConfigTable(_)
+            | Self::RefreshModels(_)
+            | Self::Sync(_)
+            | Self::Host(_) => Schedule::OwnTask,
+        }
     }
 
     /// Runs the call, which `caller` made, returning its answer.

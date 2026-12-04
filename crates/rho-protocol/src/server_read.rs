@@ -2,7 +2,9 @@
 //! and routes every later request to its own task, until the peer stops
 //! sending, the daemon shuts down, or the framing breaks. Calls that drive
 //! a browser for a person run instead in one ordered lane per connection
-//! ([`ServiceCall::in_order`]), one after another in the order they came.
+//! ([`Schedule::Lane`]), one after another in the order they came,
+//! and calls that take a session in turn are lined up as they are read
+//! ([`crate::SessionOrder`]).
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -14,12 +16,13 @@ use crate::{
     jsonrpc::CompressionContext,
     methods::{SessionDetach, SessionDetachParams, SessionDetachResponse},
     server::Service,
-    server_calls::ServiceCall,
+    server_calls::{Schedule, ServiceCall},
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
     server_host::Caller,
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
+    server_session_order::SessionOrder,
     server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
     Request, Response, RpcError,
 };
@@ -115,7 +118,7 @@ where
                         continue;
                     }
                     Ok(Route::Call(call, caller)) => {
-                        let in_order = call.in_order();
+                        let schedule = call.schedule();
                         let answered = answer(
                             *call,
                             caller,
@@ -123,10 +126,22 @@ where
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
-                        if in_order {
-                            lane.push(Box::pin(answered), calls, accepted.clone());
-                        } else {
-                            calls.spawn(answered);
+                        match schedule {
+                            Schedule::Lane => {
+                                lane.push(Box::pin(answered), calls, accepted.clone());
+                            }
+                            // Lined up here, in read order, rather than
+                            // once its task runs.
+                            Schedule::InTurn(session) => {
+                                calls.spawn(
+                                    service
+                                        .session_order()
+                                        .line_up(&session, Box::pin(answered)),
+                                );
+                            }
+                            Schedule::OwnTask => {
+                                calls.spawn(answered);
+                            }
                         }
                         // A finished call stays in the set until joined.
                         while calls.try_join_next().is_some() {}

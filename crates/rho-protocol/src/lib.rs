@@ -119,6 +119,7 @@ mod server_host_git;
 mod server_outbox;
 mod server_read;
 mod server_route;
+mod server_session_order;
 mod server_settings;
 mod server_streams;
 mod server_sync;
@@ -160,6 +161,7 @@ pub use server_host::{Caller, HostService};
 pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
+pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
