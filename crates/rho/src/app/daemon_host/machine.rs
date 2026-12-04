@@ -20,12 +20,13 @@ use rho_protocol::{
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, ForgeService,
     FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService, HostStreamWriter,
-    RpcError,
+    RpcError, ShellService,
 };
 use tokio::sync::OnceCell;
 
 use super::{
     machine_forge::Web,
+    machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
 };
 
@@ -67,6 +68,8 @@ pub(super) struct Machine {
     /// fetch.
     forge_web: Web,
     updates: Updates,
+    /// The shells `rho/host/shell/*` runs, by connection.
+    pub(super) shells: Shells,
 }
 
 /// Where the environment a machine's calls run programs with comes from.
@@ -161,6 +164,7 @@ impl Machine {
             environment,
             forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
+            shells: Shells::default(),
         }
     }
 
@@ -175,6 +179,12 @@ impl Machine {
             Environment::Login(login, _) => Some(login),
             _ => None,
         }
+    }
+
+    /// The user's login shell, as the passwd database names it, if the
+    /// daemon knows it.
+    pub(super) fn login_shell(&self) -> Option<PathBuf> {
+        Some(self.login()?.shell.clone())
     }
 
     /// How `rho/forge/fetch` reaches the web.
@@ -299,6 +309,11 @@ impl HostService for Machine {
 
     /// Answered in `machine_forge/`.
     fn forge(&self) -> &impl ForgeService {
+        self
+    }
+
+    /// Answered in `machine_shell/`.
+    fn shell(&self) -> &impl ShellService {
         self
     }
 }
