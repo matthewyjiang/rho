@@ -123,3 +123,52 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
     assert_eq!(runtime.built.diagnostics.prompt_sources(), expected.sources);
     runtime.shutdown().await;
 }
+
+// Covers: the `rho` tool's `info` must name the model and reasoning level the
+// session's turns run on after a host switches them, not the config the
+// session was built with (a daemon session opens on the config's model and
+// takes a client's pick as a switch).
+// Owner: session runtime model and reasoning switches
+#[tokio::test]
+async fn info_reports_the_model_and_reasoning_a_switch_moved_to() {
+    let root = tempfile::tempdir().unwrap();
+    let config = Config::with_model("fakea", "alpha", "none");
+    let first: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider::new(
+        ModelIdentity::new("fakea", "scripted", "alpha"),
+        Vec::new(),
+    ));
+    let mut runtime =
+        crate::app::session_runtime::test_support::runtime_on(root.path(), &config, first).await;
+    runtime
+        .built
+        .diagnostics
+        .update_agent("default", "fingerprint");
+    let next: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider::new(
+        ModelIdentity::new("fakeb", "scripted", "beta"),
+        Vec::new(),
+    ));
+    let mut next_config = Config::with_model("fakeb", "beta", "none");
+    next_config.reasoning = rho_sdk::ReasoningLevel::High;
+    let read = crate::credential_store::AppCredentialStore::generation();
+
+    runtime.switch_provider(next, &next_config, read).unwrap();
+    let after_switch = runtime.built.diagnostics.identity();
+    runtime
+        .set_reasoning_level(rho_sdk::ReasoningLevel::Low, &next_config)
+        .unwrap();
+    let after_reasoning = runtime.built.diagnostics.identity();
+
+    let running_on = |reasoning| crate::diagnostics::RuntimeIdentity {
+        agent_id: Some("default".into()),
+        agent_fingerprint: Some("fingerprint".into()),
+        ..crate::diagnostics::RuntimeIdentity::new("fakeb", "beta", reasoning)
+    };
+    assert_eq!(
+        (after_switch, after_reasoning),
+        (
+            running_on(rho_sdk::ReasoningLevel::High),
+            running_on(rho_sdk::ReasoningLevel::Low),
+        )
+    );
+    runtime.shutdown().await;
+}
