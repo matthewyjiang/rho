@@ -1,7 +1,9 @@
 //! Updating rho on the daemon's machine for a person's frontend
 //! (`rho/daemon/update`, `rho/daemon/update/result`; `docs/protocol.md`,
 //! "Updating rho on the daemon's machine"), and when the daemon moves onto
-//! the rho it installed.
+//! the rho it installed. Checking for an update there
+//! (`rho/daemon/update/check`) answers as `rho update --check --json`
+//! would, installing nothing.
 //!
 //! The update runs in a task of its own, as `rho update` would
 //! (`crate::update::update_unattended`), writing what it says to a host
@@ -21,17 +23,19 @@ use std::{
 };
 
 use rho_protocol::{
-    Caller, ClientEnvironment, ClientInfo, ConnectionId, DaemonUpdateParams, DaemonUpdateResponse,
-    DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, HostPath, HostStreamId,
-    HostStreamWriter, RpcError, TryWriteError, UpdateMethod, UpdateOutcome, UpdateRestart,
-    UpdateRestarting, HOST_STREAM_FAILURE_MAX_BYTES,
+    Caller, ClientEnvironment, ClientInfo, ConnectionId, DaemonUpdateCheck, DaemonUpdateParams,
+    DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, HostPath,
+    HostStreamId, HostStreamWriter, RpcError, TryWriteError, UpdateMethod, UpdateOutcome,
+    UpdateRestart, UpdateRestarting, HOST_STREAM_FAILURE_MAX_BYTES,
 };
 use tokio::sync::watch;
 
 use crate::{
     cli_runtime::StderrTail,
     daemon::Shutdown,
-    update::{update_unattended, InstallMethod, Lands, Report, Unattended},
+    update::{
+        check_unattended, update_unattended, InstallMethod, Lands, Report, Unattended, UpdateCheck,
+    },
 };
 
 /// How long after an update is over the daemon waits for its client to ask
@@ -56,11 +60,13 @@ const UNASKED_RESULT_GRACE: Duration = Duration::from_secs(60);
 // three-line footer naming the crate that did not build.
 const OUTPUT_TAIL_BYTES: usize = HOST_STREAM_FAILURE_MAX_BYTES;
 
-/// The most bytes of why an update failed that the daemon logs and
-/// answers, its start kept.
+/// The most bytes of why an update, or a check for one, failed that the
+/// daemon logs and answers, its start kept.
 //
 // As much as a host stream's failure carries, which the stream's own
-// ending is cut to anyway: an error chain names its causes first.
+// ending is cut to anyway: an error chain names its causes first. A check
+// fails in the same lookups an update starts with, so its answer is held
+// to the same length.
 const WHY_MAX_BYTES: usize = HOST_STREAM_FAILURE_MAX_BYTES;
 
 /// Why an update whose task ended before it was over failed.
@@ -474,6 +480,46 @@ fn next_move(lands: Lands, restart: UpdateRestart, in_progress: u64) -> (UpdateR
                 UpdateRestarting::replaced(at, waiting_for),
                 Follow::Replace { once_idle: !now },
             )
+        }
+    }
+}
+
+/// Answers `rho/daemon/update/check`: what `rho update --check --json`
+/// reports on the daemon's machine, with how rho was installed found in the
+/// login `environment`, as the update finds it. It touches no update.
+pub(super) async fn check(environment: ClientEnvironment) -> Result<DaemonUpdateCheck, RpcError> {
+    check_unattended(env!("CARGO_PKG_VERSION"), &environment)
+        .await
+        .map(DaemonUpdateCheck::from)
+        .map_err(check_failed)
+}
+
+/// The answer to a check that failed `error`, which the daemon logs.
+fn check_failed(error: anyhow::Error) -> RpcError {
+    let why = cut(format!("{error:#}"), WHY_MAX_BYTES);
+    tracing::warn!(%why, "update check failed");
+    RpcError::new(
+        ErrorCode::HostCallFailed,
+        format!("could not check for a rho update: {why}"),
+    )
+}
+
+impl From<UpdateCheck> for DaemonUpdateCheck {
+    fn from(check: UpdateCheck) -> Self {
+        let UpdateCheck {
+            current,
+            latest,
+            // `command` names the update exactly when one is available.
+            update_available: _,
+            method,
+            command,
+            needs_terminal,
+        } = check;
+        match command {
+            Some(command) => {
+                Self::available(current, latest, method.into(), command, needs_terminal)
+            }
+            None => Self::up_to_date(current, latest, method.into(), needs_terminal),
         }
     }
 }

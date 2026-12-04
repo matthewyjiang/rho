@@ -178,6 +178,7 @@ pub(super) struct DaemonHost {
 fn features() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
         DaemonFeature::DaemonUpdate,
+        DaemonFeature::DaemonUpdateCheck,
         DaemonFeature::DeferredToolOutput,
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,

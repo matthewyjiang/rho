@@ -25,10 +25,10 @@ mod check;
 mod in_place;
 #[path = "update_unattended.rs"]
 mod unattended;
-pub(crate) use check::{run_check, CheckFormat};
+pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
-pub(crate) use unattended::{update_unattended, Lands, Unattended};
+pub(crate) use unattended::{check_unattended, update_unattended, Lands, Unattended};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/matthewyjiang/rho/releases";
 // GitHub documents 100 as the maximum releases page size. Use it so old drafts
@@ -279,7 +279,9 @@ pub(crate) enum Lookups {
     /// environment (`unattended::install_method`).
     Found {
         cargo_root: Option<PathBuf>,
-        mise_tool: Option<String>,
+        /// The tool, or why it could not be found, which fails only a
+        /// command that names it, as for [`Self::OfThisProcess`].
+        mise_tool: Result<String, String>,
     },
 }
 
@@ -297,9 +299,9 @@ impl Lookups {
     fn mise_tool(&self) -> anyhow::Result<&str> {
         match self {
             Self::OfThisProcess => current_mise_tool(),
-            Self::Found { mise_tool, .. } => mise_tool
-                .as_deref()
-                .context("could not find the mise tool that installed rho"),
+            Self::Found { mise_tool, .. } => mise_tool.as_deref().map_err(|err| {
+                anyhow::anyhow!("could not find the mise tool that installed rho: {err}")
+            }),
         }
     }
 }

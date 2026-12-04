@@ -6,7 +6,8 @@ use anyhow::Context;
 use serde::Serialize;
 
 use super::{
-    detect_install_method, install_script_ref, latest_release, InstallMethod, UpdateInfo, Updater,
+    detect_install_method, install_script_ref, latest_release, InstallMethod, Lookups, UpdateInfo,
+    Updater,
 };
 
 /// How `rho update --check` prints its report.
@@ -18,29 +19,37 @@ pub(crate) enum CheckFormat {
     Json,
 }
 
-/// The report `rho update --check --json` prints. Clients such as rho-ui
-/// parse these field names, so keep them stable.
+/// The report `rho update --check --json` prints, which the daemon also
+/// answers `rho/daemon/update/check` with
+/// (`app::daemon_host::machine_update`). Clients such as rho-ui parse
+/// these field names, so keep them stable.
 #[derive(Debug, Serialize)]
-struct UpdateCheck {
-    current: String,
+pub(crate) struct UpdateCheck {
+    pub(crate) current: String,
     /// The latest release's version, without the tag prefix.
-    latest: String,
-    update_available: bool,
-    method: InstallMethod,
+    pub(crate) latest: String,
+    pub(crate) update_available: bool,
+    pub(crate) method: InstallMethod,
     /// The command `rho update` runs for `method`. On Windows, where
     /// `rho update` replaces an install script's rho itself and prints the
     /// command for the other methods, the command that updates by hand.
     /// `null` with no update, as `rho update` then resolves none either.
-    command: Option<String>,
+    pub(crate) command: Option<String>,
     /// `rho update` cannot finish unattended, so a client should run it in
     /// a terminal rather than in the background.
-    needs_terminal: bool,
+    pub(crate) needs_terminal: bool,
 }
 
 impl UpdateCheck {
-    /// Fails when an update is available but `method`'s command cannot be
-    /// resolved, as `rho update` would.
-    fn new(update: UpdateInfo, method: InstallMethod) -> anyhow::Result<Self> {
+    /// The report of `update` for a rho installed by `method`, whose
+    /// command names what `lookups` find. Fails when an update is
+    /// available but the command cannot be resolved, as `rho update`
+    /// would.
+    pub(crate) fn new(
+        update: UpdateInfo,
+        method: InstallMethod,
+        lookups: &Lookups,
+    ) -> anyhow::Result<Self> {
         let update_available = update.is_available();
         let UpdateInfo {
             latest_tag,
@@ -53,7 +62,7 @@ impl UpdateCheck {
             update_available,
             method,
             command: update_available
-                .then(|| method.update_command(&install_script_ref(latest_tag)))
+                .then(|| method.update_command_in(&install_script_ref(latest_tag), lookups))
                 .transpose()?,
             needs_terminal: method.needs_terminal(),
         })
@@ -66,7 +75,7 @@ pub(crate) async fn run_check(current_version: &str, format: CheckFormat) -> any
     let update = latest_release(current_version)
         .await
         .context("could not check the latest rho release")?;
-    let check = UpdateCheck::new(update, detect_install_method())?;
+    let check = UpdateCheck::new(update, detect_install_method(), &Lookups::OfThisProcess)?;
     match format {
         CheckFormat::Json => println!("{}", serde_json::to_string(&check)?),
         CheckFormat::Text => print_summary(&check),

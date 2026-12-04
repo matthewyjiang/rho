@@ -4,7 +4,8 @@
 //! [`Report`] rather than a terminal. It never runs what may wait for a
 //! person, such as `sudo` or a package manager on Windows, naming the
 //! command instead, and it trusts the rho it installed only once that rho
-//! printed its version.
+//! printed its version. [`check_unattended`] is `rho update --check` the
+//! same way, for `rho/daemon/update/check`.
 
 use std::{
     ffi::OsString,
@@ -19,8 +20,8 @@ use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 
 use super::{
-    announce, cargo_update_root_in, detect_install_method_in, install_script_ref, latest_release,
-    mise_tool_in, prepare, update_in_place, version_is_newer, InstallMethod, Lookups, Plan, Report,
+    announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
+    prepare, update_in_place, version_is_newer, InstallMethod, Lookups, Plan, Report, UpdateCheck,
 };
 use crate::{
     app::daemon_install::Installed,
@@ -132,15 +133,17 @@ pub(crate) async fn update_unattended(
         });
     }
     if method.needs_terminal() {
+        // As `rho/daemon/update/check` reports it, so both name one command.
         let update = latest_release(current_version)
             .await
             .context("could not check the latest rho release")?;
-        if !update.is_available() {
-            return Ok(Unattended::UpToDate);
-        }
-        return Ok(Unattended::NeedsTerminal {
-            command: method.update_command_in(&install_script_ref(update.latest_tag), &lookups)?,
-            latest: update.latest_version,
+        let check = UpdateCheck::new(update, method, &lookups)?;
+        return Ok(match check.command {
+            None => Unattended::UpToDate,
+            Some(command) => Unattended::NeedsTerminal {
+                latest: check.latest,
+                command,
+            },
         });
     }
     let Some(plan) = prepare(method, current_version, report).await? else {
@@ -159,6 +162,25 @@ pub(crate) async fn update_unattended(
     }
     let (to, lands) = installed_version(method, own_path, environment, current_version).await?;
     Ok(Unattended::Installed { to, method, lands })
+}
+
+/// What `rho update --check` reports for the rho this process runs,
+/// version `current_version`, with how rho was installed found as
+/// [`update_unattended`] finds it, in the login `environment`.
+///
+/// # Errors
+///
+/// The release or install-method lookup failed, or the update command
+/// could not be resolved, which the error says.
+pub(crate) async fn check_unattended(
+    current_version: &str,
+    environment: &ClientEnvironment,
+) -> anyhow::Result<UpdateCheck> {
+    let update = latest_release(current_version)
+        .await
+        .context("could not check the latest rho release")?;
+    let (method, lookups) = install_method(environment).await?;
+    UpdateCheck::new(update, method, &lookups)
 }
 
 /// How the rho this process runs was installed, and what its update command
@@ -199,15 +221,15 @@ async fn install_method(
             InstallMethod::Cargo => cargo_update_root_in(&login),
             _ => None,
         };
-        let mise_tool = match method {
-            InstallMethod::Mise => Some(
-                mise_tool_in(&login).context("could not find the mise tool that installed rho")?,
-            ),
-            _ => None,
-        };
         if let Some(why) = login.timed_out() {
             anyhow::bail!("{why}");
         }
+        // Only a command names it, so a check with no update, as `rho
+        // update --check` does, never needs it found.
+        let mise_tool = match method {
+            InstallMethod::Mise => mise_tool_in(&login).map_err(|err| format!("{err:#}")),
+            _ => Err("rho was not installed with mise".to_owned()),
+        };
         Ok((
             method,
             Lookups::Found {
