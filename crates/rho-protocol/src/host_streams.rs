@@ -165,6 +165,18 @@ struct Reader {
     /// How many bytes reads answered.
     offset: u64,
     pacing: StreamPacing,
+    /// Whether a read answered [`Self::end`] already, and the stream stays
+    /// only for the reads queued behind it, which answer it too: once none
+    /// is left, it goes.
+    answered_end: bool,
+}
+
+impl Reader {
+    /// Whether no read is left to answer the stream: a read answered its
+    /// end, and `queued` reads wait behind it.
+    fn spent(&self, queued: u32) -> bool {
+        self.answered_end && queued == 0
+    }
 }
 
 impl HostStreams {
@@ -207,6 +219,7 @@ impl HostStreams {
             room: Arc::clone(&room),
             offset: 0,
             pacing,
+            answered_end: false,
         };
         table.open.insert(id.clone(), Slot::new(reader));
         Ok(HostStreamWriter {
@@ -402,12 +415,12 @@ impl Drop for Turn<'_> {
             return;
         };
         slot.queued -= 1;
-        // The last read left to answer an ending another read answered.
-        let ended = slot
+        let queued = slot.queued;
+        if slot
             .reader
             .as_ref()
-            .is_some_and(|reader| reader.end.is_some() && reader.held.is_empty());
-        if slot.queued == 0 && ended {
+            .is_some_and(|reader| reader.spent(queued))
+        {
             table.open.remove(self.stream);
         }
     }
@@ -438,14 +451,21 @@ impl Taken<'_> {
     /// closed meanwhile, which drops it and so tells the writer.
     fn put_back(&mut self) -> Kept {
         let reader = self.reader.take();
-        match self.streams.table().open.get_mut(self.stream) {
-            Some(slot) => {
-                slot.reader = reader;
-                slot.returned.notify_waiters();
-                Kept::Open
-            }
-            None => Kept::Closed,
+        let mut table = self.streams.table();
+        let Some(slot) = table.open.get_mut(self.stream) else {
+            return Kept::Closed;
+        };
+        // The last queued read of an ended stream, refused or dropped.
+        if reader
+            .as_ref()
+            .is_some_and(|reader| reader.spent(slot.queued))
+        {
+            table.open.remove(self.stream);
+            return Kept::Closed;
         }
+        slot.reader = reader;
+        slot.returned.notify_waiters();
+        Kept::Open
     }
 
     /// The read that ends the stream as `end`, after `data`: the stream is
@@ -456,6 +476,7 @@ impl Taken<'_> {
         match (table.open.get_mut(self.stream), reader) {
             (Some(slot), Some(mut reader)) if slot.queued > 0 => {
                 reader.end = Some(end.clone());
+                reader.answered_end = true;
                 slot.reader = Some(reader);
                 slot.returned.notify_waiters();
             }

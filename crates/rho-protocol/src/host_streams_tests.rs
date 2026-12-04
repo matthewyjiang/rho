@@ -503,3 +503,25 @@ async fn an_ended_stream_whose_queued_reads_were_dropped_closes() {
     assert!(kept_for_the_queued_read);
     assert!(!streams.is_open(&stream));
 }
+
+// Covers: an ended stream kept for the read queued behind the one that
+// answered its end closes once that read is refused, as for an `offset`
+// past the stream, so it does not hold one of the connection's
+// HOST_STREAM_LIMIT places.
+// Owner: protocol host streams.
+#[tokio::test]
+async fn an_ended_stream_whose_last_queued_read_was_refused_closes() {
+    let streams = HostStreams::default();
+    let writer = streams.open(StreamPacing::Bulk).unwrap();
+    let stream = writer.id().clone();
+    let first = waiting(&streams, read(&stream, 0, 10)).await;
+    let past = waiting(&streams, read(&stream, 5, 10).queued()).await;
+
+    writer.finish();
+    let first = answered_at(first).await;
+    let past = past.await.unwrap().unwrap_err();
+
+    assert_eq!(first, (Vec::new(), Some(HostStreamEnd::Done), Some(0)));
+    assert_eq!(code(&past), Some(ErrorCode::InvalidParams));
+    assert!(!streams.is_open(&stream));
+}
