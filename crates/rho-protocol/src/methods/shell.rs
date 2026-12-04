@@ -215,11 +215,14 @@ impl HostShellForegroundParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HostShellForegroundResponse {
-    /// The name of the program in the foreground of the shell's terminal,
-    /// as the machine names its processes, such as `vim` or `sleep`, or
-    /// the shell's own (`zsh`) at its prompt. Absent where the machine
-    /// does not say, as on Windows, whose consoles have no foreground job,
-    /// or once the shell ended. Linux cuts a name to 15 bytes.
+    /// The name of the program leading the foreground job of the shell's
+    /// terminal (a pipeline's first), as the machine names its processes,
+    /// such as `vim` or `sleep`, or the shell's own (`zsh`) at its prompt.
+    /// Absent where the machine does not say: on Windows, whose consoles
+    /// have no foreground job, once the shell ended, or while a job runs
+    /// whose leader exited; a client keeps the name it had. Linux cuts a
+    /// name to 15 bytes. The program chose it, so a client shows it as
+    /// text, without control characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
 }

@@ -36,7 +36,7 @@ use crate::{
 /// caller's connection's open streams: another gets
 /// [`ErrorCode::InvalidParams`] before the service hears it. They must
 /// return without waiting: queue the bytes or size for the shell's own
-/// task, and answer.
+/// task, or look the foreground up, and answer.
 pub trait ShellService: Send + Sync {
     /// Answers `rho/host/shell/open`.
     fn open(

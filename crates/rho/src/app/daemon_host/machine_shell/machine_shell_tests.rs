@@ -2,12 +2,14 @@ use std::{num::NonZeroU16, num::NonZeroU32, path::Path, time::Duration};
 
 use base64::Engine as _;
 use pretty_assertions::assert_eq;
+#[cfg(target_os = "linux")]
+use rho_protocol::methods::HostShellForegroundParams;
 #[cfg(unix)]
 use rho_protocol::methods::{HostShellResizeParams, ShellInputLimit, HOST_SHELL_INPUT_MAX_BYTES};
 use rho_protocol::{
     methods::{
-        HostPath, HostShellForegroundParams, HostShellInputParams, HostShellOpenParams,
-        HostStreamEnd, HostStreamId, HostStreamReadParams,
+        HostPath, HostShellInputParams, HostShellOpenParams, HostStreamEnd, HostStreamId,
+        HostStreamReadParams,
     },
     Caller, ClientEnvironment, ErrorCode, ShellService as _,
 };
@@ -260,6 +262,7 @@ async fn a_shell_that_ended_lets_go_of_the_terminal_a_job_it_left_holds() {
     assert_eq!(end, HostStreamEnd::exited(4));
 }
 
+#[cfg(target_os = "linux")]
 impl Shell<'_> {
     fn foreground(&self) -> Option<String> {
         self.machine

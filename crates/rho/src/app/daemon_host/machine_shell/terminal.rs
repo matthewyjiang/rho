@@ -111,8 +111,8 @@ pub(super) enum Ending {
 pub(super) struct Handle {
     requests: mpsc::Sender<Request>,
     /// The terminal, shared with the shell's task and its writer: where
-    /// [`Self::foreground`] finds the foreground job, on Unix.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// [`Self::foreground`] finds the foreground job.
+    #[cfg(unix)]
     master: Shared,
     /// A permit per typed byte the writer has not written, of
     /// [`HOST_SHELL_INPUT_MAX_BYTES`]; each write's permits go back as it
@@ -267,6 +267,7 @@ impl Terminal {
         };
         let handle = Handle {
             requests,
+            #[cfg(unix)]
             master: Arc::clone(&terminal.master),
             room,
         };
@@ -390,19 +391,23 @@ impl Terminal {
 fn program_name(pid: libc::pid_t) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        // Read as bytes: the cut at 15 may split a character.
+        let comm = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+        let comm = String::from_utf8_lossy(&comm);
         Some(comm.trim_end_matches('\n').to_owned()).filter(|name| !name.is_empty())
     }
     #[cfg(target_os = "macos")]
     {
         let mut name = [0_u8; 64];
-        // SAFETY: proc_name writes at most the buffer's length into it,
-        // and answers how many bytes it wrote, 0 for a process gone.
+        // SAFETY: proc_name copies the process's 32-byte name into the
+        // buffer, which is longer and zeroed, so the name it measures with
+        // strlen ends inside it; it answers that length, or 0 for a
+        // process gone.
         let written = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
         let written = usize::try_from(written)
             .ok()
             .filter(|written| *written > 0)?;
-        Some(String::from_utf8_lossy(&name[..written]).into_owned())
+        Some(String::from_utf8_lossy(name.get(..written)?).into_owned())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {

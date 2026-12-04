@@ -6698,7 +6698,7 @@
       "description": "Result of [`HOST_SHELL_FOREGROUND`].",
       "properties": {
         "program": {
-          "description": "The name of the program in the foreground of the shell's terminal,\nas the machine names its processes, such as `vim` or `sleep`, or\nthe shell's own (`zsh`) at its prompt. Absent where the machine\ndoes not say, as on Windows, whose consoles have no foreground job,\nor once the shell ended. Linux cuts a name to 15 bytes.",
+          "description": "The name of the program leading the foreground job of the shell's\nterminal (a pipeline's first), as the machine names its processes,\nsuch as `vim` or `sleep`, or the shell's own (`zsh`) at its prompt.\nAbsent where the machine does not say: on Windows, whose consoles\nhave no foreground job, once the shell ended, or while a job runs\nwhose leader exited; a client keeps the name it had. Linux cuts a\nname to 15 bytes. The program chose it, so a client shows it as\ntext, without control characters.",
           "type": [
             "string",
             "null"
