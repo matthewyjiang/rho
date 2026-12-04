@@ -288,6 +288,10 @@ pub enum DaemonFeature {
     /// the change as [`crate::ErrorCode::InvalidParams`] and starts every
     /// session a `new` names no runtime for on rho's own loop.
     StartedSessionRuntimes,
+    /// It serves the `rho/git/*` host calls, such as [`super::GIT_DIFF`]. A
+    /// daemon that does not name it answers them with
+    /// [`crate::ErrorCode::MethodNotFound`].
+    HostGit,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -161,6 +161,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), FsReadContent::Unknown),
         ),
         ("FsResolved", reads_as(unseen_kind(), FsResolved::Unknown)),
+        ("GitDiff", reads_as(unseen_kind(), GitDiff::Unknown)),
         ("GitHead", reads_as(unseen_kind(), GitHead::Unknown)),
         ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
         ("HookOutcome", reads_as(unseen_tag(), HookOutcome::Unknown)),
