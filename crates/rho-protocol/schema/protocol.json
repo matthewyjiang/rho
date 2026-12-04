@@ -5706,7 +5706,7 @@
       ]
     },
     "HelloAnswer": {
-      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
+      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
       "properties": {
         "compression": {
           "anyOf": [
@@ -5729,6 +5729,17 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "host_info": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What [`super::HOST_INFO`] answers, when the hello asked for it\n([`super::HelloQuery::host_info`]) and may make host calls. Absent\notherwise, from a daemon that predates it, or when the machine could\nnot be read: then ask [`super::HOST_INFO`], which says why."
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",
@@ -5753,7 +5764,7 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "build": {
           "anyOf": [
@@ -5783,6 +5794,10 @@
             "$ref": "#/$defs/Compression"
           },
           "type": "array"
+        },
+        "host_info": {
+          "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`super::HelloAnswer::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
+          "type": "boolean"
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",

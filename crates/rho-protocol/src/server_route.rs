@@ -10,7 +10,7 @@ use crate::{
     host_streams::HostStreams,
     server::Service,
     server_calls::ServiceCall,
-    server_codec::{decode_params, encode, encode_result},
+    server_codec::{decode_params, encode},
     server_compression::{self, Compressing, SLOTS},
     server_host::Caller,
     server_settings::WatchRequest,
@@ -60,9 +60,13 @@ pub(crate) const REFUSED_METHODS: [&str; 6] = [
 pub(crate) enum Route {
     /// The protocol accepted the handshake from `client` and answers it in
     /// place, once the service heard of it, compressing what follows when
-    /// it holds a slot to, or telling the service why it declined.
+    /// it holds a slot to, or telling the service why it declined. With
+    /// `host_reader`, the caller whose hello asked for the daemon's
+    /// machine, the answer carries it once the host read it. Boxed for
+    /// `clippy::large_enum_variant`.
     Hello {
-        response: Value,
+        answer: Box<HelloAnswer>,
+        host_reader: Option<Caller>,
         client: ClientInfo,
         compression: Result<Option<Compressing>, CompressionDeclined>,
     },
@@ -220,6 +224,12 @@ impl Connection {
             );
         }
         let offer = server_compression::offer(params.as_ref());
+        // Read leniently, as the offer is: only `true` asks.
+        let wants_host_info = params
+            .as_ref()
+            .and_then(|params| params.get("host_info"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let hello = decode_params::<Hello>(params)?;
         let build = hello.build.clone();
         let (declared, client) = Declared::accept(hello)?;
@@ -233,16 +243,19 @@ impl Connection {
             daemon: info.clone(),
             skew,
         };
+        // Only to a connection that may make `rho/host/info` itself.
+        let reads_host = wants_host_info && declared.permit(HOST_INFO).is_ok();
         let mut answer = HelloAnswer::new(response, service.features());
         let compression = server_compression::choose(&offer, Switch::from_env(), &SLOTS);
         if let Ok(Some(_)) = compression {
             answer = answer.with_compression(Compression::Zstd);
         }
-        let response = encode_result::<HelloQueried>(&answer)?;
         let caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
+        let host_reader = reads_host.then(|| caller.for_call());
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
-            response,
+            answer: Box::new(answer),
+            host_reader,
             client,
             compression,
         })

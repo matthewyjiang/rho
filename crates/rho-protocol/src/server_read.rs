@@ -15,12 +15,14 @@ use crate::{
     forward::Forwarders,
     host_streams::HostStreams,
     jsonrpc::CompressionContext,
-    methods::{SessionDetach, SessionDetachParams, SessionDetachResponse},
+    methods::{
+        HelloQueried, HostInfoParams, SessionDetach, SessionDetachParams, SessionDetachResponse,
+    },
     server::Service,
     server_calls::{Schedule, ServiceCall},
     server_codec::encode_result,
     server_compression::{response_context, CompressionHooks},
-    server_host::Caller,
+    server_host::{Caller, HostService},
     server_outbox::{Outbox, Outgoing, Responder},
     server_route::{Connection, Route},
     server_session_order::SessionOrder,
@@ -97,10 +99,29 @@ where
                 let context = response_context(&method, params.as_ref());
                 match connection.route(&method, params, info, &*service) {
                     Ok(Route::Hello {
-                        response,
+                        mut answer,
+                        host_reader,
                         client,
                         compression,
                     }) => {
+                        // Waits as long as `rho/host/info` would, which the
+                        // client would otherwise ask next.
+                        let mut stopping = false;
+                        if let Some(caller) = host_reader {
+                            let read = service
+                                .host()
+                                .host_info(caller.clone(), HostInfoParams::default());
+                            tokio::select! {
+                                biased;
+                                // Answered without it, so the client hears
+                                // how the daemon ends.
+                                () = &mut shutdown => stopping = true,
+                                () = outbox.closed() => return Ok(Stopped::Left),
+                                // A failure leaves it out; `rho/host/info`
+                                // says why.
+                                read = read => answer.host_info = caller.settle(read).ok(),
+                            }
+                        }
                         service.hello(&client);
                         let compressing = compression.unwrap_or_else(|declined| {
                             service.compression().declined(&client, &declined);
@@ -108,14 +129,20 @@ where
                         });
                         // A connection's hello is accepted once.
                         let _ = accepted.insert(Arc::new(Accepted(Arc::clone(&service), this)));
+                        let outcome = encode_result::<HelloQueried>(&answer);
+                        // An answer that could not be sent switches nothing.
+                        let compressing = compressing.filter(|_| outcome.is_ok());
                         let answer = Response {
                             id: Some(id),
-                            outcome: Ok(response),
+                            outcome,
                         };
                         let _ = outbox.send(Outgoing::Hello {
                             answer,
                             compressing,
                         });
+                        if stopping {
+                            return Ok(Stopped::Shutdown { accepted: true });
+                        }
                         continue;
                     }
                     Ok(Route::Call(call, caller)) => {

@@ -165,7 +165,7 @@ pub struct HelloResponse {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add features and compression to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+/// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
 ///
 /// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change. Until then the schema publishes
@@ -184,6 +184,12 @@ pub struct HelloAnswer {
     /// it sends them as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compression: Option<super::Compression>,
+    /// What [`super::HOST_INFO`] answers, when the hello asked for it
+    /// ([`super::HelloQuery::host_info`]) and may make host calls. Absent
+    /// otherwise, from a daemon that predates it, or when the machine could
+    /// not be read: then ask [`super::HOST_INFO`], which says why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_info: Option<super::HostInfo>,
 }
 
 impl HelloAnswer {
@@ -193,6 +199,7 @@ impl HelloAnswer {
             response,
             features,
             compression: None,
+            host_info: None,
         }
     }
 

@@ -75,10 +75,16 @@ impl Caller {
         &self,
         answer: Result<M::Result, RpcError>,
     ) -> Result<Value, RpcError> {
+        encode_result::<M>(&self.settle(answer)?)
+    }
+
+    /// What a call answered, first closing the streams it opened if it
+    /// failed.
+    pub(crate) fn settle<T>(&self, answer: Result<T, RpcError>) -> Result<T, RpcError> {
         if answer.is_err() {
             self.close_opened();
         }
-        encode_result::<M>(&answer?)
+        answer
     }
 
     fn close_opened(&self) {
@@ -182,7 +188,10 @@ pub trait HostService: Send + Sync {
         let _ = caller;
     }
 
-    /// Answers `rho/host/info`: what the machine is.
+    /// Answers `rho/host/info`: what the machine is. A hello that asks for
+    /// it ([`crate::methods::HelloQuery::host_info`]) waits for it in the
+    /// connection's read loop, so it should answer as fast as that call
+    /// would.
     fn host_info(
         &self,
         caller: Caller,
