@@ -32,7 +32,7 @@ use rho_protocol::{
 use super::{
     agent_rail::{ChildTarget, SubagentAttachTarget},
     approval::ApprovalPrompt,
-    daemon_job::{delegated_run, needs_input, ChildAgent},
+    daemon_job::{delegated_run, waits_on, ChildAgent, Waits},
     daemon_launch::DaemonLaunch,
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
@@ -223,7 +223,7 @@ impl JobsView {
             .map_or(0, |at| at + 1);
         let next = (0..listed.len())
             .map(|offset| &listed[(start + offset) % listed.len()])
-            .find(|id| self.job(id).is_some_and(needs_input));
+            .find(|id| self.job(id).and_then(waits_on) == Some(Waits::Person));
         match next {
             Some(next) => self.selected = Some(next.clone()),
             None => self.say("no job needs input"),
@@ -739,7 +739,7 @@ fn row_line(row: &Row, selected: bool, width: usize) -> Line<'static> {
     };
     let status_style = match row.status {
         Status::NeedsInput => Theme::warning().add_modifier(Modifier::BOLD),
-        Status::Running => Theme::accent(),
+        Status::Running | Status::AsksParent => Theme::accent(),
         Status::Queued | Status::Idle | Status::Ended => Theme::dim(),
     };
     let title_style = if selected {

@@ -27,12 +27,15 @@ use std::{
 };
 
 use futures_util::FutureExt;
-use rho_protocol::{InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout};
+use rho_protocol::{
+    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary,
+};
 use rho_sdk::{ApprovalDecision, HostInputRequest};
 use tokio::sync::oneshot;
 
 use super::{
     daemon_asks::{approval_answer, plan_answer, questions_answer, secret_answer, DaemonPrompt},
+    questionnaire::Attention,
     secret_ask::SecretReply,
     App, ComposerMode, DefaultTerminal, Entry, QuestionAnswerRequest, QuestionnaireCancelReason,
     QuestionnaireReply, QuestionnaireResponseChannel,
@@ -349,14 +352,20 @@ impl App {
             }
             DaemonPrompt::PlanApproval { form, modes } => {
                 let reply = self
-                    .open_daemon_questionnaire(form, /*timeout*/ None)
+                    .open_daemon_questionnaire(form, /*timeout*/ None, Attention::User)
                     .await?;
                 Ok(Reply::PlanApproval { reply, modes })
             }
-            DaemonPrompt::Questions(form) => self
-                .open_daemon_questionnaire(form, request.timeout.as_ref())
-                .await
-                .map(Reply::Questions),
+            DaemonPrompt::Questions(form) => {
+                let attention = if request.told_starter {
+                    Attention::Starter
+                } else {
+                    Attention::User
+                };
+                self.open_daemon_questionnaire(form, request.timeout.as_ref(), attention)
+                    .await
+                    .map(Reply::Questions)
+            }
             DaemonPrompt::Secret(ask) => {
                 let (sender, reply) = oneshot::channel();
                 self.open_secret_ask(ask, sender).await;
@@ -365,18 +374,20 @@ impl App {
         }
     }
 
-    /// Opens the questionnaire for `form`, counting down to `timeout`'s
-    /// deadline, when the daemon answers it itself.
+    /// Opens the questionnaire for `form`, asking for `attention`, counting
+    /// down to `timeout`'s deadline, when the daemon answers it itself.
     async fn open_daemon_questionnaire(
         &mut self,
         form: HostInputRequest,
         timeout: Option<&InputTimeout>,
+        attention: Attention,
     ) -> Result<oneshot::Receiver<QuestionnaireReply>, String> {
         let (sender, reply) = oneshot::channel();
         self.open_questionnaire(QuestionAnswerRequest {
             request: form,
             response: QuestionnaireResponseChannel::new(sender),
             notice: None,
+            attention,
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -390,6 +401,30 @@ impl App {
             }
         }
         Ok(reply)
+    }
+
+    /// Asks the user for the open question its starter was given once `jobs`
+    /// list it as theirs again: a turn of the starter ended without
+    /// answering it, or the starter is gone. No event says so.
+    pub(super) async fn ask_for_returned_question(&mut self, jobs: &[JobSummary]) {
+        let (Some(shown), Some(session)) =
+            (&self.daemon_answers.shown, self.info.session.daemon.id())
+        else {
+            return;
+        };
+        let returned = jobs
+            .iter()
+            .filter(|job| {
+                job.session
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == session)
+            })
+            .filter_map(|job| job.live.as_ref())
+            .flat_map(|live| &live.inputs)
+            .any(|request| request.id == shown.id && !request.told_starter);
+        if returned {
+            self.ask_user_for_questionnaire().await;
+        }
     }
 
     /// Closes the open prompt, if any, unanswered.

@@ -7,6 +7,7 @@ use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
 use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
+use super::questionnaire::Attention;
 use super::{
     media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
     HerdrState, PanelOverlay, UserWait,
@@ -526,7 +527,11 @@ impl App {
     fn resting_wait(&self) -> Option<UserBlock<'_>> {
         let prompt = match self.input_ui.composer() {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
-            ComposerMode::Questionnaire(_) => Some(UserWait::Questionnaire),
+            ComposerMode::Questionnaire(questionnaire) => match questionnaire.attention() {
+                Attention::User => Some(UserWait::Questionnaire),
+                // Its starter answers it first: nothing blocks on the user.
+                Attention::Starter => None,
+            },
             ComposerMode::SecretAsk(_) => Some(UserWait::Secret),
             ComposerMode::Input
             | ComposerMode::Picker(_)

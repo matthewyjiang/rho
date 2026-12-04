@@ -4,6 +4,7 @@ mod activity_anchor;
 mod advisor;
 mod agent_messages;
 mod agent_prompt;
+mod asks_parent;
 mod assert_helpers;
 mod attach_picker;
 mod attach_view;
@@ -779,6 +780,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     SUBAGENT_RAIL_MOUSE_SCENARIO,
     SUBAGENT_FOLLOW_UP_RAIL_SCENARIO,
     STARTED_SESSION_RAIL_SCENARIO,
+    asks_parent::STARTED_SESSION_QUESTION_GOES_TO_USER_SCENARIO,
     ATTACH_STARTED_SESSION_SCENARIO,
     FINISHED_FOLD_SCENARIO,
     #[cfg(unix)]
