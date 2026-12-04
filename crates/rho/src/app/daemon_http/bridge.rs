@@ -236,25 +236,43 @@ async fn write_frames<S>(
     let _ = sink.close().await;
 }
 
-/// The ids of the `rho/hello`s forwarded to the daemon that it has not
-/// answered yet, oldest first, as it answers them. An answer naming a
-/// codec switches what follows to the daemon's compressed stream; the
-/// daemon names one only for a hello that offered it.
-///
-/// Both relay directions run in one task, so the lock never waits; it is
-/// there for the relay to be `Send`.
+/// Which daemon output the relay is in, as far as the `rho/hello`s it
+/// forwarded decide it. Both relay directions run in one task, so the lock
+/// never waits; it is there for the relay to be `Send`.
 #[derive(Default)]
-struct PendingHellos(Mutex<VecDeque<RequestId>>);
+struct PendingHellos(Mutex<DaemonOutput>);
+
+enum DaemonOutput {
+    /// Lines, with the ids of the hellos the daemon has not answered yet,
+    /// oldest first, as it answers them. An answer naming a codec
+    /// switches what follows to the daemon's compressed stream; the daemon
+    /// names one only for a hello that offered it.
+    Lines(VecDeque<RequestId>),
+    /// The compressed stream, which no later hello's answer changes.
+    Compressed,
+}
+
+impl Default for DaemonOutput {
+    fn default() -> Self {
+        Self::Lines(VecDeque::new())
+    }
+}
 
 impl PendingHellos {
     fn forwarded(&self, id: RequestId) {
-        self.lock().push_back(id);
+        match &mut *self.lock() {
+            DaemonOutput::Lines(pending) => pending.push_back(id),
+            DaemonOutput::Compressed => {}
+        }
     }
 
     /// Whether the daemon's `line` answers the oldest pending hello naming
     /// a codec. Parses a line only while a hello is pending.
     fn switched_by(&self, line: &[u8]) -> bool {
-        let mut pending = self.lock();
+        let mut output = self.lock();
+        let DaemonOutput::Lines(pending) = &mut *output else {
+            return false;
+        };
         let Some(oldest) = pending.front() else {
             return false;
         };
@@ -269,10 +287,14 @@ impl PendingHellos {
             return false;
         }
         pending.pop_front();
-        outcome.is_ok_and(|result| result.get("compression").is_some())
+        let switched = outcome.is_ok_and(|result| result.get("compression").is_some());
+        if switched {
+            *output = DaemonOutput::Compressed;
+        }
+        switched
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<RequestId>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, DaemonOutput> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
