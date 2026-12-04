@@ -43,13 +43,13 @@ use tokio::{
 };
 
 use crate::{
-    browser_relay::BrowserFrames,
+    browser_relay::{BrowserFrames, Relayed},
     jsonrpc,
     login_relay::{LoginEvent, LoginStream},
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, BrowserFrameNotification, LoginId, Notification,
-        SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
+        AuthLoginPromptParams, BrowserCursorNotification, BrowserFrameNotification, LoginId,
+        Notification, SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
         SessionEventNotification, SessionEventParams, SessionId,
     },
     server_outbox::{Outbox, Outgoing},
@@ -425,7 +425,8 @@ async fn relay(
     }
 }
 
-/// Writes a browser watch's frames until the watch or the connection ends.
+/// Writes a browser watch's frames and cursor until the watch or the
+/// connection ends.
 async fn relay_frames(
     forwarders: Arc<Forwarders>,
     outbox: Outbox,
@@ -438,11 +439,12 @@ async fn relay_frames(
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => return,
         };
-        let Some(frame) = next else {
-            return;
-        };
-        let message = notification::<BrowserFrameNotification>(&frame)
-            .expect("browser frames hold only strings and numbers");
+        let message = match next {
+            Some(Relayed::Frame(frame)) => notification::<BrowserFrameNotification>(&frame),
+            Some(Relayed::Cursor(cursor)) => notification::<BrowserCursorNotification>(&cursor),
+            None => return,
+        }
+        .expect("browser frames and cursors hold only strings and numbers");
         if !forwarders.send_relayed(message, &outbox).await {
             return;
         }

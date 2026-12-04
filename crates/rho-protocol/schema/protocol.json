@@ -961,6 +961,72 @@
       },
       "type": "object"
     },
+    "BrowserCursor": {
+      "anyOf": [
+        {
+          "enum": [
+            "default",
+            "none",
+            "context-menu",
+            "help",
+            "pointer",
+            "progress",
+            "wait",
+            "cell",
+            "crosshair",
+            "text",
+            "vertical-text",
+            "alias",
+            "copy",
+            "move",
+            "no-drop",
+            "not-allowed",
+            "grab",
+            "grabbing",
+            "e-resize",
+            "n-resize",
+            "ne-resize",
+            "nw-resize",
+            "s-resize",
+            "se-resize",
+            "sw-resize",
+            "w-resize",
+            "ew-resize",
+            "ns-resize",
+            "nesw-resize",
+            "nwse-resize",
+            "col-resize",
+            "row-resize",
+            "all-scroll",
+            "zoom-in",
+            "zoom-out"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A CSS `cursor` keyword, as the page under the pointer computes it. The\ndaemon resolves `auto` as a browser does for the common cases, `text`\nover text and editable fields and `default` elsewhere, and an image\ncursor (`url(...)`) to the keyword it falls back to. Under an iframe\nfrom another origin, it is the iframe's own `cursor`."
+    },
+    "BrowserCursorParams": {
+      "description": "Params of the [`BROWSER_CURSOR`] notification.",
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/BrowserCursor"
+        },
+        "watch": {
+          "$ref": "#/$defs/BrowserWatchId"
+        }
+      },
+      "required": [
+        "watch",
+        "cursor"
+      ],
+      "type": "object"
+    },
     "BrowserDestination": {
       "description": "Where [`BROWSER_NAVIGATE`] takes a tab.",
       "oneOf": [
@@ -21462,6 +21528,11 @@
     "rho/auth/login_prompt": {
       "params": {
         "$ref": "#/$defs/AuthLoginPromptParams"
+      }
+    },
+    "rho/browser/cursor": {
+      "params": {
+        "$ref": "#/$defs/BrowserCursorParams"
       }
     },
     "rho/browser/frame": {

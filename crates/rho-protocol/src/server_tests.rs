@@ -1816,6 +1816,7 @@ enum Seen {
     ModelsChanged(ModelList),
     Stopping(DaemonStoppingParams),
     Frame(BrowserFrameParams),
+    Cursor(BrowserCursorParams),
 }
 
 fn answered(id: i64) -> Seen {
@@ -1904,6 +1905,7 @@ impl Peer {
                     MODEL_CHANGED => Seen::ModelsChanged(serde_json::from_value(params).unwrap()),
                     DAEMON_STOPPING => Seen::Stopping(serde_json::from_value(params).unwrap()),
                     BROWSER_FRAME => Seen::Frame(serde_json::from_value(params).unwrap()),
+                    BROWSER_CURSOR => Seen::Cursor(serde_json::from_value(params).unwrap()),
                     other => panic!("unexpected notification {other}"),
                 }
             }
@@ -2572,15 +2574,18 @@ async fn watching() -> (Peer, BrowserFrameSender) {
 }
 
 // Covers: a browser watch's response precedes the frame its relay sent
-// before the service answered, later frames follow, and the forwarding
-// ends with the relay, sending nothing after.
+// before the service answered, later frames and cursors follow, and the
+// forwarding ends with the relay, sending nothing after.
 // Owner: protocol server forwarding.
 #[tokio::test]
 async fn a_browser_watch_answers_then_forwards_its_frames() {
     let (mut peer, sender) = watching().await;
+    let pointer = BrowserCursorParams::new(BrowserWatchId::new("w1"), BrowserCursor::Pointer);
 
     sender.send(frame(2)).unwrap();
     assert_eq!(peer.take(1).await, vec![Seen::Frame(frame(2))]);
+    sender.send_cursor(pointer.clone());
+    assert_eq!(peer.take(1).await, vec![Seen::Cursor(pointer)]);
     drop(sender);
     peer.close_input().await;
     assert_eq!(peer.remaining().await, Vec::new());

@@ -9,7 +9,8 @@
 //! Frames do not travel in the session's event stream, which a client
 //! replays: [`BROWSER_WATCH`] starts a stream of [`BROWSER_FRAME`]
 //! notifications of its own, which the daemon paces by the client's
-//! [`BROWSER_FRAME_ACK`]s.
+//! [`BROWSER_FRAME_ACK`]s, and [`BROWSER_CURSOR`] notifications while a
+//! person drives.
 //!
 //! While a person drives, the session's tabs render at the size the client
 //! they view them in reports ([`BROWSER_VIEWPORT`]); while the agent
@@ -43,6 +44,18 @@ pub const BROWSER_WATCH: &str = "rho/browser/watch";
 /// [`BROWSER_FRAME_ACK`] once it has drawn it. Never buffered or replayed:
 /// a client that attaches late sees the next frame.
 pub const BROWSER_FRAME: &str = "rho/browser/frame";
+
+/// The pointer's cursor over a watched tab, while a person drives: the
+/// page's CSS `cursor` under the pointer, which the client shows over the
+/// frame. The daemon works it out from the page after the person's mouse
+/// and wheel input, frame or not (a link without hover styles redraws
+/// nothing), so it approximates a browser's own: see [`BrowserCursor`]. It
+/// goes outside the frames' pacing, with no ack. The page has one pointer,
+/// so every watch of the tab gets the cursor under whichever client's
+/// pointer moved last. A client shows its default cursor before the first
+/// and while the agent drives, ignoring one that arrives then: it was sent
+/// before the hand-back. A daemon from before it never sends it.
+pub const BROWSER_CURSOR: &str = "rho/browser/cursor";
 
 /// Ack a frame of a watch, so the daemon sends the next. Acking a frame
 /// acks those before it. An unknown watch is
@@ -427,6 +440,71 @@ impl BrowserFrameParams {
             ..self
         }
     }
+}
+
+/// Params of the [`BROWSER_CURSOR`] notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserCursorParams {
+    pub watch: BrowserWatchId,
+    pub cursor: BrowserCursor,
+}
+
+impl BrowserCursorParams {
+    pub fn new(watch: BrowserWatchId, cursor: BrowserCursor) -> Self {
+        Self { watch, cursor }
+    }
+}
+
+/// A CSS `cursor` keyword, as the page under the pointer computes it. The
+/// daemon resolves `auto` as a browser does for the common cases, `text`
+/// over text and editable fields and `default` elsewhere, and an image
+/// cursor (`url(...)`) to the keyword it falls back to. Under an iframe
+/// from another origin, it is the iframe's own `cursor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum BrowserCursor {
+    Default,
+    None,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    EResize,
+    NResize,
+    NeResize,
+    NwResize,
+    SResize,
+    SeResize,
+    SwResize,
+    WResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ColResize,
+    RowResize,
+    AllScroll,
+    ZoomIn,
+    ZoomOut,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it. Show the default cursor.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Params of [`BROWSER_FRAME_ACK`].

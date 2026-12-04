@@ -853,10 +853,10 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/browser/watch`: start a screencast of the tab, which
-    /// sends its frames through the [`crate::BrowserFrameSender`] whose
-    /// [`BrowserFrames`] this returns (see [`crate::browser_frames()`]),
-    /// no more than the client's `rho/browser/frame_ack`s allow. The
-    /// connection sends the response, then forwards the frames until the
+    /// sends its frames, as the client's `rho/browser/frame_ack`s allow,
+    /// and its cursors, unacked, through the [`crate::BrowserFrameSender`]
+    /// whose [`BrowserFrames`] this returns (see [`crate::browser_frames()`]).
+    /// The connection sends the response, then forwards them until the
     /// sender is gone or the connection ends, when it drops the stream: the
     /// watch's client left, so the service should stop the screencast.
     fn watch_browser(

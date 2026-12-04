@@ -80,6 +80,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "BranchLookup",
             reads_as(unseen_kind(), BranchLookup::Unknown),
         ),
+        ("BrowserCursor", reads_as(unseen(), BrowserCursor::Unknown)),
         ("BrowserDriver", reads_as(unseen(), BrowserDriver::Unknown)),
         ("BrowserState", reads_as(unseen(), BrowserState::Unknown)),
         ("Budget", reads_as(unseen(), Budget::Unknown)),
