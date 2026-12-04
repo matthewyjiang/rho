@@ -59,6 +59,10 @@ impl CliPrompt {
         &self.blocks
     }
 
+    pub(crate) fn into_blocks(self) -> Vec<PromptBlock> {
+        self.blocks
+    }
+
     /// Whether the prompt carries at least one image block.
     pub(crate) fn has_images(&self) -> bool {
         self.blocks

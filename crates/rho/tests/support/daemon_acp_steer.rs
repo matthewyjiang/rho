@@ -4,7 +4,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionSteerQueried, SessionUnsteer},
-    ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionSteerParams,
+    ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionId, SessionSteerParams,
     SessionSteerQuery, SessionUnsteerParams, SteerId,
 };
 
@@ -19,7 +19,8 @@ use super::{
 // steers as soon as its run met the adapter, and a person steers that turn
 // with text and an image: the agent takes it mid-turn as a prompt carrying
 // both, a client attached across the turn sees it as a user message under
-// the steer's id, and once the turn ended the steer cannot be withdrawn.
+// the steer's id, the session's file saves it between the prompt and the
+// reply, and once the turn ended the steer cannot be withdrawn.
 // Owner: daemon ACP steers (acp_steer.rs, acp_turns.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
@@ -75,6 +76,7 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
             .collect()
     };
     let shown_live = steers(live.leave().await.into_iter().map(|(_, e)| e).collect());
+    let saved = saved_conversation(&sandbox, &session);
     let prompted = journaled(
         &fake_claude_journal(&sandbox),
         "session/prompt",
@@ -86,11 +88,16 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
     };
     let steered = vec![person(&text), image.clone()];
     assert_eq!(
-        (state, withdrawn, shown_live, prompted),
+        (state, withdrawn, shown_live, saved, prompted),
         (
             rho_protocol::JobState::Completed,
             Err(Some(ErrorCode::NotSteerable)),
             vec![(vec![person("Start.")], None), (steered, Some(steer))],
+            vec![
+                "User: Start.".to_owned(),
+                format!("User: {text} [image]"),
+                "Assistant: rho-claude-v2-workingrho-claude-v2-steered".to_owned(),
+            ],
             vec![
                 serde_json::json!([{ "type": "text", "text": "Start." }]),
                 serde_json::json!([
@@ -102,4 +109,31 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// Each message `session`'s file saved, in order, as its role, then its
+/// text blocks and `[image]` for each image: the first save is a snapshot,
+/// each later one a delta.
+fn saved_conversation(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
+    sandbox
+        .session_records(session)
+        .iter()
+        .flat_map(|record| {
+            let transition = &record["transition"];
+            transition["snapshot"]["history"]
+                .as_array()
+                .or_else(|| transition["delta"]["appended_history"].as_array())
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|message| {
+            let (role, blocks) = message.as_object()?.iter().next()?;
+            let blocks: Vec<&str> = blocks
+                .as_array()?
+                .iter()
+                .map(|block| block["Text"].as_str().unwrap_or("[image]"))
+                .collect();
+            Some(format!("{role}: {}", blocks.join(" ")))
+        })
+        .collect()
 }

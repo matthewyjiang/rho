@@ -80,7 +80,7 @@ impl ExternalEvents {
             AttachmentEvent::Steered { steer, content } => vec![WireEvent::UserMessage {
                 message: fresh_message_id(),
                 content: content.clone(),
-                steer: Some(rho_protocol::SteerId::new(steer.clone())),
+                steer: Some(steer.clone()),
             }],
             AttachmentEvent::Message(message) => {
                 let row = DisplayRow::Notification(Box::new(NotificationRow {

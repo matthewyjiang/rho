@@ -5,7 +5,9 @@ use pretty_assertions::assert_eq;
 fn text(message: ParentMessage) -> String {
     match message.0 {
         MessageKind::Parent(text) => text,
-        MessageKind::Hosted { .. } => panic!("expected a parent's message"),
+        MessageKind::Hosted { .. } | MessageKind::Steer { .. } => {
+            panic!("expected a parent's message")
+        }
     }
 }
 
@@ -85,9 +87,8 @@ fn hosted_messages_are_receipted_only_once_delivered() {
     );
 }
 
-/// Covers: a steer reads as its text then its attachments (an
-/// attachment-only steer sends no empty text), the run skips one its
-/// person withdrew, and its ticket says how far it got.
+/// Covers: a steer reads as its content, text and images in order, the run
+/// skips one its person withdrew, and its ticket says how far it got.
 /// Owner: steers on the parent-message port.
 #[test]
 fn steers_carry_attachments_and_skip_withdrawn() {
@@ -110,16 +111,17 @@ fn steers_carry_attachments_and_skip_withdrawn() {
         tickets.push(ticket);
     }
     let withdrew = tickets[0].withdraw();
-    let first = inbox.take_next_or_close().map(|message| message.content());
+    // The run skips the withdrawn first steer.
+    let text_and_image = inbox.take_next_or_close().map(|message| message.content());
     let progress_after_send = tickets[1].withdraw();
-    let second = inbox.take_next_or_close().unwrap();
-    let content = second.content();
-    second.settle(Delivered::Steered);
+    let image_only = inbox.take_next_or_close().unwrap();
+    let content = image_only.content();
+    image_only.settle(Delivered::Steered);
 
     assert_eq!(
         (
             withdrew,
-            first,
+            text_and_image,
             progress_after_send,
             content,
             tickets[2].withdraw()
@@ -129,7 +131,7 @@ fn steers_carry_attachments_and_skip_withdrawn() {
             Some(vec![text, image.clone()]),
             SteerProgress::Sent,
             vec![image],
-            SteerProgress::Delivered,
+            SteerProgress::Applied,
         )
     );
 }

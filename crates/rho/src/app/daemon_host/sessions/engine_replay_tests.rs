@@ -155,7 +155,7 @@ fn a_replayed_journal_shows_a_steer_as_a_plain_user_message() {
         text: "go left".into(),
     }];
     let events = [AttachmentEvent::Steered {
-        steer: "acp-steer-1".into(),
+        steer: wire::SteerId::new("acp-steer-1"),
         content: content.clone(),
     }];
     let shown: Vec<_> = replay(

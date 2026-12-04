@@ -4,8 +4,11 @@
 //! A steer answers with the id the run accepted it under, and the session's
 //! live mapper keeps its content until the run applies it, which shows as a
 //! user message carrying that id (see
-//! [`crate::app::session_events::LiveEvents::steered`]). Neither request
-//! loads a session: one that is not loaded has no turn to steer.
+//! [`crate::app::session_events::LiveEvents::steered`]). A session an agent
+//! of another runtime runs takes the steer into its turn's run instead, which
+//! journals it as [`crate::run_artifacts::AttachmentEvent::Steered`] once the
+//! agent took it ([`super::acp_steer`]). Neither request loads a session:
+//! one that is not loaded has no turn to steer.
 
 use rho_protocol::{
     ContentBlock, ErrorCode, RpcError, SessionCapability, SessionSteerQuery, SessionSteerResponse,
@@ -13,7 +16,10 @@ use rho_protocol::{
 };
 use rho_sdk::{SteeringId, SteeringRetraction};
 
-use super::Sessions;
+use super::{
+    acp_steer::{AcpSteerError, STEER_SLOTS},
+    Sessions,
+};
 use crate::{
     agent::AgentRuntime,
     app::{
@@ -39,13 +45,12 @@ impl Sessions {
             .attachments
             .iter()
             .any(|block| matches!(block, ContentBlock::Image { .. }));
-        let input =
-            steer_input(query.params.text.clone(), &query.attachments).map_err(|error| {
-                RpcError::new(
-                    ErrorCode::InvalidParams,
-                    format!("could not read the steer's attachments: {error}"),
-                )
-            })?;
+        let input = steer_input(query.params.text, &query.attachments).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("could not read the steer's attachments: {error}"),
+            )
+        })?;
         let Some(session) = self.loaded_session(&query.params.session).await? else {
             return Err(not_steerable());
         };
@@ -53,18 +58,14 @@ impl Sessions {
         if attaches {
             session.require(SessionCapability::Attachments)?;
         }
-        if session.runtime != AgentRuntime::Rho {
-            // What the agent reads, and what its clients see once it took it.
-            let content = CliPrompt::from_user_input(&input)
-                .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
-            let text = query.params.text;
-            let shown = (!text.is_empty())
-                .then_some(ContentBlock::Text { text })
-                .into_iter()
-                .chain(query.attachments)
-                .collect();
-            let id = session.acp_steers.steer(&content, shown)?;
-            return Ok(SessionSteerResponse { id });
+        match session.runtime {
+            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
+                let content = CliPrompt::from_user_input(&input)
+                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
+                let id = session.acp_steers.steer(content).map_err(acp_refused)?;
+                return Ok(SessionSteerResponse { id });
+            }
         }
         let receipt = session
             .handle
@@ -89,9 +90,15 @@ impl Sessions {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
-        if session.runtime != AgentRuntime::Rho {
-            let outcome = session.acp_steers.unsteer(&params.id)?;
-            return Ok(SessionUnsteerResponse { outcome });
+        match session.runtime {
+            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
+                let outcome = session
+                    .acp_steers
+                    .unsteer(&params.id)
+                    .map_err(acp_refused)?;
+                return Ok(SessionUnsteerResponse { outcome });
+            }
         }
         let id = SteeringId::from_string(params.id.as_str())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "not a steer id"))?;
@@ -117,7 +124,7 @@ impl Sessions {
 
 /// The error a steer or unsteer answers while no model request is taking
 /// input.
-pub(super) fn not_steerable() -> RpcError {
+fn not_steerable() -> RpcError {
     RpcError::new(ErrorCode::NotSteerable, "no model request is taking input")
 }
 
@@ -130,6 +137,21 @@ fn refused(error: SteerError, action: &str) -> RpcError {
         SteerError::Refused(error) => RpcError::new(
             ErrorCode::SteerRefused,
             format!("could not {action}: {error}"),
+        ),
+    }
+}
+
+/// The error a steer or unsteer of an agent of another runtime's turn
+/// answers: `NotSteerable` once no turn takes it, else `SteerRefused`
+/// naming the limit it hit.
+fn acp_refused(error: AcpSteerError) -> RpcError {
+    match error {
+        AcpSteerError::NoTurn => not_steerable(),
+        AcpSteerError::QueueFull => RpcError::new(
+            ErrorCode::SteerRefused,
+            format!(
+                "could not steer session: the running turn holds {STEER_SLOTS} steers the agent has not taken, its limit; wait for it to take one"
+            ),
         ),
     }
 }

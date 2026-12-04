@@ -26,7 +26,7 @@ pub(crate) enum AttachmentEvent {
     /// Absent from old journals; old readers render unknown variants as a
     /// skipped-event notice.
     Steered {
-        steer: String,
+        steer: rho_protocol::SteerId,
         content: Vec<rho_protocol::ContentBlock>,
     },
     Message(Box<rho_protocol::display::NotificationCard>),
