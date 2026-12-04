@@ -160,7 +160,10 @@ impl<'a> Children<'a> {
         let Some(mut run) = self.known.get_mut(id).and_then(|child| child.run.take()) else {
             return;
         };
-        let end = TurnEnd::of(stop, /*cancelled_by_us*/ false);
+        // A child's cancel is its parent agent stopping it, not a failure
+        // of its own, as a root's cancel Rho did not ask for is.
+        let stopped = matches!(stop, Some(v2::StopReason::Cancelled));
+        let end = TurnEnd::of(stop, /*cancelled_by_us*/ stopped);
         render(
             &mut run.renderer,
             &mut run.sink,
