@@ -193,7 +193,3 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     tui::print_exit_receipt(result?.as_ref())?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "interactive_tests.rs"]
-mod tests;

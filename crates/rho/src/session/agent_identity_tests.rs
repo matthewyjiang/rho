@@ -102,3 +102,49 @@ fn fresh_agent_identity_rewrite_preserves_append_and_resume() {
         assert_eq!((history, display), (vec![message.clone()], vec![message]));
     }
 }
+
+// Covers: a launch that names an agent resumes a session saved as it under
+// its current or exact legacy v1 fingerprint, and, for the built-in lead, an
+// earlier lead text, which the daemon reopens under that text; it refuses a
+// fingerprint no text has, a session with no stored identity, and, for a
+// user's own `lead`, every session of the built-in's texts.
+// Owner: session agent identity (launch check).
+#[test]
+fn a_launch_naming_an_agent_resumes_its_sessions_from_retired_texts() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let catalog = crate::agent::AgentCatalog::discover_with_home(cwd.path(), None).unwrap();
+    let lead = &catalog
+        .find(crate::agent::LEAD_AGENT_ID)
+        .unwrap()
+        .definition;
+    let mine = crate::agent::parse_definition(
+        std::path::Path::new("lead.md"),
+        "lead",
+        "---\ndescription: mine\n---\nLead my way.\n",
+    )
+    .unwrap();
+    // What a lead created under `lead.md` as of 826672ac0 stored.
+    let first_lead = "9abb9f30946253662549ec9ef87e25fa9fa619592b0ff88468556479c47f9123";
+    let resumes = |launch: &crate::agent::AgentDefinition, fingerprint: &str| {
+        let session =
+            Session::create_in_root_with_agent(root.path(), cwd.path(), "lead", fingerprint)
+                .unwrap();
+        super::validate_launch(&session.path, launch).is_ok()
+    };
+    let legacy = lead.legacy_v1_fingerprint().unwrap().to_string();
+    let unnamed = Session::create_in_root(root.path(), cwd.path()).unwrap();
+
+    assert_eq!(
+        [
+            resumes(lead, &lead.fingerprint().to_string()),
+            resumes(lead, &legacy),
+            resumes(lead, first_lead),
+            resumes(lead, &"f".repeat(64)),
+            super::validate_launch(&unnamed.path, lead).is_ok(),
+            resumes(&mine, first_lead),
+            resumes(&mine, &mine.fingerprint().to_string()),
+        ],
+        [true, true, true, false, false, false, true]
+    );
+}

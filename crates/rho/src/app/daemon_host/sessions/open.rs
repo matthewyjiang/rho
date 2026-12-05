@@ -57,8 +57,7 @@ use super::{
 };
 use crate::{
     agent::{
-        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentDefinition, AgentRuntime,
-        DEFAULT_AGENT_ID,
+        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, DEFAULT_AGENT_ID,
     },
     app::{
         agent_binding::{
@@ -80,7 +79,7 @@ use crate::{
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
-    session::{Session as StoredSession, SessionPersistence},
+    session::{SavedAgent, Session as StoredSession, SessionPersistence},
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
@@ -447,23 +446,13 @@ pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
 /// turns.
 fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
     let catalog = AgentCatalog::discover(stored.cwd(), ProjectTrusts::UNTRUSTED)?;
-    let found = |id: &str, accepts: &dyn Fn(&AgentDefinition) -> bool| {
+    let found = |saved: &SavedAgent| {
         catalog
-            .find(id)
-            .is_ok_and(|entry| accepts(&entry.definition))
+            .find_saved(&saved.id, &saved.fingerprint)
+            .is_ok_and(|entry| saved.validate(&entry.definition).is_ok())
     };
-    let root = stored.root_agent()?;
-    let delegated = stored.delegated_agent_id()?;
-    let found_untrusted = root
-        .as_ref()
-        .is_none_or(|root| found(&root.id, &|definition| root.validate(definition).is_ok()))
-        && delegated.as_deref().is_none_or(|id| {
-            found(id, &|definition| {
-                stored
-                    .validate_agent_definition_identity(definition)
-                    .is_ok()
-            })
-        });
+    let (root, delegated) = (stored.root_agent()?, stored.delegated_agent()?);
+    let found_untrusted = root.iter().chain(delegated.iter()).all(found);
     Ok(if found_untrusted {
         ProjectTrusts::UNTRUSTED
     } else {
@@ -580,7 +569,7 @@ async fn open_runtime(
                 Opening::New { agent, .. } => bind_agent(
                     cwd,
                     &config,
-                    agent.as_deref().unwrap_or(DEFAULT_AGENT_ID),
+                    Wanted::Current(agent.as_deref().unwrap_or(DEFAULT_AGENT_ID)),
                     available_tools,
                     &environment,
                 )?,
@@ -833,8 +822,9 @@ async fn open_runtime(
 }
 
 /// The root agent `stored` runs under, bound with `available_tools`: the
-/// one it was saved as, refused when its definition changed or is gone, so
-/// a reopen never widens a session to another agent's tools (#1661). A
+/// definition it was saved under, current or a retired built-in text (see
+/// [`AgentCatalog::find_saved`]), refused when that definition changed or is
+/// gone, so a reopen never widens a session to another agent's tools (#1661). A
 /// session `/agent:` rebound binds the root it was rebound from, with the
 /// same checks; the runtime then binds the child again under that root's
 /// tools, with the child's own checks. A runtime's session agent is only
@@ -850,9 +840,21 @@ fn bind_saved_agent(
         // A delegated session written before launch identities were saved:
         // nothing names its root, so it runs under the default agent, as it
         // did then.
-        return bind_agent(cwd, config, DEFAULT_AGENT_ID, available_tools, environment);
+        return bind_agent(
+            cwd,
+            config,
+            Wanted::Current(DEFAULT_AGENT_ID),
+            available_tools,
+            environment,
+        );
     };
-    let agent = bind_agent(cwd, config, &root.id, available_tools, environment)?;
+    let agent = bind_agent(
+        cwd,
+        config,
+        Wanted::Saved(&root),
+        available_tools,
+        environment,
+    )?;
     // A runtime's session agent is rho's own, under an id no file takes:
     // its prompt and tools follow rho's releases, and the agent keeps its
     // conversation itself, so its sessions reopen on the current one.
@@ -876,18 +878,32 @@ struct NotForSessions {
     runtime: AgentRuntime,
 }
 
-/// Agent `id` of `cwd`'s catalog as `environment`'s project trust finds it,
-/// its model chosen among those `environment`'s credentials can use, bound as a
-/// daemon session's root with `available_tools`.
+/// Which definition of an agent a daemon session's root binds.
+enum Wanted<'a> {
+    /// The current definition of the agent with this id, as a new session
+    /// binds.
+    Current(&'a str),
+    /// The definition a saved session was created under.
+    Saved(&'a SavedAgent),
+}
+
+/// The `wanted` agent of `cwd`'s catalog as `environment`'s project trust
+/// finds it, its model chosen among those `environment`'s credentials can
+/// use, bound as a daemon session's root with `available_tools`.
 fn bind_agent(
     cwd: &Path,
     config: &Config,
-    id: &str,
+    wanted: Wanted<'_>,
     available_tools: AgentCapabilities,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
     let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
-    let definition = Arc::new(catalog.find(id)?.definition.clone());
+    let entry = match wanted {
+        Wanted::Current(id) => catalog.find(id)?,
+        Wanted::Saved(saved) => catalog.find_saved(&saved.id, &saved.fingerprint)?,
+    };
+    let definition = Arc::new(entry.definition.clone());
+    let id = definition.id.as_str();
     let runtime = definition.runtime.runtime();
     if runtime != AgentRuntime::Rho && session_agent_runtime(id).is_none() {
         return Err(NotForSessions {

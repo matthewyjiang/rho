@@ -62,4 +62,4 @@ A direct automation run can persist the same status contract:
 rho run --agent explorer --output-file /tmp/result.json "where is auth handled?"
 ```
 
-Root session metadata stores the selected agent ID and fingerprint. Resume fails explicitly when that identity is missing or when the selected definition changed. Unchanged default Rho definitions still resume when the session stores the pre-runtime-axis v1 fingerprint.
+Root session metadata stores the selected agent ID and fingerprint. Resume fails explicitly when that identity is missing or when the selected definition changed. Unchanged default Rho definitions still resume when the session stores the pre-runtime-axis v1 fingerprint. A session created under an earlier text of a built-in agent, such as an earlier `lead`, resumes under that text: Rho keeps the built-in texts it shipped before, and binds the one whose fingerprint the session stored; a fork of such a session keeps its text. Other new sessions always get the current text. A file of your own that defines or breaks that agent's id makes it another agent, whose sessions resume only under your file.

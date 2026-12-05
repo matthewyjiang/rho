@@ -11,7 +11,6 @@ use uuid::Uuid;
 #[cfg(test)]
 use rho_providers::model::ContentBlock;
 use rho_providers::model::Message;
-use rho_sdk::SessionSnapshot;
 #[cfg(test)]
 use rho_sdk::{CompactionState, Revision, SessionId};
 
@@ -506,30 +505,6 @@ impl Session {
         })
     }
 
-    pub(crate) fn stored_agent_identity(&self) -> anyhow::Result<Option<(String, String)>> {
-        agent_identity::read_agent_identity(&self.path)
-    }
-
-    /// The root agent the session reopens under: its own agent, or the
-    /// root `/agent:` rebound it from. `None` for a delegated session
-    /// written before launch identities were saved; an error for a root
-    /// session whose header names no agent.
-    pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
-        agent_identity::read_root_agent(&self.path)
-    }
-
-    /// Rebinds the session to a delegated child agent, only before any
-    /// history has been persisted. An initial snapshot is committed atomically
-    /// with the identity so reload cannot observe half of the child binding.
-    pub(crate) fn rebind_fresh_delegated_agent(
-        &self,
-        agent_id: &str,
-        fingerprint: &str,
-        initial_snapshot: Option<&SessionSnapshot>,
-    ) -> anyhow::Result<()> {
-        self.rewrite_fresh_delegated_identity(agent_id, fingerprint, initial_snapshot)
-    }
-
     /// The host that created the session, or `None` for a file written
     /// before origins were recorded.
     pub(crate) fn origin(&self) -> anyhow::Result<Option<SessionOrigin>> {
@@ -544,32 +519,6 @@ impl Session {
     /// [`Self::subagent_parent_by_id`] of this session.
     pub(crate) fn subagent_parent(&self) -> anyhow::Result<Option<SessionTarget>> {
         agent_identity::read_subagent_parent(&self.path)
-    }
-
-    /// The child agent id when the session was rebound as a delegated agent.
-    pub(crate) fn delegated_agent_id(&self) -> anyhow::Result<Option<String>> {
-        agent_identity::read_delegated_agent_id(&self.path)
-    }
-
-    /// Resume check that accepts the current fingerprint or an exact legacy
-    /// v1 fingerprint for definitions whose behavior still maps to the old
-    /// encoding.
-    pub(crate) fn validate_agent_definition_identity(
-        &self,
-        definition: &crate::agent::AgentDefinition,
-    ) -> anyhow::Result<()> {
-        agent_identity::validate(&self.path, definition)
-    }
-
-    /// [`Self::validate_agent_definition_identity`] for session `target`,
-    /// read without opening the session, which another process may hold.
-    pub(crate) fn validate_agent_definition_identity_of(
-        target: &SessionTarget,
-        definition: &crate::agent::AgentDefinition,
-    ) -> anyhow::Result<()> {
-        let resolved =
-            SessionStore::new(&session_root()?, &target.cwd).resolve_in_workspace(&target.id)?;
-        agent_identity::validate(&resolved.path, definition)
     }
 
     /// Lists `listing`'s sessions in workspace `cwd`, newest first.

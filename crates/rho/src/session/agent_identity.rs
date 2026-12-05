@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     index,
     layout::{set_private_file_permissions, timestamp},
-    persistence::{SessionEntry, SESSION_VERSION},
+    persistence::{session_root, SessionEntry, SessionStore, SESSION_VERSION},
     tree::{NodeId, SessionNode, SessionNodeKind, StoredStateTransition},
     Session, SessionEngine, SessionOrigin, SessionTarget,
 };
@@ -66,19 +66,29 @@ impl SavedAgent {
     }
 }
 
-/// Whether `definition` is the agent the session file at `path` was saved
-/// as.
-pub(super) fn validate(
-    path: &Path,
-    definition: &crate::agent::AgentDefinition,
-) -> anyhow::Result<()> {
-    let selected_id = definition.id.as_str();
-    let Some((id, fingerprint)) = read_agent_identity(path)? else {
-        anyhow::bail!(
-            "cannot resume this session as agent '{selected_id}': the session has no stored agent definition identity"
-        );
-    };
-    SavedAgent { id, fingerprint }.validate(definition)
+/// The agent identity the session file at `path` stores, which a resume as
+/// `selected`, when named, needs.
+fn saved_identity(path: &Path, selected: Option<&str>) -> anyhow::Result<SavedAgent> {
+    match read_agent_identity(path)? {
+        Some((id, fingerprint)) => Ok(SavedAgent { id, fingerprint }),
+        None => match selected {
+            Some(selected) => anyhow::bail!(
+                "cannot resume this session as agent '{selected}': the session has no stored agent definition identity"
+            ),
+            None => anyhow::bail!("the session has no stored agent definition identity"),
+        },
+    }
+}
+
+/// Whether a launch that named `definition` may resume the session at
+/// `path`: the session was saved as that agent, under its current text, or,
+/// when `definition` is a built-in, a retired text of it, which the daemon
+/// reopens it under (see `AgentCatalog::find_saved`).
+fn validate_launch(path: &Path, definition: &crate::agent::AgentDefinition) -> anyhow::Result<()> {
+    let saved = saved_identity(path, Some(definition.id.as_str()))?;
+    let reopens_under =
+        crate::agent::retired_text_of(definition, &saved.fingerprint).unwrap_or(definition);
+    saved.validate(reopens_under)
 }
 
 fn read_header(path: &Path) -> anyhow::Result<SessionEntry> {
@@ -204,6 +214,57 @@ pub(super) fn read_delegated_agent_id(path: &Path) -> anyhow::Result<Option<Stri
 }
 
 impl Session {
+    pub(crate) fn stored_agent_identity(&self) -> anyhow::Result<Option<(String, String)>> {
+        read_agent_identity(&self.path)
+    }
+
+    /// The root agent the session reopens under: its own agent, or the
+    /// root `/agent:` rebound it from. `None` for a delegated session
+    /// written before launch identities were saved; an error for a root
+    /// session whose header names no agent.
+    pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
+        read_root_agent(&self.path)
+    }
+
+    /// Rebinds the session to a delegated child agent, only before any
+    /// history has been persisted. An initial snapshot is committed atomically
+    /// with the identity so reload cannot observe half of the child binding.
+    pub(crate) fn rebind_fresh_delegated_agent(
+        &self,
+        agent_id: &str,
+        fingerprint: &str,
+        initial_snapshot: Option<&SessionSnapshot>,
+    ) -> anyhow::Result<()> {
+        self.rewrite_fresh_delegated_identity(agent_id, fingerprint, initial_snapshot)
+    }
+
+    /// The child agent id when the session was rebound as a delegated agent.
+    pub(crate) fn delegated_agent_id(&self) -> anyhow::Result<Option<String>> {
+        read_delegated_agent_id(&self.path)
+    }
+
+    /// The child agent the session was rebound as, with the fingerprint of
+    /// the definition it was bound under; `None` for a root session.
+    pub(crate) fn delegated_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
+        match read_delegated_agent_id(&self.path)? {
+            Some(_) => saved_identity(&self.path, None).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether a launch that named `definition` may resume session
+    /// `target`: it was saved as that agent, under its current text or, for
+    /// a built-in, a retired text of it, which the daemon reopens it under.
+    /// Read without opening the session, which another process may hold.
+    pub(crate) fn validate_launch_agent_of(
+        target: &SessionTarget,
+        definition: &crate::agent::AgentDefinition,
+    ) -> anyhow::Result<()> {
+        let resolved =
+            SessionStore::new(&session_root()?, &target.cwd).resolve_in_workspace(&target.id)?;
+        validate_launch(&resolved.path, definition)
+    }
+
     pub(super) fn rewrite_fresh_delegated_identity(
         &self,
         agent_id: &str,
