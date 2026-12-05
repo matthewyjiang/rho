@@ -131,6 +131,10 @@ pub(crate) enum PeerEvent {
     /// it asked without waiting, which asks `ask` (see
     /// `app::self_questions`). Prompting it opens the question again.
     StoppedAsking { ask: String },
+    /// A session that reports to its starter completed its last turn before
+    /// the daemon last started, and watches `pull_requests`, unmerged, whose
+    /// news no longer wakes it (see `daemon_host::sessions::restart_notice`).
+    Restarted { pull_requests: Vec<String> },
 }
 
 /// How a session that reports to its starter stopped without a report (see
@@ -417,6 +421,28 @@ impl PeerInbox {
             .any(|notice| notice.session == session)
     }
 
+    /// Tells this inbox that session `session`, `name`d, which reports to
+    /// it, watches `pull_requests`, unmerged, whose news no longer wakes it
+    /// since the daemon started; `receipt` runs once it is delivered.
+    /// Whether it was told: not when a notice of the session waits, which
+    /// tells more of it (see [`Self::queue`]).
+    pub(crate) fn tell_restarted(
+        &self,
+        session: &str,
+        name: Option<String>,
+        pull_requests: Vec<String>,
+        receipt: Receipt,
+    ) -> bool {
+        self.queue(
+            PeerNotice {
+                session: session.to_owned(),
+                name,
+                event: PeerEvent::Restarted { pull_requests },
+            },
+            Some(receipt),
+        )
+    }
+
     /// Tells this inbox's session that it holds question `request` of
     /// session `session`, `name`d, which asks `ask`: passed up to it as
     /// `passed_up` says, if it was, else asked of it as the session's
@@ -445,11 +471,22 @@ impl PeerInbox {
 
     /// Queues `notice`, replacing the one of its session that waits, but
     /// for a report, which no later notice replaces, with `receipt`, if
-    /// any. A replaced notice's receipt runs with the rest: what it told
-    /// is no longer owed once its replacement is delivered.
-    fn queue(&self, notice: PeerNotice, receipt: Option<Receipt>) {
+    /// any; whether it queued it. A replaced notice's receipt runs with the
+    /// rest: what it told is no longer owed once its replacement is
+    /// delivered. A notice that a daemon restarted queues only when none of
+    /// its session waits, which would tell more of the session.
+    fn queue(&self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
         {
             let mut state = self.state();
+            let yields = matches!(notice.event, PeerEvent::Restarted { .. });
+            if yields
+                && state
+                    .notices
+                    .iter()
+                    .any(|queued| queued.session == notice.session)
+            {
+                return false;
+            }
             state
                 .notices
                 .retain(|queued| queued.session != notice.session || queued.is_report());
@@ -457,6 +494,7 @@ impl PeerInbox {
             state.receipts.0.extend(receipt);
         }
         self.shared.arrived.notify_waiters();
+        true
     }
 }
 
@@ -610,7 +648,7 @@ impl PeerNotice {
     fn reading(&self) -> Reading {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
-        use PeerEvent::{StoppedAsking, TurnEnded, Unreported, WaitingForInput};
+        use PeerEvent::{Restarted, StoppedAsking, TurnEnded, Unreported, WaitingForInput};
         match &self.event {
             WaitingForInput {
                 request,
@@ -739,6 +777,17 @@ impl PeerNotice {
                 tone: Warning,
                 outcome: Outcome::Unreported,
             },
+            Restarted { pull_requests } => Reading {
+                state: "completed",
+                said: format!(
+                    ", but the rho daemon restarted since, so it no longer hears of the unmerged \
+                     pull requests it watches ({}) until it is prompted",
+                    pull_requests.join(", ")
+                ),
+                label: "Daemon restarted",
+                tone: Warning,
+                outcome: Outcome::Interrupted,
+            },
         }
     }
 
@@ -764,7 +813,8 @@ impl PeerNotice {
             | PeerEvent::WaitingForInput {
                 passed_up: None, ..
             }
-            | PeerEvent::StoppedAsking { .. } => None,
+            | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Restarted { .. } => None,
         }
     }
 
@@ -781,7 +831,8 @@ impl PeerNotice {
                 passed_up: None, ..
             }
             | PeerEvent::Unreported { .. }
-            | PeerEvent::StoppedAsking { .. } => &self.session,
+            | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::Restarted { .. } => &self.session,
         }
     }
 

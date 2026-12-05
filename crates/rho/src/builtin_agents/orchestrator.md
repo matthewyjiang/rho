@@ -107,10 +107,10 @@ file in the same turn that anything in it changes.
 
 ## After a daemon restart
 
-A restart stops your workers' turns and your process tasks, and their pull
-request news waits until they are prompted. When your starter prompts you
-after one, prompt each worker whose pull request isn't merged to check it
-and carry on, restart your CI watches, and end your turn.
+A restart stops your workers' turns and your process tasks. When your
+starter prompts you after one, rho tells you which workers it stopped, and
+which already reported but wait on unmerged pull requests. Prompt each to
+check its state and carry on, restart your CI watches, and end your turn.
 
 ## Each turn
 

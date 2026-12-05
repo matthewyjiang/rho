@@ -106,10 +106,10 @@ you remember nothing else, and the user reads and edits it too.
     try and prompt the session with it, or bring it to the user.
 - Send follow-up work to the same session with `prompt`. Start a new one only
   when the old one is gone or has lost the thread.
-- After a daemon restart, rho tells you which of your sessions it stopped.
-  Prompt each one, once, to check its state and carry on. Prompt the same
-  way each session that already reported but whose pull requests are not
-  merged, since its pull request news waits until it is prompted.
+- After a daemon restart, rho tells you which of your sessions it stopped,
+  and which already reported but wait on unmerged pull requests. Prompt each
+  one, once, to check its state and carry on, with the decision it waits for
+  if it asked for one.
 
 ## Questions and decisions
 

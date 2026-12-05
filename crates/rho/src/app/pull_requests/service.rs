@@ -581,6 +581,23 @@ impl PullRequests {
             .is_some_and(|entry| entry.record.watching().next().is_some())
     }
 
+    /// The URLs of the pull requests `session` watches that no read has
+    /// found merged or closed, in the order they were linked.
+    pub(crate) fn watched_unmerged(&self, session: &SessionId) -> Vec<String> {
+        self.0
+            .state()
+            .sessions
+            .get(session)
+            .map(|entry| {
+                let watched = entry.record.watching().map(|(link, _)| link);
+                watched
+                    .filter(|link| link.awaits_merge())
+                    .map(|link| link.url.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether `session` has news no turn has taken.
     pub(crate) fn has_news(&self, session: &SessionId) -> bool {
         self.0

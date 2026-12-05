@@ -873,7 +873,7 @@ pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQues
 #[path = "registry_starter.rs"]
 mod starter;
 pub(in crate::app::daemon_host) use starter::{
-    Delivered, OwedWord, Owing, StarterNotice, UntoldEnd, Word, WordChange,
+    Delivered, OwedWord, Owing, Reporter, StarterNotice, UntoldEnd, Word, WordChange,
 };
 
 #[cfg(test)]

@@ -8,6 +8,8 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::app::peer_sessions::Stop;
@@ -104,7 +106,63 @@ pub(in crate::app::daemon_host) struct StoppedWord {
     pub(in crate::app::daemon_host) stop: Stop,
 }
 
+/// A session that reports to its starter, as its job last recorded (see
+/// [`JobRegistry::reporters`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) struct Reporter {
+    pub(in crate::app::daemon_host) starter: rho_sdk::SessionId,
+    pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
+    pub(in crate::app::daemon_host) title: Option<String>,
+}
+
 impl JobRegistry {
+    /// Records that job `id`'s session, as it just opened, reports to
+    /// `starter`, or to nobody.
+    pub(in crate::app::daemon_host) fn set_reports_to(
+        &self,
+        id: &JobId,
+        starter: Option<&rho_sdk::SessionId>,
+    ) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.reports_to.as_ref() != starter {
+            record.reports_to = starter.cloned();
+            persist(&self.store, record);
+        }
+    }
+
+    /// Every session that reports to its starter and whose last turn
+    /// completed, as the latest job of its turns recorded them. One whose
+    /// last turn ended otherwise was told so.
+    pub(in crate::app::daemon_host) fn reporters(&self) -> Vec<Reporter> {
+        let jobs = self.lock();
+        let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
+        for record in jobs.values() {
+            let JobSubject::Session { session } = &record.subject else {
+                continue;
+            };
+            let later = latest
+                .get(session)
+                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
+            if later {
+                latest.insert(session, record);
+            }
+        }
+        latest
+            .into_iter()
+            .filter(|(_, record)| matches!(record.state, JobState::Ended(TurnEnd::Completed)))
+            .filter_map(|(session, record)| {
+                Some(Reporter {
+                    starter: record.reports_to.clone()?,
+                    session: session.clone(),
+                    title: record.title.clone(),
+                })
+            })
+            .collect()
+    }
+
     /// Records that job `id`'s turn `turn` owes session `starter` the notice
     /// of its end, as the `sessions` call that started it asked (see
     /// `sessions/peer_wake.rs`). Does nothing once another turn started.

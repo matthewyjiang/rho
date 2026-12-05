@@ -11,6 +11,8 @@ pub(super) struct JobOpening {
     pub(super) agent: JobAgent,
     /// The title it opens with, its saved one, if it has one.
     pub(super) title: Option<String>,
+    /// The session it reports to, if it reports to its starter.
+    pub(super) reports_to: Option<SessionId>,
 }
 
 /// How a session's turns are recorded once it is added.
@@ -39,12 +41,17 @@ impl SessionJobRecord {
         session: &SessionId,
         opening: JobOpening,
     ) -> Result<(), RpcError> {
-        let JobOpening { agent, title } = opening;
+        let JobOpening {
+            agent,
+            title,
+            reports_to,
+        } = opening;
         match (self, jobs.session_job(session)) {
             (Self::Register(record), SessionJob::New) => {
                 let record = JobRecord {
                     agent: Some(agent),
                     title,
+                    reports_to,
                     ..record
                 };
                 jobs.register(record).map_err(|error| match error {
@@ -62,6 +69,7 @@ impl SessionJobRecord {
                 // same.
                 jobs.set_grant(&record.id, record.grant);
                 jobs.set_agent(&record.id, agent);
+                jobs.set_reports_to(&record.id, reports_to.as_ref());
                 if let Some(title) = title {
                     jobs.set_title(&record.id, &title);
                 }

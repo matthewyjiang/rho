@@ -230,6 +230,7 @@ impl DaemonHost {
         let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);
+        sessions.note_restart_notices();
         let logins = Arc::new(Logins::new());
         let upgrades = Arc::new(Upgrades::default());
         let daemon = Daemon {
