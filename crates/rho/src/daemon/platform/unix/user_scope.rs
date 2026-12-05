@@ -14,9 +14,9 @@
 //! not exist, as on macOS, nothing is moved.
 
 use std::{
-    io::{self, Write},
+    io,
     path::Path,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use super::service::run_manager_command;
@@ -47,8 +47,7 @@ const MOVE_POLL_INTERVAL: Duration = Duration::from_millis(1);
 /// manager's. Blocks until systemd moved it, up to [`SCOPE_CALL_TIMEOUT`]
 /// plus [`MOVE_TIMEOUT`]. A daemon whose move is not confirmed keeps
 /// running, likely where it started, as it did before; why goes to the
-/// daemon's log, which a client that logs nothing itself, such as `rho acp`
-/// under an editor host, still leaves behind.
+/// daemon's log ([`super::process::warn_in_daemon_log`]).
 ///
 /// `pid` must be a child this process has not reaped yet, so no other
 /// process can have taken the pid by the time systemd moves it.
@@ -66,22 +65,13 @@ pub(super) fn leave_caller_unit(pid: u32, paths: &DaemonPaths) {
         tracing::debug!(%unit, slice, "moved the rho daemon into a scope of its own");
         return;
     };
-    let warning = format!(
-        "could not confirm the rho daemon (pid {pid}) moved into {unit} in {slice}; \
-         stopping the systemd unit of the client that started it may stop it: {error}"
+    super::process::warn_in_daemon_log(
+        paths,
+        &format!(
+            "could not confirm the rho daemon (pid {pid}) moved into {unit} in {slice}; \
+             stopping the systemd unit of the client that started it may stop it: {error}"
+        ),
     );
-    tracing::warn!("{warning}");
-    let line = format!(
-        "{}  WARN {}: {warning}\n",
-        humantime::format_rfc3339_micros(SystemTime::now()),
-        module_path!()
-    );
-    if let Err(error) = paths
-        .open_log_file()
-        .and_then(|mut log| log.write_all(line.as_bytes()))
-    {
-        tracing::warn!(%error, log_file = %paths.log_file.display(), "could not write to the rho daemon log");
-    }
 }
 
 /// The path of the cgroup v2 hierarchy in the contents of a

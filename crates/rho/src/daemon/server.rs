@@ -165,6 +165,7 @@ fn publish(
             protocol: PROTOCOL_VERSION,
             started_at,
             socket: paths.socket.clone(),
+            session: platform::login_session(),
         },
     )?;
     tracing::info!(

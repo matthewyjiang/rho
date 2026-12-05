@@ -1,8 +1,9 @@
 //! The doctor rows about the rho daemon itself (#1674): whether one runs and
 //! matches this `rho`, whether its socket is private, whether the documented
 //! always-on service is installed, and how the daemon's environment differs
-//! from this shell's. `daemon_observe` observes each from outside, never
-//! starting a daemon; the credential store row is in `daemon_store`.
+//! from this shell's, or on macOS whether it runs in the user's GUI login.
+//! `daemon_observe` observes each from outside, never starting a daemon; the
+//! credential store row is in `daemon_store`.
 
 use rho_protocol::{ProtocolVersion, RestartCost, VersionFix, VersionMismatch};
 
@@ -106,6 +107,17 @@ pub(crate) enum DaemonEnvironment {
         acts: Vec<String>,
         machine: Vec<String>,
     },
+    /// The daemon runs outside the user's GUI login (macOS), as one started
+    /// from an ssh login does, so its processes cannot use the login
+    /// keychain. `restart_moves_it` when a daemon started from this shell
+    /// would run in the GUI login, so `rho daemon restart` moves it; nobody
+    /// is logged in at the screen otherwise.
+    OutsideGuiLogin {
+        restart_moves_it: bool,
+    },
+    /// The daemon runs in the user's GUI login (macOS), which does not show
+    /// its environment.
+    InGuiLogin,
     /// The daemon's environment cannot be read. The text says why.
     Unknown(String),
 }
@@ -298,6 +310,20 @@ pub(crate) fn environment_check(environment: &DaemonEnvironment) -> DoctorCheck 
             DoctorStatus::Info,
             "daemon not running".into(),
             "a daemon this shell starts takes its network and daemon settings from here",
+        ),
+        DaemonEnvironment::OutsideGuiLogin { restart_moves_it } => row(
+            DoctorStatus::Warn,
+            "outside your GUI login".into(),
+            if *restart_moves_it {
+                "its processes cannot use the login keychain (gh, 1Password's SSH agent); run `rho daemon restart` to move it into your GUI login"
+            } else {
+                "its processes cannot use the login keychain (gh, 1Password's SSH agent); log in at the Mac's screen, then run `rho daemon restart`"
+            },
+        ),
+        DaemonEnvironment::InGuiLogin => row(
+            DoctorStatus::Ok,
+            "in your GUI login".into(),
+            "its processes can use the login keychain; macOS does not show its variables, so `rho daemon stop` and a client run from this shell give it this shell's",
         ),
         DaemonEnvironment::Unknown(reason) => row(
             DoctorStatus::Info,

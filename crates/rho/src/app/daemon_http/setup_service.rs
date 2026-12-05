@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use rho_protocol::BridgeUrl;
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::{ServiceFiles, ServiceManager};
+use crate::daemon::{xml_escape, ServiceFiles, ServiceManager};
 
 /// What every file setup writes says first, so setup and remove tell it
 /// from a service saved by hand, which they leave alone.
@@ -274,21 +274,6 @@ fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<
         xml_escape(utf8(log)?)
     );
     Ok(plist)
-}
-
-fn xml_escape(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&apos;"),
-            c => escaped.push(c),
-        }
-    }
-    escaped
 }
 
 fn utf8(path: &Path) -> anyhow::Result<&str> {

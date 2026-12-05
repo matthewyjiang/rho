@@ -34,25 +34,35 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
         }
         ServiceManager::Launchd => {
             let target = format!("{}/{unit}", launchd_domain());
-            run_manager_command("launchctl", &["bootout", &target])?;
-            // `bootout` returns before launchd has torn the agent down; until
-            // then its port is taken and `bootstrap` fails ("5: Input/output
-            // error"). `print` fails once the agent is gone.
-            wait_until_gone(
-                || run_manager_command("launchctl", &["print", &target]).is_err(),
-                BOOTOUT_TIMEOUT,
-                BOOTOUT_POLL_INTERVAL,
-            )
-            .map_err(|waited| {
-                io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "launchd still had {target} after BOOTOUT_TIMEOUT ({BOOTOUT_TIMEOUT:?}; waited {waited:?})"
-                    ),
-                )
-            })
+            bootout(&target, &|args| run_manager_command("launchctl", args))
         }
     }
+}
+
+/// Has launchd stop and unload the agent `target` (`<domain>/<label>`),
+/// asking it through `launchctl`, which runs one `launchctl` command.
+/// Returns once launchd has let go of it.
+pub(super) fn bootout(
+    target: &str,
+    launchctl: &dyn Fn(&[&str]) -> io::Result<()>,
+) -> io::Result<()> {
+    launchctl(&["bootout", target])?;
+    // `bootout` returns before launchd has torn the agent down; until then
+    // its port is taken and `bootstrap` fails ("5: Input/output error").
+    // `print` fails once the agent is gone.
+    wait_until_gone(
+        || launchctl(&["print", target]).is_err(),
+        BOOTOUT_TIMEOUT,
+        BOOTOUT_POLL_INTERVAL,
+    )
+    .map_err(|waited| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "launchd still had {target} after BOOTOUT_TIMEOUT ({BOOTOUT_TIMEOUT:?}; waited {waited:?})"
+            ),
+        )
+    })
 }
 
 /// Polls `gone` every `interval` until it holds, or fails with how long it
@@ -134,8 +144,8 @@ pub(crate) fn keep_user_services_running() -> io::Result<bool> {
     Ok(false)
 }
 
-/// The launchd domain of this user's agents.
-fn launchd_domain() -> String {
+/// The launchd domain of this user's agents, their GUI login's.
+pub(super) fn launchd_domain() -> String {
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     format!("gui/{}", unsafe { libc::geteuid() })
 }

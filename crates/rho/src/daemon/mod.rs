@@ -27,6 +27,7 @@ mod client;
 mod executable;
 mod executable_copy;
 mod lock;
+mod login_session;
 mod paths;
 mod platform;
 mod server;
@@ -46,9 +47,11 @@ pub(crate) use lock::{
     acquire as acquire_lock, holder as lock_holder, terminate_recorded_daemon, wait_until_released,
     DaemonLock, LockHolder,
 };
+pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
+pub(crate) use platform::session_of_new_daemon;
 pub(crate) use platform::Stream as RawStream;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]
@@ -68,7 +71,7 @@ pub(crate) use server::{bind, rebind, take_handoff, Served};
 // Lingering, for `rho daemon bridge setup`, which installs a service.
 #[cfg(unix)]
 pub(crate) use platform::keep_user_services_running;
-pub(crate) use service::{find_services, ServiceFiles, ServiceManager};
+pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager};
 #[cfg(test)]
 pub(crate) use service::{
     DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, LAUNCHD_LABEL, SYSTEMD_UNIT,

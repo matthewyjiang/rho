@@ -630,7 +630,10 @@ async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<
 /// one when none runs. So is a restarted daemon older than this `rho`, or
 /// of another build: its executable is not the one this `rho` was
 /// installed as, as when an installer switched a symlink to a new version's
-/// directory, or a rebuilt `rho` sits at another path.
+/// directory, or a rebuilt `rho` sits at another path. So is a daemon
+/// outside the user's GUI login, as one started from an ssh login on macOS,
+/// when one started now would run in it: a restart in place keeps the
+/// daemon's login session.
 async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
     let daemon::Connection {
         client,
@@ -656,6 +659,16 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         }
         Err(error) => return Err(error.into()),
     };
+    if daemon::restart_moves_into_gui(paths, hello.daemon.pid) {
+        drop((client, notifications));
+        stop(paths, AfterStop::Replacement).await?;
+        let started = connect().await?;
+        println!(
+            "rho daemon restarted in your GUI login (pid {})",
+            started.hello.daemon.pid
+        );
+        return Ok(());
+    }
     client
         .request::<methods::Restart>(&RestartParams {})
         .await?;

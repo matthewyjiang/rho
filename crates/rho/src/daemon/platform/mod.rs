@@ -11,6 +11,7 @@
 //! | Local endpoints | [`LocalListener`], [`LocalConnected`], [`connect_local`] |
 //! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
+//! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
 //! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`]; on Unix `start_service`, `reload_services`, `keep_user_services_running` |
@@ -29,9 +30,14 @@
 //!   client that started it and its terminal and, where the platform can
 //!   move it, the service manager's unit the client runs in (a unit of the
 //!   user's systemd manager on Linux); one it cannot move stays in that
-//!   unit. [`request_stop`] reaches a daemon
+//!   unit; on macOS, a client outside the user's GUI login starts it in that
+//!   login while the user has one. [`request_stop`] reaches a daemon
 //!   that cannot take a protocol request, and that daemon hears it from
 //!   [`StopRequests`] and shuts down as gracefully as on `rho/daemon/stop`.
+//! - **Login session.** [`login_session`] names the login session this
+//!   process runs in where the OS has more than one kind (macOS), and
+//!   [`session_of_new_daemon`] the one a daemon started from here would run
+//!   in; both are `None` elsewhere.
 //! - **Restart.** [`relaunch`] replaces a daemon that stopped serving with a
 //!   new run of its executable. A platform that can keep the lock and the
 //!   listener across the restart passes them as a handoff token, which the
@@ -65,8 +71,9 @@ use windows as imp;
 
 pub(crate) use imp::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
-    prepare_private_dir, release_freed_memory, stderr_is_journal_stream, sync_dir, DaemonPathError,
-    FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    login_session, prepare_private_dir, release_freed_memory, session_of_new_daemon,
+    stderr_is_journal_stream, sync_dir, DaemonPathError, FileIdentity, LocalConnected,
+    LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

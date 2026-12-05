@@ -167,6 +167,7 @@ async fn a_client_on_another_socket_is_told_where_the_daemon_listens() {
             protocol: rho_protocol::PROTOCOL_VERSION,
             started_at: 0,
             socket: elsewhere.clone(),
+            session: None,
         },
     )
     .unwrap();
@@ -218,6 +219,7 @@ impl RefusingDaemon {
                 protocol: refusals[0].daemon,
                 started_at: 0,
                 socket: paths.socket.clone(),
+                session: None,
             },
         )
         .unwrap();

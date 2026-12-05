@@ -31,7 +31,9 @@ pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identit
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
-pub(crate) use process::{stderr_is_journal_stream, StopRequests};
+pub(crate) use process::{
+    login_session, session_of_new_daemon, stderr_is_journal_stream, StopRequests,
+};
 pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
 pub(in crate::daemon) use service::stop_service;

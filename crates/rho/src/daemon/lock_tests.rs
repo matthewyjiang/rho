@@ -24,6 +24,7 @@ fn second_acquire_names_the_running_daemon_until_the_first_releases() {
         protocol: PROTOCOL_VERSION,
         started_at: 1,
         socket: paths.socket.clone(),
+        session: None,
     };
     write_record(&paths, &record).unwrap();
 

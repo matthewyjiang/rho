@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     os::windows::{io::AsRawHandle, process::CommandExt},
-    process::{Child, Command},
+    process::Command,
 };
 
 use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 };
 
 use super::pipe::{self, Opened, PipeServer};
-use crate::daemon::paths::DaemonPaths;
+use crate::daemon::{login_session::LoginSession, paths::DaemonPaths};
 
 /// Where the daemon's files are, who it runs as, and its locale. `RHO_HOME`
 /// is not here: the spawner pins it to the resolved home.
@@ -84,7 +84,7 @@ pub(in crate::daemon) fn is_variable(name: &str, listed: &str) -> bool {
 pub(in crate::daemon) fn spawn_detached(
     command: &mut Command,
     paths: &DaemonPaths,
-) -> io::Result<Child> {
+) -> io::Result<()> {
     for stream in [
         io::stdin().as_raw_handle(),
         io::stdout().as_raw_handle(),
@@ -105,7 +105,18 @@ pub(in crate::daemon) fn spawn_detached(
         // hold for its whole life (it could not be renamed or removed). It
         // opens each session in that session's own workspace.
         .current_dir(&paths.home);
-    command.spawn()
+    // A process that exits leaves nothing to reap on Windows.
+    command.spawn().map(drop)
+}
+
+/// Windows has one kind of login session.
+pub(crate) fn login_session() -> Option<LoginSession> {
+    None
+}
+
+/// Windows has one kind of login session.
+pub(crate) fn session_of_new_daemon() -> Option<LoginSession> {
+    None
 }
 
 /// The pipe a daemon is asked to stop through: any connection to it is the

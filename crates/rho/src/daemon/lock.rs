@@ -22,6 +22,7 @@ use rho_protocol::ProtocolVersion;
 use serde::{Deserialize, Serialize};
 
 use super::{
+    login_session::LoginSession,
     paths::DaemonPaths,
     platform::{self, DaemonPathError},
 };
@@ -43,6 +44,11 @@ pub(crate) struct DaemonRecord {
     /// Unix time, in seconds, when the daemon started.
     pub(crate) started_at: u64,
     pub(crate) socket: PathBuf,
+    /// The login session the daemon runs in, where the platform has more
+    /// than one kind (macOS). `rho doctor` reads it, as the daemon's
+    /// clients never need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<LoginSession>,
 }
 
 #[derive(Debug, thiserror::Error)]
