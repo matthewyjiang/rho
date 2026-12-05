@@ -202,87 +202,8 @@ fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
     }
 }
 
-/// What sessions created under each `lead.md` text stored, oldest first:
-/// the retired texts, then the current one.
-const LEAD_TEXTS: [(&str, &str); 5] = [
-    (
-        "retired/lead-826672ac0",
-        "9abb9f30946253662549ec9ef87e25fa9fa619592b0ff88468556479c47f9123",
-    ),
-    (
-        "retired/lead-65596cb67",
-        "05a9635c9b46db947e424c092ad9494a9adc80846a4b98ccbf6697a95b53e995",
-    ),
-    (
-        "retired/lead-7a00817fb",
-        "4fc590067ae8f7d4f413d12401876fdce269b87f54844fbae182dd3ee505751d",
-    ),
-    (
-        "retired/lead-c52a70562",
-        "99513a7ae6985121f361c3dc366b7d419265d308bfd2dab25e4a61383a5ed0c2",
-    ),
-    (
-        "lead",
-        "3ca32d9ba5a104a3f239b87b97b77a0a0c2f3a9de4141c08ec565b0858f70732",
-    ),
-];
-
-// Covers: a session saved as the built-in lead finds the text it was created
-// under by the fingerprint it stored, current or retired; one whose
-// fingerprint no text has finds the current text, which the identity check
-// then refuses; and a user's own `lead.md` is another agent, whose sessions
-// never reopen under the built-in's texts. The values are what sessions
-// stored (the current one: every lead session on the author's machine), so
-// editing `lead.md` without retiring its text, editing a retired file, or
-// changing the fingerprint encoding fails here first.
-// Owner: agent catalog (retired built-ins).
 #[test]
-fn a_saved_fingerprint_finds_the_builtin_text_it_was_created_under() {
-    let root = tempfile::tempdir().unwrap();
-    let builtin = AgentCatalog::discover_with_home(root.path(), None).unwrap();
-    let overridden = tempfile::tempdir().unwrap();
-    let agents = overridden.path().join(".agents/agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(
-        agents.join("lead.md"),
-        "---\ndescription: mine\n---\nLead my way.\n",
-    )
-    .unwrap();
-    let user = AgentCatalog::discover_with_home(overridden.path(), None).unwrap();
-    let found = |catalog: &AgentCatalog, fingerprint: &str| {
-        catalog
-            .find_saved(LEAD_AGENT_ID, fingerprint)
-            .unwrap()
-            .fingerprint
-            .to_string()
-    };
-    let (current, mine) = (LEAD_TEXTS[4].1, found(&user, "unknown"));
-    let unknown = "f".repeat(64);
-
-    let actual: Vec<(&str, String, String)> = LEAD_TEXTS
-        .iter()
-        .map(|(text, fingerprint)| {
-            (
-                *text,
-                found(&builtin, fingerprint),
-                found(&user, fingerprint),
-            )
-        })
-        .chain([("unknown", found(&builtin, &unknown), found(&user, &unknown))])
-        .collect();
-    let expected: Vec<(&str, String, String)> = LEAD_TEXTS
-        .iter()
-        .map(|(text, fingerprint)| (*text, (*fingerprint).to_owned(), mine.clone()))
-        .chain([("unknown", current.to_owned(), mine.clone())])
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "before changing a built-in's text, move the old file to builtin_agents/retired/"
-    );
-}
-
-#[test]
-fn real_definition_change_still_rejects_resume() {
+fn a_changed_definition_matches_no_stored_fingerprint() {
     let original = parse_definition(
         Path::new("worker.md"),
         "worker",

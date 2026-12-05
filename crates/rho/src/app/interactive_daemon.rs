@@ -228,7 +228,7 @@ async fn new_options(
 }
 
 /// Resuming `session`. It runs as the agent it was saved as, so `--agent`
-/// may only name that one, unchanged since.
+/// may only name that one.
 fn resumed(
     session: crate::session::SessionTarget,
     agent: &Option<String>,

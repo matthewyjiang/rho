@@ -78,21 +78,14 @@ impl SessionStorage {
     pub(crate) fn deferred(
         cwd: PathBuf,
         id: String,
-        agent_id: String,
-        fingerprint: String,
+        agent: crate::session::SavedAgent,
         provenance: SessionProvenance,
     ) -> Self {
         let file_cwd = cwd.clone();
         Self::unsaved(
             cwd,
             Box::new(move || {
-                StoredSession::create_with_id(
-                    &file_cwd,
-                    &id,
-                    &agent_id,
-                    &fingerprint,
-                    provenance.clone(),
-                )
+                StoredSession::create_with_id(&file_cwd, &id, &agent, provenance.clone())
             }),
         )
     }

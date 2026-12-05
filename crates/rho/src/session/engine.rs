@@ -133,7 +133,7 @@ impl Session {
         session.append_session_metadata(
             id.to_owned(),
             created_at,
-            Some(agent),
+            Some(&super::SavedAgent::named(agent.0, agent.1)),
             provenance,
             Some(engine),
         )?;
@@ -165,7 +165,7 @@ impl Session {
         session.append_session_metadata(
             id.to_owned(),
             created_at,
-            Some(agent),
+            Some(&super::SavedAgent::named(agent.0, agent.1)),
             provenance,
             Some(&engine),
         )?;

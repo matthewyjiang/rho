@@ -157,7 +157,9 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
     }
 }
 
-// Covers: resume must use frozen launch choices while current policy can only narrow them.
+// Covers: resume must use frozen launch choices while current policy can only narrow them,
+// and the session it saves names the plan's fingerprint, which reopening the node
+// requires (`NodeSession::find`), not its stand-in definition's.
 // Owner: frozen workflow agent binding.
 #[test]
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
@@ -217,6 +219,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         bound.rho_capabilities(),
         Some(&capability_set(&["read_file", "write"]))
     );
+    assert_eq!(bound.saved().fingerprint, frozen.fingerprint);
 }
 
 // Covers: a frozen Bypass ceiling plus current Auto narrows to Auto and

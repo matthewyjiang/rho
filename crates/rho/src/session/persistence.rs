@@ -262,6 +262,12 @@ pub(super) enum SessionEntry {
         agent_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent_fingerprint: Option<String>,
+        /// The instructions of the agent `agent_id` names, as the session
+        /// was created or rebound with, which it keeps when that agent's
+        /// definition changes; `None` in a file written before they were
+        /// kept, or one an external runtime's agent runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_prompt: Option<crate::agent::PromptPolicy>,
         #[serde(default, skip_serializing_if = "SessionAgentRole::is_root")]
         agent_role: SessionAgentRole,
         /// The root agent a `Delegated` session was rebound from, whose
@@ -417,7 +423,7 @@ impl Session {
         &self,
         id: String,
         created_at: u64,
-        agent: Option<(&str, &str)>,
+        agent: Option<&SavedAgent>,
         provenance: SessionProvenance,
         engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
@@ -426,8 +432,9 @@ impl Session {
             id,
             timestamp: created_at.to_string(),
             cwd: self.cwd.clone(),
-            agent_id: agent.map(|(id, _)| id.to_string()),
-            agent_fingerprint: agent.map(|(_, fingerprint)| fingerprint.to_string()),
+            agent_id: agent.map(|agent| agent.id.clone()),
+            agent_fingerprint: agent.map(|agent| agent.fingerprint.clone()),
+            agent_prompt: agent.and_then(|agent| agent.prompt.clone()),
             agent_role: SessionAgentRole::Root,
             launch_agent: None,
             origin: Some(provenance.origin),
@@ -435,7 +442,8 @@ impl Session {
             started_by: provenance.started_by.clone(),
             engine: engine.cloned(),
         })?;
-        let _ = index::record_created(self, created_at, agent.map(|(id, _)| id), provenance);
+        let id = agent.map(|agent| agent.id.as_str());
+        let _ = index::record_created(self, created_at, id, provenance);
         Ok(())
     }
 
@@ -698,6 +706,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
         cwd: cwd.to_path_buf(),
         agent_id: None,
         agent_fingerprint: None,
+        agent_prompt: None,
         agent_role: SessionAgentRole::Root,
         launch_agent: None,
         origin: None,

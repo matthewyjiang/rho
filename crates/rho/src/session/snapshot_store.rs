@@ -394,6 +394,17 @@ impl Session {
         self.snapshot_from_state(state, provider, prompt_cache_key, Some(fork))
     }
 
+    /// The system prompt the session's conversation opens with, as last
+    /// saved; `None` for one that has none, or none saved yet.
+    pub(crate) fn stored_system_prompt(&self) -> anyhow::Result<Option<String>> {
+        Ok(
+            match self.active_persisted_state()?.model.into_iter().next() {
+                Some(Message::System(text)) => Some(text),
+                _ => None,
+            },
+        )
+    }
+
     fn active_persisted_state(&self) -> anyhow::Result<PersistedSessionState> {
         self.with_session_tree(|tree| match tree.active_leaf_id() {
             Some(id) => tree.state_for(id),

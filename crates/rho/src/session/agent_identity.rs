@@ -11,6 +11,8 @@ use std::{
 use rho_sdk::SessionSnapshot;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{AgentDefinition, PromptPolicy};
+
 use super::{
     index,
     layout::{set_private_file_permissions, timestamp},
@@ -37,32 +39,61 @@ impl SessionAgentRole {
     }
 }
 
-/// An agent definition a session header names: its id and the fingerprint
-/// of the definition the session was created or rebound under.
+/// An agent definition a session header names: its id, the fingerprint of
+/// the definition the session was created or rebound under, and that
+/// definition's instructions, which the session keeps. A session that
+/// starts from a reopened one, as a fork, saves the fingerprint of what it
+/// runs, the current definition with the kept instructions, which no file
+/// may have; only a workflow node's reopen compares it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SavedAgent {
     pub(crate) id: String,
     pub(crate) fingerprint: String,
+    /// `None` in a file written before instructions were kept, or for an
+    /// agent an external runtime runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<PromptPolicy>,
 }
 
 impl SavedAgent {
-    /// Refuses to resume as `definition` unless it is this agent with a
-    /// fingerprint it accepts: the current one or an exact legacy v1 one.
-    pub(crate) fn validate(
-        &self,
-        definition: &crate::agent::AgentDefinition,
-    ) -> anyhow::Result<()> {
+    /// An identity that keeps no instructions: an agent an external runtime
+    /// runs, which keeps its own.
+    pub(crate) fn named(id: &str, fingerprint: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            fingerprint: fingerprint.to_owned(),
+            prompt: None,
+        }
+    }
+
+    /// Refuses to resume as `definition` unless it is this agent: a session
+    /// never reopens as another agent, with that agent's tools (#1661).
+    pub(crate) fn validate(&self, definition: &AgentDefinition) -> anyhow::Result<()> {
         let selected_id = definition.id.as_str();
         anyhow::ensure!(
             self.id == selected_id,
             "cannot resume session created by agent '{}' as selected agent '{selected_id}'",
             self.id
         );
-        anyhow::ensure!(
-            definition.accepts_stored_fingerprint(&self.fingerprint),
-            "cannot resume agent '{selected_id}': its definition changed since the session was created"
-        );
         Ok(())
+    }
+}
+
+/// The root agent a session reopens under, as its header names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SavedRoot {
+    /// The session's own agent, whose instructions its prompt renders.
+    Own(SavedAgent),
+    /// The root a session `/agent:` rebound was rebound from, which only
+    /// caps its child's tools; the child's instructions are the session's.
+    LaunchedFrom(SavedAgent),
+}
+
+impl SavedRoot {
+    pub(crate) fn agent(&self) -> &SavedAgent {
+        match self {
+            Self::Own(agent) | Self::LaunchedFrom(agent) => agent,
+        }
     }
 }
 
@@ -70,7 +101,7 @@ impl SavedAgent {
 /// `selected`, when named, needs.
 fn saved_identity(path: &Path, selected: Option<&str>) -> anyhow::Result<SavedAgent> {
     match read_agent_identity(path)? {
-        Some((id, fingerprint)) => Ok(SavedAgent { id, fingerprint }),
+        Some(saved) => Ok(saved),
         None => match selected {
             Some(selected) => anyhow::bail!(
                 "cannot resume this session as agent '{selected}': the session has no stored agent definition identity"
@@ -81,14 +112,9 @@ fn saved_identity(path: &Path, selected: Option<&str>) -> anyhow::Result<SavedAg
 }
 
 /// Whether a launch that named `definition` may resume the session at
-/// `path`: the session was saved as that agent, under its current text, or,
-/// when `definition` is a built-in, a retired text of it, which the daemon
-/// reopens it under (see `AgentCatalog::find_saved`).
-fn validate_launch(path: &Path, definition: &crate::agent::AgentDefinition) -> anyhow::Result<()> {
-    let saved = saved_identity(path, Some(definition.id.as_str()))?;
-    let reopens_under =
-        crate::agent::retired_text_of(definition, &saved.fingerprint).unwrap_or(definition);
-    saved.validate(reopens_under)
+/// `path`: the session was saved as that agent.
+fn validate_launch(path: &Path, definition: &AgentDefinition) -> anyhow::Result<()> {
+    saved_identity(path, Some(definition.id.as_str()))?.validate(definition)
 }
 
 fn read_header(path: &Path) -> anyhow::Result<SessionEntry> {
@@ -101,13 +127,18 @@ fn read_header(path: &Path) -> anyhow::Result<SessionEntry> {
     Ok(serde_json::from_str(&line)?)
 }
 
-pub(super) fn read_agent_identity(path: &Path) -> anyhow::Result<Option<(String, String)>> {
+pub(super) fn read_agent_identity(path: &Path) -> anyhow::Result<Option<SavedAgent>> {
     match read_header(path)? {
         SessionEntry::Session {
             agent_id: Some(id),
             agent_fingerprint: Some(fingerprint),
+            agent_prompt: prompt,
             ..
-        } => Ok(Some((id, fingerprint))),
+        } => Ok(Some(SavedAgent {
+            id,
+            fingerprint,
+            prompt,
+        })),
         SessionEntry::Session { .. } => Ok(None),
         _ => anyhow::bail!("session file does not start with session metadata"),
     }
@@ -117,19 +148,24 @@ pub(super) fn read_agent_identity(path: &Path) -> anyhow::Result<Option<(String,
 /// session `/agent:` rebound was rebound from. `None` for a delegated
 /// session written before launch identities were saved; an error for a root
 /// session whose header names no agent.
-pub(super) fn read_root_agent(path: &Path) -> anyhow::Result<Option<SavedAgent>> {
+pub(super) fn read_root_agent(path: &Path) -> anyhow::Result<Option<SavedRoot>> {
     match read_header(path)? {
         SessionEntry::Session {
             agent_role: SessionAgentRole::Delegated,
             launch_agent,
             ..
-        } => Ok(launch_agent),
+        } => Ok(launch_agent.map(SavedRoot::LaunchedFrom)),
         SessionEntry::Session {
             agent_role: SessionAgentRole::Root,
             agent_id: Some(id),
             agent_fingerprint: Some(fingerprint),
+            agent_prompt: prompt,
             ..
-        } => Ok(Some(SavedAgent { id, fingerprint })),
+        } => Ok(Some(SavedRoot::Own(SavedAgent {
+            id,
+            fingerprint,
+            prompt,
+        }))),
         SessionEntry::Session { .. } => {
             anyhow::bail!("the session has no saved agent to reopen it as")
         }
@@ -214,7 +250,7 @@ pub(super) fn read_delegated_agent_id(path: &Path) -> anyhow::Result<Option<Stri
 }
 
 impl Session {
-    pub(crate) fn stored_agent_identity(&self) -> anyhow::Result<Option<(String, String)>> {
+    pub(crate) fn stored_agent_identity(&self) -> anyhow::Result<Option<SavedAgent>> {
         read_agent_identity(&self.path)
     }
 
@@ -222,7 +258,7 @@ impl Session {
     /// root `/agent:` rebound it from. `None` for a delegated session
     /// written before launch identities were saved; an error for a root
     /// session whose header names no agent.
-    pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
+    pub(crate) fn root_agent(&self) -> anyhow::Result<Option<SavedRoot>> {
         read_root_agent(&self.path)
     }
 
@@ -231,11 +267,10 @@ impl Session {
     /// with the identity so reload cannot observe half of the child binding.
     pub(crate) fn rebind_fresh_delegated_agent(
         &self,
-        agent_id: &str,
-        fingerprint: &str,
+        agent: &SavedAgent,
         initial_snapshot: Option<&SessionSnapshot>,
     ) -> anyhow::Result<()> {
-        self.rewrite_fresh_delegated_identity(agent_id, fingerprint, initial_snapshot)
+        self.rewrite_fresh_delegated_identity(agent, initial_snapshot)
     }
 
     /// The child agent id when the session was rebound as a delegated agent.
@@ -243,8 +278,9 @@ impl Session {
         read_delegated_agent_id(&self.path)
     }
 
-    /// The child agent the session was rebound as, with the fingerprint of
-    /// the definition it was bound under; `None` for a root session.
+    /// The child agent the session was rebound as, with the fingerprint and
+    /// instructions of the definition it was bound under; `None` for a root
+    /// session.
     pub(crate) fn delegated_agent(&self) -> anyhow::Result<Option<SavedAgent>> {
         match read_delegated_agent_id(&self.path)? {
             Some(_) => saved_identity(&self.path, None).map(Some),
@@ -253,12 +289,11 @@ impl Session {
     }
 
     /// Whether a launch that named `definition` may resume session
-    /// `target`: it was saved as that agent, under its current text or, for
-    /// a built-in, a retired text of it, which the daemon reopens it under.
-    /// Read without opening the session, which another process may hold.
+    /// `target`: it was saved as that agent. Read without opening the
+    /// session, which another process may hold.
     pub(crate) fn validate_launch_agent_of(
         target: &SessionTarget,
-        definition: &crate::agent::AgentDefinition,
+        definition: &AgentDefinition,
     ) -> anyhow::Result<()> {
         let resolved =
             SessionStore::new(&session_root()?, &target.cwd).resolve_in_workspace(&target.id)?;
@@ -267,8 +302,7 @@ impl Session {
 
     pub(super) fn rewrite_fresh_delegated_identity(
         &self,
-        agent_id: &str,
-        fingerprint: &str,
+        agent: &SavedAgent,
         initial_snapshot: Option<&SessionSnapshot>,
     ) -> anyhow::Result<()> {
         if let Some(snapshot) = initial_snapshot {
@@ -296,6 +330,7 @@ impl Session {
             version,
             agent_id: stored_id,
             agent_fingerprint,
+            agent_prompt,
             agent_role,
             launch_agent,
             ..
@@ -307,13 +342,20 @@ impl Session {
         // again and cap the child at its tools. A header already delegated
         // keeps the launch identity it has.
         if agent_role.is_root() {
-            *launch_agent = stored_id
-                .take()
-                .zip(agent_fingerprint.take())
-                .map(|(id, fingerprint)| SavedAgent { id, fingerprint });
+            let prompt = agent_prompt.take();
+            *launch_agent =
+                stored_id
+                    .take()
+                    .zip(agent_fingerprint.take())
+                    .map(|(id, fingerprint)| SavedAgent {
+                        id,
+                        fingerprint,
+                        prompt,
+                    });
         }
-        *stored_id = Some(agent_id.to_owned());
-        *agent_fingerprint = Some(fingerprint.to_owned());
+        *stored_id = Some(agent.id.clone());
+        *agent_fingerprint = Some(agent.fingerprint.clone());
+        *agent_prompt = agent.prompt.clone();
         *agent_role = SessionAgentRole::Delegated;
         if initial_snapshot.is_some() {
             // A header-only file has no history to migrate, so its new root

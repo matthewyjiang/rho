@@ -17,6 +17,7 @@ use crate::{
     agent::{AgentCatalog, AgentDefinition},
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent, ModelOverride},
+        agent_reopen::{reopened, Instructions},
         session_assembly::BuiltSession,
         tools_prompt::ToolSourceLoad,
     },
@@ -277,11 +278,7 @@ impl SessionRuntime {
         // An ephemeral session has no file to record the rebind on.
         let rebound = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.rebind_fresh_delegated_agent(
-                    bound.id().as_str(),
-                    &bound.fingerprint().to_string(),
-                    initial_snapshot.as_ref(),
-                )
+                stored.rebind_fresh_delegated_agent(&bound.saved(), initial_snapshot.as_ref())
             })
         });
         if let Err(error) = rebound {
@@ -304,9 +301,10 @@ impl SessionRuntime {
 
 /// The agent and config a loaded session runs with. Roots run as
 /// `launch_agent`; a session `/agent:` rebound is marked delegated, so it
-/// binds as that child again, capped at `launch_agent`'s tools, and must
-/// match its saved definition. A changed or missing definition fails the
-/// load rather than widening the child to the root's tools. The host picks
+/// binds as that child again, capped at `launch_agent`'s tools, with the
+/// child's current definition and the instructions it was rebound with (see
+/// `agent_reopen::reopened`). A missing child fails the load rather than
+/// widening the child to the root's tools. The host picks
 /// `launch_agent`: the daemon binds the root the session was rebound from
 /// (see its `bind_saved_agent`), ACP its process's launch agent. `catalog`
 /// discovers definitions only for delegated sessions, which bind with the
@@ -348,13 +346,12 @@ pub(in crate::app) fn loaded_agent_with(
     let Some(saved) = stored.delegated_agent()? else {
         return Ok((launch_agent.clone(), config));
     };
-    // The definition the child was bound under, current or a retired
-    // built-in text; the identity check refuses any other.
-    let definition = catalog()?
-        .find_saved(&saved.id, &saved.fingerprint)?
-        .definition
-        .clone();
-    saved.validate(&definition)?;
+    // The child's current definition, with the instructions the session
+    // was rebound with.
+    let catalog = catalog()?;
+    let current = &catalog.find(&saved.id)?.definition;
+    let read = || stored.stored_system_prompt();
+    let definition = reopened(&saved, current, Instructions::Rendered(&read))?;
     let stored_id = saved.id;
     let model_override = stored
         .session_metadata(MODEL_OVERRIDE_METADATA)?

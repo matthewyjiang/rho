@@ -94,8 +94,9 @@ fn is_root_session_of(stored: &StoredSession, agent: &BoundAgent) -> anyhow::Res
             stored.delegated_agent_id()?,
             stored.stored_agent_identity()?,
         ) {
-            (None, Some((stored_id, fingerprint))) => {
-                stored_id == agent.id().as_str() && fingerprint == agent.fingerprint().to_string()
+            (None, Some(saved)) => {
+                saved.id == agent.id().as_str()
+                    && saved.fingerprint == agent.fingerprint().to_string()
             }
             (Some(_), _) | (None, None) => false,
         },
@@ -273,8 +274,7 @@ impl SessionRuntime {
             SessionPersistence::Saved => SessionStorage::deferred(
                 cwd.to_path_buf(),
                 id.to_string(),
-                agent.id().to_string(),
-                agent.fingerprint().to_string(),
+                agent.saved(),
                 provenance,
             ),
             SessionPersistence::Ephemeral => SessionStorage::ephemeral(cwd.to_path_buf()),

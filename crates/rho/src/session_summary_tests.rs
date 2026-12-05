@@ -160,6 +160,7 @@ fn v4_tree_session_summary_matches_active_display() {
                 cwd: cwd.path().to_path_buf(),
                 agent_id: None,
                 agent_fingerprint: None,
+                agent_prompt: None,
                 agent_role: crate::session::agent_identity::SessionAgentRole::Root,
                 launch_agent: None,
                 origin: None,

@@ -167,6 +167,18 @@ impl BoundAgent {
         &self.definition
     }
 
+    /// What a session bound as this agent saves of it: its id, its bound
+    /// fingerprint, which a frozen binding takes from the plan rather than
+    /// its stand-in definition (see `NodeSession::find`), and the
+    /// instructions it runs with.
+    pub(crate) fn saved(&self) -> crate::session::SavedAgent {
+        crate::session::SavedAgent {
+            id: self.id().as_str().to_owned(),
+            fingerprint: self.fingerprint.to_string(),
+            prompt: Some(self.definition.prompt.clone()),
+        }
+    }
+
     pub(crate) fn runtime(&self) -> &BoundRuntime {
         &self.runtime
     }

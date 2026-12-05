@@ -426,7 +426,7 @@ pub(crate) async fn assemble_tools_and_prompt(
                 prompt::append_subagents_disabled_instruction(&mut retained);
             }
             if !extra.is_empty() {
-                retained.push_str(&format!("\n\n# Agent instructions\n\n{extra}"));
+                retained.push_str(&prompt::agent_instructions::section(extra));
             }
             if let Some(suffix) = suffix {
                 retained.push_str(&format!("\n\n{suffix}"));

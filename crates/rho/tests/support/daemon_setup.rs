@@ -462,6 +462,138 @@ async fn a_session_runs_as_the_agent_its_client_names() {
     );
 }
 
+/// The system prompt of `request`, a model request the fixture echoed.
+fn system_of(request: &Value) -> String {
+    request["messages"][0]["System"]
+        .as_str()
+        .expect("the request has a system prompt")
+        .to_owned()
+}
+
+// Covers: a session saved as a user's own agent reopens, after the agent's
+// file changed, with the instructions it was created with, while a new
+// session gets the new ones; once the agent is gone, its session is refused
+// rather than reopened as another agent (#1661). A miss runs an old
+// conversation on instructions it was never given, or as the default agent.
+// Owner: daemon session reopening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edited_agents_sessions_reopen_with_their_own_instructions() {
+    let sandbox = Sandbox::new();
+    let archivist = sandbox.isolated.home.join(".agents/agents/archivist.md");
+    std::fs::create_dir_all(archivist.parent().unwrap()).unwrap();
+    std::fs::write(&archivist, ARCHIVIST_AGENT).unwrap();
+    // The fixture answers with the request it got.
+    let client = sandbox
+        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
+        .await;
+    let instructed = |system: String| (system.contains("Archive."), system.contains("Catalog."));
+    let saved = new_session(
+        &sandbox,
+        &client,
+        Some("archivist"),
+        SessionSetup::default(),
+    )
+    .await
+    .unwrap();
+    let opened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 1).await;
+
+    std::fs::write(&archivist, ARCHIVIST_AGENT.replace("Archive.", "Catalog.")).unwrap();
+    let reopened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    let fresh = new_session(
+        &sandbox,
+        &client,
+        Some("archivist"),
+        SessionSetup::default(),
+    )
+    .await
+    .unwrap();
+    let new = system_of(&inspected_request(&sandbox, &client, &fresh).await);
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 2).await;
+    std::fs::remove_file(&archivist).unwrap();
+    let gone = sandbox.prompt(&client, &saved).await;
+
+    assert_eq!(
+        (
+            instructed(opened),
+            instructed(reopened),
+            instructed(new),
+            gone
+        ),
+        (
+            (true, false),
+            (true, false),
+            (false, true),
+            Err(Some(ErrorCode::SessionOpenFailed))
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a lead saved before sessions kept their agent's instructions,
+// under an earlier `lead.md` that rho no longer ships, reopens with that
+// earlier text, read back from its saved prompt, while a new lead gets the
+// current text. A miss refuses old lead sessions, or runs their
+// conversations on instructions they were never given.
+// Owner: daemon session reopening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_saved_under_an_earlier_text_reopens_with_it() {
+    // The last line of the current `lead.md`, and what an earlier text said
+    // in its place: as long, so the prompt's saved byte counts hold.
+    let current = include_str!("../../src/builtin_agents/lead.md")
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap();
+    let earlier: String = current.chars().rev().collect();
+    let sandbox = Sandbox::new();
+    // The fixture answers with the request it got.
+    let client = sandbox
+        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
+        .await;
+    let instructed = |system: String| (system.contains(&earlier), system.contains(current));
+    let saved = new_session(&sandbox, &client, Some("lead"), SessionSetup::default())
+        .await
+        .unwrap();
+    inspected_request(&sandbox, &client, &saved).await;
+    settled_job(&sandbox, &client, &saved).await;
+    sandbox.wait_unloaded(&saved, /*times*/ 1).await;
+    // As an earlier rho saved it: a header that keeps no instructions and
+    // the fingerprint of a text this rho does not have, and a prompt that
+    // holds the earlier text.
+    let file = sandbox.session_dir(&saved).unwrap().join("session.jsonl");
+    let contents = std::fs::read_to_string(&file).unwrap();
+    let (header, rest) = contents.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    assert_eq!(header["agent_id"], "lead");
+    header.as_object_mut().unwrap().remove("agent_prompt");
+    header["agent_fingerprint"] = "f".repeat(64).into();
+    assert!(
+        rest.contains(current),
+        "the saved prompt holds the lead's text"
+    );
+    std::fs::write(
+        &file,
+        format!("{header}\n{}", rest.replace(current, &earlier)),
+    )
+    .unwrap();
+
+    let reopened = system_of(&inspected_request(&sandbox, &client, &saved).await);
+    let fresh = new_session(&sandbox, &client, Some("lead"), SessionSetup::default())
+        .await
+        .unwrap();
+    let new = system_of(&inspected_request(&sandbox, &client, &fresh).await);
+
+    assert_eq!(
+        (instructed(reopened), instructed(new)),
+        ((true, false), (false, true)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: `/agent:<name> <task>` in a daemon session rebinds the fresh
 // session to that agent before its turn: the model gets the agent's
 // instructions, which the default agent's lack, and the task alone, not the
