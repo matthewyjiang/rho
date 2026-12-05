@@ -651,41 +651,40 @@ impl Feed {
         state.title.clone().or_else(|| state.first_message.clone())
     }
 
-    /// The open questions session `holder` holds (see `held_questions`),
-    /// each with what it asks.
-    pub(super) fn held_questions(
-        &self,
-        holder: &wire::SessionId,
-    ) -> Vec<(wire::InputRequestId, String)> {
-        self.state()
-            .inputs
-            .values()
-            .filter(|request| request.held_by.as_ref() == Some(holder))
-            .filter_map(|request| match &request.ask {
-                wire::Ask::Question(question) => {
-                    Some((request.id, super::peer_wake::ask_of(question)))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The session that holds open request `id`, if one does.
     pub(super) fn holder_of(&self, id: wire::InputRequestId) -> Option<wire::SessionId> {
         self.state().inputs.get(&id)?.held_by.clone()
     }
 
-    /// Moves each of the open questions `ids` to `held_by`, a session, or
-    /// the person, telling attached clients.
-    pub(super) fn move_questions(
+    /// Moves each of the questions `ids` that is still open and held by
+    /// `from` to `to`, a session, or the person, telling attached clients
+    /// (see `held_questions`). Returns the questions it moved.
+    pub(super) fn move_held(
         &self,
         ids: &[wire::InputRequestId],
-        held_by: Option<&wire::SessionId>,
-    ) {
-        self.publish(ids.iter().map(|id| wire::SessionEvent::InputHolderChanged {
-            id: *id,
-            held_by: held_by.cloned(),
-        }));
+        from: &wire::SessionId,
+        to: Option<&wire::SessionId>,
+    ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
+        let mut state = self.state();
+        let moved: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                let request = state.inputs.get(id)?;
+                match &request.ask {
+                    wire::Ask::Question(question) if request.held_by.as_ref() == Some(from) => {
+                        Some((*id, question.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (id, _) in &moved {
+            state.push(wire::SessionEvent::InputHolderChanged {
+                id: *id,
+                held_by: to.cloned(),
+            });
+        }
+        moved
     }
 
     /// What `rho/job/list` reports of the session's job from its stream.
@@ -839,8 +838,7 @@ impl FeedState {
             }
             wire::SessionEvent::InputHolderChanged { id, held_by } => {
                 if let Some(request) = self.inputs.get_mut(id) {
-                    request.held_by.clone_from(held_by);
-                    request.told_starter = held_by.is_some();
+                    request.set_held_by(held_by.clone());
                 }
             }
             wire::SessionEvent::InputTimeoutStarted { id, deadline_ms } => {

@@ -49,7 +49,17 @@ impl Sessions {
         };
         let answering = reopen::parse_session(&by)?;
         let allowed = match asking.feed.holder_of(request) {
-            Some(holder) if holder == by => self.jobs.may_act_on_sessions(&answering),
+            // A holder is loaded: one that unloads gives its questions to
+            // the person.
+            Some(holder) if holder == by => {
+                let job = self
+                    .loaded()
+                    .get(&answering)
+                    .map(|loaded| loaded.job.clone());
+                job.map_or(Err(AnswerRefused::NoGrant), |job| {
+                    self.jobs.may_act_on_sessions(&job)
+                })
+            }
             Some(_) | None => self.jobs.may_answer(&asking.job, &answering),
         };
         allowed

@@ -606,8 +606,9 @@ impl LoadedSession {
         // Once the job follows, so a starter that looks once told finds the
         // session waiting.
         if let Some(owed) = told {
+            let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             owed.tell_questions(self.feed.name(), questions);
-            owed.note_told(self);
+            owed.note_told(self, requests);
         }
         drop(owed);
         inputs.send_answers();

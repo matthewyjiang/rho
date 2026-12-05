@@ -16,74 +16,78 @@
 //! - **To the person**, otherwise: the question is theirs, as one never
 //!   told is.
 //!
-//! A question whose notice still waits in the holder's inbox, which no turn
-//! of the holder took, stays with the holder: the turn that takes it moves
-//! it on as it ends. A holder that is gone gives each question it holds to
-//! the person (see
-//! `PeerWake`'s drop). Each move tells the asking session's clients
+//! A question whose session still has a notice waiting in the holder's
+//! inbox, which no turn of the holder took, stays with the holder: the
+//! turn that takes the notice moves it on as it ends. A holder that is gone
+//! gives each question it holds to the person (see `PeerWake`'s drop).
+//! Each move tells the asking session's clients
 //! ([`rho_protocol::SessionEvent::InputHolderChanged`]). A person may
 //! answer a held question first, from the asking session.
+//!
+//! The inbox keeps one notice per session, so of several questions of one
+//! session passed up together the starter's notice names the last; the
+//! starter holds them all, and `sessions wait` lists each.
 
 use std::sync::Arc;
 
-use rho_protocol as wire;
-
-use super::LoadedSession;
+use super::{peer_wake::ask_of, LoadedSession};
+use crate::app::peer_sessions::PassedUp;
 
 impl LoadedSession {
     /// Moves on each open question this session holds, its turn having
     /// ended with `note` as its last answer: up to `starter`, the session
-    /// that started this one while it is loaded, when this session reports
-    /// to it, else to the person. Call as the turn ends.
+    /// it reports to while that session is loaded (see
+    /// `PeerWake::report_target`), when that session may act on sessions,
+    /// else to the person. Call as the turn ends.
     pub(super) fn pass_on_held(&self, note: Option<String>, starter: Option<Arc<LoadedSession>>) {
-        let told = self.peer_wake.take_told();
-        if told.is_empty() {
+        let held = self.peer_wake.take_held();
+        if held.is_empty() {
             return;
         }
-        let up = starter.filter(|starter| {
-            self.peer_wake.reports_to() == Some(&starter.id)
-                && starter.peer_wake.inbox().is_some()
-                && self.jobs.may_act_on_sessions(&starter.id).is_ok()
-        });
-        let passer = wire::SessionId::new(self.id.as_str());
-        for (asking, holder) in told {
-            let questions = asking.feed.held_questions(&holder);
-            if questions.is_empty() {
-                continue;
-            }
+        let up = starter
+            .filter(|starter| self.jobs.may_act_on_sessions(&starter.job).is_ok())
+            .and_then(|starter| {
+                let inbox = starter.peer_wake.inbox()?.clone();
+                Some((starter, inbox))
+            });
+        let holder = self.peer_wake.owner();
+        for (asking, requests) in held {
             // No turn of this session saw it yet.
             if self
                 .peer_wake
                 .inbox()
                 .is_some_and(|inbox| inbox.holds_notice_of(asking.id.as_str()))
             {
-                self.peer_wake.hold_for(&self.id, &asking);
+                self.peer_wake.hold(&asking, requests);
                 continue;
             }
-            let ids: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
-            let Some((starter, inbox)) = up
-                .as_ref()
-                .and_then(|starter| Some((starter, starter.peer_wake.inbox()?)))
-            else {
-                asking.feed.move_questions(&ids, /*held_by*/ None);
+            let Some((starter, inbox)) = &up else {
+                asking.feed.move_held(&requests, holder, /*to*/ None);
                 continue;
             };
-            asking
+            let moved = asking
                 .feed
-                .move_questions(&ids, Some(&wire::SessionId::new(starter.id.as_str())));
-            starter.peer_wake.hold_for(&starter.id, &asking);
-            for (request, ask) in questions {
+                .move_held(&requests, holder, Some(starter.peer_wake.owner()));
+            if moved.is_empty() {
+                continue;
+            }
+            // Told before held, so a turn of the starter that ends between
+            // the two cannot move on a question it was never told of.
+            for (request, question) in &moved {
                 inbox.tell_passed_up(
                     asking.id.as_str(),
                     asking.feed.name(),
-                    request,
-                    ask,
-                    crate::app::peer_sessions::PassedUp {
-                        by: passer.to_string(),
-                        note: note.clone().unwrap_or_default(),
+                    *request,
+                    ask_of(question),
+                    PassedUp {
+                        by: holder.to_string(),
+                        note: note.clone(),
                     },
                 );
             }
+            starter
+                .peer_wake
+                .hold(&asking, moved.into_iter().map(|(request, _)| request));
         }
     }
 }

@@ -122,7 +122,7 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
                 ask,
                 PassedUp {
                     by: "orchestrator".into(),
-                    note: note.into(),
+                    note: Some(note.into()),
                 },
             ),
         }

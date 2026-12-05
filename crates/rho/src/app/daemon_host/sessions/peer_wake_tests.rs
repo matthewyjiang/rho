@@ -539,10 +539,37 @@ async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_per
     prompt(&fixture.sessions, &fixture.starter, /*key*/ None)
         .await
         .expect("the prompt starts a turn");
-    cancel(&fixture.sessions, &fixture.starter).await;
+    // Once the turn took the question's notice, which it then leaves.
+    fixture.shown_then_cancelled(1).await;
 
     assert_eq!(
         (told, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
+    );
+}
+
+// Covers: a question whose notice still waits in its holder's inbox, which
+// no turn of the holder took, stays with the holder as a turn of it ends;
+// once a turn took the notice, the question moves on, here to the person.
+// A miss passes a question on, up or to the person, before its holder ever
+// saw it, as when the holder's turn ends just as the question opens.
+// Owner: daemon question holders.
+#[tokio::test]
+async fn a_holder_keeps_a_question_until_a_turn_of_it_took_its_notice() {
+    let fixture = Fixture::unwatched().await;
+    let (child, _answers) = asking_starter(&fixture).await;
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+    let untaken = listed_holders(&child);
+    fixture.inbox().take();
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+
+    assert_eq!(
+        (untaken, listed_holders(&child)),
         (vec![(Some(starter_id), false)], vec![(None, true)])
     );
 }
@@ -862,7 +889,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
     for (reporting, turns, told, owes_word) in cases {
         let name = format!("{told:?}");
         let report = reporting.then(|| StarterReport::to(rho_sdk::SessionId::new()));
-        let wake = super::PeerWake::new(None, report.clone());
+        let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
         let starter = PeerInbox::default();
         let mut last = None;
         for turn in turns {

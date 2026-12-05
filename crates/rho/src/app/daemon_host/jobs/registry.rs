@@ -496,30 +496,18 @@ impl JobRegistry {
             .and_then(|parent| jobs.get(parent))
             .filter(|parent| parent.subject.session() == Some(by))
             .ok_or(AnswerRefused::NotStarter)?;
-        match runs_under(&jobs, &starter.id).map(|(_, grant)| grant.scope.access) {
-            Some(Access::Write) => Ok(()),
-            Some(Access::Read) => Err(AnswerRefused::ReadOnly),
-            None => Err(AnswerRefused::NoGrant),
-        }
+        acts_on_sessions(&jobs, &starter.id)
     }
 
-    /// Whether session `by` may act on sessions, as answering a question
-    /// passed up to it takes (see `sessions/held_questions.rs`): the grant
-    /// its latest session job runs under has write access.
+    /// Refuses unless the grant job `job` runs under ([`Self::runs_under`])
+    /// may act on sessions, as a session holding a question passed up to
+    /// it takes to answer it or to be passed it (see
+    /// `sessions/held_questions.rs`).
     pub(in crate::app::daemon_host) fn may_act_on_sessions(
         &self,
-        by: &rho_sdk::SessionId,
+        job: &JobId,
     ) -> Result<(), AnswerRefused> {
-        let jobs = self.lock();
-        let latest = jobs
-            .values()
-            .filter(|record| matches!(&record.subject, JobSubject::Session { session } if session == by))
-            .max_by_key(|record| (record.created_at, &record.id))
-            .ok_or(AnswerRefused::NoGrant)?;
-        match latest.grant.scope.access {
-            Access::Write => Ok(()),
-            Access::Read => Err(AnswerRefused::ReadOnly),
-        }
+        acts_on_sessions(&self.lock(), job)
     }
 
     /// The latest subagent run, a workflow node's included, that wrote
@@ -840,6 +828,16 @@ fn persist(store: &JobStore, record: &JobRecord) {
     }
     if let Err(error) = store.write(record) {
         tracing::error!(job = %record.id, state = %record.state, %error, "could not write job record");
+    }
+}
+
+/// Refuses unless the grant job `job` runs under, in `jobs`, may act on
+/// sessions. Only the grant's access counts, not the workspaces it reaches.
+fn acts_on_sessions(jobs: &BTreeMap<JobId, JobRecord>, job: &JobId) -> Result<(), AnswerRefused> {
+    match runs_under(jobs, job).map(|(_, grant)| grant.scope.access) {
+        Some(Access::Write) => Ok(()),
+        Some(Access::Read) => Err(AnswerRefused::ReadOnly),
+        None => Err(AnswerRefused::NoGrant),
     }
 }
 

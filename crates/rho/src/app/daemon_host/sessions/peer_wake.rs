@@ -77,6 +77,8 @@ use crate::app::{
 
 /// A loaded session's part in telling sessions of the turns they started.
 pub(super) struct PeerWake {
+    /// The session this is part of, as the questions it holds name it.
+    owner: wire::SessionId,
     /// Where notices of the turns this session starts arrive, when its
     /// client asked for daemon turns.
     inbox: Option<PeerInbox>,
@@ -84,16 +86,22 @@ pub(super) struct PeerWake {
     /// for a session that reports to its starter, what it owes its starter
     /// between turns, once a turn ended without a report.
     owed: Mutex<Option<Owed>>,
-    /// The sessions whose questions this one was given since its last turn
-    /// ended: by sessions it started, or passed up to it (see
-    /// `held_questions`), and the session id it holds them under.
-    told: Mutex<Vec<(Weak<LoadedSession>, wire::SessionId)>>,
+    /// The questions this session was given since its last turn ended, by
+    /// sessions it started or passed up to it (see `held_questions`).
+    held: Mutex<Vec<Held>>,
     /// Where the session's turns mark their reports, when it reports to the
     /// session that started it.
     report: Option<StarterReport>,
     /// Whether the session reported since its starter last prompted it, so
     /// a turn that then answers without a report owes it nothing more.
     reported: Mutex<bool>,
+}
+
+/// Questions of the session `asking` that a session holds (see
+/// [`PeerWake::hold`]).
+pub(super) struct Held {
+    pub(super) asking: Weak<LoadedSession>,
+    pub(super) requests: Vec<wire::InputRequestId>,
 }
 
 /// A notice the session owes, and the session it goes to (see
@@ -141,75 +149,97 @@ impl Owed {
         }
     }
 
-    /// Notes that `asking` told the starter of a question, which moves on
-    /// once a turn of the starter ends (see `held_questions`).
-    pub(super) fn note_told(&self, asking: &Arc<LoadedSession>) {
+    /// Notes that `asking` told the starter of its questions `requests`,
+    /// which move on once a turn of the starter ends (see
+    /// `held_questions`).
+    pub(super) fn note_told(
+        &self,
+        asking: &Arc<LoadedSession>,
+        requests: impl IntoIterator<Item = wire::InputRequestId>,
+    ) {
         if let Some(starter) = self.session.upgrade() {
-            starter.peer_wake.hold_for(&starter.id, asking);
+            starter.peer_wake.hold(asking, requests);
         }
-    }
-
-    /// The session the notice goes to, while it is loaded.
-    pub(super) fn starter_session(&self) -> Option<Arc<LoadedSession>> {
-        self.session.upgrade()
     }
 }
 
 impl PeerWake {
-    pub(super) fn of(runtime: &SessionRuntime) -> Self {
+    /// The part of session `owner`, whose runtime is `runtime`.
+    pub(super) fn of(owner: &SessionId, runtime: &SessionRuntime) -> Self {
         Self::new(
+            owner,
             runtime.peer_sessions().cloned(),
             runtime.starter_report().cloned(),
         )
     }
 
-    /// For a session that hears of the turns it starts in `inbox`, when the
-    /// daemon wakes it for them, and whose turns mark their reports in
-    /// `report`, when it reports to its starter; its turns tell the session
-    /// that started them either way.
-    pub(super) fn new(inbox: Option<PeerInbox>, report: Option<StarterReport>) -> Self {
+    /// For session `owner`, which hears of the turns it starts in `inbox`,
+    /// when the daemon wakes it for them, and whose turns mark their
+    /// reports in `report`, when it reports to its starter; its turns tell
+    /// the session that started them either way.
+    pub(super) fn new(
+        owner: &SessionId,
+        inbox: Option<PeerInbox>,
+        report: Option<StarterReport>,
+    ) -> Self {
         Self {
+            owner: wire::SessionId::new(owner.as_str()),
             inbox,
             owed: Mutex::new(None),
-            told: Mutex::new(Vec::new()),
+            held: Mutex::new(Vec::new()),
             report,
             reported: Mutex::new(false),
         }
     }
 
-    fn told(&self) -> MutexGuard<'_, Vec<(Weak<LoadedSession>, wire::SessionId)>> {
-        // Only ever pushed to or taken whole.
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The session this is part of, as the questions it holds name it.
+    pub(super) fn owner(&self) -> &wire::SessionId {
+        &self.owner
     }
 
-    /// Notes that this session, `holder`, holds a question of `asking`.
-    pub(super) fn hold_for(&self, holder: &SessionId, asking: &Arc<LoadedSession>) {
-        let mut told = self.told();
-        if !told
-            .iter()
-            .any(|(told, _)| told.ptr_eq(&Arc::downgrade(asking)))
-        {
-            told.push((
-                Arc::downgrade(asking),
-                wire::SessionId::new(holder.as_str()),
-            ));
-        }
+    fn held(&self) -> MutexGuard<'_, Vec<Held>> {
+        // Only ever pushed to, extended, or taken whole.
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The sessions whose questions this one holds, still loaded, and the
-    /// id it holds them under, which it holds no more of: a turn of this
-    /// session ended (see `held_questions`).
-    pub(super) fn take_told(&self) -> Vec<(Arc<LoadedSession>, wire::SessionId)> {
-        std::mem::take(&mut *self.told())
+    /// Notes that this session holds the questions `requests` of `asking`.
+    pub(super) fn hold(
+        &self,
+        asking: &Arc<LoadedSession>,
+        requests: impl IntoIterator<Item = wire::InputRequestId>,
+    ) {
+        let mut held = self.held();
+        let asking = Arc::downgrade(asking);
+        let at = match held.iter().position(|held| held.asking.ptr_eq(&asking)) {
+            Some(at) => at,
+            None => {
+                held.push(Held {
+                    asking,
+                    requests: Vec::new(),
+                });
+                held.len() - 1
+            }
+        };
+        held[at].requests.extend(requests);
+    }
+
+    /// The questions this session holds, of sessions still loaded, which
+    /// it holds no more of: a turn of this session ended (see
+    /// `held_questions`).
+    pub(super) fn take_held(&self) -> Vec<(Arc<LoadedSession>, Vec<wire::InputRequestId>)> {
+        std::mem::take(&mut *self.held())
             .into_iter()
-            .filter_map(|(asking, holder)| Some((asking.upgrade()?, holder)))
+            .filter_map(|held| Some((held.asking.upgrade()?, held.requests)))
             .collect()
     }
 
-    /// Where the session reports, when it reports to the session that
-    /// started it.
-    pub(super) fn reports_to(&self) -> Option<&SessionId> {
-        self.report.as_ref().map(StarterReport::starter)
+    /// The session that started this one, while it is loaded and this
+    /// session reports to it and owes it word: where the questions it
+    /// leaves unanswered go up (see `held_questions`). Read it before the
+    /// turn's end takes what the turn owes.
+    pub(super) fn report_target(&self) -> Option<Arc<LoadedSession>> {
+        self.report.as_ref()?;
+        self.owed().as_ref()?.session.upgrade()
     }
 
     pub(super) fn inbox(&self) -> Option<&PeerInbox> {
@@ -315,14 +345,8 @@ impl Drop for PeerWake {
     /// A holder that is gone answers nothing: each question it holds is the
     /// person's.
     fn drop(&mut self) {
-        for (asking, holder) in self.take_told() {
-            let ids: Vec<_> = asking
-                .feed
-                .held_questions(&holder)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-            asking.feed.move_questions(&ids, /*held_by*/ None);
+        for (asking, requests) in self.take_held() {
+            asking.feed.move_held(&requests, &self.owner, /*to*/ None);
         }
     }
 }
@@ -504,8 +528,7 @@ pub(super) fn mark_told(
     for event in events {
         if let wire::SessionEvent::InputRequested { request } = event {
             if told.iter().any(|(id, _)| *id == request.id) {
-                request.told_starter = true;
-                request.held_by = Some(wire::SessionId::new(starter.as_str()));
+                request.set_held_by(Some(wire::SessionId::new(starter.as_str())));
             }
         }
     }

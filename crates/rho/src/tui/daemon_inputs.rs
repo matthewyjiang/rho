@@ -108,8 +108,7 @@ impl OpenInputs {
         held_by: Option<SessionId>,
     ) -> Option<DaemonView> {
         let request = self.open.iter_mut().find(|open| open.id == id)?;
-        request.told_starter = held_by.is_some();
-        request.held_by.clone_from(&held_by);
+        request.set_held_by(held_by.clone());
         (!self.replaying).then_some(DaemonView::InputHolderChanged { id, held_by })
     }
 

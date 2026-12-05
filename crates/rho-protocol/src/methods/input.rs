@@ -122,6 +122,16 @@ impl InputRequest {
     pub fn for_person(&self) -> bool {
         self.held_by.is_none() && !self.told_starter
     }
+
+    /// Moves the question to `held_by`, a session, or the person, keeping
+    /// [`Self::told_starter`] in step for clients that predate
+    /// [`Self::held_by`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by
+    pub fn set_held_by(&mut self, held_by: Option<SessionId>) {
+        self.told_starter = held_by.is_some();
+        self.held_by = held_by;
+    }
 }
 
 /// Who waits on an input request, which says what ends it unanswered.

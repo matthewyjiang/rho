@@ -161,8 +161,7 @@ impl App {
             .iter_mut()
             .find(|request| request.id == id)
         {
-            request.told_starter = held_by.is_some();
-            request.held_by.clone_from(&held_by);
+            request.set_held_by(held_by.clone());
         }
         if self
             .daemon_answers
@@ -396,7 +395,7 @@ impl App {
                     .open_daemon_questionnaire(form, request.timeout.as_ref(), attention)
                     .await
                     .map(Reply::Questions);
-                if attention == Attention::Session {
+                if reply.is_ok() && attention == Attention::Session {
                     self.set_status(asking_session(request.held_by.as_ref()));
                 }
                 reply
@@ -440,7 +439,9 @@ impl App {
 
     /// Asks the user for the open question its starter was given once `jobs`
     /// list it as theirs again: a turn of the starter ended without
-    /// answering it, or the starter is gone. No event says so.
+    /// answering it, or the starter is gone. The fallback for a daemon
+    /// without [`rho_protocol::DaemonFeature::HeldQuestions`], which tells
+    /// no event when that happens (see [`Self::daemon_input_holder_changed`]).
     pub(super) async fn ask_for_returned_question(&mut self, jobs: &[JobSummary]) {
         let (Some(shown), Some(session)) =
             (&self.daemon_answers.shown, self.info.session.daemon.id())
@@ -501,6 +502,7 @@ fn remaining_until(deadline_ms: u64) -> Duration {
         });
     Duration::from_millis(deadline_ms.saturating_sub(now_ms))
 }
+
 /// The status line of a question a session holds, `holder`, or, from a
 /// daemon that names none, the session that started this one.
 fn asking_session(holder: Option<&SessionId>) -> String {

@@ -101,8 +101,9 @@ pub(crate) struct PeerNotice {
 pub(crate) struct PassedUp {
     /// The session that held it.
     pub(crate) by: String,
-    /// That session's last answer: what it makes of the question.
-    pub(crate) note: String,
+    /// That session's last answer, if its turn answered: what it makes of
+    /// the question.
+    pub(crate) note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -617,7 +618,7 @@ impl PeerNotice {
             PeerEvent::WaitingForInput {
                 passed_up: Some(passed),
                 ..
-            } => Some(passed.note.as_str()).filter(|text| !text.is_empty()),
+            } => passed.note.as_deref().filter(|text| !text.is_empty()),
             PeerEvent::TurnEnded(
                 PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
             )

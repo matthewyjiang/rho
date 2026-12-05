@@ -203,11 +203,8 @@ impl AutomationFixtureProvider {
                         (Ok(call), None) => completed_tool_calls(vec![call]),
                         (_, Some(steps)) => match steps.get(inputs.len() - 1) {
                             Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
-                                let mut calls = serde_json::Value::Array(calls.clone());
-                                fill_notified(&mut calls, text);
-                                let serde_json::Value::Array(calls) = calls else {
-                                    unreachable!("filled in place");
-                                };
+                                let mut calls = calls.clone();
+                                calls.iter_mut().for_each(|call| fill_notified(call, text));
                                 completed_tool_calls(calls)
                             }
                             _ => completed(fixed_response()),

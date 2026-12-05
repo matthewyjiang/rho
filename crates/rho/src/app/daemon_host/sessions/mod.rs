@@ -545,11 +545,7 @@ impl LoadedSession {
         self.report_background();
         // Where the questions this session holds go up, should it report
         // to its starter (see `held_questions`).
-        let up = self
-            .peer_wake
-            .owed()
-            .as_ref()
-            .and_then(peer_wake::Owed::starter_session);
+        let up = self.peer_wake.report_target();
         let note = match &outcome {
             Some(TurnOutcome::Answered { text, .. }) => Some(text.clone()),
             _ => None,
