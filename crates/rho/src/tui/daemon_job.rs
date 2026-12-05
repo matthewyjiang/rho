@@ -57,9 +57,10 @@ pub(super) enum Waits {
     /// A person: its turn's request, or a question one of its subagents
     /// asked it ([`JobSummary::waits_on_person`]).
     Person,
-    /// Only the session that started it, which the daemon gave each of its
-    /// open questions (`told_starter`); a person still may answer.
-    Parent,
+    /// Only sessions, which the daemon gave each of its open questions
+    /// (`held_by`): the session that started it, or one a question was
+    /// passed up to. A person still may answer.
+    Session,
 }
 
 /// Who `job` waits on, if it waits on anyone to answer.
@@ -71,7 +72,7 @@ pub(super) fn waits_on(job: &JobSummary) -> Option<Waits> {
         .as_ref()
         .is_some_and(|live| !live.inputs.is_empty())
     {
-        Some(Waits::Parent)
+        Some(Waits::Session)
     } else {
         None
     }

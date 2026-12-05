@@ -340,8 +340,8 @@ impl JobSummary {
     /// Whether the job waits on a person: an open request of
     /// [`JobLive::inputs`] is theirs ([`InputRequest::for_person`]), or the
     /// job waits for input and lists no request, as from a daemon that
-    /// predates the list. A question the daemon gave the starting session
-    /// ([`InputRequest::told_starter`]) is not.
+    /// predates the list. A question the daemon gave a session
+    /// ([`InputRequest::held_by`]) is not.
     pub fn waits_on_person(&self) -> bool {
         let inputs = self.live.as_ref().map_or(&[][..], |live| &live.inputs);
         inputs.iter().any(InputRequest::for_person)

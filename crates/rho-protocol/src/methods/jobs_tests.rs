@@ -49,6 +49,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         asker: InputAsker::Turn,
         subagent: None,
         told_starter,
+        held_by: None,
     };
     JobSummary {
         id: JobId::new("job-1"),

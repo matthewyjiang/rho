@@ -99,6 +99,7 @@ fn a_requests_subagent_is_optional_on_the_wire() {
         asker,
         subagent,
         told_starter: false,
+        held_by: None,
     };
     let question = serde_json::to_value(Ask::Question(ask(None))).unwrap();
     let cases = [
@@ -128,19 +129,30 @@ fn a_requests_subagent_is_optional_on_the_wire() {
     }
 }
 
-// Covers: a question the daemon gave the starting session says so, and is
-// not a person's; one it did not, as every request from a daemon that
-// predates the field, leaves it out and is.
+// Covers: a question a session holds names it in `held_by`, with
+// `told_starter` set too for clients that predate `held_by`, and is not a
+// person's; one an older daemon gave its starter says only `told_starter`,
+// and is not a person's either; one neither, as every request from a
+// daemon that predates both, leaves both out and is.
 // Owner: protocol input requests
 #[test]
-fn a_question_told_to_its_starter_is_not_a_persons() {
+fn a_question_a_session_holds_is_not_a_persons() {
     let question = serde_json::to_value(Ask::Question(ask(None))).unwrap();
-    for (told_starter, wire) in [
+    let lead = || Some(SessionId::new("lead"));
+    for (held_by, told_starter, wire, for_person) in [
         (
+            lead(),
+            true,
+            json!({"id": 4, "ask": question, "told_starter": true, "held_by": "lead"}),
+            false,
+        ),
+        (
+            None,
             true,
             json!({"id": 4, "ask": question, "told_starter": true}),
+            false,
         ),
-        (false, json!({"id": 4, "ask": question})),
+        (None, false, json!({"id": 4, "ask": question}), true),
     ] {
         let request = InputRequest {
             id: InputRequestId(4),
@@ -150,9 +162,10 @@ fn a_question_told_to_its_starter_is_not_a_persons() {
             asker: InputAsker::Turn,
             subagent: None,
             told_starter,
+            held_by,
         };
         assert_eq!(serde_json::to_value(&request).unwrap(), wire);
         let read = serde_json::from_value::<InputRequest>(wire).unwrap();
-        assert_eq!((read.for_person(), read), (!told_starter, request));
+        assert_eq!((read.for_person(), read), (for_person, request));
     }
 }

@@ -43,8 +43,8 @@ pub(super) struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
     NeedsInput,
-    /// Waits only on the session that started it (see `daemon_job::Waits`).
-    AsksParent,
+    /// Waits only on sessions given its questions (see `daemon_job::Waits`).
+    AsksSession,
     Running,
     Queued,
     Idle,
@@ -55,7 +55,7 @@ impl Status {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::NeedsInput => "needs input",
-            Self::AsksParent => "asks parent",
+            Self::AsksSession => "asks a session",
             Self::Running => "running",
             Self::Queued => "queued",
             Self::Idle => "idle",
@@ -158,7 +158,7 @@ fn row(job: &JobSummary, depth: usize) -> Row {
 fn status(job: &JobSummary) -> Status {
     match waits_on(job) {
         Some(Waits::Person) => return Status::NeedsInput,
-        Some(Waits::Parent) => return Status::AsksParent,
+        Some(Waits::Session) => return Status::AsksSession,
         None => {}
     }
     match job.state {

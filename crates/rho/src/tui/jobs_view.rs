@@ -739,7 +739,7 @@ fn row_line(row: &Row, selected: bool, width: usize) -> Line<'static> {
     };
     let status_style = match row.status {
         Status::NeedsInput => Theme::warning().add_modifier(Modifier::BOLD),
-        Status::Running | Status::AsksParent => Theme::accent(),
+        Status::Running | Status::AsksSession => Theme::accent(),
         Status::Queued | Status::Idle | Status::Ended => Theme::dim(),
     };
     let title_style = if selected {

@@ -141,9 +141,9 @@ pub(super) enum RailState {
     /// Waits on a person: a session's turn's request, or a question one of
     /// its subagents asked.
     NeedsInput,
-    /// A session that waits only on the session that started it, which was
-    /// given its questions; a person may still answer them.
-    AsksParent,
+    /// A session that waits only on sessions it asked, which were given
+    /// its questions; a person may still answer them.
+    AsksSession,
     /// A session between turns: the turn its parent started ended, and it
     /// can be prompted again.
     Idle,
@@ -158,9 +158,11 @@ impl RailState {
     /// lists it while it shows running children only.
     pub(super) fn is_live(self) -> bool {
         match self {
-            Self::Queued | Self::Starting | Self::Working | Self::NeedsInput | Self::AsksParent => {
-                true
-            }
+            Self::Queued
+            | Self::Starting
+            | Self::Working
+            | Self::NeedsInput
+            | Self::AsksSession => true,
             Self::Idle | Self::Done | Self::Failed | Self::Stopped => false,
         }
     }
@@ -173,7 +175,7 @@ impl RailState {
             Self::Starting => "starting",
             Self::Working => activity_label(activity),
             Self::NeedsInput => "needs input",
-            Self::AsksParent => "asks parent",
+            Self::AsksSession => "asks a session",
             Self::Idle => "✓ idle",
             Self::Done => "✓ done",
             Self::Failed => "✗ error",
@@ -604,7 +606,7 @@ fn rail_identity(agent: &AgentRow, row_style: ratatui::style::Style) -> Vec<Span
 
 fn agent_activity(agent: &AgentRow) -> (String, ratatui::style::Style) {
     let style = match agent.state {
-        RailState::Queued | RailState::Starting | RailState::Working | RailState::AsksParent => {
+        RailState::Queued | RailState::Starting | RailState::Working | RailState::AsksSession => {
             Theme::text()
         }
         RailState::NeedsInput => Theme::warning(),

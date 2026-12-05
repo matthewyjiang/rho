@@ -83,7 +83,7 @@ fn started_session(
         RailState::Starting
         | RailState::Working
         | RailState::NeedsInput
-        | RailState::AsksParent
+        | RailState::AsksSession
         | RailState::Idle
         | RailState::Done
         | RailState::Failed
@@ -107,7 +107,7 @@ fn started_session(
 fn state(job: &JobSummary) -> RailState {
     match daemon_job::waits_on(job) {
         Some(Waits::Person) => return RailState::NeedsInput,
-        Some(Waits::Parent) => return RailState::AsksParent,
+        Some(Waits::Session) => return RailState::AsksSession,
         None => {}
     }
     match job.state {

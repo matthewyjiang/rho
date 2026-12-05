@@ -32,8 +32,8 @@ use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
     CompactionStatus, CompactionTrigger, ContentBlock, InputRequest, InputRequestId, JobState,
     LoginId, LoginOutcome, LoginPrompt, MessageId, PlanEntry, PlanStatus, Replay, RetryReason,
-    SessionEvent, SteerId, ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus,
-    TurnId, TurnOutcome,
+    SessionEvent, SessionId, SteerId, ToolCallId as WireCallId, ToolCallUpdate, ToolContent,
+    ToolStatus, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
@@ -224,6 +224,12 @@ pub(super) enum DaemonView {
     },
     /// Input request `id` no longer times out: a client held it.
     InputHeld(InputRequestId),
+    /// Question `id` moved to `held_by`, the session that may answer it
+    /// now, or, `None`, to the person.
+    InputHolderChanged {
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    },
     /// Input request `id`'s queued clock started: the daemon answers it at
     /// `deadline_ms`.
     InputTimeoutStarted {
@@ -574,6 +580,11 @@ impl DaemonEvents {
                 self.inputs.resolved(id, resolution).into_iter().collect()
             }
             SessionEvent::InputHeld { id } => self.inputs.held(id).into_iter().collect(),
+            SessionEvent::InputHolderChanged { id, held_by } => self
+                .inputs
+                .holder_changed(id, held_by)
+                .into_iter()
+                .collect(),
             SessionEvent::InputTimeoutStarted { id, deadline_ms } => self
                 .inputs
                 .timeout_started(id, deadline_ms)

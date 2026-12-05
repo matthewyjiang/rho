@@ -7,7 +7,7 @@ use rho_protocol::{
     AnswerStop, InputRequestId, SessionId,
 };
 
-use super::{PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd};
+use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd};
 use crate::{
     app::{
         boundary_results::BoundaryResults, boundary_sources::Reserved, starter_report::ReportKind,
@@ -76,6 +76,66 @@ fn a_boundary_renders_one_card_per_notice_in_order() {
     );
 }
 
+/// Each excerpt `prompt` quotes: the session it is labelled with, and its
+/// one-line text.
+fn quoted(prompt: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = prompt.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| {
+            let session = line.strip_prefix("session ")?.strip_suffix(':')?;
+            Some((session.to_owned(), (*lines.get(at + 2)?).to_owned()))
+        })
+        .collect()
+}
+
+// Covers: a question passed up quotes the note of the session that passed
+// it, labelled with that session rather than the one asking, while its
+// line still names the one asking; a question its asker told, or one
+// passed up with nothing said, quotes nothing. A miss shows the lead the
+// orchestrator's reading of the question as the worker's own words, or
+// drops it.
+// Owner: started-session notices.
+#[test]
+fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
+    let note = "the brand is the user's call";
+    let cases = [
+        (None, Vec::new()),
+        (Some(""), Vec::new()),
+        (
+            Some(note),
+            vec![("orchestrator".to_owned(), note.to_owned())],
+        ),
+    ];
+    for (passed_note, expected) in cases {
+        let inbox = PeerInbox::default();
+        let (request, ask) = (InputRequestId(0), "Which color?".to_owned());
+        match passed_note {
+            None => inbox
+                .expect_for_tests("worker")
+                .tell_waiting(/*title*/ None, request, ask),
+            Some(note) => inbox.tell_passed_up(
+                "worker",
+                /*name*/ None,
+                request,
+                ask,
+                PassedUp {
+                    by: "orchestrator".into(),
+                    note: Some(note.into()),
+                },
+            ),
+        }
+        let prompt = inbox.take().prompt();
+        let asking = prompt
+            .lines()
+            .filter(|line| line.starts_with("session worker: waiting_for_input"))
+            .count();
+
+        assert_eq!((asking, quoted(&prompt)), (1, expected), "{passed_note:?}");
+    }
+}
+
 // Covers: an answer the model cut off or refused does not read as a
 // success, and a question needs the reader while a finished answer is only
 // notable. A report reads as its kind: only done as a success, and a session
@@ -90,6 +150,7 @@ fn a_notice_reads_as_what_its_session_did() {
     let ask = || PeerEvent::WaitingForInput {
         request: InputRequestId(3),
         ask: "Pick a database".into(),
+        passed_up: None,
     };
     let ended = |stop| PeerEvent::TurnEnded(answered(stop));
     let reported = |stop, kind| {
@@ -214,6 +275,7 @@ fn asking(session: &str, request: u64) -> PeerNotice {
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
             ask: "input".into(),
+            passed_up: None,
         },
     }
 }

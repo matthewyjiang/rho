@@ -529,8 +529,9 @@ impl App {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
             ComposerMode::Questionnaire(questionnaire) => match questionnaire.attention() {
                 Attention::User => Some(UserWait::Questionnaire),
-                // Its starter answers it first: nothing blocks on the user.
-                Attention::Starter => None,
+                // The session holding it answers it first: nothing blocks
+                // on the user.
+                Attention::Session => None,
             },
             ComposerMode::SecretAsk(_) => Some(UserWait::Secret),
             ComposerMode::Input

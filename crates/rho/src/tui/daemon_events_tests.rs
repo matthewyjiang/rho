@@ -6,8 +6,8 @@ use rho_protocol::{
     AnswerStop, ApprovalAsk, ApprovalSource, Ask, Choice, CompactionId, CompactionStatus,
     CompactionTrigger, ContentBlock, InputAnswer, InputRequest, InputRequestId, InputTimeout,
     JobState, MessageId, Operation, PathScope, Question, QuestionAsk, Replay, Resolution,
-    RetryReason, Selection, SessionEvent, SteerId, ToolCallId as WireCallId, ToolCallUpdate,
-    ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
+    RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
+    ToolCallUpdate, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
@@ -845,6 +845,7 @@ fn approval(id: u64) -> InputRequest {
         asker: Default::default(),
         subagent: None,
         told_starter: false,
+        held_by: None,
     }
 }
 
@@ -884,6 +885,7 @@ fn timed_question(id: u64) -> InputRequest {
         asker: Default::default(),
         subagent: None,
         told_starter: false,
+        held_by: None,
     }
 }
 
@@ -910,7 +912,8 @@ fn opened(request: InputRequest) -> DaemonView {
 // answered, the turn withdrew, or the daemon answered at its timeout closes
 // with a notice, one the TUI answered closes silently, and a refused answer
 // shows the request again only while it is still open. A queued timeout
-// whose clock starts reaches the TUI with its deadline.
+// whose clock starts reaches the TUI with its deadline, and a question
+// that moves to another holder shows as that holder's.
 // Owner: tui daemon event mapping
 #[test]
 fn input_requests_show_once_and_close_as_resolved() {
@@ -929,6 +932,15 @@ fn input_requests_show_once_and_close_as_resolved() {
     let started = |id: u64, deadline_ms: u64| SessionEvent::InputTimeoutStarted {
         id: InputRequestId(id),
         deadline_ms,
+    };
+    let held_by = |id: u64, holder: Option<&str>| InputRequest {
+        held_by: holder.map(SessionId::new),
+        told_starter: holder.is_some(),
+        ..timed_question(id)
+    };
+    let moved = |id: u64, holder: Option<&str>| SessionEvent::InputHolderChanged {
+        id: InputRequestId(id),
+        held_by: holder.map(SessionId::new),
     };
     let cases = [
         (
@@ -1003,6 +1015,28 @@ fn input_requests_show_once_and_close_as_resolved() {
                 DaemonView::InputTimeoutStarted {
                     id: InputRequestId(4),
                     deadline_ms: 10,
+                },
+            ],
+        ),
+        (
+            "a question moved during the replay shows as its holder's; one moved live is told",
+            vec![
+                Step::Attached(
+                    vec![held_by(3, Some("orchestrator"))],
+                    JobState::WaitingForInput,
+                ),
+                Step::Event(moved(3, Some("lead"))),
+                Step::ReplayEnded,
+                requested(held_by(4, Some("lead"))),
+                Step::Event(moved(4, None)),
+            ],
+            vec![
+                DaemonView::Turn(TurnState::WaitingForInput),
+                opened(held_by(3, Some("lead"))),
+                opened(held_by(4, Some("lead"))),
+                DaemonView::InputHolderChanged {
+                    id: InputRequestId(4),
+                    held_by: None,
                 },
             ],
         ),

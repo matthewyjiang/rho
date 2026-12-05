@@ -651,13 +651,40 @@ impl Feed {
         state.title.clone().or_else(|| state.first_message.clone())
     }
 
-    /// Gives the person back each open question the session's starter was
-    /// told of: its `told_starter` clears. No event says so; `rho/job/list`
-    /// and a client that attaches later read it.
-    pub(super) fn return_told_questions(&self) {
-        for request in self.state().inputs.values_mut() {
-            request.told_starter = false;
+    /// The session that holds open request `id`, if one does.
+    pub(super) fn holder_of(&self, id: wire::InputRequestId) -> Option<wire::SessionId> {
+        self.state().inputs.get(&id)?.held_by.clone()
+    }
+
+    /// Moves each of the questions `ids` that is still open and held by
+    /// `from` to `to`, a session, or the person, telling attached clients
+    /// (see `held_questions`). Returns the questions it moved.
+    pub(super) fn move_held(
+        &self,
+        ids: &[wire::InputRequestId],
+        from: &wire::SessionId,
+        to: Option<&wire::SessionId>,
+    ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
+        let mut state = self.state();
+        let moved: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                let request = state.inputs.get(id)?;
+                match &request.ask {
+                    wire::Ask::Question(question) if request.held_by.as_ref() == Some(from) => {
+                        Some((*id, question.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (id, _) in &moved {
+            state.push(wire::SessionEvent::InputHolderChanged {
+                id: *id,
+                held_by: to.cloned(),
+            });
         }
+        moved
     }
 
     /// What `rho/job/list` reports of the session's job from its stream.
@@ -807,6 +834,11 @@ impl FeedState {
             wire::SessionEvent::InputHeld { id } => {
                 if let Some(request) = self.inputs.get_mut(id) {
                     request.timeout = None;
+                }
+            }
+            wire::SessionEvent::InputHolderChanged { id, held_by } => {
+                if let Some(request) = self.inputs.get_mut(id) {
+                    request.set_held_by(held_by.clone());
                 }
             }
             wire::SessionEvent::InputTimeoutStarted { id, deadline_ms } => {

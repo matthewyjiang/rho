@@ -77,7 +77,11 @@ enum Mode {
     /// prompt or a later prompt, follow-up or notice alike, with step n's
     /// calls, then the last result; an empty step, or an input past the
     /// script's end, gets the fixed response. A later prompt that is itself
-    /// an array of calls still makes them.
+    /// an array of calls still makes them. In a step's calls, the string
+    /// `$NOTIFIED_SESSION` stands for the first session a session
+    /// notification input names, and `$NOTIFIED_REQUEST` for the first
+    /// input request it names, a number, so a step can act on a session it
+    /// could not know when the script was written.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -199,7 +203,9 @@ impl AutomationFixtureProvider {
                         (Ok(call), None) => completed_tool_calls(vec![call]),
                         (_, Some(steps)) => match steps.get(inputs.len() - 1) {
                             Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
-                                completed_tool_calls(calls.clone())
+                                let mut calls = calls.clone();
+                                calls.iter_mut().for_each(|call| fill_notified(call, text));
+                                completed_tool_calls(calls)
                             }
                             _ => completed(fixed_response()),
                         },
@@ -333,6 +339,35 @@ fn script(inputs: &[&str]) -> Option<Vec<serde_json::Value>> {
     match first.get("script")? {
         serde_json::Value::Array(steps) => Some(steps.clone()),
         _ => panic!("a tool-call fixture script must be an array of steps"),
+    }
+}
+
+/// Replaces the placeholders of [`Mode::ToolCall`]'s scripts in `value`
+/// with what the session notification `input` names.
+fn fill_notified(value: &mut serde_json::Value, input: &str) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) if text == "$NOTIFIED_SESSION" => {
+            let session = input
+                .lines()
+                .find_map(|line| line.strip_prefix("session "))
+                .and_then(|rest| rest.split([' ', ':']).next())
+                .expect("a notification naming a session");
+            *value = Value::String(session.to_owned());
+        }
+        Value::String(text) if text == "$NOTIFIED_REQUEST" => {
+            let request: u64 = input
+                .split_once("input request ")
+                .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse().ok())
+                .expect("a notification naming an input request");
+            *value = Value::from(request);
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_notified(item, input)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| fill_notified(field, input)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 

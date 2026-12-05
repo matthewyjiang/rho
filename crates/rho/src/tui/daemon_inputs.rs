@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution};
+use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution, SessionId};
 
 use super::daemon_events::DaemonView;
 
@@ -99,6 +99,17 @@ impl OpenInputs {
         let request = self.open.iter_mut().find(|open| open.id == id)?;
         request.timeout = None;
         (!self.replaying).then_some(DaemonView::InputHeld(id))
+    }
+
+    /// Question `id` moved to `held_by`, a session, or the person.
+    pub(super) fn holder_changed(
+        &mut self,
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    ) -> Option<DaemonView> {
+        let request = self.open.iter_mut().find(|open| open.id == id)?;
+        request.set_held_by(held_by.clone());
+        (!self.replaying).then_some(DaemonView::InputHolderChanged { id, held_by })
     }
 
     /// Request `id`'s queued clock started: the daemon answers it at

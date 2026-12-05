@@ -152,7 +152,7 @@ impl EngineParts {
             wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
-            peer_wake: PeerWake::of(&runtime),
+            peer_wake: PeerWake::of(runtime.session_id(), &runtime),
             child_questions: ChildQuestions::of(&mut runtime),
             handle: runtime.handle(),
             live,
@@ -179,7 +179,7 @@ impl EngineParts {
             cache_warm: None,
             // Only Rho's loop reports to a starter: the parser refuses
             // `starter_hears: reports` on another runtime.
-            peer_wake: PeerWake::new(peers, /*report*/ None),
+            peer_wake: PeerWake::new(turns.session_id(), peers, /*report*/ None),
             child_questions: turns
                 .served_mut()
                 .and_then(ServedTools::take_child_questions)

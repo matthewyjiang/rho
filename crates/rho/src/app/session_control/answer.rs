@@ -5,9 +5,10 @@
 //! Who answers is the [`Answerer`] the check found. A calling session, as
 //! the native `sessions` tool's is, answers through
 //! `rho/session/answer_question`, naming itself, and the daemon alone
-//! decides whether it may (#1714): it refuses a session that did not start
-//! the asker, or whose grant may not act on sessions, and its refusal is
-//! the call's error. An agent outside any session, as an MCP client of
+//! decides whether it may (#1714): it refuses a session that neither
+//! started the asker nor holds the question, as one passed up to it, or
+//! whose grant may not act on sessions, and its refusal is the call's
+//! error. An agent outside any session, as an MCP client of
 //! `rho mcp serve` is, answers through `rho/session/answer_question_by_agent`
 //! any session its grant may drive, which the check already held it to, as
 //! it does for a prompt or a steer. The daemon checks that the answers fit
@@ -26,7 +27,7 @@ use crate::app::question_choices::choice_value;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Answerer {
     /// The calling session, which the daemon holds to answering only the
-    /// sessions it started.
+    /// sessions it started and the questions passed up to it.
     Session(SessionId),
     /// An agent outside any session, as an MCP client of `rho mcp serve`
     /// is: it answers any session its grant may drive.
@@ -38,7 +39,8 @@ impl Answerer {
     /// else the caller itself. A caller that declares a session depth, as
     /// a nested rho session's MCP client does when it calls `rho mcp
     /// serve`, is refused: a session answers only the sessions it started,
-    /// through the `sessions` tool, which knows it. A session at depth 0,
+    /// and the questions passed up to it, through the `sessions` tool,
+    /// which knows it. A session at depth 0,
     /// one a person opened, declares nothing, so it answers as an outside
     /// agent, as it prompts and steers through `rho mcp serve` with its
     /// own grant. The depth is the caller's word, not a sandbox

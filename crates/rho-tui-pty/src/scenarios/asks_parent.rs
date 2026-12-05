@@ -59,7 +59,8 @@ fn wait_for_users_question(harness: &mut PtyHarness) -> Result<()> {
 }
 
 // Covers: the followed session is woken with a question a session it
-// started asks, told it goes to the user unless it answers this turn; once
+// started asks, told it goes to the user unless it answers this turn (it
+// reports to no session, so the question goes no higher); once
 // that turn ends unanswered the started session's rail row needs input, and
 // following it asks the user, notifying an unfocused terminal.
 // Owner: daemon wake for started sessions, as the TUI shows it.
@@ -82,7 +83,7 @@ pub(super) const STARTED_SESSION_QUESTION_GOES_TO_USER_SCENARIO: Scenario = Scen
         // once, so only the notice is waited for.
         Step::Phase("parent_told"),
         Step::WaitText {
-            text: "it goes to the user",
+            text: "else to the user",
             timeout: STREAM,
         },
         Step::Phase("returned_to_the_user"),

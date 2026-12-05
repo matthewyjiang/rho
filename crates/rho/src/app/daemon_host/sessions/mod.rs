@@ -106,6 +106,7 @@ mod feed;
 mod fork;
 mod grant;
 mod held_context;
+mod held_questions;
 mod history;
 mod hold;
 mod hooks;
@@ -542,6 +543,13 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Where the questions this session holds go up, should it report
+        // to its starter (see `held_questions`).
+        let up = self.peer_wake.report_target();
+        let note = match &outcome {
+            Some(TurnOutcome::Answered { text, .. }) => Some(text.clone()),
+            _ => None,
+        };
         let told = self.peer_wake.ended(&end, outcome.as_ref());
         // Told here, so no later daemon tells the starter again; but for a
         // turn the daemon's end interrupts, as nothing delivers the notice
@@ -577,9 +585,9 @@ impl LoadedSession {
         if let TurnTells::Tell(owed, end) = told {
             owed.tell_ended(self.feed.name(), end);
         }
-        // Whatever this turn left unanswered of the questions the sessions
-        // it started told it of is the person's now.
-        self.peer_wake.return_told();
+        // Whatever this turn left unanswered of the questions it held moves
+        // on.
+        self.pass_on_held(note, up);
         self.report_activity();
     }
 

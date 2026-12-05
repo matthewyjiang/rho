@@ -9,10 +9,6 @@ use super::{
     questionnaire_notice_text, App, ComposerMode, Entry, QuestionAnswerRequest, UserWait,
 };
 
-/// The status while the session that started this one answers the open
-/// questionnaire first.
-const ASKING_STARTER: &str = "asking the session that started this one; you can answer too";
-
 impl App {
     pub(super) fn observe_questionnaire_input(&mut self, event: &crossterm::event::Event) {
         if let Some(questionnaire) = self.questionnaire_mut() {
@@ -305,7 +301,8 @@ impl App {
                 self.set_status(UserWait::Questionnaire.message());
                 self.wait_for_user(UserWait::Questionnaire).await;
             }
-            Attention::Starter => self.set_status(ASKING_STARTER),
+            // Its opener names the session in the status line.
+            Attention::Session => {}
         }
         Ok(())
     }

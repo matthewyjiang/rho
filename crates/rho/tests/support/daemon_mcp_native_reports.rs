@@ -16,6 +16,9 @@ use crate::{
     sessions::settled_job,
 };
 
+#[path = "daemon_mcp_native_held.rs"]
+mod held;
+
 /// A user agent file named `id`, with `front_matter` added to its own.
 fn write_agent(sandbox: &Sandbox, id: &str, front_matter: &str) {
     let agents = sandbox.isolated.home.join(".agents/agents");

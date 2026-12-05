@@ -48,7 +48,8 @@ pub(crate) enum Access {
     /// List, read, and wait for sessions.
     Read,
     /// Also start, prompt, steer, and cancel them, and answer their
-    /// questions: a session's agent only those of sessions it started.
+    /// questions: a session's agent only those of sessions it started, or
+    /// passed up to it.
     Write,
 }
 

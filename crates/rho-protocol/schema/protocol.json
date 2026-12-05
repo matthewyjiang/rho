@@ -3679,6 +3679,11 @@
           "type": "string"
         },
         {
+          "const": "held_questions",
+          "description": "It names the session that holds a question with\n[`super::InputRequest::held_by`], passes a question up from a holder\nthat reports to its starter to that starter, lets the holder answer\nit, and tells each move with\n[`super::SessionEvent::InputHolderChanged`]. An earlier daemon sets\nonly [`super::InputRequest::told_starter`], and tells no event when\na question returns to the person.",
+          "type": "string"
+        },
+        {
           "const": "daemon_update_check",
           "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
           "type": "string"
@@ -7408,6 +7413,17 @@
           "$ref": "#/$defs/InputAsker",
           "description": "Who waits on the answer; absent for the turn under way."
         },
+        "held_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the daemon gave this question to, which may answer it\n([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as\nasking that session rather than as needing the user, still\nanswerable. First the session that started the asking one; a\nholder that reports to its own starter passes a question it leaves\nunanswered up to that starter as its turn ends. Once a turn of a\nholder that reports to no session ends with the question still open,\nor the holder is gone, the question is the person's: absent.\n[`super::SessionEvent::InputHolderChanged`] tells each move. Absent\nfrom a daemon without [`super::DaemonFeature::HeldQuestions`], which\nsets only [`Self::told_starter`]. Unrelated to holding a request's\ntimeout ([`super::SESSION_HOLD`])."
+        },
         "id": {
           "$ref": "#/$defs/InputRequestId"
         },
@@ -7434,7 +7450,7 @@
           "description": "When the daemon answers the request itself, if it will; absent once\nthe request is held."
         },
         "told_starter": {
-          "description": "Whether the daemon gave this question to the session that started\nthe asking one's turn, which may answer it\n([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as\nasking that session ([`super::JobSummary::parent`]) rather than as\nneeding the user, still answerable. Once a turn of that session ends\nwith the question still open, or that session is deleted, the\nquestion is the person's again: [`super::JOB_LIST`] lists it with\nthis cleared, though no event tells attached clients. Absent when it\nwas not told, and from a daemon without\n[`super::DaemonFeature::ToldStarter`].",
+          "description": "Whether the daemon gave this question to a session, which may answer\nit: set exactly when [`Self::held_by`] is, for clients that predate\nit. Absent from a daemon without [`super::DaemonFeature::ToldStarter`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by\n\nThe end state is [`Self::held_by`] alone, which names the session\nthat holds the question; this flag only says that one does.",
           "type": "boolean"
         },
         "tool_call": {
@@ -14784,6 +14800,33 @@
             },
             "type": {
               "const": "input_held",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Question `id` moved to `held_by`, the session that may answer it\nnow, or, absent, to the person ([`super::InputRequest::held_by`],\nwhich [`super::InputRequest::told_starter`] follows). Sent by a\ndaemon with [`super::DaemonFeature::HeldQuestions`].",
+          "properties": {
+            "held_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/InputRequestId"
+            },
+            "type": {
+              "const": "input_holder_changed",
               "type": "string"
             }
           },

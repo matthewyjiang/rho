@@ -28,7 +28,7 @@ use std::{
 
 use futures_util::FutureExt;
 use rho_protocol::{
-    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary,
+    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary, SessionId,
 };
 use rho_sdk::{ApprovalDecision, HostInputRequest};
 use tokio::sync::oneshot;
@@ -145,6 +145,35 @@ impl App {
         shown.times_out = false;
         if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
             questionnaire.pause_timeout();
+        }
+    }
+
+    /// Question `id` moved to `held_by`, a session, or the person: its
+    /// form, when open, asks the person, or says which session it asks.
+    pub(super) async fn daemon_input_holder_changed(
+        &mut self,
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    ) {
+        if let Some(request) = self
+            .daemon_answers
+            .waiting
+            .iter_mut()
+            .find(|request| request.id == id)
+        {
+            request.set_held_by(held_by.clone());
+        }
+        if self
+            .daemon_answers
+            .shown
+            .as_ref()
+            .is_none_or(|shown| shown.id != id)
+        {
+            return;
+        }
+        match held_by {
+            Some(holder) => self.set_status(asking_session(Some(&holder))),
+            None => self.ask_user_for_questionnaire().await,
         }
     }
 
@@ -357,14 +386,19 @@ impl App {
                 Ok(Reply::PlanApproval { reply, modes })
             }
             DaemonPrompt::Questions(form) => {
-                let attention = if request.told_starter {
-                    Attention::Starter
-                } else {
+                let attention = if request.for_person() {
                     Attention::User
+                } else {
+                    Attention::Session
                 };
-                self.open_daemon_questionnaire(form, request.timeout.as_ref(), attention)
+                let reply = self
+                    .open_daemon_questionnaire(form, request.timeout.as_ref(), attention)
                     .await
-                    .map(Reply::Questions)
+                    .map(Reply::Questions);
+                if reply.is_ok() && attention == Attention::Session {
+                    self.set_status(asking_session(request.held_by.as_ref()));
+                }
+                reply
             }
             DaemonPrompt::Secret(ask) => {
                 let (sender, reply) = oneshot::channel();
@@ -405,7 +439,9 @@ impl App {
 
     /// Asks the user for the open question its starter was given once `jobs`
     /// list it as theirs again: a turn of the starter ended without
-    /// answering it, or the starter is gone. No event says so.
+    /// answering it, or the starter is gone. The fallback for a daemon
+    /// without [`rho_protocol::DaemonFeature::HeldQuestions`], which tells
+    /// no event when that happens (see [`Self::daemon_input_holder_changed`]).
     pub(super) async fn ask_for_returned_question(&mut self, jobs: &[JobSummary]) {
         let (Some(shown), Some(session)) =
             (&self.daemon_answers.shown, self.info.session.daemon.id())
@@ -421,7 +457,7 @@ impl App {
             })
             .filter_map(|job| job.live.as_ref())
             .flat_map(|live| &live.inputs)
-            .any(|request| request.id == shown.id && !request.told_starter);
+            .any(|request| request.id == shown.id && request.for_person());
         if returned {
             self.ask_user_for_questionnaire().await;
         }
@@ -465,4 +501,13 @@ fn remaining_until(deadline_ms: u64) -> Duration {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         });
     Duration::from_millis(deadline_ms.saturating_sub(now_ms))
+}
+
+/// The status line of a question a session holds, `holder`, or, from a
+/// daemon that names none, the session that started this one.
+fn asking_session(holder: Option<&SessionId>) -> String {
+    match holder {
+        Some(holder) => format!("asking session {holder}; you can answer too"),
+        None => "asking the session that started this one; you can answer too".into(),
+    }
 }

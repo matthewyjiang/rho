@@ -699,8 +699,10 @@ fn an_attach_reports_the_saved_title_until_a_title_change() {
 
 // Covers: an attach reports the input requests open as they stand after
 // its replay: resolved ones gone, a held one without the timeout it opened
-// with, and a queued one whose clock started with its deadline, so a late
-// client neither shows a countdown it should not nor misses one.
+// with, and a queued one whose clock started with its deadline and which
+// moved to the session that holds it now, so a late client neither shows a
+// countdown it should not nor misses one, and shows the question as asking
+// whoever holds it.
 // Owner: daemon session feed.
 #[test]
 fn an_attach_reports_open_requests_as_they_stand() {
@@ -721,6 +723,7 @@ fn an_attach_reports_open_requests_as_they_stand() {
         asker: Default::default(),
         subagent: None,
         told_starter: false,
+        held_by: None,
     };
     let feed = idle_feed();
     feed.publish([
@@ -744,6 +747,14 @@ fn an_attach_reports_open_requests_as_they_stand() {
             id: wire::InputRequestId(2),
             deadline_ms: 9,
         },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("orchestrator")),
+        },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("lead")),
+        },
     ]);
     let held = wire::InputRequest {
         timeout: None,
@@ -755,6 +766,8 @@ fn an_attach_reports_open_requests_as_they_stand() {
         queued: false,
         ..timeout
     });
+    started.held_by = Some(wire::SessionId::new("lead"));
+    started.told_starter = true;
     assert_eq!(
         feed.attach(ResumeFrom::default()).inputs,
         vec![held, started]
