@@ -439,8 +439,8 @@ impl Feed {
     /// already know: active while a turn is under way or `wake_due` says
     /// the daemon or the session's host will start one, settled otherwise.
     /// `wake_due` runs under the feed's lock, as [`Self::update_background`]'s
-    /// read does, and only between turns.
-    pub(super) fn update_activity(&self, wake_due: impl FnOnce() -> bool) {
+    /// read does, and only between turns. Returns the session's activity.
+    pub(super) fn update_activity(&self, wake_due: impl FnOnce() -> bool) -> wire::SessionActivity {
         let mut state = self.state();
         let activity = if state.job.in_progress() || wake_due() {
             wire::SessionActivity::Active
@@ -450,6 +450,7 @@ impl Feed {
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
         }
+        activity
     }
 
     /// Tells attached clients the session's browser is now `browser`,

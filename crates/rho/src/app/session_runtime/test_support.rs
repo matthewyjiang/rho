@@ -204,6 +204,7 @@ pub(in crate::app) async fn idle_woken_runtime_on(
         pull_requests: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
+        starter_report: None,
         idle_turns: super::IdleTurns::Host,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
@@ -273,6 +274,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             pull_requests: None,
             browser: None,
             peer_sessions: None,
+            starter_report: None,
             questions: QuestionSupport::Unavailable,
             secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
             children: ChildAgents::InProcess,

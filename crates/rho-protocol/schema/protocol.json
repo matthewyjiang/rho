@@ -9664,6 +9664,16 @@
           "type": "string"
         },
         {
+          "const": "reported",
+          "description": "A session that reports to the session that started it reported:\nits card's label says what (done, needs a decision, blocked).",
+          "type": "string"
+        },
+        {
+          "const": "unreported",
+          "description": "A session that reports to the session that started it stopped, with\nnothing left to wake it, without reporting.",
+          "type": "string"
+        },
+        {
           "const": "new_commits",
           "description": "A pull request's head moved.",
           "type": "string"

@@ -13,8 +13,9 @@
 //! settings change is queued on it or applying, a delete holds it, a client
 //! follows it, or background work its prompts started runs on or holds a
 //! result, or a turn it started in another session through session control
-//! runs on or left a notice it has not taken (see `peer_wake`), which an
-//! unload would lose.
+//! runs on or left a notice it has not taken (see `peer_wake`), or, as one
+//! that reports to its starter, it owes its starter word of its work, all of
+//! which an unload would lose.
 //!
 //! A sweep every grace marks each idle session idle from then, and unloads
 //! or discards one a sweep already marked a grace ago, so a session leaves
@@ -133,7 +134,10 @@ impl Sessions {
                 || session
                     .peer_wake
                     .inbox()
-                    .is_some_and(PeerInbox::outstanding);
+                    .is_some_and(PeerInbox::outstanding)
+                // A session that reports to its starter and owes it word of
+                // its work waits loaded for what wakes it to report.
+                || session.peer_wake.owes_word();
             let now = Instant::now();
             let idle_since = match turn.residency {
                 Residency::Unloaded => return false,

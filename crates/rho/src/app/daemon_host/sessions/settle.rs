@@ -18,6 +18,10 @@
 //! starts or ends, and as its waker gives up. Each report reads the work
 //! under the feed's lock, taking only the work's own locks, never the
 //! turn's or the runtime's.
+//!
+//! A settled session that reports to its starter may never report on its
+//! own: [`super::peer_wake::PeerWake::settled`] decides, and may queue a
+//! notice in its starter's inbox, whose lock is a leaf.
 
 use std::sync::atomic::Ordering;
 
@@ -27,7 +31,14 @@ impl LoadedSession {
     /// Tells the session's clients whether it is settled, if that changed
     /// since they were last told.
     pub(super) fn report_activity(&self) {
-        self.feed.update_activity(|| self.wake_due());
+        let activity = self.feed.update_activity(|| self.wake_due());
+        if activity == rho_protocol::SessionActivity::Settled {
+            self.peer_wake.settled(self.feed.name(), || {
+                self.background
+                    .awaited()
+                    .is_some_and(|work| work.watches_pull_requests())
+            });
+        }
     }
 
     /// The daemon will not wake the session for the result its work holds

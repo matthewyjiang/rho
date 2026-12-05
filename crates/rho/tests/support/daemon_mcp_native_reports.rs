@@ -255,3 +255,173 @@ async fn a_restart_tells_the_starter_its_reporting_sessions_turn_was_interrupted
         sandbox.isolated.daemon_log()
     );
 }
+
+/// A tool call to `name` with `arguments`, under id `id`, so that calls in
+/// one model reply stay apart.
+fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+    json!({"id": id, "name": name, "arguments": arguments})
+}
+
+/// A `tool-call` fixture script, as a session's first prompt: the session
+/// answers its nth input, prompt or notice, with step n's calls.
+fn script(steps: &[Vec<serde_json::Value>]) -> String {
+    json!({ "script": steps }).to_string()
+}
+
+/// The call that reports `kind` to the session's starter.
+fn report(kind: &str) -> serde_json::Value {
+    tool_call("report", "report_to_starter", json!({ "kind": kind }))
+}
+
+/// Each session a session notification in `notices` tells of, with what it
+/// says of that session's state, from the notification's summary lines.
+fn told(notices: &[String]) -> Vec<(String, String)> {
+    notices
+        .iter()
+        .flat_map(|text| text.lines())
+        .filter_map(|line| {
+            let (session, state) = line.strip_prefix("session ")?.split_once(": ")?;
+            // Past the session's id, its name.
+            let session = session.split_once(' ').map_or(session, |(id, _)| id);
+            Some((session.to_owned(), state.to_owned()))
+        })
+        .collect()
+}
+
+// Covers: the lead's flow for a workstream. A lead starts a session that
+// reports to it, which starts two workers that report to it in turn. Each
+// worker's first turn ends without a report while its work runs, and tells
+// no one; each worker's report wakes its starter once. The middle session's
+// turn after the first report ends without one too, and its report after
+// the second wakes the lead: exactly one wake for the whole workstream.
+// Owner: daemon wake for started sessions (what a reporting session tells).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_two_worker_workstream_wakes_the_lead_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
+    let (orchestrator_work, first_work, second_work) = (
+        workspace_named(&sandbox, "orchestrator-work"),
+        workspace_named(&sandbox, "first-work"),
+        workspace_named(&sandbox, "second-work"),
+    );
+    let client = sandbox.start_daemon("tool-call").await;
+    let lead = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    // Works until `go` appears in its workspace, then reports.
+    let worker = |id: &str, workspace: &std::path::Path| {
+        let wait = format!(
+            "while [ ! -e {} ]; do sleep 0.02; done",
+            workspace.join("go").display()
+        );
+        let steps = [
+            vec![tool_call(
+                "process",
+                "process",
+                json!({"action": "start", "command": wait}),
+            )],
+            vec![report("done")],
+        ];
+        let mut call = native(json!({
+            "action": "new",
+            "workspace": workspace,
+            "agent": "reporter",
+            "prompt": script(&steps),
+        }));
+        call["id"] = json!(id);
+        call
+    };
+    let orchestrator_steps = [
+        vec![worker("first", &first_work), worker("second", &second_work)],
+        vec![],
+        vec![report("done")],
+    ];
+    let start = native(json!({
+        "action": "new",
+        "workspace": orchestrator_work,
+        "agent": "reporter",
+        "prompt": script(&orchestrator_steps),
+    }));
+    sandbox.prompt_tool_call(&client, &lead, &start).await;
+    let orchestrator = session_in(
+        &children(&sandbox, &client, &lead, Children::Started, 1).await,
+        None,
+    );
+    let workers = children(&sandbox, &client, &orchestrator, Children::Started, 2).await;
+    let (first, second) = (
+        session_in(&workers, Some(&first_work)),
+        session_in(&workers, Some(&second_work)),
+    );
+
+    std::fs::write(first_work.join("go"), "").unwrap();
+    notified_times(&sandbox, &client, &orchestrator, 1).await;
+    std::fs::write(second_work.join("go"), "").unwrap();
+    let lead_notices = notified_times(&sandbox, &client, &lead, 1).await;
+    let orchestrator_notices = notified_times(&sandbox, &client, &orchestrator, 2).await;
+    let reported =
+        |session: &SessionId| (session.to_string(), "completed, reporting done".to_owned());
+
+    assert_eq!(
+        (told(&lead_notices), told(&orchestrator_notices)),
+        (
+            vec![reported(&orchestrator)],
+            vec![reported(&first), reported(&second)],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session that reports to its starter and stops, its turn ended
+// without a report and nothing left to wake it, will never report on its
+// own; its starter is told it stopped without a report, with its last
+// answer, rather than wait on it for good.
+// Owner: daemon wake for started sessions (the safety net).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reporting_session_that_stops_without_a_report_tells_its_starter_so() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
+    let workspace = workspace_named(&sandbox, "reporter-work");
+    let client = sandbox.start_daemon("tool-call").await;
+    let lead = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let steps = [vec![tool_call(
+        "bash",
+        "bash",
+        json!({"command": "echo stopped here"}),
+    )]];
+    let start = native(json!({
+        "action": "new",
+        "workspace": workspace,
+        "agent": "reporter",
+        "prompt": script(&steps),
+    }));
+    sandbox.prompt_tool_call(&client, &lead, &start).await;
+    let reporter = session_in(
+        &children(&sandbox, &client, &lead, Children::Started, 1).await,
+        None,
+    );
+
+    let notices = notified_times(&sandbox, &client, &lead, 1).await;
+
+    assert_eq!(
+        (
+            told(&notices),
+            notices.iter().any(|text| text.contains("stopped here")),
+        ),
+        (
+            vec![(
+                reporter.to_string(),
+                "completed, but stopped without reporting: nothing is left to wake it, and \
+                 its last turn ended without a report"
+                    .to_owned()
+            )],
+            true,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

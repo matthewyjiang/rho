@@ -73,6 +73,7 @@ use crate::{
             HostCapabilities, IdleTurns, RunShape, SessionBuild, SessionLaunch, SessionOpening,
             SessionRole, SessionRuntime, SessionUse,
         },
+        starter_report::StarterReport,
         subagent_pool::SubagentPool,
         tools_prompt::ToolSourceLoad,
     },
@@ -149,14 +150,18 @@ impl Opening {
         }
     }
 
-    /// Whether a session started the session this opens through session
-    /// control, as its file records. A fork is its person's own: its file
-    /// records no starter, whoever started the session it forks.
-    pub(super) fn started_by_session(&self) -> anyhow::Result<bool> {
+    /// The session that started the session this opens through session
+    /// control, as its file records, if one did. A fork is its person's
+    /// own: its file records no starter, whoever started the session it
+    /// forks.
+    pub(super) fn starter(&self) -> anyhow::Result<Option<rho_sdk::SessionId>> {
         Ok(match self {
-            Self::New { started_by, .. } => started_by.is_some(),
-            Self::Saved(stored) => stored.started_by()?.is_some(),
-            Self::Fork(_) => false,
+            Self::New { started_by, .. } => started_by.clone(),
+            Self::Saved(stored) => stored
+                .started_by()?
+                .map(|starter| rho_sdk::SessionId::from_string(&starter))
+                .transpose()?,
+            Self::Fork(_) => None,
         })
     }
 }
@@ -567,11 +572,11 @@ async fn open_runtime(
         &config,
         LaunchTools::from_flags(left_out.tools, left_out.subagents),
     );
-    let (opening, agent, started) = {
+    let (opening, agent, starter) = {
         let (config, available_tools, environment) =
             (config.clone(), available_tools.clone(), environment.clone());
         crate::credential_store::read_off_workers(move || -> anyhow::Result<_> {
-            let started = opening.started_by_session()?;
+            let starter = opening.starter()?;
             let cwd = opening.cwd();
             let agent = match &opening {
                 Opening::New { agent, .. } => bind_agent(
@@ -585,17 +590,21 @@ async fn open_runtime(
                     bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
                 }
             };
-            Ok((opening, agent, started))
+            Ok((opening, agent, starter))
         })
         .await??
     };
     // A session another session started as an agent that reports to its
-    // starter runs on the daemon's turns, whatever its client asked. Its
-    // file decides on every open, so a reopen keeps them, which a client's
-    // setup, never saved, could not: a prompt carries none.
-    let idle_turns = match (started, agent.definition().starter_hears) {
-        (true, StarterHears::Reports) => IdleTurns::Host,
-        (true, StarterHears::TurnEnds) | (false, _) => idle_turns,
+    // starter reports to it, and runs on the daemon's turns, whatever its
+    // client asked. Its file decides on every open, so a reopen keeps them,
+    // which a client's setup, never saved, could not: a prompt carries none.
+    let starter_report = match (starter, agent.definition().starter_hears) {
+        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(starter)),
+        (Some(_), StarterHears::TurnEnds) | (None, _) => None,
+    };
+    let idle_turns = match starter_report {
+        Some(_) => IdleTurns::Host,
+        None => idle_turns,
     };
     // Whether the daemon wakes the idle session for its background results,
     // whatever runs its turns: it gates what news the session takes and
@@ -748,6 +757,7 @@ async fn open_runtime(
             pull_requests,
             browser: browser.clone(),
             peer_sessions,
+            starter_report,
             children,
             idle_turns,
             subagent_pool,

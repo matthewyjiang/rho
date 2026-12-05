@@ -481,6 +481,12 @@ impl SessionRuntime {
         self.build.host.peer_sessions.as_ref()
     }
 
+    /// Where the session marks its reports to the session that started it,
+    /// when it reports to one.
+    pub(crate) fn starter_report(&self) -> Option<&crate::app::starter_report::StarterReport> {
+        self.build.host.starter_report.as_ref()
+    }
+
     /// Whether background work the session's prompts started still runs or,
     /// as `counted` says, holds a result for the next prompt, which
     /// [`Self::shutdown`] would stop or drop (#1661). A finished service's

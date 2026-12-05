@@ -16,7 +16,8 @@
 //!
 //! The inbox keeps one notice per started session, the latest, so one
 //! delivery takes them all, and a session that asked and then ended tells
-//! only of its end. A question is told as it opens, and its notice waits
+//! only of its end; but no later notice replaces a report (see
+//! `app::starter_report`). A question is told as it opens, and its notice waits
 //! until a turn takes it, though the question may close first. Nothing here
 //! is saved: a daemon restart forgets notices not yet delivered and the
 //! turns that owed one. The daemon records whom a turn owes, so a turn the
@@ -41,7 +42,7 @@ use rho_protocol::{
 use tokio::sync::Notify;
 
 use crate::{
-    app::prompt_content::longest_backtick_run,
+    app::{prompt_content::longest_backtick_run, starter_report::ReportKind},
     cli_runtime::stream_format::truncate,
     display_transcript::NotificationRow,
     subagent::format_elapsed_secs,
@@ -103,16 +104,23 @@ pub(crate) enum PeerEvent {
         request: InputRequestId,
         ask: String,
     },
+    /// A session that reports to its starter stopped without reporting,
+    /// with nothing left to wake it; its last turn ended with `answer` (see
+    /// `app::starter_report`).
+    Unreported { answer: String },
 }
 
 /// How a started session's turn ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PeerTurnEnd {
     /// It completed with this final answer, the model having stopped as
-    /// `stop` says.
+    /// `stop` says; for a session that reports to its starter, the answer
+    /// is the report the turn marked as `report` (see
+    /// `app::starter_report`).
     Answered {
         answer: String,
         stop: AnswerStop,
+        report: Option<ReportKind>,
     },
     /// It completed at its step limit, with this last reply.
     StepLimit {
@@ -277,13 +285,14 @@ impl PeerInbox {
         });
     }
 
-    /// Queues `notice`, replacing the one of its session that waits.
+    /// Queues `notice`, replacing the one of its session that waits, but
+    /// for a report, which no later notice replaces.
     fn queue(&self, notice: PeerNotice) {
         {
             let mut state = self.state();
             state
                 .notices
-                .retain(|queued| queued.session != notice.session);
+                .retain(|queued| queued.session != notice.session || queued.is_report());
             state.notices.push(notice);
         }
         self.shared.arrived.notify_waiters();
@@ -335,12 +344,27 @@ impl Expectation {
     pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd) {
         self.inbox.tell_ended(&self.session, name, end);
     }
+
+    /// Tells the starter that the session, which reports to it, stopped
+    /// without reporting, its last turn having ended with `answer`.
+    pub(crate) fn tell_unreported(self, name: Option<String>, answer: String) {
+        self.inbox.queue(PeerNotice {
+            session: self.session.clone(),
+            name,
+            event: PeerEvent::Unreported { answer },
+        });
+    }
 }
 
 impl Drop for Expectation {
+    /// The starter may no longer wait on anything, so whatever follows its
+    /// activity looks again (see `daemon_host::sessions::background`).
     fn drop(&mut self) {
-        let mut state = self.inbox.state();
-        state.owed = state.owed.saturating_sub(1);
+        {
+            let mut state = self.inbox.state();
+            state.owed = state.owed.saturating_sub(1);
+        }
+        self.inbox.shared.arrived.notify_waiters();
     }
 }
 
@@ -383,6 +407,18 @@ impl PeerBatch {
 }
 
 impl PeerNotice {
+    /// Whether the notice carries a report of a session that reports to its
+    /// starter.
+    fn is_report(&self) -> bool {
+        matches!(
+            self.event,
+            PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+                report: Some(_),
+                ..
+            })
+        )
+    }
+
     /// The session's line of the model's text: who it is, its state as
     /// `sessions wait` names it, and what the state leaves out.
     fn summary(&self) -> String {
@@ -398,7 +434,7 @@ impl PeerNotice {
     fn reading(&self) -> Reading {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
-        use PeerEvent::{TurnEnded, WaitingForInput};
+        use PeerEvent::{TurnEnded, Unreported, WaitingForInput};
         match &self.event {
             WaitingForInput { request, ask } => Reading {
                 state: "waiting_for_input",
@@ -414,26 +450,48 @@ impl PeerNotice {
             },
             TurnEnded(PeerTurnEnd::Answered {
                 stop: AnswerStop::MaxTokens,
+                report,
                 ..
             }) => Reading {
                 state: "completed",
-                said: ", its answer cut off at the model's output limit".into(),
+                said: format!(
+                    "{}, its answer cut off at the model's output limit",
+                    reporting(*report)
+                ),
                 label: "Cut off",
                 tone: Warning,
                 outcome: Outcome::CutOff,
             },
             TurnEnded(PeerTurnEnd::Answered {
                 stop: AnswerStop::Refusal,
+                report,
                 ..
             }) => Reading {
                 state: "completed",
-                said: ", but the model refused".into(),
+                said: format!("{}, but the model refused", reporting(*report)),
                 label: "Refused",
                 tone: Warning,
                 outcome: Outcome::Refused,
             },
-            // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK adds.
-            TurnEnded(PeerTurnEnd::Answered { .. }) => Reading {
+            // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK
+            // adds, from here on.
+            TurnEnded(PeerTurnEnd::Answered {
+                report: Some(kind), ..
+            }) => {
+                let (label, tone) = match kind {
+                    ReportKind::Done => ("Done", Success),
+                    ReportKind::NeedsDecision => ("Needs a decision", Warning),
+                    ReportKind::Blocked => ("Blocked", Error),
+                };
+                Reading {
+                    state: "completed",
+                    said: reporting(Some(*kind)),
+                    label,
+                    tone,
+                    outcome: Outcome::Reported,
+                }
+            }
+            TurnEnded(PeerTurnEnd::Answered { report: None, .. }) => Reading {
                 state: "completed",
                 said: String::new(),
                 label: "Completed",
@@ -475,6 +533,15 @@ impl PeerNotice {
                 tone: Accent,
                 outcome: Outcome::Interrupted,
             },
+            Unreported { .. } => Reading {
+                state: "completed",
+                said: ", but stopped without reporting: nothing is left to wake it, and its \
+                       last turn ended without a report"
+                    .into(),
+                label: "Stopped without a report",
+                tone: Warning,
+                outcome: Outcome::Unreported,
+            },
         }
     }
 
@@ -485,7 +552,10 @@ impl PeerNotice {
                 PeerTurnEnd::Answered { answer: text, .. }
                 | PeerTurnEnd::StepLimit { reply: text }
                 | PeerTurnEnd::Failed { error: text },
-            ) => Some(text.as_str()).filter(|text| !text.is_empty()),
+            )
+            | PeerEvent::Unreported { answer: text } => {
+                Some(text.as_str()).filter(|text| !text.is_empty())
+            }
             PeerEvent::TurnEnded(
                 PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
             )
@@ -556,6 +626,11 @@ struct Reading {
 /// an ask can neither add a line of its own nor crowd out the rest.
 fn detail_line(text: &str) -> String {
     truncate(text.lines().next().unwrap_or_default().trim(), DETAIL_CHARS)
+}
+
+/// What a summary line says of the report a turn made, if it made one.
+fn reporting(report: Option<ReportKind>) -> String {
+    report.map_or_else(String::new, |kind| format!(", reporting {}", kind.as_str()))
 }
 
 #[cfg(test)]

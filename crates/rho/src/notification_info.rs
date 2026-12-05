@@ -75,6 +75,8 @@ fn urgency(outcome: NotificationOutcome) -> NotificationUrgency {
         | Outcome::CutOff
         | Outcome::Refused
         | Outcome::OutOfSteps
+        | Outcome::Reported
+        | Outcome::Unreported
         | Outcome::ChecksPassed
         | Outcome::ChecksFinished
         | Outcome::NewComments

@@ -50,6 +50,7 @@ Additional tools:
 | `watch_pull_request` / `unwatch_pull_request` | Watch a GitHub [pull request](#pull-requests) so the daemon wakes the session when it changes, or stop |
 | `link_pull_request` / `unlink_pull_request` | Link a [pull request](#pull-requests) to the session without watching it, or remove the link |
 | `list_session_pull_requests` | List the session's linked [pull requests](#pull-requests) with rho's last read of each |
+| `report_to_starter` | Report done, needs a decision, or blocked to the session that started this one, for a session started as an agent with `starter_hears: reports` ([details](/daemon#sessions-other-sessions-start)) |
 | `advisor` | Second-model review when [advisor mode](/configuration/advisor-mode) is on |
 | `exit_plan_mode` | Present a markdown plan for approval and [hand off to execution](/configuration/permissions#plan-execute-handoff) in interactive Plan mode |
 

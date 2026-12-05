@@ -71,6 +71,13 @@ enum Mode {
     /// A prompt that is a JSON tool call, or an array of them, makes those
     /// calls in one response, then replies with the last result; a prompt
     /// that is not JSON, such as a host follow-up, gets the fixed response.
+    ///
+    /// A session whose first prompt is a script, `{"script": [step, ...]}`
+    /// where each step is an array of calls, answers its nth input, the
+    /// prompt or a later prompt, follow-up or notice alike, with step n's
+    /// calls, then the last result; an empty step, or an input past the
+    /// script's end, gets the fixed response. A later prompt that is itself
+    /// an array of calls still makes them.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -179,31 +186,24 @@ impl AutomationFixtureProvider {
                     }),
                 ),
                 Mode::WritePath => completed(fixed_response()),
-                Mode::ToolCall
-                    if matches!(
-                        request.messages.last(),
-                        Some(rho_sdk::model::Message::User(_))
-                    ) =>
-                {
-                    let text = request
-                        .messages
-                        .iter()
-                        .rev()
-                        .find_map(|message| match message {
-                            rho_sdk::model::Message::User(blocks) => {
-                                blocks.iter().find_map(|block| match block {
-                                    ContentBlock::Text(text) => Some(text),
-                                    _ => None,
-                                })
-                            }
-                            _ => None,
-                        })
-                        .expect("tool-call fixture needs a user message");
+                Mode::ToolCall if awaits_reply(&request) => {
+                    let inputs: Vec<&str> =
+                        request.messages.iter().filter_map(input_text).collect();
+                    let text = inputs.last().expect("tool-call fixture needs an input");
                     // Plain text is a host follow-up; JSON must be a valid call.
-                    match serde_json::from_str::<serde_json::Value>(text) {
-                        Ok(serde_json::Value::Array(calls)) => completed_tool_calls(calls),
-                        Ok(call) => completed_tool_calls(vec![call]),
-                        Err(_) => completed(fixed_response()),
+                    match (
+                        serde_json::from_str::<serde_json::Value>(text),
+                        script(&inputs),
+                    ) {
+                        (Ok(serde_json::Value::Array(calls)), _) => completed_tool_calls(calls),
+                        (Ok(call), None) => completed_tool_calls(vec![call]),
+                        (_, Some(steps)) => match steps.get(inputs.len() - 1) {
+                            Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
+                                completed_tool_calls(calls.clone())
+                            }
+                            _ => completed(fixed_response()),
+                        },
+                        (Err(_), None) => completed(fixed_response()),
                     }
                 }
                 Mode::ToolCall => completed(last_tool_result(&request)?),
@@ -292,6 +292,48 @@ fn completed_tool_calls(calls: Vec<serde_json::Value>) -> Result<ModelResponse, 
             })
             .collect(),
     ))
+}
+
+/// Whether the request's last message, but request-only context, is an
+/// input the model has yet to answer: a prompt or a host's input.
+fn awaits_reply(request: &ModelRequest<'_>) -> bool {
+    use rho_sdk::model::Message;
+    request
+        .messages
+        .iter()
+        .rev()
+        .find(|message| {
+            !matches!(
+                message,
+                Message::ModelContext(_) | Message::ReasoningShift(_)
+            )
+        })
+        .is_some_and(|message| input_text(message).is_some())
+}
+
+/// The text of an input the model answers, a prompt or a host's input, if
+/// `message` is one.
+fn input_text(message: &rho_sdk::model::Message) -> Option<&str> {
+    use rho_sdk::model::Message;
+    match message {
+        Message::User(blocks) | Message::BoundaryInput(blocks) => {
+            blocks.iter().find_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The steps of the session's script, if its first input is one (see
+/// [`Mode::ToolCall`]).
+fn script(inputs: &[&str]) -> Option<Vec<serde_json::Value>> {
+    let first = serde_json::from_str::<serde_json::Value>(inputs.first()?).ok()?;
+    match first.get("script")? {
+        serde_json::Value::Array(steps) => Some(steps.clone()),
+        _ => panic!("a tool-call fixture script must be an array of steps"),
+    }
 }
 
 fn last_tool_result(request: &ModelRequest<'_>) -> Result<String, ProviderError> {

@@ -17,6 +17,7 @@ mod output_contract_tests;
 pub(crate) mod plan_exit;
 pub(crate) mod process;
 pub(crate) mod pull_request;
+pub(crate) mod report_to_starter;
 pub mod rho;
 mod sdk_features;
 pub(crate) mod sessions;

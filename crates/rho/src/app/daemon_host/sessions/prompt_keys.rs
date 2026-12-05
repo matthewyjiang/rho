@@ -194,6 +194,7 @@ impl PromptKeys {
             message,
             continues_after_restart: _,
             starter: _,
+            report: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.
