@@ -130,18 +130,19 @@ pub(crate) struct RunArtifactSink {
     join: Option<JoinHandle<()>>,
 }
 
-/// Publishes `status` on `tx`, keeping a title the channel already shows. The
-/// title task writes the title into the live slot and then into the channel,
-/// beside this sink, so it can land after this sink last merged the slot; a
-/// snapshot without it would erase it, and a run's title never goes back to
-/// none (the daemon's job takes it from the channel).
-fn send_keeping_title(tx: &watch::Sender<RunStatus>, status: &RunStatus) {
+/// Publishes `status` on `tx`, first taking the title the channel shows when
+/// `status` has none. The title task writes the title into the live slot and
+/// then into the channel, beside this sink, so it can land after this sink
+/// last merged the slot; a snapshot without it would erase it. Each run has
+/// its own channel, and a run's title never goes back to none: the daemon's
+/// job takes it from the channel. Taken inside the channel's lock, so the
+/// title task's write is either seen here or lands after.
+fn send_keeping_title(tx: &watch::Sender<RunStatus>, status: &mut RunStatus) {
     tx.send_modify(|shown| {
-        let title = shown.title.take();
-        *shown = status.clone();
-        if shown.title.is_none() {
-            shown.title = title;
+        if status.title.is_none() {
+            status.title.clone_from(&shown.title);
         }
+        *shown = status.clone();
     });
 }
 
@@ -245,7 +246,7 @@ impl RunArtifactSink {
             write_status_best_effort(&path, &status, &status_write_failed);
         }
         if let Some(tx) = &status_tx {
-            send_keeping_title(tx, &status);
+            send_keeping_title(tx, &mut status);
         }
 
         let (tx, rx) = mpsc::sync_channel::<WriterCommand>(QUEUE_CAPACITY);
@@ -289,7 +290,7 @@ impl RunArtifactSink {
         self.merge_live_title();
         self.last_write = Instant::now();
         if let Some(tx) = &self.status_tx {
-            send_keeping_title(tx, &self.status);
+            send_keeping_title(tx, &mut self.status);
         }
         self.enqueue(WriterCommand::Status(self.status.clone()));
     }
@@ -500,7 +501,7 @@ impl RunArtifactSink {
                     }
                     write_status_best_effort(&path, &status, &status_write_failed);
                     if let Some(tx) = status_tx {
-                        send_keeping_title(&tx, &status);
+                        send_keeping_title(&tx, &mut status);
                     }
                 });
             }
@@ -509,7 +510,7 @@ impl RunArtifactSink {
         }
         self.sync_attachment_error();
         if let Some(tx) = &self.status_tx {
-            send_keeping_title(tx, &self.status);
+            send_keeping_title(tx, &mut self.status);
         }
     }
 

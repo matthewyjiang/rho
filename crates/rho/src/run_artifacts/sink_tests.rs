@@ -262,9 +262,11 @@ fn continue_from_keeps_a_title_written_during_construction() {
 
 // Covers: the title task writes a run's title into the live slot and then the
 // watch channel, beside the sink, so the title can reach the channel after
-// the sink last read the slot. The sink's next publish, here its finish, must
-// not erase it: the daemon's job takes the title from the channel, and a run
-// whose title was erased lists its task forever.
+// the sink last read the slot. The sink's later publishes, here a progress
+// update and its finish, must not erase it, and the sink takes it as its own:
+// the daemon's job takes the title from the channel, and a run whose title
+// was erased lists its task forever. The slot stays empty here, as it looks
+// to a sink that read it just before the title task wrote it.
 // Owner: run-artifact sink
 #[test]
 fn a_publish_keeps_a_title_the_channel_already_shows() {
@@ -291,6 +293,7 @@ fn a_publish_keeps_a_title_the_channel_already_shows() {
     tx.send_modify(|status| status.title = Some("Review the auth path".into()));
     sink.mark_running("tool: read");
     let running = rx.borrow().clone();
+    let sinks_own = sink.status.title.clone();
     sink.finish_ok(Some("done".into()));
     let finished = rx.borrow().clone();
 
@@ -298,12 +301,14 @@ fn a_publish_keeps_a_title_the_channel_already_shows() {
         (
             running.title.as_deref(),
             running.last_activity.as_deref(),
+            sinks_own.as_deref(),
             finished.title.as_deref(),
             finished.state,
         ),
         (
             Some("Review the auth path"),
             Some("tool: read"),
+            Some("Review the auth path"),
             Some("Review the auth path"),
             RunState::Ok,
         )
