@@ -41,6 +41,13 @@ const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::
 /// Where a machine's bridge is, how to authenticate to it, and what the
 /// machine calls itself. `Display` writes the pairing string, secret
 /// included; `Debug` leaves the secret out.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): make Pairing the enum of every version a pairing string has (Token and Code), rename today's Pairing struct to TokenPairing, keeping its version-1-only FromStr that refuses version 2 as Newer, and remove AnyPairing.
+///
+/// A public struct cannot become an enum in a minor, so [`AnyPairing`]
+/// reads every version beside it until then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Pairing {
@@ -167,6 +174,14 @@ impl fmt::Display for CodePairing {
 
 /// A pairing string of any version this crate reads, for a client that
 /// pairs both ways.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): make Pairing the enum of every version a pairing string has (Token and Code), rename today's Pairing struct to TokenPairing, keeping its version-1-only FromStr that refuses version 2 as Newer, and remove AnyPairing.
+///
+/// [`Pairing`] is a public struct whose `FromStr` reads only version 1, and
+/// turning it into an enum is a major change, so the reader of every version
+/// is this type beside it until then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AnyPairing {

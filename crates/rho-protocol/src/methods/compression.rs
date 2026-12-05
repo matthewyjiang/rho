@@ -53,8 +53,7 @@ pub enum Compression {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.
-/// NEXT_MAJOR(rho-protocol): move bridge_device to HelloParams with compression and host_info.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes

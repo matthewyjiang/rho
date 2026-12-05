@@ -23,10 +23,15 @@ pub(super) fn devices(tokens: &DaemonTokenSet, connected: &BTreeSet<String>) -> 
         .tokens
         .iter()
         .map(|token| {
-            Device::new(&token.name)
+            let device = Device::new(&token.name)
                 .with_platform(token.platform.clone())
-                .with_times(token.paired_at, token.last_seen)
-                .connected(connected.contains(&token.name))
+                .with_paired_at(token.paired_at)
+                .with_last_seen(token.last_seen);
+            if connected.contains(&token.name) {
+                device.connected_now()
+            } else {
+                device
+            }
         })
         .collect();
     devices.sort_by(|left, right| left.name.cmp(&right.name));

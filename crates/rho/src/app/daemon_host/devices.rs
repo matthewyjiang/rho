@@ -81,10 +81,8 @@ impl DeviceService for Devices {
         })
         .await?;
         let listed = log_failure(&caller, "list the paired devices", listed)?;
-        Ok(DeviceListResponse::new(
-            listed,
-            caller.bridge_device().map(str::to_owned),
-        ))
+        Ok(DeviceListResponse::listing(listed)
+            .with_this_device(caller.bridge_device().map(str::to_owned)))
     }
 
     async fn revoke(
@@ -109,7 +107,11 @@ impl DeviceService for Devices {
             revoked,
             "revoked a paired device"
         );
-        Ok(DeviceRevokeResponse::new(revoked))
+        Ok(if revoked {
+            DeviceRevokeResponse::revoked()
+        } else {
+            DeviceRevokeResponse::was_not_paired()
+        })
     }
 
     async fn pair(

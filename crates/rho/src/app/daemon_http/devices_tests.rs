@@ -25,12 +25,13 @@ fn the_list_shows_each_tokens_record() {
     assert_eq!(
         devices(&tokens, &connected),
         [
-            Device::new("desk").with_times(Some(1_700_000_000), None),
+            Device::new("desk").with_paired_at(Some(1_700_000_000)),
             Device::new("old-laptop"),
             Device::new("phone")
                 .with_platform(Some("ios".to_owned()))
-                .with_times(Some(1_800_000_000), Some(1_800_000_090))
-                .connected(true),
+                .with_paired_at(Some(1_800_000_000))
+                .with_last_seen(Some(1_800_000_090))
+                .connected_now(),
         ]
     );
 }
