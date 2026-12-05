@@ -334,6 +334,9 @@ pub struct AppToolSet {
     secret_requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
+    /// Where `questionnaire` asks without waiting, once the host binds the
+    /// session's own questions (see [`Self::bind_self_questions`]).
+    self_asks: super::questionnaire_tool::SelfAsks,
     /// Present only when the `sessions` tool is installed, since recall is
     /// the only way to read an elided result back.
     recall: Option<crate::session::recall::RecallStore>,
@@ -378,6 +381,7 @@ impl AppToolSet {
             secret_requests: None,
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
+            self_asks: super::questionnaire_tool::SelfAsks::default(),
             recall: None,
             todo: super::todo::TodoState::default(),
             surfaces: None,
@@ -464,8 +468,9 @@ impl AppToolSet {
             tool_set.add_bundle(super::todo::sdk_bundle(tool_set.todo.clone()));
         }
         if capabilities.contains(&ToolCapability::Questionnaire) {
-            tool_set.add_bundle(super::sdk_features::questionnaire_bundle(
+            tool_set.add_bundle(super::questionnaire_tool::questionnaire_bundle(
                 config.questionnaire.expiry,
+                tool_set.self_asks.clone(),
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
@@ -694,6 +699,12 @@ impl AppToolSet {
 
     pub(crate) fn bind_session_search(&self, id: &str) {
         self.session_search.bind(id);
+    }
+
+    /// Has `questionnaire` ask through `questions` and return at once, for
+    /// a session that reports to its starter (see `app::self_questions`).
+    pub(crate) fn bind_self_questions(&self, questions: crate::app::self_questions::SelfQuestions) {
+        self.self_asks.bind(questions);
     }
 
     /// Gives the `sessions` tool the inbox where the daemon tells this

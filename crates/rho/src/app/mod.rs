@@ -66,6 +66,7 @@ pub(crate) mod workspace_rewind;
 #[cfg(feature = "browser")]
 mod browser_cli;
 pub(crate) mod runtime_child_host;
+pub(crate) mod self_questions;
 pub(crate) mod session_control;
 mod session_events;
 pub(crate) mod session_mcp;

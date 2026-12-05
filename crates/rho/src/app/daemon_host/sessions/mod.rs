@@ -137,6 +137,7 @@ mod reopen;
 mod restart_resume;
 mod search;
 mod secret_answer;
+mod self_questions;
 mod settle;
 mod setup;
 mod start;
@@ -177,6 +178,7 @@ use queued::Queued;
 use reopen::FirstTurn;
 use reopen::ReopenLocks;
 use restart_resume::RestartResumes;
+use self_questions::OwnQuestions;
 use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
@@ -334,6 +336,10 @@ struct LoadedSession {
     /// The session's side of the watcher that takes its subagents'
     /// questions, when a person can be asked (see [`child_questions`]).
     child_questions: Option<ChildQuestions>,
+    /// The session's side of the watcher that takes the questions it asks
+    /// without waiting, when it reports to its starter (see
+    /// [`self_questions`]).
+    own_questions: Option<OwnQuestions>,
     /// The session's side of the watcher that keeps its provider prompt
     /// cache warm, when its `process` tool offers that (see
     /// [`cache_warm`]).
@@ -441,6 +447,7 @@ impl LoadedSession {
             cache_warm,
             peer_wake,
             child_questions,
+            own_questions,
             handle,
             live,
             mcp,
@@ -467,6 +474,7 @@ impl LoadedSession {
             held_context: Mutex::new(held_context),
             peer_wake,
             child_questions,
+            own_questions,
             handle,
             workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
@@ -557,6 +565,9 @@ impl LoadedSession {
             _ => None,
         };
         let word = self.jobs.word_of(&self.job);
+        // A daemon that stops ends every turn so: the holder did not leave
+        // its questions, and their saved holders must outlive the stop.
+        let passes_on = !matches!(end, TurnEnd::Interrupted);
         let (told, word) = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
         // Kept until the notice is delivered, so a daemon that ends first,
         // as one whose end interrupts this turn, tells it again as the
@@ -601,7 +612,9 @@ impl LoadedSession {
         }
         // Whatever this turn left unanswered of the questions it held moves
         // on.
-        self.pass_on_held(note, up);
+        if passes_on {
+            self.pass_on_held(note, up);
+        }
         self.report_activity();
     }
 
@@ -787,6 +800,9 @@ impl Sessions {
                 Ok(()) => {
                     let entry = Arc::new(entry);
                     loaded.insert(session, Arc::clone(&entry));
+                    // Before its first activity: questions it waits on keep
+                    // it from reading as settled.
+                    let reopening = self.reopen_self_questions(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);
@@ -798,6 +814,8 @@ impl Sessions {
                         tool_sources::attach_when_loaded(&entry, loaded);
                     }
                     drop(loaded);
+                    // Once `loaded` is free: it reads the loaded sessions.
+                    self.watch_self_questions(&entry, reopening);
                     // Once `loaded` is free: it takes other sessions' turn
                     // locks.
                     self.tell_untold_ends(&entry);

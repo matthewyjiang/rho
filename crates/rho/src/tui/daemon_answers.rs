@@ -243,7 +243,7 @@ impl App {
                     .await;
                 // An asker a newer daemon names is taken for the turn, as
                 // before the daemon said whose a request is.
-                let turns_question = !matches!(asker, InputAsker::Subagent);
+                let turns_question = !matches!(asker, InputAsker::Subagent | InputAsker::Session);
                 if turns_question && self.daemon_turn_runs() {
                     self.daemon_answers.questions_cancelled_turn = true;
                     self.cancel_daemon_turn().await;

@@ -458,6 +458,9 @@ pub(super) async fn build_session(
                 tools.add_bundle(crate::tools::report_to_starter::report_to_starter_bundle(
                     report.clone(),
                 ));
+                // It asks without waiting: nothing below the top of a tree
+                // holds a turn open on a person.
+                tools.bind_self_questions(report.questions().clone());
             }
             if let Some(poster) = &build.host.parent_notices {
                 tools.add_bundle(crate::tools::message_parent_bundle(Arc::clone(poster)));

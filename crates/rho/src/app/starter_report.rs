@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
+use super::self_questions::SelfQuestions;
+
 /// What a report says of the reporting session's work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,12 +41,15 @@ impl ReportKind {
     }
 }
 
-/// Where a reporting session's turn marks its report, and whom it reports
-/// to. Cheap to clone; clones share the mark.
+/// Where a reporting session's turn marks its report, whom it reports to,
+/// and where it asks its own questions, which it does without waiting (see
+/// `app::self_questions`). Cheap to clone; clones share the mark and the
+/// questions.
 #[derive(Clone, Debug)]
 pub(crate) struct StarterReport {
     starter: SessionId,
     marked: Arc<Mutex<Option<ReportKind>>>,
+    questions: SelfQuestions,
 }
 
 impl StarterReport {
@@ -53,12 +58,18 @@ impl StarterReport {
         Self {
             starter,
             marked: Arc::default(),
+            questions: SelfQuestions::new(),
         }
     }
 
     /// The session the reports go to.
     pub(crate) fn starter(&self) -> &SessionId {
         &self.starter
+    }
+
+    /// Where the session asks its own questions, and their answers arrive.
+    pub(crate) fn questions(&self) -> &SelfQuestions {
+        &self.questions
     }
 
     /// Marks the turn under way as reporting `kind`; a later mark in the

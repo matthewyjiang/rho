@@ -126,6 +126,26 @@ pub(crate) enum PeerEvent {
     /// with nothing left to wake it; its last turn ended with `answer` (see
     /// `app::starter_report`).
     Unreported { answer: String },
+    /// A session that reports to its starter stopped, a daemon's end
+    /// having unloaded it, while it waited for the answer to the question
+    /// it asked without waiting, which asks `ask` (see
+    /// `app::self_questions`). Prompting it opens the question again.
+    StoppedAsking { ask: String },
+}
+
+/// How a session that reports to its starter stopped without a report (see
+/// [`PeerInbox::tell_stopped`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// It stopped between turns, its last turn having answered with
+    /// `answer` and no report: nothing is left to wake it, or a daemon's
+    /// end stopped it.
+    Unreported { answer: String },
+    /// A daemon's end stopped it before any turn answered.
+    Interrupted,
+    /// A daemon's end stopped it while it waited for the answer to its
+    /// question, which asks `ask`.
+    Asking { ask: String },
 }
 
 /// How a started session's turn ended.
@@ -191,6 +211,11 @@ pub(crate) struct Receipt(Arc<dyn Fn() + Send + Sync>);
 impl Receipt {
     pub(crate) fn new(on_delivered: impl Fn() + Send + Sync + 'static) -> Self {
         Self(Arc::new(on_delivered))
+    }
+
+    /// The notice it rides was delivered.
+    pub(crate) fn run(&self) {
+        (self.0)();
     }
 }
 
@@ -359,19 +384,20 @@ impl PeerInbox {
     }
 
     /// Tells this inbox that session `session`, which reports to it,
-    /// stopped without reporting: its last turn ended with `answer`, or,
-    /// with `answer` absent, a daemon's end stopped it, which reads as an
-    /// interrupted turn. `receipt` runs once it is delivered.
+    /// stopped without reporting, as `stop` says; one a daemon's end
+    /// stopped before any turn answered reads as an interrupted turn.
+    /// `receipt` runs once it is delivered.
     pub(crate) fn tell_stopped(
         &self,
         session: &str,
         name: Option<String>,
-        answer: Option<String>,
+        stop: Stop,
         receipt: Receipt,
     ) {
-        let event = match answer {
-            Some(answer) => PeerEvent::Unreported { answer },
-            None => PeerEvent::TurnEnded(PeerTurnEnd::Interrupted),
+        let event = match stop {
+            Stop::Unreported { answer } => PeerEvent::Unreported { answer },
+            Stop::Interrupted => PeerEvent::TurnEnded(PeerTurnEnd::Interrupted),
+            Stop::Asking { ask } => PeerEvent::StoppedAsking { ask },
         };
         self.queue(
             PeerNotice {
@@ -391,16 +417,17 @@ impl PeerInbox {
             .any(|notice| notice.session == session)
     }
 
-    /// Tells this inbox's session that question `request` of session
-    /// `session`, `name`d, which asks `ask`, was passed up to it as
-    /// `passed` says (see `daemon_host::sessions::held_questions`).
-    pub(crate) fn tell_passed_up(
+    /// Tells this inbox's session that it holds question `request` of
+    /// session `session`, `name`d, which asks `ask`: passed up to it as
+    /// `passed_up` says, if it was, else asked of it as the session's
+    /// starter (see `daemon_host::sessions::held_questions`).
+    pub(crate) fn tell_held(
         &self,
         session: &str,
         name: Option<String>,
         request: InputRequestId,
         ask: String,
-        passed: PassedUp,
+        passed_up: Option<PassedUp>,
     ) {
         self.queue(
             PeerNotice {
@@ -409,7 +436,7 @@ impl PeerInbox {
                 event: PeerEvent::WaitingForInput {
                     request,
                     ask,
-                    passed_up: Some(passed),
+                    passed_up,
                 },
             },
             /*receipt*/ None,
@@ -492,7 +519,7 @@ impl Expectation {
     /// `receipt` runs once it is delivered.
     pub(crate) fn tell_unreported(self, name: Option<String>, answer: String, receipt: Receipt) {
         self.inbox
-            .tell_stopped(&self.session, name, Some(answer), receipt);
+            .tell_stopped(&self.session, name, Stop::Unreported { answer }, receipt);
     }
 }
 
@@ -513,7 +540,7 @@ impl PeerBatch {
     /// delivered, and their receipts run.
     pub(crate) fn commit(&mut self) {
         for receipt in std::mem::take(&mut self.receipts).0 {
-            (receipt.0)();
+            receipt.run();
         }
         self.notices.clear();
     }
@@ -583,7 +610,7 @@ impl PeerNotice {
     fn reading(&self) -> Reading {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
-        use PeerEvent::{TurnEnded, Unreported, WaitingForInput};
+        use PeerEvent::{StoppedAsking, TurnEnded, Unreported, WaitingForInput};
         match &self.event {
             WaitingForInput {
                 request,
@@ -701,6 +728,17 @@ impl PeerNotice {
                 tone: Warning,
                 outcome: Outcome::Unreported,
             },
+            StoppedAsking { ask } => Reading {
+                state: "interrupted",
+                said: format!(
+                    ", but the daemon stopped it while it waited for an answer to its question \
+                     \"{}\"; prompt it to carry on, and its question opens again",
+                    detail_line(ask)
+                ),
+                label: "Stopped waiting for an answer",
+                tone: Warning,
+                outcome: Outcome::Unreported,
+            },
         }
     }
 
@@ -725,7 +763,8 @@ impl PeerNotice {
             )
             | PeerEvent::WaitingForInput {
                 passed_up: None, ..
-            } => None,
+            }
+            | PeerEvent::StoppedAsking { .. } => None,
         }
     }
 
@@ -741,7 +780,8 @@ impl PeerNotice {
             | PeerEvent::WaitingForInput {
                 passed_up: None, ..
             }
-            | PeerEvent::Unreported { .. } => &self.session,
+            | PeerEvent::Unreported { .. }
+            | PeerEvent::StoppedAsking { .. } => &self.session,
         }
     }
 

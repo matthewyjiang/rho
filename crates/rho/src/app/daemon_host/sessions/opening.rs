@@ -17,6 +17,7 @@ use super::{
     options,
     peer_wake::PeerWake,
     prompt_keys::PromptKeys,
+    self_questions::OwnQuestions,
     t3_wake::{T3Wake, WakeDir},
     JobId, JobRecord,
 };
@@ -128,6 +129,7 @@ pub(super) struct EngineParts {
     pub(super) cache_warm: Option<KeepWarm>,
     pub(super) peer_wake: PeerWake,
     pub(super) child_questions: Option<ChildQuestions>,
+    pub(super) own_questions: Option<OwnQuestions>,
     pub(super) handle: SessionHandle,
     pub(super) live: LiveEvents,
     pub(super) mcp: SessionMcp,
@@ -154,6 +156,7 @@ impl EngineParts {
             cache_warm: KeepWarm::of(&runtime),
             peer_wake: PeerWake::of(runtime.session_id(), &runtime),
             child_questions: ChildQuestions::of(&mut runtime),
+            own_questions: OwnQuestions::of(&runtime),
             handle: runtime.handle(),
             live,
             mcp: SessionMcp::of(&runtime),
@@ -184,6 +187,8 @@ impl EngineParts {
                 .served_mut()
                 .and_then(ServedTools::take_child_questions)
                 .map(ChildQuestions::served),
+            // Only Rho's loop reports to a starter.
+            own_questions: None,
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),

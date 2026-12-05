@@ -200,7 +200,19 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                         .map(|(_, answer)| Some(answer)),
                 ),
                 StarterLoads => {
-                    stops.push(registry.stop_word(&id, &starter).map(|stop| stop.answer));
+                    let stop =
+                        registry
+                            .stop_word(&id, &starter)
+                            .map(|stopped| match stopped.stop {
+                                crate::app::peer_sessions::Stop::Unreported { answer } => {
+                                    Some(answer)
+                                }
+                                crate::app::peer_sessions::Stop::Interrupted => None,
+                                crate::app::peer_sessions::Stop::Asking { ask } => {
+                                    panic!("{name}: asks {ask:?}, which no step does")
+                                }
+                            });
+                    stops.push(stop);
                 }
                 StopDelivered(to) => {
                     let starter = match to {

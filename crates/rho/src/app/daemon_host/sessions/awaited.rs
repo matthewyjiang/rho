@@ -21,6 +21,7 @@ use crate::{
         boundary_sources::{any_arrived, BoundarySource},
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
+        self_questions::AnswerInbox,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
     },
@@ -59,6 +60,9 @@ pub(super) struct AwaitedWork {
     /// Notices of turns the session started in other sessions, which are
     /// results; such a turn still under way is running work.
     peers: Option<PeerInbox>,
+    /// Answers to the questions the session asked without waiting, which
+    /// are results; an open question is running work.
+    answers: Option<AnswerInbox>,
 }
 
 impl AwaitedWork {
@@ -76,13 +80,14 @@ impl AwaitedWork {
             surfaces,
             pull_requests,
             peers,
+            answers,
         } = sources;
-        let (subagents, surfaces, pull_requests, peers) = match wait {
+        let (subagents, surfaces, pull_requests, peers, answers) = match wait {
             BackgroundWait::HoldPrompt => return None,
             // The host runs the session's children as its own threads and
             // reports them itself, and its client draws no surfaces.
-            BackgroundWait::HostWakes => (None, None, None, None),
-            BackgroundWait::HostTurns => (subagents, surfaces, pull_requests, peers),
+            BackgroundWait::HostWakes => (None, None, None, None, None),
+            BackgroundWait::HostTurns => (subagents, surfaces, pull_requests, peers, answers),
         };
         Some(Self {
             session_id,
@@ -92,6 +97,7 @@ impl AwaitedWork {
             surfaces,
             pull_requests,
             peers,
+            answers,
         })
     }
 
@@ -116,6 +122,7 @@ impl AwaitedWork {
             self.surfaces.clone().map(BoundarySource::Surfaces),
             self.pull_requests.clone().map(BoundarySource::PullRequests),
             self.peers.clone().map(BoundarySource::Peers),
+            self.answers.clone().map(BoundarySource::Answers),
         ];
         any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
     }
@@ -157,6 +164,7 @@ impl AwaitedWork {
                 subagents.has_active_or_pending_notification(&self.session_id)
             })
             || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+            || self.answers.as_ref().is_some_and(AnswerInbox::expecting)
             || self.has_result()
     }
 
@@ -172,6 +180,7 @@ impl AwaitedWork {
                 .as_ref()
                 .is_some_and(|subagents| subagents.has_running(&self.session_id))
             || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+            || self.answers.as_ref().is_some_and(AnswerInbox::expecting)
     }
 
     /// Whether the session waits on `item` of its background work, as its
@@ -224,6 +233,7 @@ impl AwaitedWork {
                 .as_ref()
                 .is_some_and(PullRequestInbox::has_news)
             || self.peers.as_ref().is_some_and(PeerInbox::has_notices)
+            || self.answers.as_ref().is_some_and(AnswerInbox::has_answers)
     }
 
     /// Resolves once a result is waiting.

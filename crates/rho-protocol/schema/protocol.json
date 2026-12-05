@@ -7499,6 +7499,11 @@
           "type": "string"
         },
         {
+          "const": "session",
+          "description": "The session itself, asking without waiting: a session that reports\nto the session that started it asks, ends its turn, and takes the\nanswer in a later turn. No turn waits on the request: only an\nanswer, or the timeout of a question with fallback answers, ends it.\nThe daemon keeps it across restarts.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

@@ -11,8 +11,7 @@ use rho_sdk::{
         ToolMetadata, ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolResource,
         ToolResourceAccess, ToolSecurity,
     },
-    CapabilityKind, CapabilityRequest, CapabilitySource, HostChoice, HostInputRequest,
-    HostQuestion, SelectionMode,
+    CapabilityKind, CapabilityRequest, CapabilitySource,
 };
 use rho_tools::{sdk_support::required_string, tool::truncate};
 
@@ -26,14 +25,6 @@ pub(super) fn skill_bundle(
         max_output_bytes,
         project_trust,
     })])
-}
-
-/// The `questionnaire` tool, for a session whose forms with fallback
-/// answers expire as `expiry` says.
-pub(super) fn questionnaire_bundle(
-    expiry: crate::config::QuestionnaireExpiry,
-) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(QuestionnaireTool { expiry })])
 }
 
 pub(crate) fn message_parent_bundle(
@@ -245,78 +236,6 @@ fn valid_skill_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// Asks the user a form. Its spec tells the model how long a form with
-/// fallback answers waits; the daemon runs that clock.
-pub(super) struct QuestionnaireTool {
-    expiry: crate::config::QuestionnaireExpiry,
-}
-
-impl SdkTool for QuestionnaireTool {
-    fn spec(&self) -> rho_sdk::model::ToolSpec {
-        crate::questionnaire::tool_spec(self.expiry)
-    }
-
-    fn security(&self) -> ToolSecurity {
-        ToolSecurity::built_in([])
-    }
-
-    fn call<'a>(&'a self, invocation: ToolInvocation, context: SdkToolContext) -> ToolFuture<'a> {
-        Box::pin(async move {
-            let request = crate::questionnaire::parse_request(invocation.into_arguments())
-                .map_err(|message| SdkToolError::new(ToolErrorKind::InvalidArguments, message))?;
-            let questions = request
-                .questions
-                .iter()
-                .map(host_question)
-                .collect::<Result<Vec<_>, _>>()?;
-            let title = request
-                .title
-                .clone()
-                .unwrap_or_else(|| "questionnaire".into());
-            let mut host_request =
-                HostInputRequest::questionnaire(title, questions).map_err(map_sdk_error)?;
-            if let Some(reason) = &request.reason {
-                host_request = host_request.with_reason(reason);
-            }
-            if let Some(fallback) = request.fallback() {
-                host_request = match &request.assumption {
-                    Some(assumption) => host_request.with_timeout_fallback(fallback, assumption),
-                    None => host_request.with_timeout_fallback_without_reason(fallback),
-                }
-                .map_err(map_sdk_error)?;
-            }
-            let response = context
-                .request_host_input(host_request)
-                .await
-                .map_err(map_sdk_error)?;
-            let answers = response
-                .answers()
-                .iter()
-                .map(|(id, values)| crate::questionnaire::QuestionnaireAnswer {
-                    id: id.clone(),
-                    answer: if values.len() == 1 {
-                        serde_json::Value::String(values[0].clone())
-                    } else {
-                        serde_json::Value::Array(
-                            values
-                                .iter()
-                                .cloned()
-                                .map(serde_json::Value::String)
-                                .collect(),
-                        )
-                    },
-                })
-                .collect();
-            let content = crate::questionnaire::response_content(
-                &crate::questionnaire::QuestionnaireResponse::new(answers, response.source()),
-            );
-            Ok(ToolOutput::text(content).metadata(
-                ToolMetadata::new().operation(OperationKind::Other("questionnaire".into())),
-            ))
-        })
-    }
-}
-
 /// Non-blocking plain-text notice from a delegated child to its parent.
 struct MessageParentTool {
     poster: Arc<dyn crate::app::subagent_messaging::NoticePoster>,
@@ -381,62 +300,6 @@ impl SdkTool for MessageParentTool {
             Ok(ToolOutput::text("notice queued for the parent session")
                 .metadata(ToolMetadata::new().operation(OperationKind::Other(self.name().into()))))
         })
-    }
-}
-
-fn host_question(
-    question: &crate::questionnaire::QuestionnaireQuestion,
-) -> Result<HostQuestion, SdkToolError> {
-    use crate::questionnaire::QuestionnaireQuestionKind;
-
-    let selection = match question.kind {
-        QuestionnaireQuestionKind::MultiSelect => SelectionMode::Many,
-        QuestionnaireQuestionKind::Choice
-        | QuestionnaireQuestionKind::Confirm
-        | QuestionnaireQuestionKind::Text => SelectionMode::One,
-    };
-    let choices = match question.kind {
-        QuestionnaireQuestionKind::Choice | QuestionnaireQuestionKind::MultiSelect => question
-            .choices
-            .iter()
-            .map(|choice| {
-                let host = HostChoice::new(&choice.label, &choice.label);
-                match &choice.description {
-                    Some(description) => host.with_description(description),
-                    None => host,
-                }
-            })
-            .collect(),
-        QuestionnaireQuestionKind::Confirm => {
-            vec![HostChoice::new("yes", "Yes"), HostChoice::new("no", "No")]
-        }
-        QuestionnaireQuestionKind::Text => vec![HostChoice::new("other", "Other")],
-    };
-    let mut host = HostQuestion::new(&question.id, &question.question, choices, selection)
-        .map_err(map_sdk_error)?;
-    if question.allow_other || matches!(question.kind, QuestionnaireQuestionKind::Text) {
-        host = host.allow_other();
-    }
-    if let Some(header) = &question.header {
-        host = host.with_header(header);
-    }
-    if let Some(help) = &question.help {
-        host = host.with_help(help);
-    }
-    if let Some(default) = &question.default {
-        host = host.with_default_value(default.clone());
-    }
-    host = host.with_default_selection(question.default_selection.into());
-    if !question.required {
-        host = host.optional();
-    }
-    Ok(host)
-}
-
-fn map_sdk_error(error: rho_sdk::Error) -> SdkToolError {
-    match error {
-        rho_sdk::Error::Cancelled => SdkToolError::cancelled(),
-        error => SdkToolError::new(ToolErrorKind::Execution, error.to_string()),
     }
 }
 

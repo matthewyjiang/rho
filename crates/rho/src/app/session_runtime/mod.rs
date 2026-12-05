@@ -120,7 +120,7 @@ pub(crate) use started_sessions::{
 pub(crate) use switch::resolve_switch_reasoning;
 #[cfg(test)]
 pub(in crate::app) use test_support::{
-    host_woken_runtime_on, idle_woken_runtime_on, unattended_runtime_on,
+    host_woken_runtime_on, idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
 pub(crate) use title::{first_user_message, TitleJob, TitleState};
@@ -479,6 +479,16 @@ impl SessionRuntime {
     /// control arrive, when its host delivers them.
     pub(crate) fn peer_sessions(&self) -> Option<&crate::app::peer_sessions::PeerInbox> {
         self.build.host.peer_sessions.as_ref()
+    }
+
+    /// Where the session asks its own questions without waiting, when it
+    /// reports to its starter.
+    pub(crate) fn self_questions(&self) -> Option<&crate::app::self_questions::SelfQuestions> {
+        self.build
+            .host
+            .starter_report
+            .as_ref()
+            .map(crate::app::starter_report::StarterReport::questions)
     }
 
     /// Where the session marks its reports to the session that started it,

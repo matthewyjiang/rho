@@ -1,8 +1,9 @@
 //! The kinds of a session's background work whose finished results a turn
 //! boundary delivers to its model, behind one seam: a subagent's result, a
 //! workflow run's, a background process's, an action on an A2UI surface,
-//! news of a watched pull request, and the end of a turn the session
-//! started in another session.
+//! news of a watched pull request, the end of a turn the session started
+//! in another session, and the answer to a question it asked without
+//! waiting.
 //!
 //! A boundary [reserves](BoundarySource::reserve) what each source holds,
 //! offers it to the run, and [commits](Reserved::commit) it once the run
@@ -17,6 +18,7 @@ use crate::{
     app::{
         peer_sessions::{PeerBatch, PeerInbox},
         pull_requests::{NewsBatch, PullRequestInbox},
+        self_questions::{AnswerBatch, AnswerInbox},
         subagent_manager::{SubagentManager, SubagentNotification},
     },
     tools::{
@@ -49,6 +51,8 @@ pub(crate) enum BoundarySource {
     PullRequests(PullRequestInbox),
     /// Notices of turns the session started in other sessions.
     Peers(PeerInbox),
+    /// Answers to the questions the session asked without waiting.
+    Answers(AnswerInbox),
 }
 
 impl BoundarySource {
@@ -64,6 +68,7 @@ impl BoundarySource {
             Self::Surfaces(surfaces) => Box::pin(surfaces.acted_owned()),
             Self::PullRequests(inbox) => Box::pin(inbox.news_owned()),
             Self::Peers(inbox) => Box::pin(inbox.arrived_owned()),
+            Self::Answers(inbox) => Box::pin(inbox.arrived_owned()),
         }
     }
 
@@ -85,6 +90,7 @@ impl BoundarySource {
             }
             Self::PullRequests(inbox) => Reserved::PullRequests(inbox.clone(), inbox.take_news()),
             Self::Peers(inbox) => Reserved::Peers(inbox.clone(), inbox.take()),
+            Self::Answers(inbox) => Reserved::Answers(inbox.clone(), inbox.take()),
         }
     }
 }
@@ -109,6 +115,7 @@ pub(crate) enum Reserved {
     Surfaces(SurfaceHost, Vec<SurfaceAction>),
     PullRequests(PullRequestInbox, NewsBatch),
     Peers(PeerInbox, PeerBatch),
+    Answers(AnswerInbox, AnswerBatch),
 }
 
 impl Reserved {
@@ -121,6 +128,7 @@ impl Reserved {
             Self::Surfaces(_, actions) => actions.is_empty(),
             Self::PullRequests(_, news) => news.is_empty(),
             Self::Peers(_, notices) => notices.is_empty(),
+            Self::Answers(_, answers) => answers.is_empty(),
         }
     }
 
@@ -138,6 +146,7 @@ impl Reserved {
                 *news = NewsBatch::default();
             }
             Self::Peers(_, notices) => notices.commit(),
+            Self::Answers(_, answers) => answers.commit(),
         }
     }
 }
@@ -151,6 +160,7 @@ impl Drop for Reserved {
             Self::Surfaces(surfaces, actions) => surfaces.restore_actions(actions),
             Self::PullRequests(inbox, news) => inbox.restore_news(news),
             Self::Peers(inbox, notices) => inbox.restore(notices),
+            Self::Answers(inbox, answers) => inbox.restore(answers),
         }
     }
 }

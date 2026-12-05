@@ -17,8 +17,8 @@ use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, TurnRecord},
         session_runtime::{
-            idle_woken_runtime_on, unattended_runtime_on, unsaved_unattended_runtime_on,
-            HangUntilCancel, QuestionSupport,
+            idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
+            unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
     config::Config,
@@ -47,6 +47,11 @@ pub(super) enum Load {
     Busy,
     /// Never saved, as a new session before its first prompt.
     Unsaved,
+    /// As [`Self::Saved`], a session that reports to a starter not loaded.
+    Reporting,
+    /// As [`Self::Reporting`], with a question of its own open, its answer
+    /// still to come.
+    Asking,
 }
 
 /// A session loaded in `sessions` as `load` says, on a new job, with a
@@ -198,7 +203,9 @@ async fn opened(
         | Load::Waking
         | Load::WakingInOwnWorktree
         | Load::InOwnWorktree
-        | Load::Unsaved => {}
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => {}
     }
     LoadedSession::new(
         &sessions.jobs.get(&job).unwrap(),
@@ -235,6 +242,19 @@ pub(super) async fn opened_unadded(
             idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
         }
         Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Reporting => reporting_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Asking => {
+            let runtime = reporting_runtime_on(root.path(), &config, sdk, provider).await;
+            let questions = runtime
+                .self_questions()
+                .expect("a reporting session's questions");
+            let form = crate::tools::questionnaire_tool::form(
+                serde_json::json!({"questions": [{"id": "color", "question": "Which color?", "choices": ["Red", "Blue"]}]}),
+            )
+            .expect("a form");
+            questions.ask(form);
+            runtime
+        }
     };
     let id = runtime.session_id().clone();
     let mut record = JobRecord {
@@ -249,7 +269,12 @@ pub(super) async fn opened_unadded(
                 origin: root.path().to_owned(),
             });
         }
-        Load::Saved | Load::Waking | Load::Busy | Load::Unsaved => {}
+        Load::Saved
+        | Load::Waking
+        | Load::Busy
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => {}
     }
     (
         record,

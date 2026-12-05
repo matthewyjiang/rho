@@ -71,6 +71,7 @@ use rho_sdk::SessionId;
 
 use super::{
     super::jobs::{Delivered, JobId, JobRegistry, OwedWord, Owing, TurnEnd, UntoldEnd, WordChange},
+    held_questions::Kept,
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -374,7 +375,12 @@ impl Drop for PeerWake {
     /// person's.
     fn drop(&mut self) {
         for (asking, requests) in self.take_held_questions() {
-            asking.feed.move_held(&requests, &self.owner, /*to*/ None);
+            asking.give_held(
+                &requests,
+                Some(&self.owner),
+                /*to*/ None,
+                Kept::InMemory,
+            );
         }
     }
 }
@@ -534,7 +540,7 @@ impl Sessions {
             inbox.tell_stopped(
                 stopped.session.as_str(),
                 stopped.title,
-                stopped.answer,
+                stopped.stop,
                 receipt,
             );
         }

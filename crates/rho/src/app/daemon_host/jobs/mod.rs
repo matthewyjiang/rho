@@ -33,6 +33,7 @@ pub(super) use registry::{
     AnswerRefused, Delivered, JobRegistry, Moved, OwedWord, Owing, RegisterError, SessionJob,
     StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
 };
+pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -247,6 +248,11 @@ pub(super) struct JobRecord {
     /// nothing, and for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) word: Option<OwedWord>,
+    /// The questions a session that reports to its starter asked without
+    /// waiting whose answers no turn took yet, oldest first (see
+    /// `sessions/self_questions.rs`). Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) questions: Vec<SavedQuestion>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -442,6 +448,7 @@ impl JobRecord {
             agent: None,
             title: None,
             word: None,
+            questions: Vec::new(),
             keeping: Keeping::Stored,
         }
     }

@@ -211,6 +211,30 @@ pub(in crate::app) async fn idle_woken_runtime_on(
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await
 }
 
+/// [`idle_woken_runtime_on`] for a session that reports to a starter, as
+/// session control starts one as such an agent, which asks its own
+/// questions without waiting and takes their answers in turns the daemon
+/// starts.
+pub(in crate::app) async fn reporting_runtime_on(
+    root: &Path,
+    config: &Config,
+    runtime: rho_sdk::Rho,
+    provider: Arc<dyn ModelProvider>,
+) -> SessionRuntime {
+    let host = HostCapabilities {
+        surfaces: None,
+        pull_requests: None,
+        browser: None,
+        peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
+        starter_report: Some(crate::app::starter_report::StarterReport::to(
+            rho_sdk::SessionId::new(),
+        )),
+        idle_turns: super::IdleTurns::Host,
+        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+    };
+    saved_runtime_on(root, config, host, runtime, provider, |_| None).await
+}
+
 /// A runtime around a [`built_with`] session on the SDK `runtime`, saved in
 /// a new file under `root`, which is also its workspace, for `host`, its
 /// tools holding the inbox `pull_requests` gives for its id, if any.

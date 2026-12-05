@@ -1,7 +1,7 @@
 //! A session's open input requests (#1660): the approvals, plan approvals,
-//! secret asks, and questions its turn waits on a person for, and the questions its
-//! subagents ask (see `child_questions`), in the daemon rather than in any
-//! client.
+//! secret asks, and questions its turn waits on a person for, the questions its
+//! subagents ask (see `child_questions`), and those it asks without waiting
+//! (see `self_questions`), in the daemon rather than in any client.
 //!
 //! Whoever asks opens and withdraws requests through its events; any client
 //! answers one with `rho/session/answer`. An agent may answer a question,
@@ -39,12 +39,18 @@ use rho_sdk::{
 use tokio::sync::mpsc;
 
 use crate::{
-    app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
+    app::{
+        self_questions::QuestionId,
+        session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
+    },
     permission::{PermissionMode, DENIED_BY_USER},
     tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
 };
 
-use super::{super::jobs::JobEvent, LoadedSession};
+use super::{
+    super::jobs::{HeldBy, JobEvent},
+    LoadedSession,
+};
 
 mod asks;
 
@@ -105,6 +111,10 @@ pub(super) enum Asker {
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and no turn waits on it.
     Subagent(wire::SubagentRef),
+    /// The session itself, asking question `0` without waiting (see
+    /// `self_questions`): only an answer ends the request, and no turn
+    /// waits on it.
+    Session(QuestionId),
 }
 
 /// A request as the runtime knows it, with what checking an answer needs.
@@ -264,6 +274,31 @@ impl Inputs {
         self.open(asker, control, waiting, ask, tool_call, now);
     }
 
+    /// Opens `request`, the session's own question `question`, whose
+    /// answers go to `control`, at `now`. Returns the request's id.
+    pub(super) fn open_own_question(
+        &mut self,
+        question: QuestionId,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        request: &HostInputRequest,
+        now: SystemTime,
+    ) -> InputRequestId {
+        let waiting = Waiting::Question {
+            id: request.id().clone(),
+            request: request.clone(),
+        };
+        let ask = asks::question(request);
+        self.open(Asker::Session(question), control, waiting, ask, None, now)
+    }
+
+    /// The session's own question that open request `id` is, if it is one.
+    pub(super) fn own_question(&self, id: InputRequestId) -> Option<&QuestionId> {
+        match &self.open.get(&id)?.asker {
+            Asker::Session(question) => Some(question),
+            Asker::Turn | Asker::Subagent(_) => None,
+        }
+    }
+
     /// Opens the turn's approval `id` for a tool call of an agent on
     /// another runtime, `tool_call`, which `ask` describes: the agent runs
     /// its own tools, so the runtime has no [`rho_sdk::ApprovalRequest`]
@@ -287,7 +322,7 @@ impl Inputs {
     }
 
     /// Opens request `waiting`, shown as `ask` on `tool_call`'s card, for
-    /// `asker`, whose answers go to `control`, at `now`.
+    /// `asker`, whose answers go to `control`, at `now`. Returns its id.
     fn open(
         &mut self,
         asker: Asker,
@@ -296,7 +331,7 @@ impl Inputs {
         ask: wire::Ask,
         tool_call: Option<wire::ToolCallId>,
         now: SystemTime,
-    ) {
+    ) -> InputRequestId {
         let id = InputRequestId(self.next);
         self.next += 1;
         // Ids count up, so any request still open is older and shows first.
@@ -327,6 +362,7 @@ impl Inputs {
         let (wire_asker, subagent) = match &asker {
             Asker::Turn => (wire::InputAsker::Turn, None),
             Asker::Subagent(subagent) => (wire::InputAsker::Subagent, Some(subagent.clone())),
+            Asker::Session(_) => (wire::InputAsker::Session, None),
         };
         self.open.insert(
             id,
@@ -349,6 +385,7 @@ impl Inputs {
                 held_by: None,
             }),
         });
+        id
     }
 
     /// Takes out question `id`, whose answers go to `control`, which its
@@ -596,6 +633,12 @@ impl LoadedSession {
         });
         if let Some(owed) = told {
             super::peer_wake::mark_told(&mut events, &questions, owed.starter());
+            let held_by = HeldBy {
+                session: owed.starter().clone(),
+                passed_by: None,
+            };
+            let requests = questions.iter().map(|(id, _)| *id);
+            self.save_holders(&inputs, requests, Some(held_by));
         }
         self.feed.publish(events);
         match (was_waiting, inputs.waiting()) {
