@@ -22,8 +22,6 @@ enum Step {
     StarterLoads,
     /// The stop notice reaches this starter, or another one.
     StopDelivered(Starter),
-    /// The end notice of the last turn reaches its starter.
-    EndDelivered,
     /// The daemon ends, and the next one starts over its records.
     Restart,
 }
@@ -56,21 +54,23 @@ fn stopped(answer: Option<&str>) -> Option<Word> {
     })
 }
 
-// Covers: the word a session that reports to its starter owes it, as its
-// job keeps it across daemons. A prompt owes it, a report delivers it, an
-// answer without one leaves it owed with that answer, and any other end
-// stops it; settling stops an unreported word, never while a turn runs,
-// and a starter that loads stops a word nothing works on, with no answer
-// when a daemon's end stopped it; each stop is kept until its notice, or
-// the notice of the end it rode with, reaches that starter. A miss tells
-// the lead a false "stopped without a report" as a prompt starts, loses
-// the safety net across a restart, or tells a delivered stop again.
+// Covers: the word a session that reports to its starter owes it, as its job
+// keeps it across daemons. A prompt owes it, a report delivers it, an answer
+// without one leaves it owed with that answer, and any other end is told as
+// it is, that notice, kept with its turn, being its word; settling stops an
+// unreported word, never while a turn runs, and a starter that loads stops a
+// word nothing works on, never while a turn runs either, with no answer when
+// a daemon's end stopped it; each stop is kept until its notice reaches that
+// starter. A miss tells the lead a false "stopped without a report" as a
+// prompt starts, tells it of a session that failed once more as it stops,
+// loses the safety net across a restart, or tells a delivered stop again.
 // Owner: daemon job registry, the word a reporting session owes.
 #[test]
 fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
-    use Step::{EndDelivered, Owe, Restart, Settle, Start, StarterLoads, StopDelivered};
+    use Step::{Owe, Restart, Settle, Start, StarterLoads, StopDelivered};
     let done = || Step::End(TurnEnd::Completed, WordChange::Reported);
     let silent = || Step::End(TurnEnd::Completed, answered("pushed"));
+    let failed = || Step::End(TurnEnd::Failed("down".into()), WordChange::Told);
     // The steps, what each stop told (the answer, or none for a refused
     // stop), and the word once the next daemon reads the record.
     let cases = vec![
@@ -105,20 +105,28 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
             Some(Word::Working),
         ),
         (
+            "a starter loading refuses to stop a turn under way",
+            vec![Owe, Start, StarterLoads],
+            vec![None],
+            Some(Word::Working),
+        ),
+        (
             "a turn starting puts a stopped word back to work",
             vec![Owe, Start, silent(), Settle, Start],
             vec![Some(Some("pushed".into()))],
             Some(Word::Working),
         ),
         (
-            "a failed turn stops it",
-            vec![
-                Owe,
-                Start,
-                Step::End(TurnEnd::Failed("down".into()), WordChange::Stopped),
-            ],
+            "a failed turn's end, told, is its word",
+            vec![Owe, Start, failed()],
             vec![],
-            stopped(None),
+            None,
+        ),
+        (
+            "a turn after a failed one owes nothing until a prompt",
+            vec![Owe, Start, failed(), Start],
+            vec![],
+            None,
         ),
         (
             "a restart leaves it working until the starter loads",
@@ -156,12 +164,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
             vec![Some(Some("pushed".into()))],
             stopped(Some("pushed")),
         ),
-        (
-            "an end delivered takes the stop told with it",
-            vec![Owe, Start, Restart, StarterLoads, EndDelivered],
-            vec![Some(None)],
-            None,
-        ),
     ];
 
     for (name, steps, expected_stops, expected_word) in cases {
@@ -176,7 +178,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
         let id = job.id.clone();
         let mut registry = open();
         registry.register(job).unwrap();
-        let mut turn = None;
         let mut stops: Vec<Stop> = Vec::new();
         for step in steps {
             match step {
@@ -188,7 +189,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                         .start_turn(&id, record, CallerContext::ROOT)
                         .unwrap();
                     registry.owe_starter(&id, &started, &starter);
-                    turn = Some(started);
                 }
                 Step::End(end, word) => {
                     let notice = StarterNotice::Owed { report: None };
@@ -208,11 +208,6 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                         Starter::Another => rho_sdk::SessionId::new(),
                     };
                     registry.delivered(&id, &Delivered::Stopped { starter });
-                }
-                EndDelivered => {
-                    let turn = turn.clone().expect("a turn started");
-                    let starter = starter.clone();
-                    registry.delivered(&id, &Delivered::End { turn, starter });
                 }
                 Restart => {
                     drop(registry);

@@ -89,8 +89,9 @@ impl Sessions {
             };
             let used = use_session(&session, &mut turn);
             drop(turn);
-            if used.is_err() {
-                session.release_wake_for_prompt();
+            match (first, &used) {
+                (FirstTurn::Prompt, Err(_)) => session.release_wake_for_prompt(),
+                (FirstTurn::Prompt, Ok(_)) | (FirstTurn::Daemon, _) => {}
             }
             return used.map(|used| (session, used));
         }

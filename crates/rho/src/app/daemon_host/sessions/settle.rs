@@ -25,48 +25,50 @@
 
 use std::sync::atomic::Ordering;
 
-use super::{super::jobs::Delivered, peer_wake::jobs_receipt, LoadedSession, TurnSlot};
+use super::{super::jobs::Delivered, LoadedSession, TurnSlot};
 
 impl LoadedSession {
     /// Tells the session's clients whether it is settled, if that changed
-    /// since they were last told.
+    /// since they were last told; a settled session that owes its starter
+    /// a report it will never make stops owing it (see
+    /// [`Self::stop_unreported`]).
     pub(super) fn report_activity(&self) {
-        if self.settled_now() {
+        if self.nothing_may_wake() {
             self.stop_unreported();
         }
     }
 
-    /// Whether news of a pull request the session watches may still wake
-    /// it, though it settled.
-    pub(super) fn news_may_wake(&self) -> bool {
-        self.background
-            .awaited()
-            .is_some_and(|work| work.watches_pull_requests())
+    /// Whether the session is settled and nothing may wake it, not even
+    /// news of a pull request it watches: a session that reports to its
+    /// starter then works no more on what it owes it. Tells the session's
+    /// clients whether it is settled, if that changed.
+    pub(super) fn nothing_may_wake(&self) -> bool {
+        let settled =
+            self.feed.update_activity(|| self.wake_due()) == rho_protocol::SessionActivity::Settled;
+        let news_may_wake = || {
+            self.background
+                .awaited()
+                .is_some_and(|work| work.watches_pull_requests())
+        };
+        settled && !news_may_wake()
     }
 
-    /// Whether the session is settled, its clients told so if that changed.
-    pub(super) fn settled_now(&self) -> bool {
-        self.feed.update_activity(|| self.wake_due()) == rho_protocol::SessionActivity::Settled
-    }
-
-    /// The session settled. Should it report to its starter, with its last
-    /// turn having answered without a report and nothing else, as a
-    /// watched pull request, able to wake it either, it will never report
+    /// Nothing may wake the session. Should it report to its starter, with
+    /// its last turn having answered without a report, it will never report
     /// on its own: its job records that it stopped without a report, and
     /// its starter is told, now if loaded, else as it loads. The job
     /// records the stop only while no turn is under way, under the lock a
     /// turn starts under, so a turn that starts meanwhile wins and nothing
     /// is told (see `jobs::JobRegistry::stop_unreported`).
     fn stop_unreported(&self) {
-        if !self.peer_wake.reports() || self.news_may_wake() {
+        if !self.peer_wake.reports() {
             return;
         }
-        let Some((starter, answer)) = self.jobs.stop_unreported(&self.job) else {
-            return;
-        };
-        let receipt = jobs_receipt(&self.jobs, self.job.clone(), Delivered::Stopped { starter });
-        self.peer_wake
-            .tell_stopped(self.feed.name(), answer, receipt);
+        self.peer_wake.tell_stopped(
+            self.feed.name(),
+            || self.jobs.stop_unreported(&self.job),
+            |starter| self.receipt(Delivered::Stopped { starter }),
+        );
     }
 
     /// The daemon will not wake the session for the result its work holds

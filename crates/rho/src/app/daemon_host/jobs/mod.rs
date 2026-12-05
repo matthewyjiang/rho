@@ -301,11 +301,12 @@ pub(super) struct TurnRecord {
     pub(super) continues_after_restart: bool,
     /// The session whose `sessions` call started the turn, at any depth,
     /// or the interrupted turn this one continues, while the turn owes it
-    /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once
-    /// the daemon tells the starter. That notice lives in the daemon's
-    /// memory, so a turn that ended untold, as one the daemon's end
-    /// interrupted, tells a starter that loads in a later daemon (see
-    /// [`JobRegistry::take_untold_ends`]).
+    /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once a
+    /// turn of the starter took that notice ([`JobRegistry::delivered`]).
+    /// The notice lives in the daemon's memory until then, so a turn whose
+    /// notice was not delivered, as one the daemon's end interrupted, tells
+    /// a starter that loads later, in this daemon or a later one (see
+    /// [`JobRegistry::untold_ends`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) starter: Option<rho_sdk::SessionId>,
     /// What the turn reported to the session that started its session, for

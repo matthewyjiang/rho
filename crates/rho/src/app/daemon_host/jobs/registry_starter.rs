@@ -55,9 +55,10 @@ pub(in crate::app::daemon_host) enum WordChange {
     /// a report now owes it with that answer.
     Answered { answer: String },
     /// The turn ended without answering, as one that failed, and its end is
-    /// told: a session that owes a report stopped without one, which that
-    /// notice tells.
-    Stopped,
+    /// told: that notice, which the turn's record keeps until it is
+    /// delivered, is the word the session owed, so it owes nothing more
+    /// until its starter prompts it again.
+    Told,
 }
 
 impl WordChange {
@@ -71,11 +72,7 @@ impl WordChange {
                     owed.word = Word::Unreported { answer };
                 }
             }
-            Self::Stopped => {
-                if let Some(owed) = &mut record.word {
-                    owed.word = Word::Stopped { answer: None };
-                }
-            }
+            Self::Told => record.word = None,
         }
     }
 }
@@ -172,7 +169,8 @@ impl JobRegistry {
     /// Job `id`'s session, which reports to `starter`, is not working on
     /// what it owes `starter`, as a starter that just loaded finds it: it
     /// is not loaded, as after a daemon's end, or settled. Records the
-    /// stop and returns it, unless the session owes `starter` nothing.
+    /// stop and returns it, unless the session owes `starter` nothing or a
+    /// turn of it is under way.
     pub(in crate::app::daemon_host) fn stop_word(
         &self,
         id: &JobId,
@@ -209,21 +207,16 @@ impl JobRegistry {
             return;
         };
         let changed = match delivered {
-            // A stop told with the end goes with it.
-            Delivered::End { turn, starter } => {
-                let ended = record
-                    .turn
-                    .as_mut()
-                    .filter(|record| record.id == *turn && record.starter.as_ref() == Some(starter))
-                    .map(|turn| turn.starter = None)
-                    .is_some();
-                if ended && stopped_for(record, starter) {
-                    record.word = None;
-                }
-                ended
-            }
+            Delivered::End { turn, starter } => record
+                .turn
+                .as_mut()
+                .filter(|ended| ended.id == *turn && ended.starter.as_ref() == Some(starter))
+                .map(|ended| ended.starter = None)
+                .is_some(),
             Delivered::Stopped { starter } => {
-                let stopped = stopped_for(record, starter);
+                let stopped = record.word.as_ref().is_some_and(|owed| {
+                    owed.starter == *starter && matches!(owed.word, Word::Stopped { .. })
+                });
                 if stopped {
                     record.word = None;
                 }
@@ -336,15 +329,6 @@ pub(in crate::app::daemon_host) enum Owing {
     Ended(UntoldEnd),
 }
 
-/// Whether `record`'s session stopped without the report it owes
-/// `starter`.
-fn stopped_for(record: &JobRecord, starter: &rho_sdk::SessionId) -> bool {
-    record
-        .word
-        .as_ref()
-        .is_some_and(|owed| owed.starter == *starter && matches!(owed.word, Word::Stopped { .. }))
-}
-
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take
 /// it.
 fn untold(id: &JobId, record: &JobRecord, starter: &rho_sdk::SessionId) -> Option<UntoldEnd> {
@@ -378,6 +362,10 @@ fn stop(
     let JobSubject::Session { session } = &record.subject else {
         return None;
     };
+    // A turn under way, as one a reopen just started, works on it.
+    if record.state.in_progress() {
+        return None;
+    }
     let owed = record
         .word
         .as_mut()
@@ -387,6 +375,9 @@ fn stop(
         Word::Unreported { answer } => Some(answer.clone()),
         Word::Stopped { answer } => answer.clone(),
     };
+    // Each load of the starter tells a stop again until it is delivered,
+    // which writes it once.
+    let first = !matches!(owed.word, Word::Stopped { .. });
     owed.word = Word::Stopped {
         answer: answer.clone(),
     };
@@ -396,7 +387,9 @@ fn stop(
         title: record.title.clone(),
         answer,
     };
-    persist(store, record);
+    if first {
+        persist(store, record);
+    }
     Some(stopped)
 }
 

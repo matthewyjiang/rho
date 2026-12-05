@@ -454,12 +454,7 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
             let receipt = Receipt::new(move || {
                 ran.fetch_add(1, Ordering::Relaxed);
             });
-            inbox.tell_ended(
-                "a",
-                /*name*/ None,
-                PeerTurnEnd::Cancelled,
-                Some(receipt),
-            );
+            inbox.tell_ended("a", /*name*/ None, PeerTurnEnd::Cancelled, receipt);
         }
         let mut batch = PeerBatch::default();
         for step in steps {

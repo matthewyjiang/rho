@@ -27,17 +27,21 @@
 //! one, and nothing otherwise: the notice then stays owed between turns,
 //! keeping the starter active, and is told as the session stopping without
 //! a report should it settle with nothing left to wake it (see
-//! [`PeerWake::settled`]). A turn that ended any other way tells as it
-//! ended, since the session could not report.
+//! `LoadedSession::stop_unreported`). A turn that ended any other way
+//! tells as it ended, since the session could not report. What such a
+//! session owes between turns is on its job (`jobs::OwedWord`), so a
+//! restart keeps it.
 //!
 //! The notice lives in the daemon's memory, so the turn's job also records
-//! whom it owes one, until the daemon tells it. A turn the daemon's end
-//! interrupts, as a restart's does, ends with its notice untold, since the
-//! daemon delivers nothing while it stops; so does a turn that continues
-//! it and ends before its starter loads. Each tells the starter once a
-//! client that takes the daemon's turns loads it, as rho-ui and the TUI do
-//! as they show it (see [`Sessions::tell_untold_ends`]): exactly one
-//! notice of each such turn. No restart
+//! whom it owes one, until a turn of the starter took it (see
+//! `peer_sessions::Receipt`). A turn the daemon's end interrupts, as a
+//! restart's does, ends with its notice untold, since the daemon delivers
+//! nothing while it stops; so does a turn that continues it and ends
+//! before its starter loads, and a notice the starter unloaded before
+//! taking. Each tells the starter as a client that takes the daemon's
+//! turns loads it, as rho-ui and the TUI do as they show it (see
+//! [`Sessions::tell_untold_ends`]), until a turn of it takes the notice:
+//! exactly one notice delivered of each such turn. No restart
 //! continues the turn of a session `sessions new` opened, which no client
 //! attaches to continue, even one the daemon takes turns for (see
 //! `restart_resume`): its starter decides whether to prompt it again.
@@ -108,6 +112,13 @@ pub(super) struct Owed {
     notice: Expectation,
     starter: SessionId,
     session: Weak<LoadedSession>,
+}
+
+/// Whether a turn's end tells its starter anything (see
+/// [`PeerWake::ended`]).
+enum Speaks {
+    Yes,
+    No,
 }
 
 /// What a turn that ended tells the session that started it.
@@ -273,21 +284,16 @@ impl PeerWake {
     ) -> (TurnTells, WordChange) {
         let report = self.report.as_ref().and_then(StarterReport::take);
         let peer_end = turn_end(end, outcome, report);
-        let Some(_) = &self.report else {
-            let told = match self.owed().take() {
-                Some(owed) => TurnTells::Tell(owed, peer_end),
-                None => TurnTells::Untold { report },
-            };
-            return (told, WordChange::Keep);
-        };
-        let change = match (&peer_end, word) {
+        let (speaks, change) = match (&peer_end, word, &self.report) {
+            (_, _, None) => (Speaks::Yes, WordChange::Keep),
             // Only an answer delivers the report the turn marked.
             (
                 PeerTurnEnd::Answered {
                     report: Some(_), ..
                 },
                 _,
-            ) => WordChange::Reported,
+                Some(_),
+            ) => (Speaks::Yes, WordChange::Reported),
             (
                 PeerTurnEnd::Answered {
                     answer,
@@ -295,26 +301,30 @@ impl PeerWake {
                     ..
                 },
                 Some(_),
-            ) => WordChange::Answered {
-                answer: answer.clone(),
-            },
+                Some(_),
+            ) => (
+                Speaks::No,
+                WordChange::Answered {
+                    answer: answer.clone(),
+                },
+            ),
             // Having reported, the session owes its starter nothing more
             // until it prompts again.
-            (PeerTurnEnd::Answered { report: None, .. }, None) => {
+            (PeerTurnEnd::Answered { report: None, .. }, None, Some(_)) => {
                 *self.owed() = None;
-                WordChange::Keep
+                (Speaks::No, WordChange::Keep)
             }
             // Told as it ended, since the session could not report.
-            (_, Some(_)) => WordChange::Stopped,
-            (_, None) => WordChange::Keep,
+            (_, Some(_), Some(_)) => (Speaks::Yes, WordChange::Told),
+            (_, None, Some(_)) => (Speaks::Yes, WordChange::Keep),
         };
-        let told = match (&change, peer_end) {
-            (WordChange::Answered { .. } | WordChange::Keep, PeerTurnEnd::Answered { .. }) => {
-                TurnTells::Silent
-            }
-            (_, peer_end) => match self.owed().take() {
+        let told = match speaks {
+            Speaks::No => TurnTells::Silent,
+            Speaks::Yes => match self.owed().take() {
                 Some(owed) => TurnTells::Tell(owed, peer_end),
-                None => TurnTells::Untold { report },
+                None => TurnTells::Untold {
+                    report: peer_end.report(),
+                },
             },
         };
         (told, change)
@@ -333,14 +343,28 @@ impl PeerWake {
     }
 
     /// Tells the session's starter, while it is loaded to hear, that the
-    /// session, `name`d, stopped without a report, its last turn having
-    /// ended with `answer`, which its job recorded; `receipt` runs once
-    /// that is delivered. A starter not loaded hears as it loads (see
-    /// [`Sessions::tell_untold_ends`]). Takes no lock but its own and the
-    /// starter inbox's, a leaf.
-    pub(super) fn tell_stopped(&self, name: Option<String>, answer: String, receipt: Receipt) {
-        if let Some(Owed { notice, .. }) = self.owed().take() {
-            notice.tell_unreported(name, answer, receipt);
+    /// session, `name`d, stopped without a report, should `stop` record
+    /// that on its job, returning the starter and the answer its last turn
+    /// ended with; the notice's receipt is `receipt`'s for that starter. A
+    /// starter not loaded hears as it loads (see
+    /// [`Sessions::tell_untold_ends`]). `stop` runs under the session's
+    /// owed notice, which a turn that starts replaces only after its job
+    /// records it started: so a stop recorded first tells the notice it
+    /// stopped, and a turn that starts first leaves `stop` nothing to
+    /// stop. Takes its own lock, then the job registry's in `stop`, then
+    /// the starter inbox's, a leaf.
+    pub(super) fn tell_stopped(
+        &self,
+        name: Option<String>,
+        stop: impl FnOnce() -> Option<(SessionId, String)>,
+        receipt: impl FnOnce(SessionId) -> Receipt,
+    ) {
+        let mut owed = self.owed();
+        let Some((starter, answer)) = stop() else {
+            return;
+        };
+        if let Some(Owed { notice, .. }) = owed.take() {
+            notice.tell_unreported(name, answer, receipt(starter));
         }
     }
 }
@@ -460,14 +484,17 @@ impl Sessions {
             if self.restart_resumes.waits(&session.id) {
                 continue;
             }
-            match self.jobs.owing(&session.job, &starter.id) {
-                Owing::Nothing => {}
+            let ended = match self.jobs.owing(&session.job, &starter.id) {
+                Owing::Nothing => false,
                 Owing::Running => {
                     owe_starter(session);
                     continue;
                 }
-                Owing::Ended(end) => ends.push(end),
-            }
+                Owing::Ended(end) => {
+                    ends.push(end);
+                    true
+                }
+            };
             let owes = self
                 .jobs
                 .word_of(&session.job)
@@ -475,9 +502,10 @@ impl Sessions {
             if !owes {
                 continue;
             }
-            // Still at work on it, or news may wake it to: it tells as it
-            // reports or stops.
-            if session.peer_wake.reports() && (!session.settled_now() || session.news_may_wake()) {
+            // Still at work on it, or news may wake it to, unless the end
+            // told here, of a turn a daemon's end interrupted, is its word:
+            // it tells as it reports or stops.
+            if !ended && session.peer_wake.reports() && !session.nothing_may_wake() {
                 owe_starter(session);
             } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter.id) {
                 stops.push(stopped);
@@ -496,7 +524,8 @@ impl Sessions {
         // Stops first: an end of the same session replaces its stop, as the
         // fuller word, and both receipts run once it is delivered.
         for stopped in stops {
-            let receipt = self.receipt(
+            let receipt = receipt_on(
+                &self.jobs,
                 stopped.job,
                 Delivered::Stopped {
                     starter: starter.id.clone(),
@@ -510,22 +539,20 @@ impl Sessions {
             );
         }
         for end in ends {
-            let peer_end = end.peer_end();
-            let receipt = self.receipt(
-                end.job.clone(),
-                Delivered::End {
-                    turn: end.turn.clone(),
-                    starter: starter.id.clone(),
-                },
-            );
-            inbox.tell_ended(end.session.as_str(), end.title, peer_end, Some(receipt));
+            self.tell_untold(inbox, &starter.id, end);
         }
     }
 
-    /// What runs once the notice `delivered` of job `job` is delivered: the
-    /// job no longer keeps it to tell again (see `jobs::Delivered`).
-    pub(super) fn receipt(&self, job: JobId, delivered: Delivered) -> Receipt {
-        jobs_receipt(&self.jobs, job, delivered)
+    /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to
+    /// take, which the turn's job keeps until the notice is delivered.
+    pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &SessionId, end: UntoldEnd) {
+        let peer_end = end.peer_end();
+        let delivered = Delivered::End {
+            turn: end.turn,
+            starter: starter.clone(),
+        };
+        let receipt = receipt_on(&self.jobs, end.job, delivered);
+        inbox.tell_ended(end.session.as_str(), end.title, peer_end, receipt);
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
@@ -554,9 +581,17 @@ impl Sessions {
     }
 }
 
-/// What runs once the notice `delivered` of job `job` reaches its starter
-/// (see [`Sessions::receipt`]).
-pub(super) fn jobs_receipt(jobs: &Arc<JobRegistry>, job: JobId, delivered: Delivered) -> Receipt {
+impl LoadedSession {
+    /// What runs once the notice `delivered` of the session's job reaches
+    /// its starter: the job no longer keeps it to tell again (see
+    /// `jobs::Delivered`).
+    pub(super) fn receipt(&self, delivered: Delivered) -> Receipt {
+        receipt_on(&self.jobs, self.job.clone(), delivered)
+    }
+}
+
+/// What runs once the notice `delivered` of job `job` reaches its starter.
+fn receipt_on(jobs: &Arc<JobRegistry>, job: JobId, delivered: Delivered) -> Receipt {
     let jobs = Arc::downgrade(jobs);
     Receipt::new(move || {
         if let Some(jobs) = jobs.upgrade() {

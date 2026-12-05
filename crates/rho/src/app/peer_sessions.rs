@@ -171,7 +171,7 @@ impl PeerTurnEnd {
 }
 
 /// The notices one turn boundary took, oldest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PeerBatch {
     pub(crate) notices: Vec<PeerNotice>,
     /// What runs once they are delivered ([`Self::commit`]).
@@ -194,18 +194,9 @@ impl Receipt {
     }
 }
 
-/// The receipts of the notices an inbox or a batch holds. Not part of what
-/// the notices say, so every two compare equal.
+/// The receipts of the notices an inbox or a batch holds.
 #[derive(Clone, Default)]
 struct Receipts(Vec<Receipt>);
-
-impl PartialEq for Receipts {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for Receipts {}
 
 impl fmt::Debug for Receipts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -355,7 +346,7 @@ impl PeerInbox {
         session: &str,
         name: Option<String>,
         end: PeerTurnEnd,
-        receipt: Option<Receipt>,
+        receipt: Receipt,
     ) {
         self.queue(
             PeerNotice {
@@ -363,7 +354,7 @@ impl PeerInbox {
                 name,
                 event: PeerEvent::TurnEnded(end),
             },
-            receipt,
+            Some(receipt),
         );
     }
 
@@ -493,8 +484,7 @@ impl Expectation {
     /// it is delivered. Queued before the turn stops owing it, so
     /// [`PeerInbox::outstanding`] holds throughout.
     pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd, receipt: Receipt) {
-        self.inbox
-            .tell_ended(&self.session, name, end, Some(receipt));
+        self.inbox.tell_ended(&self.session, name, end, receipt);
     }
 
     /// Tells the starter that the session, which reports to it, stopped

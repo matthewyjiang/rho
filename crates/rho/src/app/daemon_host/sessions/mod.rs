@@ -593,14 +593,10 @@ impl LoadedSession {
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
         if let TurnTells::Tell(owed, end) = told {
-            let receipt = peer_wake::jobs_receipt(
-                &self.jobs,
-                self.job.clone(),
-                Delivered::End {
-                    turn: turn.clone(),
-                    starter: owed.starter().clone(),
-                },
-            );
+            let receipt = self.receipt(Delivered::End {
+                turn: turn.clone(),
+                starter: owed.starter().clone(),
+            });
             owed.tell_ended(self.feed.name(), end, receipt);
         }
         // Whatever this turn left unanswered of the questions it held moves

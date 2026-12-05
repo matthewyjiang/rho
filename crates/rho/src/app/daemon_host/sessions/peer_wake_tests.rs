@@ -958,13 +958,13 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
             Told::Now(PeerTurnEnd::Failed {
                 error: "provider down".into(),
             }),
-            WordChange::Stopped,
+            WordChange::Told,
         ),
         (
             reports,
             vec![ended_as(TurnEnd::Cancelled, Some(Done))],
             Told::Now(PeerTurnEnd::Cancelled),
-            WordChange::Stopped,
+            WordChange::Told,
         ),
         (
             reports,
@@ -981,7 +981,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
             reports,
             vec![ended_as(TurnEnd::Interrupted, None)],
             Told::Now(PeerTurnEnd::Interrupted),
-            WordChange::Stopped,
+            WordChange::Told,
         ),
         (
             !reports,
