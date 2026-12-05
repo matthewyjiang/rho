@@ -224,7 +224,7 @@ fn service_environment() -> Vec<(String, String)> {
 }
 
 /// The bridge's service on this OS, saved or not, and the home it is in.
-fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
+pub(super) fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
     let manager = this_manager()?;
     let home = crate::paths::home_dir().context("could not determine the home directory")?;
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);

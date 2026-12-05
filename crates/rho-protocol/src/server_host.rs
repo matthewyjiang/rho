@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     server_codec::{decode_params, encode_result, unsupported},
+    server_device::{DeviceCall, DeviceService},
     server_host_forge::{ForgeCall, ForgeService},
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
@@ -259,6 +260,13 @@ pub trait HostService: Send + Sync {
     fn shell(&self) -> &impl ShellService {
         &NoHost
     }
+
+    /// What answers `rho/device/*`, the devices paired with the daemon's
+    /// WebSocket bridge. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn devices(&self) -> &impl DeviceService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -275,6 +283,8 @@ impl ForgeService for NoHost {}
 
 impl ShellService for NoHost {}
 
+impl DeviceService for NoHost {}
+
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
     Info(HostInfoParams),
@@ -287,6 +297,7 @@ pub(crate) enum HostCall {
     Git(GitCall),
     Forge(ForgeCall),
     Shell(ShellCall),
+    Device(DeviceCall),
 }
 
 impl HostCall {
@@ -307,6 +318,7 @@ impl HostCall {
                 FsCall::PREFIX,
                 GitCall::PREFIX,
                 ForgeCall::PREFIX,
+                DeviceCall::PREFIX,
             ]
             .iter()
             .any(|prefix| method.starts_with(prefix))
@@ -326,7 +338,8 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::Fs(_)
             | Self::Git(_)
-            | Self::Forge(_) => false,
+            | Self::Forge(_)
+            | Self::Device(_) => false,
         }
     }
 
@@ -364,6 +377,9 @@ impl HostCall {
             method if method.starts_with(ShellCall::PREFIX) => {
                 ShellCall::decode(method, params).map(Self::Shell)
             }
+            method if method.starts_with(DeviceCall::PREFIX) => {
+                DeviceCall::decode(method, params).map(Self::Device)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -396,6 +412,7 @@ impl HostCall {
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Forge(call) => call.run(host.forge(), caller).await,
             Self::Shell(call) => call.run(host.shell(), caller).await,
+            Self::Device(call) => call.run(host.devices(), caller).await,
             Self::Read(params) => {
                 encode_result::<HostStreamRead>(&caller.read_stream(params).await?)
             }

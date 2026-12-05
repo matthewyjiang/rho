@@ -1,16 +1,25 @@
 //! The pairing string: everything a client needs to reach a machine's
 //! WebSocket bridge (`rho daemon serve --http`), in one line to copy from
-//! that machine to the client. `rho daemon bridge setup` prints it once,
-//! and a client such as rho-ui reads it with [`Pairing`]'s `FromStr`.
+//! that machine to the client.
 //!
 //! It is `rho_pair_<version>_` followed by the unpadded base64url of a JSON
 //! object, so it holds only letters, digits, `_` and `-`: a terminal's
 //! double-click selects all of it, and no shell or URL quoting changes it.
 //! The version is that of the object's shape. Fields a later rho adds to
-//! the object leave it at 1, and a reader ignores fields it does not know;
-//! only a shape an older reader cannot use raises it.
+//! the object leave it as it is, and a reader ignores fields it does not
+//! know; only a shape an older reader cannot use raises it.
 //!
-//! The string carries the bridge's bearer secret, so treat it as one.
+//! - Version 1, a [`Pairing`], carries the bridge's long-lived bearer
+//!   token. `rho daemon bridge setup` and `bridge pair` print it once.
+//! - Version 2, a [`CodePairing`], carries a one-time [`PairingCode`]
+//!   instead, which the new device exchanges for a token of its own on
+//!   first use. [`crate::methods::DEVICE_PAIR`] answers it.
+//!
+//! [`AnyPairing`] reads either. [`Pairing`]'s own `FromStr` reads only
+//! version 1, so a client that cannot redeem a code refuses version 2 as
+//! [`PairingError::Newer`].
+//!
+//! Either string carries a secret, so treat it as one.
 
 use std::{fmt, str::FromStr};
 
@@ -20,8 +29,12 @@ use serde::{Deserialize, Serialize};
 /// What every pairing string starts with, before its version.
 const PREFIX: &str = "rho_pair_";
 
-/// The version of the object this crate writes, and the newest it reads.
-const VERSION: u32 = 1;
+/// The version of the object a [`Pairing`] writes.
+const TOKEN_VERSION: u32 = 1;
+
+/// The version of the object a [`CodePairing`] writes, and the newest
+/// [`AnyPairing`] reads.
+const CODE_VERSION: u32 = 2;
 
 const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -51,6 +64,15 @@ impl Pairing {
             name: name.into(),
         }
     }
+
+    fn decode(json: &[u8]) -> Result<Self, PairingError> {
+        let payload: PayloadV1 = serde_json::from_slice(json).map_err(|_| PairingError::Damaged)?;
+        Ok(Self {
+            url: payload.url.parse()?,
+            token: payload.token.parse()?,
+            name: payload.name,
+        })
+    }
 }
 
 /// The JSON object a pairing string encodes, version 1.
@@ -68,41 +90,138 @@ impl fmt::Display for Pairing {
             token: self.token.0.clone(),
             name: self.name.clone(),
         };
-        let json = serde_json::to_vec(&payload).map_err(|_| fmt::Error)?;
-        write!(formatter, "{PREFIX}{VERSION}_{}", BASE64.encode(json))
+        write_pairing(formatter, TOKEN_VERSION, &payload)
     }
 }
 
 impl FromStr for Pairing {
     type Err = PairingError;
 
-    /// Reads a pairing string. Whitespace anywhere in `text` is ignored, as
+    /// Reads a version-1 pairing string, refusing a later version as
+    /// [`PairingError::Newer`]. Whitespace anywhere in `text` is ignored, as
     /// a terminal or a mail client may wrap a long line where it is pasted.
     fn from_str(text: &str) -> Result<Self, PairingError> {
-        let text: String = text.split_whitespace().collect();
-        let rest = text.strip_prefix(PREFIX).ok_or(PairingError::NotPairing)?;
-        let (version, payload) = rest.split_once('_').ok_or(PairingError::Damaged)?;
-        // Only the digits `Display` writes: no sign and no leading zero.
-        let canonical = !version.starts_with('0') && version.bytes().all(|b| b.is_ascii_digit());
-        let version: u32 = version
-            .parse()
-            .ok()
-            .filter(|_| canonical)
-            .ok_or(PairingError::Damaged)?;
-        match version.cmp(&VERSION) {
-            std::cmp::Ordering::Greater => return Err(PairingError::Newer { version }),
-            std::cmp::Ordering::Less => return Err(PairingError::Damaged),
-            std::cmp::Ordering::Equal => {}
+        let (version, json) = read_pairing(text, TOKEN_VERSION)?;
+        match version {
+            TOKEN_VERSION => Pairing::decode(&json),
+            // `read_pairing` refuses a later one; the version is never 0.
+            _ => Err(PairingError::Damaged),
         }
-        let json = BASE64.decode(payload).map_err(|_| PairingError::Damaged)?;
-        let payload: PayloadV1 =
-            serde_json::from_slice(&json).map_err(|_| PairingError::Damaged)?;
+    }
+}
+
+/// Where a machine's bridge is, the one-time code a new device redeems
+/// there for a token of its own, and what the machine calls itself: a
+/// version-2 pairing string. `Display` writes it, code included; `Debug`
+/// leaves the code out. [`AnyPairing`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CodePairing {
+    /// The bridge's WebSocket endpoint, on whose host the code is redeemed.
+    pub url: BridgeUrl,
+    /// The code, good once and for a few minutes.
+    pub code: PairingCode,
+    /// The machine's host name, untrusted as [`Pairing::name`] is.
+    pub name: String,
+}
+
+impl CodePairing {
+    /// The pairing of the bridge at `url`, where `code` is redeemed, on the
+    /// machine called `name`.
+    pub fn new(url: BridgeUrl, code: PairingCode, name: impl Into<String>) -> Self {
+        Self {
+            url,
+            code,
+            name: name.into(),
+        }
+    }
+
+    fn decode(json: &[u8]) -> Result<Self, PairingError> {
+        let payload: PayloadV2 = serde_json::from_slice(json).map_err(|_| PairingError::Damaged)?;
         Ok(Self {
             url: payload.url.parse()?,
-            token: payload.token.parse()?,
+            code: payload.code.parse()?,
             name: payload.name,
         })
     }
+}
+
+/// The JSON object a pairing string encodes, version 2.
+#[derive(Serialize, Deserialize)]
+struct PayloadV2 {
+    url: String,
+    code: String,
+    name: String,
+}
+
+impl fmt::Display for CodePairing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let payload = PayloadV2 {
+            url: self.url.0.clone(),
+            code: self.code.0.clone(),
+            name: self.name.clone(),
+        };
+        write_pairing(formatter, CODE_VERSION, &payload)
+    }
+}
+
+/// A pairing string of any version this crate reads, for a client that
+/// pairs both ways.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnyPairing {
+    /// Version 1: the bridge's token itself.
+    Token(Pairing),
+    /// Version 2: a one-time code to redeem for a token.
+    Code(CodePairing),
+}
+
+impl FromStr for AnyPairing {
+    type Err = PairingError;
+
+    /// Reads a pairing string of version 1 or 2, refusing a later one as
+    /// [`PairingError::Newer`]. Whitespace is ignored, as for [`Pairing`].
+    fn from_str(text: &str) -> Result<Self, PairingError> {
+        let (version, json) = read_pairing(text, CODE_VERSION)?;
+        match version {
+            TOKEN_VERSION => Pairing::decode(&json).map(Self::Token),
+            CODE_VERSION => CodePairing::decode(&json).map(Self::Code),
+            // `read_pairing` refuses a later one; the version is never 0.
+            _ => Err(PairingError::Damaged),
+        }
+    }
+}
+
+/// Writes `payload` as a pairing string of `version`.
+fn write_pairing(
+    formatter: &mut fmt::Formatter<'_>,
+    version: u32,
+    payload: &impl Serialize,
+) -> fmt::Result {
+    let json = serde_json::to_vec(payload).map_err(|_| fmt::Error)?;
+    write!(formatter, "{PREFIX}{version}_{}", BASE64.encode(json))
+}
+
+/// Reads a pairing string's version and its object's JSON, without the
+/// whitespace a paste may add. A version above `newest` is
+/// [`PairingError::Newer`] before its object is read, since its shape is
+/// unknown; one below 1 is damaged.
+fn read_pairing(text: &str, newest: u32) -> Result<(u32, Vec<u8>), PairingError> {
+    let text: String = text.split_whitespace().collect();
+    let rest = text.strip_prefix(PREFIX).ok_or(PairingError::NotPairing)?;
+    let (version, payload) = rest.split_once('_').ok_or(PairingError::Damaged)?;
+    // Only the digits `Display` writes: no sign and no leading zero.
+    let canonical = !version.starts_with('0') && version.bytes().all(|b| b.is_ascii_digit());
+    let version: u32 = version
+        .parse()
+        .ok()
+        .filter(|_| canonical)
+        .ok_or(PairingError::Damaged)?;
+    if version > newest {
+        return Err(PairingError::Newer { version });
+    }
+    let json = BASE64.decode(payload).map_err(|_| PairingError::Damaged)?;
+    Ok((version, json))
 }
 
 /// Why text is not a pairing string this crate reads.
@@ -124,6 +243,9 @@ pub enum PairingError {
     /// Its token is not a bridge's.
     #[error(transparent)]
     Token(#[from] BridgeTokenError),
+    /// Its one-time code is not a pairing code.
+    #[error(transparent)]
+    Code(#[from] PairingCodeError),
 }
 
 /// A bridge's WebSocket endpoint: `ws://` or `wss://`, a host, an optional
@@ -233,6 +355,50 @@ impl fmt::Debug for BridgeToken {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the bridge's token is not rho_daemon_ and 64 hex digits")]
 pub struct BridgeTokenError;
+
+/// A one-time pairing code: `rho_code_` and 32 lowercase hex digits, 128
+/// random bits. A new device redeems it once, within minutes of its
+/// minting, for a bridge token of its own. `Debug` leaves the secret out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PairingCode(String);
+
+impl PairingCode {
+    /// What every pairing code starts with, so a leaked one is recognized.
+    pub const PREFIX: &'static str = "rho_code_";
+
+    /// Hex digits after the prefix: 16 random bytes.
+    const HEX_DIGITS: usize = 32;
+
+    /// The secret, as the device presents it when it redeems the code.
+    pub fn secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for PairingCode {
+    type Err = PairingCodeError;
+
+    fn from_str(text: &str) -> Result<Self, PairingCodeError> {
+        let text = text.trim();
+        let digits = text.strip_prefix(Self::PREFIX).ok_or(PairingCodeError)?;
+        let valid = digits.len() == Self::HEX_DIGITS
+            && digits
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        valid.then(|| Self(text.to_owned())).ok_or(PairingCodeError)
+    }
+}
+
+impl fmt::Debug for PairingCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PairingCode(..)")
+    }
+}
+
+/// Text that is not a pairing code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the pairing code is not rho_code_ and 32 hex digits")]
+pub struct PairingCodeError;
 
 #[cfg(test)]
 #[path = "pairing_tests.rs"]

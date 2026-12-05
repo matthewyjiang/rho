@@ -113,6 +113,7 @@ mod server_calls;
 mod server_codec;
 mod server_compression;
 mod server_connection;
+mod server_device;
 mod server_host;
 mod server_host_forge;
 mod server_host_fs;
@@ -155,13 +156,15 @@ pub use jsonrpc::{
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use pairing::{
-    BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, Pairing, PairingError,
+    AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
+    PairingCode, PairingCodeError, PairingError,
 };
 pub use root_methods::*;
 pub use server::Service;
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
 pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
+pub use server_device::DeviceService;
 pub use server_host::{Caller, HostService};
 pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;

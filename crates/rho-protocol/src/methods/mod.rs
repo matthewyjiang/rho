@@ -14,6 +14,7 @@
 //! | [`DAEMON_UPDATE`] | [`DaemonUpdateParams`] | [`DaemonUpdateResponse`] |
 //! | [`DAEMON_UPDATE_RESULT`] | [`DaemonUpdateResultParams`] | [`DaemonUpdateResult`] |
 //! | [`DAEMON_UPDATE_CHECK`] | [`DaemonUpdateCheckParams`] | [`DaemonUpdateCheck`] |
+//! | [`DEVICE_PAIR`] | [`DevicePairParams`] | [`DevicePairResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -144,6 +145,7 @@ mod config;
 mod config_table;
 mod daemon;
 mod daemon_update;
+mod device;
 mod entries;
 mod event;
 mod forge;
@@ -196,6 +198,7 @@ pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
 pub use daemon_update::*;
+pub use device::*;
 pub use entries::*;
 pub use event::*;
 pub use forge::*;
@@ -518,6 +521,7 @@ protocol! {
         DaemonUpdateResultMethod = DAEMON_UPDATE_RESULT: DaemonUpdateResultParams => DaemonUpdateResult,
         DaemonUpdateCheckMethod = DAEMON_UPDATE_CHECK: DaemonUpdateCheckParams => DaemonUpdateCheck,
         Replace = DAEMON_REPLACE: ReplaceParams => ReplaceResponse,
+        DevicePair = DEVICE_PAIR: DevicePairParams => DevicePairResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

@@ -22,6 +22,8 @@
 
 mod bridge;
 pub(super) mod cli;
+pub(super) mod device_pair;
+pub(super) mod pairing_codes;
 mod server;
 #[cfg(unix)]
 pub(super) mod setup;

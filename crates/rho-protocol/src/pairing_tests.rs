@@ -2,9 +2,14 @@ use base64::Engine as _;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::{BridgeTokenError, BridgeUrlError, Pairing, PairingError};
+use super::{
+    AnyPairing, BridgeTokenError, BridgeUrlError, CodePairing, Pairing, PairingCodeError,
+    PairingError,
+};
 
 const SECRET: &str = "rho_daemon_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+const CODE: &str = "rho_code_0123456789abcdef0123456789abcdef";
 
 fn pairing(url: &str) -> Pairing {
     Pairing::new(
@@ -14,10 +19,23 @@ fn pairing(url: &str) -> Pairing {
     )
 }
 
+fn code_pairing(url: &str) -> CodePairing {
+    CodePairing::new(
+        url.parse().expect("a bridge URL"),
+        CODE.parse().expect("a pairing code"),
+        "devbox",
+    )
+}
+
 /// A version-1 pairing string around `payload`, as a rho could write it.
 fn encoded(payload: serde_json::Value) -> String {
+    encoded_as(1, payload)
+}
+
+/// A pairing string of `version` around `payload`.
+fn encoded_as(version: u32, payload: serde_json::Value) -> String {
     format!(
-        "rho_pair_1_{}",
+        "rho_pair_{version}_{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(&payload).expect("JSON"))
     )
@@ -153,10 +171,82 @@ fn a_bridge_url_without_a_path_gets_the_bridge_endpoint() {
     );
 }
 
-// Covers: logging a pairing never writes its secret.
+// Covers: a client that pairs both ways reads a v1 string as the token it
+// carries and a v2 string as the code it carries, each surviving a copy;
+// a v1-only reader refuses v2 as newer, as it did before v2 existed, and
+// both refuse a later version as newer before reading its object.
+// Owner: pairing string (pure).
+#[test]
+fn v1_and_v2_pairing_strings_both_parse() {
+    let url = "wss://devbox.example.com/rho/ws";
+    let v1 = pairing(url);
+    let v2 = code_pairing(url);
+    let printed_v2 = v2.to_string();
+    assert!(printed_v2.starts_with("rho_pair_2_"), "{printed_v2}");
+    let (head, tail) = printed_v2.split_at(printed_v2.len() / 2);
+    let v3 = encoded_as(3, json!({"anything": "else"}));
+    assert_eq!(
+        [
+            v1.to_string().parse::<AnyPairing>(),
+            format!("{head}\n{tail}").parse::<AnyPairing>(),
+            v3.parse::<AnyPairing>(),
+        ],
+        [
+            Ok(AnyPairing::Token(v1)),
+            Ok(AnyPairing::Code(v2)),
+            Err(PairingError::Newer { version: 3 }),
+        ]
+    );
+    assert_eq!(
+        printed_v2.parse::<Pairing>(),
+        Err(PairingError::Newer { version: 2 })
+    );
+}
+
+// Covers: a v2 string whose code is not one the daemon mints is refused
+// with its reason, never read as a code to redeem, and one missing a field
+// is damaged.
+// Owner: pairing string (pure).
+#[test]
+fn a_v2_pairing_string_with_a_bad_code_is_refused() {
+    let with = |code: &str| {
+        encoded_as(
+            2,
+            json!({"url": "ws://100.101.102.103:8766/ws", "code": code, "name": "devbox"}),
+        )
+    };
+    let cases = [
+        (
+            with(&CODE[..CODE.len() - 1]),
+            PairingError::Code(PairingCodeError),
+        ),
+        (
+            with(&CODE.to_uppercase()),
+            PairingError::Code(PairingCodeError),
+        ),
+        (with(SECRET), PairingError::Code(PairingCodeError)),
+        (
+            encoded_as(
+                2,
+                json!({"url": "ws://100.101.102.103:8766/ws", "name": "devbox"}),
+            ),
+            PairingError::Damaged,
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(text.parse::<AnyPairing>(), Err(expected), "{text:?}");
+    }
+}
+
+// Covers: logging a pairing never writes its secret, token or code.
 // Owner: pairing string (pure).
 #[test]
 fn debug_leaves_the_secret_out() {
-    let debug = format!("{:?}", pairing("ws://100.101.102.103:8766/ws"));
+    let debug = format!(
+        "{:?} {:?}",
+        pairing("ws://100.101.102.103:8766/ws"),
+        code_pairing("ws://100.101.102.103:8766/ws")
+    );
     assert!(!debug.contains(SECRET), "{debug}");
+    assert!(!debug.contains(CODE), "{debug}");
 }
