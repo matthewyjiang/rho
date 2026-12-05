@@ -1134,9 +1134,11 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
 // sessions a session starts opens such a session, whose `new` names no
 // runtime, on Claude Code and that model; a `new` naming rho's runtime, or
 // a model of rho's, still opens on rho's loop, and the session it opens
-// keeps the choice, so one it starts runs on Claude Code; and on a client
+// keeps the choice, so one it starts runs on Claude Code; on a client
 // whose machine lacks the Claude adapter the start is refused rather than
-// opened on rho's loop.
+// opened on rho's loop; and a `new` naming only an agent that reports to
+// its starter, which runs only on rho's loop, is refused rather than run
+// there on a model nobody chose, unless it names rho's runtime too.
 // Owner: daemon sessions other sessions start (sessions/new.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_runs_on_the_runtime_a_person_chose() {
@@ -1170,16 +1172,18 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
         .model
         .current;
     // Opens a session `parent` starts, from `environment`, naming
-    // `runtime` and `model`: the session and the model it opened on.
+    // `runtime`, `model` and `agent`: the session and the model it opened
+    // on.
     let started = |parent: &SessionId,
                    environment: &ClientEnvironment,
                    runtime: Option<AgentRuntime>,
-                   model: Option<&ModelRef>| {
+                   model: Option<&ModelRef>,
+                   agent: Option<&str>| {
         let query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: sandbox.workspace.clone(),
                 environment: environment.clone(),
-                agent: None,
+                agent: agent.map(str::to_owned),
                 setup: SessionSetup {
                     model: model.cloned().map(SetupModel::new),
                     ..SessionSetup::default()
@@ -1204,13 +1208,54 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
     };
     let model_of = |opened: Result<(SessionId, ModelRef), _>| opened.map(|(_, model)| model);
 
-    let on_chosen = started(&parent, &found_claude, None, None).await;
-    let (on_rho, on_rhos_model) = started(&parent, &found_claude, Some(AgentRuntime::Rho), None)
-        .await
-        .expect("a session on rho's loop opens");
-    let started_by_rho = started(&on_rho, &found_claude, None, None).await;
-    let named_model = started(&parent, &found_claude, None, Some(&parents_model)).await;
-    let without_claude = started(&parent, &no_claude, None, None).await;
+    let on_chosen = started(
+        &parent,
+        &found_claude,
+        /*runtime*/ None,
+        /*model*/ None,
+        /*agent*/ None,
+    )
+    .await;
+    let (on_rho, on_rhos_model) =
+        started(&parent, &found_claude, Some(AgentRuntime::Rho), None, None)
+            .await
+            .expect("a session on rho's loop opens");
+    let started_by_rho = started(
+        &on_rho,
+        &found_claude,
+        /*runtime*/ None,
+        /*model*/ None,
+        /*agent*/ None,
+    )
+    .await;
+    let named_model = started(
+        &parent,
+        &found_claude,
+        /*runtime*/ None,
+        Some(&parents_model),
+        /*agent*/ None,
+    )
+    .await;
+    let without_claude = started(
+        &parent, &no_claude, /*runtime*/ None, /*model*/ None, /*agent*/ None,
+    )
+    .await;
+    let reporting = started(
+        &parent,
+        &found_claude,
+        /*runtime*/ None,
+        /*model*/ None,
+        Some("pr-worker"),
+    )
+    .await;
+    let reporting_on_rho = started(
+        &parent,
+        &found_claude,
+        Some(AgentRuntime::Rho),
+        /*model*/ None,
+        Some("pr-worker"),
+    )
+    .await;
 
     assert_eq!(
         (
@@ -1219,13 +1264,17 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
             model_of(started_by_rho),
             model_of(named_model),
             model_of(without_claude),
+            model_of(reporting),
+            model_of(reporting_on_rho),
         ),
         (
             Ok(opus.clone()),
             parents_model.clone(),
             Ok(opus),
+            Ok(parents_model.clone()),
+            Err(Some(ErrorCode::SessionOpenFailed)),
+            Err(Some(ErrorCode::SessionOpenFailed)),
             Ok(parents_model),
-            Err(Some(ErrorCode::SessionOpenFailed))
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

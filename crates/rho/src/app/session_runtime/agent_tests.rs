@@ -231,6 +231,7 @@ async fn rebind_keeps_the_host_mcp_servers() {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let built_with = Mutex::new(None);
     let prompt = runtime.begin_prompt(&config).await.unwrap();

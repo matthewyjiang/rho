@@ -28,6 +28,7 @@ fn supported_definitions_round_trip() {
         "---\ndescription: demo\nruntime: claude-cli\ntools: []\n---\nbody\n",
         "---\ndescription: demo\nprompt: replace\n---\nReplacement body.\n",
         "---\ndescription: demo\nstarter_hears: reports\n---\nbody\n",
+        "---\ndescription: demo\nstarter_hears: reports\nsession_model: starter\n---\nbody\n",
         "---\ndescription: demo\n---\nFirst line.\n\nSecond paragraph.\n- bullet\n- bullet\n",
         "---\ndescription: demo\nmodel-policy: prefer\nmodel: grok-4.5\nprovider: xai\nauth: xai-oauth\n---\nbody\n",
         "---\nid: demo\ndescription: demo\nruntime: antigravity\nmodel: gemini-3.8-flash\ntools: [read_file, run_command]\n---\nbody\n",
@@ -56,6 +57,7 @@ fn empty_extend_body_stays_empty() {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     let serialized = serialize_definition(&definition);
@@ -92,6 +94,7 @@ fn canonicalizes_ordered_fields() {
             reasoning: Some(ReasoningLevel::Low),
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     let serialized = serialize_definition(&definition);

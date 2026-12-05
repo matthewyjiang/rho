@@ -13,6 +13,7 @@ fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
         prompt: PromptPolicy::Extend("body".into()),
         runtime,
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 

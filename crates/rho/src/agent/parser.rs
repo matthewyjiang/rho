@@ -7,7 +7,8 @@ use super::{
     definition::{
         AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
         ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, PromptPolicy,
-        StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+        SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
+        BUILTIN_TOOL_CAPABILITIES,
     },
 };
 
@@ -31,6 +32,7 @@ struct RawDefinition {
     fast: Option<bool>,
     tools: Option<RawTools>,
     starter_hears: Option<StarterHears>,
+    session_model: Option<SessionModel>,
 }
 
 enum RawTools {
@@ -117,6 +119,7 @@ pub(crate) fn parse_definition(
         }
         (AgentRuntime::Rho, _) | (_, StarterHears::TurnEnds) => {}
     }
+    let session_model = raw.session_model.unwrap_or_default();
 
     let model = parse_model_policy(
         path,
@@ -128,6 +131,26 @@ pub(crate) fn parse_definition(
         raw.model_policy,
     )?;
     let reasoning = parse_reasoning(path, runtime, raw.reasoning)?;
+    // Its starter's model and reasoning, which an agent's own would replace,
+    // on rho's loop, where its starter's model runs.
+    match (session_model, runtime, &model, reasoning) {
+        (SessionModel::StartedSessions, ..)
+        | (SessionModel::Starter, AgentRuntime::Rho, ModelPolicy::Inherit, None) => {}
+        (SessionModel::Starter, AgentRuntime::ClaudeCli | AgentRuntime::Antigravity, ..) => {
+            return Err(AgentCatalogError::at_field(
+                path.to_path_buf(),
+                "session_model",
+                format!("starter needs runtime: rho; {runtime} runs its own models"),
+            ))
+        }
+        (SessionModel::Starter, AgentRuntime::Rho, ..) => {
+            return Err(AgentCatalogError::at_field(
+                path.to_path_buf(),
+                "session_model",
+                "starter opens on its starter's model and reasoning; drop the agent's own model and reasoning",
+            ))
+        }
+    }
     Ok(AgentDefinition {
         id,
         description,
@@ -141,6 +164,7 @@ pub(crate) fn parse_definition(
             reasoning,
         )?,
         starter_hears,
+        session_model,
     })
 }
 
@@ -746,6 +770,7 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
                 | "fast"
                 | "tools"
                 | "starter_hears"
+                | "session_model"
         ) {
             return Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
@@ -791,6 +816,7 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
             "tools" if value == "all" => raw.tools = Some(RawTools::All),
             "tools" => raw.tools = Some(RawTools::Names(parse_inline_list(path, &value)?)),
             "starter_hears" => raw.starter_hears = Some(parse_starter_hears(path, &value)?),
+            "session_model" => raw.session_model = Some(parse_session_model(path, &value)?),
             _ => unreachable!(),
         }
     }
@@ -803,6 +829,16 @@ fn parse_starter_hears(path: &Path, value: &str) -> Result<StarterHears, AgentCa
             path.to_path_buf(),
             "starter_hears",
             format!("unknown value '{value}'; expected turn_ends or reports"),
+        )
+    })
+}
+
+fn parse_session_model(path: &Path, value: &str) -> Result<SessionModel, AgentCatalogError> {
+    SessionModel::from_front_matter(value).ok_or_else(|| {
+        AgentCatalogError::at_field(
+            path.to_path_buf(),
+            "session_model",
+            format!("unknown value '{value}'; expected started_sessions or starter"),
         )
     })
 }

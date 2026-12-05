@@ -141,6 +141,7 @@ mod self_questions;
 mod settle;
 mod setup;
 mod start;
+mod started_agent;
 mod steer;
 mod store;
 mod t3_wake;

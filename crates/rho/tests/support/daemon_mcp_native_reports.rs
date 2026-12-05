@@ -4,7 +4,10 @@
 //! with no client attached.
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{methods::JobList, Client, JobListParams, JobState, JobSummary, SessionId};
+use rho_protocol::{
+    methods::{JobList, SessionNew},
+    Client, JobListParams, JobState, JobSummary, SessionId, SessionNewParams, SessionNewResponse,
+};
 use serde_json::json;
 
 use super::{
@@ -18,6 +21,8 @@ use crate::{
 
 #[path = "daemon_mcp_native_held.rs"]
 mod held;
+#[path = "daemon_mcp_native_lead.rs"]
+mod lead;
 #[path = "daemon_mcp_native_stopped.rs"]
 mod stopped;
 
@@ -90,6 +95,23 @@ async fn children(
             (parent_ended && counted.len() == count).then_some(counted)
         })
         .await
+}
+
+/// A new `lead` session that takes the daemon's turns, as a person's
+/// client opens one.
+pub(super) async fn new_lead(sandbox: &Sandbox, client: &Client) -> SessionNewResponse {
+    client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: sandbox.client_environment(),
+            agent: Some("lead".into()),
+            setup: taking_turns(),
+            parent: None,
+            grant: None,
+            worktree: false,
+        })
+        .await
+        .unwrap()
 }
 
 /// The session of the one job in `jobs`, which runs in `workspace` if
@@ -293,27 +315,25 @@ fn told(notices: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
-// Covers: the lead's flow for a workstream. A lead starts a session that
-// reports to it, which starts two workers that report to it in turn. Each
+// Covers: the lead's flow for a workstream, on the built-in agents. A new
+// `lead` starts an `orchestrator`, which starts two `pr-worker`s. Each
 // worker's first turn ends without a report while its work runs, and tells
-// no one; each worker's report wakes its starter once. The middle session's
-// turn after the first report ends without one too, and its report after
-// the second wakes the lead: exactly one wake for the whole workstream.
+// no one; each worker's report wakes the orchestrator once. The
+// orchestrator's turn after the first report ends without one too, and its
+// report after the second wakes the lead: exactly one wake for the whole
+// workstream.
 // Owner: daemon wake for started sessions (what a reporting session tells).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_two_worker_workstream_wakes_the_lead_once() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
-    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
     let (orchestrator_work, first_work, second_work) = (
         workspace_named(&sandbox, "orchestrator-work"),
         workspace_named(&sandbox, "first-work"),
         workspace_named(&sandbox, "second-work"),
     );
     let client = sandbox.start_daemon("tool-call").await;
-    let lead = sandbox
-        .new_session_with_setup(&client, taking_turns())
-        .await;
+    let lead = new_lead(&sandbox, &client).await.session;
     // Works until `go` appears in its workspace, then reports.
     let worker = |id: &str, workspace: &std::path::Path| {
         let wait = format!(
@@ -331,7 +351,7 @@ async fn a_two_worker_workstream_wakes_the_lead_once() {
         let mut call = native(json!({
             "action": "new",
             "workspace": workspace,
-            "agent": "reporter",
+            "agent": "pr-worker",
             "prompt": script(&steps),
         }));
         call["id"] = json!(id);
@@ -345,7 +365,7 @@ async fn a_two_worker_workstream_wakes_the_lead_once() {
     let start = native(json!({
         "action": "new",
         "workspace": orchestrator_work,
-        "agent": "reporter",
+        "agent": "orchestrator",
         "prompt": script(&orchestrator_steps),
     }));
     sandbox.prompt_tool_call(&client, &lead, &start).await;

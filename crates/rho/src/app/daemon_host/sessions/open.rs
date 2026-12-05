@@ -179,6 +179,10 @@ pub(super) enum OpensOn {
     /// One that no longer resolves is left to the switch that follows,
     /// which reports it, unless the session's agent names its own model.
     Chosen(rho_protocol::ModelRef),
+    /// The one the session that starts it runs on, for an agent with
+    /// `session_model: starter`: taken as that session resolved it, as a
+    /// saved session restores its own, since it runs it already.
+    Starters(super::started_agent::StartersModel),
 }
 
 /// Puts on `config` the model the session `opening` opens on in place of
@@ -210,6 +214,13 @@ async fn open_on_own_model(
             model: Some(OpensOn::Chosen(chosen)),
             ..
         } => (chosen, None, false),
+        Opening::New {
+            model: Some(OpensOn::Starters(starters)),
+            ..
+        } => {
+            starters.apply_to(config);
+            return Ok(());
+        }
         Opening::Saved(stored) | Opening::Fork(stored) => {
             if config.conversation_model.is_some() {
                 return Ok(());

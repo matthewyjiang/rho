@@ -692,6 +692,21 @@ enum ChosenBy {
     Client,
 }
 
+/// What model a new session opened on, which [`set_up_new_session`] keeps.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NewModel<'a> {
+    /// The one its client named in [`wire::SessionSetup::model`], which
+    /// replaces a chosen one.
+    Asked(&'a wire::SetupModel),
+    /// The one its starter runs on ([`super::open::OpensOn::Starters`]),
+    /// which it keeps as its own, so a reopen restores it, in place of a
+    /// chosen one.
+    Starters,
+    /// The one its starter chose for the sessions it starts, if any, else
+    /// the config's.
+    Chosen,
+}
+
 /// Sets up `runtime`, a session opening for `rho/session/new`, before its
 /// first turn, through the changes a person's client would send. `started`
 /// is the session whose choice applies to it (see `new.rs`), with that
@@ -700,8 +715,10 @@ enum ChosenBy {
 /// session keeps, so the sessions it starts in turn open with it too. A
 /// model its agent replaces, or a choice of another runtime, which its
 /// `new` replaced with rho's loop, is kept for those sessions without
-/// resolving it here. `asked` is the model its client named in
-/// [`wire::SessionSetup::model`], which replaces a chosen one. When a part
+/// resolving it here. `new_model` says which model it runs on: one its
+/// client asked for or its starter's own, as an agent with `session_model:
+/// starter` opens on, replaces the chosen one, which it keeps only for the
+/// sessions it starts. When a part
 /// changed its own settings, it keeps them, so a reopen restores them. A
 /// part it cannot take fails the open, naming it, rather than leave the
 /// session on the config's: the mode a person chose may be stricter. With
@@ -711,13 +728,17 @@ pub(super) async fn set_up_new_session(
     runtime: &mut SessionRuntime,
     config: &Config,
     started: Option<(&rho_sdk::SessionId, wire::StartedSessionDefaults)>,
-    asked: Option<&wire::SetupModel>,
+    new_model: NewModel<'_>,
 ) -> Result<(), RpcError> {
     let (choosing, chosen) = match started {
         Some((choosing, chosen)) => (Some(choosing), chosen),
         None => (None, wire::StartedSessionDefaults::default()),
     };
-    if chosen == wire::StartedSessionDefaults::default() && asked.is_none() {
+    let nothing_to_set = match new_model {
+        NewModel::Chosen => chosen == wire::StartedSessionDefaults::default(),
+        NewModel::Asked(_) | NewModel::Starters => false,
+    };
+    if nothing_to_set {
         return Ok(());
     }
     // A part the starting session chose fails the open naming that choice;
@@ -748,15 +769,21 @@ pub(super) async fn set_up_new_session(
     // starts, but not applied here: a choice of another runtime, as this
     // session runs on rho's loop because its `new` named its own runtime,
     // agent or model (see `new.rs`), or a model its agent replaces with its
-    // own, which therefore must not fail it when it no longer resolves.
-    let kept = match (chosen_runtime, &model) {
-        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), _) => {
+    // own or the one its starter runs on, which therefore must not fail it
+    // when it no longer resolves.
+    let on_model =
+        |model: &wire::ModelRef| format!("on the model {}/{}", model.provider, model.model);
+    let kept = match (chosen_runtime, &model, new_model) {
+        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), ..) => {
             Some(format!("on {}", on.display_name()))
         }
-        (AgentRuntime::Rho, Some(model)) if runtime.agent_pins_model() => {
-            Some(format!("on the model {}/{}", model.provider, model.model))
+        (AgentRuntime::Rho, Some(model), NewModel::Starters) => Some(on_model(model)),
+        (AgentRuntime::Rho, Some(model), NewModel::Asked(_) | NewModel::Chosen)
+            if runtime.agent_pins_model() =>
+        {
+            Some(on_model(model))
         }
-        (AgentRuntime::Rho, _) => None,
+        (AgentRuntime::Rho, ..) => None,
     };
     if let Some(part) = kept {
         runtime
@@ -765,13 +792,16 @@ pub(super) async fn set_up_new_session(
     } else if let Some(model) = model {
         let part = format!("on the model {}/{}", model.provider, model.model);
         // The client's own pick replaces the starting session's.
-        if asked.is_none() {
-            let switch = Change::Model {
-                model: model.clone(),
-                auth: None,
-                setup: true,
-            };
-            changes.push((part.clone(), ChosenBy::Starter, switch));
+        match new_model {
+            NewModel::Chosen => {
+                let switch = Change::Model {
+                    model: model.clone(),
+                    auth: None,
+                    setup: true,
+                };
+                changes.push((part.clone(), ChosenBy::Starter, switch));
+            }
+            NewModel::Asked(_) | NewModel::Starters => {}
         }
         changes.push((
             part,
@@ -795,7 +825,7 @@ pub(super) async fn set_up_new_session(
             Change::StartedSessionPermissionMode(Some(mode)),
         ));
     }
-    if let Some(asked) = asked {
+    if let NewModel::Asked(asked) = new_model {
         // As the client would switch it, so an agent that names its own
         // model runs this one too.
         let switch = Change::Model {
@@ -809,7 +839,12 @@ pub(super) async fn set_up_new_session(
         );
         changes.insert(0, (part, ChosenBy::Client, switch));
     }
-    if changes.is_empty() {
+    // A session on its starter's model keeps it as its own all the same.
+    let keeps_nothing = match new_model {
+        NewModel::Starters => false,
+        NewModel::Asked(_) | NewModel::Chosen => changes.is_empty(),
+    };
+    if keeps_nothing {
         // Only what it keeps without applying was chosen: none of the
         // session's own settings changed, so it goes on following the
         // config.

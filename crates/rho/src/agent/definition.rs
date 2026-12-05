@@ -532,6 +532,41 @@ impl StarterHears {
     }
 }
 
+/// The model a session another session started as this agent opens on:
+/// front matter `session_model`. Only a Rho agent that names no model of
+/// its own sets it, since its own model would replace either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionModel {
+    /// The one a person chose for the sessions its starter starts, as every
+    /// started session opens on (`started_sessions`).
+    #[default]
+    StartedSessions,
+    /// Its starter's own model, auth and reasoning, as they are when it
+    /// starts; the sessions it starts still open on the chosen one
+    /// (`starter`).
+    Starter,
+}
+
+impl SessionModel {
+    /// The front matter value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StartedSessions => "started_sessions",
+            Self::Starter => "starter",
+        }
+    }
+
+    /// The value front matter `value` names, if any: the inverse of
+    /// [`Self::as_str`].
+    pub fn from_front_matter(value: &str) -> Option<Self> {
+        match value {
+            "started_sessions" => Some(Self::StartedSessions),
+            "starter" => Some(Self::Starter),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentDefinition {
     pub id: AgentId,
@@ -539,6 +574,7 @@ pub struct AgentDefinition {
     pub prompt: PromptPolicy,
     pub runtime: AgentRuntimeSpec,
     pub starter_hears: StarterHears,
+    pub session_model: SessionModel,
 }
 
 impl AgentDefinition {
@@ -588,14 +624,17 @@ impl AgentDefinition {
     /// created before the runtime axis can resume without treating unchanged
     /// builtins as definition changes. Absent for Claude agents and any
     /// definition that cannot be expressed in the old encoding, such as one
-    /// that reports to its starter.
+    /// that reports to its starter or opens on its starter's model.
     pub fn legacy_v1_fingerprint(&self) -> Option<AgentFingerprint> {
-        match (&self.runtime, self.starter_hears) {
-            (AgentRuntimeSpec::Rho { tools, .. }, StarterHears::TurnEnds) => {
-                Some(self.hash_semantic(FingerprintEncoding::LegacyV1 { tools }))
-            }
-            (AgentRuntimeSpec::Rho { .. }, StarterHears::Reports)
-            | (AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_), _) => None,
+        match (&self.runtime, self.starter_hears, self.session_model) {
+            (
+                AgentRuntimeSpec::Rho { tools, .. },
+                StarterHears::TurnEnds,
+                SessionModel::StartedSessions,
+            ) => Some(self.hash_semantic(FingerprintEncoding::LegacyV1 { tools })),
+            (AgentRuntimeSpec::Rho { .. }, StarterHears::Reports, _)
+            | (AgentRuntimeSpec::Rho { .. }, _, SessionModel::Starter)
+            | (AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_), _, _) => None,
         }
     }
 
@@ -702,6 +741,10 @@ impl AgentDefinition {
             match self.starter_hears {
                 StarterHears::TurnEnds => {}
                 StarterHears::Reports => hash_field(&mut hash, b"starter_hears:reports"),
+            }
+            match self.session_model {
+                SessionModel::StartedSessions => {}
+                SessionModel::Starter => hash_field(&mut hash, b"session_model:starter"),
             }
         }
         AgentFingerprint(hash.finalize().into())

@@ -38,6 +38,7 @@ fn definition() -> AgentDefinition {
             reasoning: Some(rho_providers::reasoning::ReasoningLevel::Low),
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
