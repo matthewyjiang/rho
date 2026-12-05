@@ -4,7 +4,10 @@ use serde_json::json;
 
 use super::*;
 use crate::doctor::{DoctorCheck, DoctorCheckId, DoctorStatus};
-use rho_providers::credentials::MemoryCredentialStore;
+use rho_providers::{
+    credentials::MemoryCredentialStore,
+    model::provider_models::with_provider_models_cache_dir_for_tests,
+};
 
 // Covers: `rho doctor --json` emits summary counts plus sections with
 // snake_case status and tagged check ids.
@@ -84,14 +87,18 @@ async fn collect_probes_times_out_slow_tasks() {
 
 // Covers: `rho --provider ollama doctor` must print a report even when the
 // model cache is empty; catalog resolution cannot abort the command, and
-// the report names the host though it sets up no model.
+// the report names the host though it sets up no model. The cache is an
+// empty one of the test's own, not the machine's.
 // Owner: CLI (pure selection)
 #[test]
 fn provider_override_with_empty_cache_still_selects_the_host() {
     let mut config = crate::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "ollama", "doctor"]).unwrap();
-    let named =
-        apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let named = with_provider_models_cache_dir_for_tests(cache.path().into(), || {
+        apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default())
+    })
+    .unwrap();
     assert_eq!(
         (named, config.conversation_model),
         (
