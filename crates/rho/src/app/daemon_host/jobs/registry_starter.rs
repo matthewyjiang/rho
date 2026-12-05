@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::peer_sessions::Stop;
+
 use super::{persist, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
@@ -96,8 +98,10 @@ pub(in crate::app::daemon_host) struct StoppedWord {
     pub(in crate::app::daemon_host) job: JobId,
     pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
     pub(in crate::app::daemon_host) title: Option<String>,
-    /// Its last turn's answer, absent when a daemon's end stopped it.
-    pub(in crate::app::daemon_host) answer: Option<String>,
+    /// How it stopped: while waiting on the answer to a question it asked
+    /// without waiting (see `sessions/self_questions.rs`), or else after
+    /// its last turn's answer, or before any.
+    pub(in crate::app::daemon_host) stop: Stop,
 }
 
 impl JobRegistry {
@@ -378,11 +382,16 @@ fn stop(
     owed.word = Word::Stopped {
         answer: answer.clone(),
     };
+    let stop = match (super::questions::waits_on(record), answer) {
+        (Some(ask), _) => Stop::Asking { ask },
+        (None, Some(answer)) => Stop::Unreported { answer },
+        (None, None) => Stop::Interrupted,
+    };
     let stopped = StoppedWord {
         job: record.id.clone(),
         session: session.clone(),
         title: record.title.clone(),
-        answer,
+        stop,
     };
     if first {
         persist(store, record);

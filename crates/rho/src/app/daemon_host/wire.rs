@@ -138,6 +138,8 @@ pub(super) fn job_summary(
         keeping: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
+        // On the wire as the session's open input requests, once loaded.
+        questions: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

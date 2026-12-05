@@ -31,7 +31,9 @@ use std::{sync::Arc, time::Duration};
 use rho_sdk::SessionId;
 use tokio::time::Instant;
 
-use super::{engine::Engine, worktree::Prune, LoadedSession, Sessions};
+use super::{
+    engine::Engine, self_questions::OwnQuestions, worktree::Prune, LoadedSession, Sessions,
+};
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
 };
@@ -137,7 +139,12 @@ impl Sessions {
                     .is_some_and(PeerInbox::outstanding)
                 // A session that reports to its starter and owes it word of
                 // its work waits loaded for what wakes it to report.
-                || session.peer_wake.owes_word();
+                || session.peer_wake.owes_word()
+                // Its own questions are answerable only while it is loaded.
+                || session
+                    .own_questions
+                    .as_ref()
+                    .is_some_and(OwnQuestions::outstanding);
             let now = Instant::now();
             let idle_since = match turn.residency {
                 Residency::Unloaded => return false,

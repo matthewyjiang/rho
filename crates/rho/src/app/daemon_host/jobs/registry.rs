@@ -866,6 +866,10 @@ fn runs_under<'a>(
     }
 }
 
+#[path = "registry_questions.rs"]
+mod questions;
+pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
 #[path = "registry_starter.rs"]
 mod starter;
 pub(in crate::app::daemon_host) use starter::{

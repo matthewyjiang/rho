@@ -150,6 +150,12 @@ impl SessionRuntime {
             &self.built.session,
             BackgroundSources {
                 peer_sessions: self.build.host.peer_sessions.as_ref(),
+                answers: self
+                    .build
+                    .host
+                    .starter_report
+                    .as_ref()
+                    .map(|report| report.questions().answers()),
                 ..BackgroundSources::of(&self.built.tools)
             },
             self.background_wait(),

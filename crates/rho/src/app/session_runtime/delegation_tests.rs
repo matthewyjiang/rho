@@ -152,6 +152,7 @@ impl Fixture {
                 processes: Some(&processes),
                 workflows: &workflows,
                 peer_sessions: Some(&peers),
+                answers: None,
             },
             wait,
             None,
@@ -739,6 +740,7 @@ async fn failed_attach_keeps_held_notices() {
             processes: Some(&processes),
             workflows: &workflows,
             peer_sessions: None,
+            answers: None,
         },
         BackgroundWait::HoldPrompt,
         None,
@@ -812,6 +814,7 @@ async fn only_live_processes_and_task_results_are_background_work() {
             processes: Some(&processes),
             workflows: &workflows,
             peer_sessions: None,
+            answers: None,
         };
         assert_eq!(sources.has_work(SESSION_ID), expected, "{name}");
     }

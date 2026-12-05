@@ -657,12 +657,12 @@ impl Feed {
     }
 
     /// Moves each of the questions `ids` that is still open and held by
-    /// `from` to `to`, a session, or the person, telling attached clients
-    /// (see `held_questions`). Returns the questions it moved.
+    /// `from`, a session, or the person, to `to`, either, telling attached
+    /// clients (see `held_questions`). Returns the questions it moved.
     pub(super) fn move_held(
         &self,
         ids: &[wire::InputRequestId],
-        from: &wire::SessionId,
+        from: Option<&wire::SessionId>,
         to: Option<&wire::SessionId>,
     ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
         let mut state = self.state();
@@ -671,7 +671,7 @@ impl Feed {
             .filter_map(|id| {
                 let request = state.inputs.get(id)?;
                 match &request.ask {
-                    wire::Ask::Question(question) if request.held_by.as_ref() == Some(from) => {
+                    wire::Ask::Question(question) if request.held_by.as_ref() == from => {
                         Some((*id, question.clone()))
                     }
                     _ => None,

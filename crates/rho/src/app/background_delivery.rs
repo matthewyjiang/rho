@@ -18,6 +18,7 @@ use crate::{
         notification_delivery::DeliveryLock,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
+        self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
     },
@@ -36,6 +37,7 @@ pub(crate) struct BackgroundSources<'a> {
     pub(crate) surfaces: Option<&'a SurfaceHost>,
     pub(crate) pull_requests: Option<&'a PullRequestInbox>,
     pub(crate) peer_sessions: Option<&'a PeerInbox>,
+    pub(crate) answers: Option<&'a AnswerInbox>,
 }
 
 impl<'a> BackgroundSources<'a> {
@@ -49,6 +51,7 @@ impl<'a> BackgroundSources<'a> {
             surfaces: tools.surfaces(),
             pull_requests: tools.pull_requests(),
             peer_sessions: None,
+            answers: None,
         }
     }
 
@@ -236,6 +239,7 @@ impl BackgroundDelivery {
                 .cloned()
                 .map(BoundarySource::PullRequests),
             sources.peer_sessions.cloned().map(BoundarySource::Peers),
+            sources.answers.cloned().map(BoundarySource::Answers),
         ]
         .into_iter()
         .flatten()
@@ -270,7 +274,8 @@ impl BackgroundDelivery {
             | BoundarySource::Processes(_)
             | BoundarySource::Surfaces(_)
             | BoundarySource::PullRequests(_)
-            | BoundarySource::Peers(_) => Some(source.arrived()),
+            | BoundarySource::Peers(_)
+            | BoundarySource::Answers(_) => Some(source.arrived()),
         }))
     }
 

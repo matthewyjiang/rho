@@ -93,6 +93,7 @@ async fn commit_takes_the_batch_and_only_the_notices_it_offered() {
             surfaces: None,
             pull_requests: None,
             peer_sessions: None,
+            answers: None,
         },
         /*held*/ None,
     );
@@ -145,6 +146,7 @@ async fn held_notices_reach_the_next_delivery() {
         surfaces: None,
         pull_requests: None,
         peer_sessions: None,
+        answers: None,
     };
     let first = BackgroundDelivery::bind(SESSION_ID.to_owned(), sources(), /*held*/ None);
     let held = first.hold();
@@ -267,6 +269,7 @@ async fn only_running_work_is_live_work() {
             surfaces: None,
             pull_requests: None,
             peer_sessions: None,
+            answers: None,
         };
         seen.push((
             format!("{work:?}"),

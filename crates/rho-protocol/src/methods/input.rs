@@ -146,6 +146,12 @@ pub enum InputAsker {
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and cancelling the turn does not.
     Subagent,
+    /// The session itself, asking without waiting: a session that reports
+    /// to the session that started it asks, ends its turn, and takes the
+    /// answer in a later turn. No turn waits on the request: only an
+    /// answer, or the timeout of a question with fallback answers, ends it.
+    /// The daemon keeps it across restarts.
+    Session,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

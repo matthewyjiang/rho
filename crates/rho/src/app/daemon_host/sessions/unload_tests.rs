@@ -42,8 +42,9 @@ fn ids(records: Vec<JobRecord>) -> BTreeSet<String> {
 // one a grace after the first unloads a saved one, tearing its runtime down
 // and turning away requests that found it before, and discards one that
 // has saved nothing the same way, its job gone. A session with a turn
-// under way, one a client follows, saved or not, and one a request used
-// since the first sweep stay loaded (#1661).
+// under way, one a client follows, saved or not, one a request used since
+// the first sweep, and one whose own question waits for its answer, which
+// only a loaded session can take, stay loaded (#1661).
 // Owner: daemon idle session unload (unit).
 #[tokio::test]
 async fn a_session_idle_for_the_grace_leaves_and_no_other() {
@@ -58,6 +59,7 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     let used = load(&sessions, &root, Load::Saved).await;
     let unsaved = load(&sessions, &root, Load::Unsaved).await;
     let idle = load(&sessions, &root, Load::Saved).await;
+    let asking = load(&sessions, &root, Load::Asking).await;
     let everything = jobs_of(sessions.loaded().values());
 
     sessions.sweep(GRACE).await;
@@ -76,8 +78,8 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
         ));
     }
 
-    let kept = jobs_of([&busy, &followed, &followed_unsaved, &used]);
-    let recorded = jobs_of([&busy, &followed, &followed_unsaved, &used, &idle]);
+    let kept = jobs_of([&busy, &followed, &followed_unsaved, &used, &asking]);
+    let recorded = jobs_of([&busy, &followed, &followed_unsaved, &used, &idle, &asking]);
     assert_eq!(
         (
             within_the_grace,

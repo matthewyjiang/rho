@@ -30,10 +30,63 @@
 
 use std::sync::Arc;
 
-use super::{peer_wake::ask_of, LoadedSession};
+use rho_protocol as wire;
+
+use super::{super::jobs::HeldBy, inputs::Inputs, peer_wake::ask_of, LoadedSession};
 use crate::app::peer_sessions::PassedUp;
 
+/// Whether a move of held questions outlives the daemon.
+pub(super) enum Kept {
+    /// Saved on the asking session's job, for the questions it asked
+    /// without waiting (see `self_questions`), as held by the session, or,
+    /// `None`, the person: a restart gives them back to it.
+    Saved(Option<HeldBy>),
+    /// Only in this daemon: a holder that unloads, or a restart giving a
+    /// question back to the holder its job saved.
+    InMemory,
+}
+
 impl LoadedSession {
+    /// Moves each of `requests`, questions of this session still open and
+    /// held by `from`, a session, or the person, to `to`, either, keeping
+    /// the move as `kept` says. Returns the questions it moved.
+    pub(super) fn give_held(
+        &self,
+        requests: &[wire::InputRequestId],
+        from: Option<&wire::SessionId>,
+        to: Option<&wire::SessionId>,
+        kept: Kept,
+    ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
+        let moved = self.feed.move_held(requests, from, to);
+        match kept {
+            Kept::Saved(held_by) => {
+                let inputs = self
+                    .inputs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.save_holders(&inputs, moved.iter().map(|(id, _)| *id), held_by);
+            }
+            Kept::InMemory => {}
+        }
+        moved
+    }
+
+    /// Saves on the job that `held_by` holds each of `requests` that is a
+    /// question the session asked without waiting, as `inputs` has them.
+    pub(super) fn save_holders(
+        &self,
+        inputs: &Inputs,
+        requests: impl IntoIterator<Item = wire::InputRequestId>,
+        held_by: Option<HeldBy>,
+    ) {
+        for request in requests {
+            if let Some(question) = inputs.own_question(request) {
+                self.jobs
+                    .hold_question(&self.job, question, held_by.clone());
+            }
+        }
+    }
+
     /// Moves on each open question this session holds, its turn having
     /// ended with `note` as its last answer: up to `starter`, the session
     /// it reports to while that session is loaded (see
@@ -62,12 +115,20 @@ impl LoadedSession {
                 continue;
             }
             let Some((starter, inbox)) = &up else {
-                asking.feed.move_held(&requests, holder, /*to*/ None);
+                let to_person = Kept::Saved(/*held_by*/ None);
+                asking.give_held(&requests, Some(holder), /*to*/ None, to_person);
                 continue;
             };
-            let moved = asking
-                .feed
-                .move_held(&requests, holder, Some(starter.peer_wake.owner()));
+            let held_by = HeldBy {
+                session: starter.id.clone(),
+                passed_by: Some(self.id.clone()),
+            };
+            let moved = asking.give_held(
+                &requests,
+                Some(holder),
+                Some(starter.peer_wake.owner()),
+                Kept::Saved(Some(held_by)),
+            );
             if moved.is_empty() {
                 continue;
             }
@@ -77,15 +138,15 @@ impl LoadedSession {
             // it held until the starter's next turn ends; that takes a
             // whole model turn between two statements.
             for (request, question) in &moved {
-                inbox.tell_passed_up(
+                inbox.tell_held(
                     asking.id.as_str(),
                     asking.feed.name(),
                     *request,
                     ask_of(question),
-                    PassedUp {
+                    Some(PassedUp {
                         by: holder.to_string(),
                         note: note.clone(),
-                    },
+                    }),
                 );
             }
             starter

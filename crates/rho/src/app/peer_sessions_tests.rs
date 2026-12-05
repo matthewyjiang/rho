@@ -117,15 +117,15 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
             None => inbox
                 .expect_for_tests("worker")
                 .tell_waiting(/*title*/ None, request, ask),
-            Some(note) => inbox.tell_passed_up(
+            Some(note) => inbox.tell_held(
                 "worker",
                 /*name*/ None,
                 request,
                 ask,
-                PassedUp {
+                Some(PassedUp {
                     by: "orchestrator".into(),
                     note: Some(note.into()),
-                },
+                }),
             ),
         }
         let prompt = inbox.take().prompt();
@@ -220,6 +220,14 @@ fn a_notice_reads_as_what_its_session_did() {
         (
             PeerEvent::Unreported {
                 answer: "waiting on CI".into(),
+            },
+            NotificationTone::Warning,
+            Outcome::Unreported,
+            Urgency::Notable,
+        ),
+        (
+            PeerEvent::StoppedAsking {
+                ask: "Pick a database".into(),
             },
             NotificationTone::Warning,
             Outcome::Unreported,

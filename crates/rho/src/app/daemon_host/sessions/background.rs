@@ -26,6 +26,7 @@ use crate::{
     app::{
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
+        self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
     },
@@ -64,6 +65,9 @@ pub(super) struct Sources {
     pub(super) pull_requests: Option<PullRequestInbox>,
     /// Notices of the turns it started in other sessions (see `peer_wake`).
     pub(super) peers: Option<PeerInbox>,
+    /// Answers to the questions it asked without waiting (see
+    /// `self_questions`).
+    pub(super) answers: Option<AnswerInbox>,
 }
 
 impl Sources {
@@ -74,6 +78,9 @@ impl Sources {
             surfaces: runtime.tools().surfaces().cloned(),
             pull_requests: runtime.tools().pull_requests().cloned(),
             peers: runtime.peer_sessions().cloned(),
+            answers: runtime
+                .self_questions()
+                .map(|questions| questions.answers().clone()),
         }
     }
 }

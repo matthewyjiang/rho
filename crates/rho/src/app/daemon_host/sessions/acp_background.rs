@@ -165,6 +165,7 @@ fn of_sources(
             surfaces: sources.surfaces.cloned(),
             pull_requests: sources.pull_requests.cloned(),
             peers: sources.peer_sessions.cloned(),
+            answers: sources.answers.cloned(),
         },
         sources.workflows.clone(),
     )
