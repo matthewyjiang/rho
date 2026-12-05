@@ -127,7 +127,7 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 
 The list also names the caller's own device, when the caller came through the bridge, so a client can mark it. The bridge tells the daemon which token opened each connection: on every `rho/hello` it relays, it sets `bridge_device` to that token's name, replacing or removing whatever the client sent. A connection over ssh, or from this machine, names no device.
 
-That marker is **asserted by whoever opened the connection to the daemon, and trusted only as far as your own user**. The daemon's socket is private to your user, and it can't tell the bridge's connection from any other process of yours, which could name any device. Such a process can already read the bridge's tokens from your credential store, so the marker grants nothing it doesn't already have. It only decides which device a call is attributed to: "this device" in the list, and, later, which device a push registration belongs to.
+That marker is **asserted by whoever opened the connection to the daemon, and trusted only as far as your own user**. The daemon's socket is private to your user, and it can't tell the bridge's connection from any other process of yours, which could name any device. Such a process can already read the bridge's tokens from your credential store, so the marker grants nothing it doesn't already have. It only decides which device a call is attributed to: "this device" in the list, and which device a [push registration](/push#registering-a-device) belongs to.
 
 ### Pairing strings
 

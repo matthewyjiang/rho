@@ -348,6 +348,14 @@ pub enum DaemonFeature {
     /// that does not name it answers them with
     /// [`crate::ErrorCode::MethodNotFound`].
     Devices,
+    /// Push is set up on its machine, so it sends notifications to the
+    /// devices that registered ([`super::DEVICE_PUSH_REGISTER`]): a client
+    /// offers push only once the daemon names it. A daemon names it from
+    /// the hello after push is set up, and no longer from the one after it
+    /// is removed; nothing tells a connection already open. Registering is
+    /// served with the other device methods
+    /// ([`DaemonFeature::Devices`]), set up or not.
+    Push,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

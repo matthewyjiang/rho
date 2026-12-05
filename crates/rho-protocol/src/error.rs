@@ -184,6 +184,12 @@ error_codes! {
         /// the setting (`rho/config/set`), signing in first if needed, then
         /// try again.
         ModelRequired = -32053,
+        /// The method acts for the caller's own bridge device, such as
+        /// [`crate::DEVICE_PUSH_REGISTER`], and the connection did not come
+        /// through the bridge, so it has none
+        /// ([`crate::Caller::bridge_device`]). Nothing was done. Connect
+        /// through the bridge with the device's own token.
+        NotABridgeDevice = -32039,
         /// The agent drives the session's browser, so a person's input
         /// (`rho/browser/input`, `navigate`, `tab` or `viewport`) was
         /// refused. Take the browser over first with `rho/browser/control`.

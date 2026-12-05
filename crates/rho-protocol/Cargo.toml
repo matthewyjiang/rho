@@ -27,6 +27,9 @@ url = "2"
 # and decodes it in the client, a browser's too. It is C: a browser build
 # needs a clang that targets wasm32, and links zstd's own wasm shim for libc.
 zstd = { version = "0.14", default-features = false }
+# Seals and opens a push notification's content (`push-seal`).
+hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"], optional = true }
+zeroize = { version = "1", optional = true }
 # 1.36 adds `JoinSet::try_join_next`, which reaps a connection's finished
 # request tasks. `time` bounds a closing connection's writes, and paces
 # `LocalDaemon`'s wait for a busy pipe on Windows.
@@ -52,8 +55,16 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[features]
+# Seals a push notification's content to a device's key, and opens it
+# (`seal_push`, `open_push`). Off by default: it needs Rust 1.87 for
+# `hpke`, above this crate's MSRV, and a browser build has no use for it.
+push-seal = ["dep:hpke", "dep:zeroize"]
+
 [dev-dependencies]
 pretty_assertions = "1"
+# Fixes the push test vector's ephemeral key (`push-seal` tests).
+rand_core = "0.10"
 tempfile = "3"
 # `rt-multi-thread`: a dispatch test gives a call that would overtake
 # another a thread to run on.

@@ -331,6 +331,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), PullRequestVerdict::Unknown),
         ),
         (
+            "PushEnvironment",
+            reads_as(unseen(), PushEnvironment::Unknown),
+        ),
+        (
             "ReasoningLevel",
             reads_as(unseen(), ReasoningLevel::Unknown),
         ),
