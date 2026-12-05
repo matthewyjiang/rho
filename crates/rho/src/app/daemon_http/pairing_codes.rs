@@ -130,13 +130,6 @@ impl PairingCodeSet {
     /// it was good or expired, and so are the other expired ones. The
     /// secret is compared with every code's in constant time, so the time
     /// taken does not tell which matched.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the bridge's POST /pair redeems codes in a later PR"
-        )
-    )]
     pub(crate) fn take(&mut self, presented: &str, now: u64) -> Result<DeviceName, CodeRefused> {
         let presented = sha256_hex(presented);
         let found = self

@@ -36,9 +36,15 @@ use tokio_tungstenite::{
     },
 };
 
-use super::{accept_until, BoxFuture, DaemonConnector, ServerState, TokenLoader};
+use super::{
+    accept_until, BoxFuture, DaemonConnector, PairResponse, RedeemRefused, ServerState, TokenLoader,
+};
 use crate::app::{
-    daemon_http::tokens::DaemonTokenSet,
+    daemon_http::{
+        pairing_codes::{DeviceName, PairingCodeSet},
+        redeem::pair_device,
+        tokens::DaemonTokenSet,
+    },
     http_guard::{AllowedHost, AllowedOrigin},
 };
 
@@ -210,9 +216,12 @@ impl DaemonConnector for InMemoryConnector {
 }
 
 /// Hands out the shared set, and says it changed whenever a test notifies
-/// `changes`, as the production loader says every few seconds.
+/// `changes`, as the production loader says every few seconds. It redeems
+/// the pairing codes in `codes` at the time the clock reads, as the
+/// production loader does those in the credential store.
 struct SharedTokenLoader {
     tokens: Arc<Mutex<DaemonTokenSet>>,
+    codes: Arc<Mutex<PairingCodeSet>>,
     changes: Arc<Notify>,
 }
 
@@ -220,6 +229,7 @@ impl SharedTokenLoader {
     fn new(tokens: Arc<Mutex<DaemonTokenSet>>) -> Self {
         Self {
             tokens,
+            codes: Arc::default(),
             changes: Arc::default(),
         }
     }
@@ -235,6 +245,26 @@ impl TokenLoader for SharedTokenLoader {
         let changes = Arc::clone(&self.changes);
         Box::pin(async move { changes.notified().await })
     }
+
+    fn redeem(
+        &self,
+        code: String,
+        device_name: String,
+    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
+        let taken = self.codes.lock().unwrap().take(&code, unix_now());
+        let paired = taken.map_err(RedeemRefused::Code).and_then(|name| {
+            pair_device(&mut self.tokens.lock().unwrap(), name, &device_name)
+                .map_err(RedeemRefused::Failed)
+        });
+        Box::pin(async move { paired })
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 struct TestHarness {
@@ -242,6 +272,8 @@ struct TestHarness {
     secret: String,
     daemon: Arc<FakeDaemon>,
     tokens: Arc<Mutex<DaemonTokenSet>>,
+    /// The pairing codes `POST /pair` redeems.
+    codes: Arc<Mutex<PairingCodeSet>>,
     /// Tells the server's open WebSockets the token set changed.
     token_changes: Arc<Notify>,
     shutdown: oneshot::Sender<()>,
@@ -263,6 +295,7 @@ impl TestHarness {
         ]);
         let loader = SharedTokenLoader::new(Arc::clone(&tokens));
         let token_changes = Arc::clone(&loader.changes);
+        let codes = Arc::clone(&loader.codes);
         let state = ServerState::new(
             ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
                 .into_iter()
@@ -286,6 +319,7 @@ impl TestHarness {
             secret,
             daemon,
             tokens,
+            codes,
             token_changes,
             shutdown,
             server,
@@ -640,6 +674,10 @@ impl TokenLoader for CheckedOnceLoader {
     fn changed(&self) -> BoxFuture<()> {
         Box::pin(std::future::pending())
     }
+
+    fn redeem(&self, _: String, _: String) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
+        Box::pin(async { Err(RedeemRefused::Failed(anyhow::anyhow!("no codes here"))) })
+    }
 }
 
 // Covers: the server checks an open WebSocket's token as soon as it opens,
@@ -808,4 +846,193 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         Some(CloseCode::Away)
     );
     assert_eq!(settle.await, 0);
+}
+
+/// `POST /pair` to the harness's bridge with `body`, as JSON, and `host` as
+/// its `Host` when given: the status, the `Cache-Control` header, and the
+/// body.
+async fn post_pair(
+    harness: &TestHarness,
+    body: &serde_json::Value,
+    host: Option<&str>,
+) -> (StatusCode, Option<String>, String) {
+    let mut request = crate::reqwest_client()
+        .post(format!("http://{}/pair", harness.addr))
+        .json(body);
+    if let Some(host) = host {
+        request = request.header(header::HOST, host);
+    }
+    let response = request.send().await.unwrap();
+    let cache = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (response.status(), cache, response.text().await.unwrap())
+}
+
+/// A code minted in the harness's store at `now`, naming the device as
+/// `name` says.
+fn mint(harness: &TestHarness, name: DeviceName, now: u64) -> String {
+    harness
+        .codes
+        .lock()
+        .unwrap()
+        .mint(name, now)
+        .unwrap()
+        .code
+        .secret()
+        .to_owned()
+}
+
+// Covers: a new device redeems a code for a token of its own, answered
+// `no-store`, which opens `/ws`; the code dies on its first use, so a
+// second redeem is refused, and so is a code minted over 10 minutes ago;
+// a `Host` the bridge does not allow is refused before the code is read,
+// leaving it good; and a device that names itself never takes another's
+// name, getting a suffix instead.
+// Owner: daemon_http::server pairing redeem.
+#[tokio::test]
+async fn a_device_redeems_a_code_once_for_a_token_that_opens_the_websocket() {
+    let harness = TestHarness::start().await;
+    let now = unix_now();
+    let code = mint(&harness, DeviceName::FromDevice, now);
+    let stale = mint(&harness, DeviceName::FromDevice, now - 10 * 60);
+    let request = |code: &str| serde_json::json!({"code": code, "device_name": "Matthew's iPhone", "platform": "ios"});
+
+    // First, as any redeem prunes the expired codes it does not take.
+    let expired = post_pair(&harness, &request(&stale), None).await;
+    let wrong_host = post_pair(&harness, &request(&code), Some("evil.example.com")).await;
+    let first = post_pair(&harness, &request(&code), None).await;
+    let second = post_pair(&harness, &request(&code), None).await;
+    assert_eq!(
+        [
+            (expired.0, expired.1.as_deref()),
+            (wrong_host.0, wrong_host.1.as_deref()),
+            (first.0, first.1.as_deref()),
+            (second.0, second.1.as_deref()),
+        ],
+        [
+            (StatusCode::GONE, Some("no-store")),
+            (StatusCode::FORBIDDEN, None),
+            (StatusCode::OK, Some("no-store")),
+            (StatusCode::FORBIDDEN, Some("no-store")),
+        ]
+    );
+    let paired: PairResponse = serde_json::from_str(&first.2).unwrap();
+    assert_eq!(paired.name, "Matthews-iPhone");
+    let (client, _notifications, _) = connect_client(
+        authorized_request(harness.addr, &paired.token),
+        HandshakeOptions::default(),
+    )
+    .await;
+    client
+        .request::<methods::Status>(&StatusParams {})
+        .await
+        .unwrap();
+
+    let again = mint(&harness, DeviceName::FromDevice, now);
+    let (status, _, body) = post_pair(&harness, &request(&again), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let second_phone: PairResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(second_phone.name, "Matthews-iPhone-2");
+    assert!(harness
+        .tokens
+        .lock()
+        .unwrap()
+        .authenticate(&paired.token)
+        .is_some());
+    harness.stop().await;
+}
+
+// Covers: a code minted for a chosen name replaces the device that held
+// it, at redeem and not before: the old device's open WebSocket keeps
+// working until then, and closes with `Policy` at the next re-check after.
+// Owner: daemon_http::server pairing redeem.
+#[tokio::test]
+async fn a_chosen_name_replaces_its_old_device_once_redeemed() {
+    let harness = TestHarness::start().await;
+    let code = mint(
+        &harness,
+        DeviceName::chosen("test-client".to_owned()).unwrap(),
+        unix_now(),
+    );
+    let (old, _notifications, old_closed) = connect_client(
+        authorized_request(harness.addr, &harness.secret),
+        HandshakeOptions::default(),
+    )
+    .await;
+    old.request::<methods::Status>(&StatusParams {})
+        .await
+        .unwrap();
+    harness.token_changes.notify_waiters();
+    old.request::<methods::Status>(&StatusParams {})
+        .await
+        .unwrap();
+
+    let (status, _, body) = post_pair(
+        &harness,
+        &serde_json::json!({"code": code, "device_name": "anything"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let paired: PairResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(paired.name, "test-client");
+    harness.token_changes.notify_waiters();
+    assert_eq!(
+        old_closed.await.unwrap().close.map(|frame| frame.code),
+        Some(CloseCode::Policy)
+    );
+    assert_eq!(harness.tokens.lock().unwrap().tokens.len(), 1);
+    harness.stop().await;
+}
+
+// Covers: `POST /pair` refuses what is not a pairing, a body that is not
+// JSON, as a browser form would send, a body over 4 KiB, a GET, without
+// spending anything.
+// Owner: daemon_http::server pairing redeem.
+#[tokio::test]
+async fn a_request_that_is_not_a_pairing_is_refused() {
+    let harness = TestHarness::start().await;
+    let client = crate::reqwest_client();
+    let url = format!("http://{}/pair", harness.addr);
+    let code = mint(&harness, DeviceName::FromDevice, unix_now());
+    let form = client
+        .post(&url)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(format!("code={code}&device_name=x"))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    let get = client.get(&url).send().await.unwrap().status();
+    let huge = client
+        .post(&url)
+        .json(&serde_json::json!({"code": code, "device_name": "x".repeat(5000)}))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    let missing = post_pair(&harness, &serde_json::json!({"code": code}), None)
+        .await
+        .0;
+    assert_eq!(
+        [form, get, huge, missing],
+        [
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            StatusCode::METHOD_NOT_ALLOWED,
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+        ]
+    );
+    let good = post_pair(
+        &harness,
+        &serde_json::json!({"code": code, "device_name": "x"}),
+        None,
+    )
+    .await
+    .0;
+    assert_eq!(good, StatusCode::OK);
+    harness.stop().await;
 }

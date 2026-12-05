@@ -6,6 +6,7 @@ use super::{
     AnyPairing, BridgeTokenError, BridgeUrlError, CodePairing, Pairing, PairingCodeError,
     PairingError,
 };
+use crate::{PairRequest, PairResponse};
 
 const SECRET: &str = "rho_daemon_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -238,14 +239,39 @@ fn a_v2_pairing_string_with_a_bad_code_is_refused() {
     }
 }
 
-// Covers: logging a pairing never writes its secret, token or code.
+// Covers: a device redeems the code over HTTP at the bridge's own host and
+// port, beside the WebSocket's path, also behind a TLS proxy's path, and
+// over TLS exactly when the WebSocket is.
+// Owner: pairing string (pure).
+#[test]
+fn a_code_is_redeemed_beside_the_bridges_websocket() {
+    let redeem = |url: &str| code_pairing(url).redeem_url();
+    assert_eq!(
+        [
+            redeem("ws://100.101.102.103:8766/ws"),
+            redeem("ws://[fd7a:115c:a1e0::1]:8766/ws"),
+            redeem("wss://devbox.example.com/rho/ws"),
+        ],
+        [
+            "http://100.101.102.103:8766/pair",
+            "http://[fd7a:115c:a1e0::1]:8766/pair",
+            "https://devbox.example.com/rho/pair",
+        ]
+    );
+}
+
+// Covers: logging a pairing, or a redeem's request or answer, never writes
+// its secret, token or code.
 // Owner: pairing string (pure).
 #[test]
 fn debug_leaves_the_secret_out() {
+    let code = CODE.parse().expect("a pairing code");
     let debug = format!(
-        "{:?} {:?}",
+        "{:?} {:?} {:?} {:?}",
         pairing("ws://100.101.102.103:8766/ws"),
-        code_pairing("ws://100.101.102.103:8766/ws")
+        code_pairing("ws://100.101.102.103:8766/ws"),
+        PairRequest::new(&code, "phone").with_platform("ios"),
+        PairResponse::new(SECRET, "phone"),
     );
     assert!(!debug.contains(SECRET), "{debug}");
     assert!(!debug.contains(CODE), "{debug}");

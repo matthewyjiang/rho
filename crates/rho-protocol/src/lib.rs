@@ -105,6 +105,7 @@ mod local_daemon_pipe;
 mod login_relay;
 pub mod methods;
 mod pairing;
+mod pairing_redeem;
 mod root_methods;
 pub mod schema;
 mod server;
@@ -159,6 +160,7 @@ pub use pairing::{
     AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
     PairingCode, PairingCodeError, PairingError,
 };
+pub use pairing_redeem::{PairRequest, PairResponse};
 pub use root_methods::*;
 pub use server::Service;
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};

@@ -85,13 +85,31 @@ Pair reads where clients reach the bridge from the service file setup wrote. If 
 
 ### Pairing from a connected client
 
-A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device redeems the code on the bridge for a token of its own.
+A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device [redeems the code](#redeeming-a-code) on the bridge for a token of its own.
 
 - **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in your credential store, and drops expired codes.
 - **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
 - **Needs a bridge set up here.** The pairing string carries the address setup recorded, so the daemon refuses to pair until `rho daemon bridge setup` has run with this rho.
 
 The code is a secret until it is used: show it only to the person pairing the device.
+
+### Redeeming a code
+
+The new device has no token yet, so it redeems the code with plain HTTP on the bridge, beside the WebSocket: `POST /pair` at the pairing string's address with the last path segment `pair` instead of `ws`, such as `http://100.101.102.103:8766/pair`, or `https://devbox.example.com/rho/pair` behind a TLS proxy. Forward that path through the proxy too. The bridge checks `Host` and `Origin` as it does for `/ws`.
+
+```http
+POST /pair HTTP/1.1
+Content-Type: application/json
+
+{"code": "rho_code_…", "device_name": "Matthew's iPhone", "platform": "ios"}
+```
+
+A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the device's own token, sent as `Authorization: Bearer` on every upgrade from then on, and the name `rho daemon token list` shows it under. The answer is marked `Cache-Control: no-store`.
+
+- **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string.
+- **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 5 seconds.
+- **`platform`** is optional, up to 32 plain characters, and only logged for now.
+- **Other refusals.** A body that is not JSON gets `415`, one over 4 KiB or missing `code` or `device_name` gets `400`. The bridge logs each refusal with the caller's address, never the code.
 
 ### Pairing strings
 
@@ -100,7 +118,7 @@ A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
 | Version | Object | Printed by |
 | --- | --- | --- |
 | 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, `rho daemon bridge pair` |
-| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client), the machine's name | `rho/device/pair` |
+| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name | `rho/device/pair` |
 
 A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated.
 
