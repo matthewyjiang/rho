@@ -165,11 +165,7 @@ impl DaemonSpawner for ProcessSpawner {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());
-                let mut child = platform::spawn_detached(&mut command, &paths)?;
-                // Reap the daemon if it exits while this process is still
-                // running.
-                std::thread::spawn(move || child.wait());
-                Ok(())
+                platform::spawn_detached(&mut command, &paths)
             })
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)))

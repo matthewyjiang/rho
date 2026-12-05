@@ -630,7 +630,10 @@ async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<
 /// one when none runs. So is a restarted daemon older than this `rho`, or
 /// of another build: its executable is not the one this `rho` was
 /// installed as, as when an installer switched a symlink to a new version's
-/// directory, or a rebuilt `rho` sits at another path.
+/// directory, or a rebuilt `rho` sits at another path. So is a daemon
+/// outside the user's GUI login, as one started from an ssh login on macOS,
+/// when one started now would run in it: a restart in place keeps the
+/// daemon's login session.
 async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
     let daemon::Connection {
         client,
@@ -649,13 +652,16 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         Err(daemon::ConnectError::Handshake(
             ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
         )) => {
-            stop(paths, AfterStop::Replacement).await?;
-            let started = connect().await?;
+            let started = replace(paths).await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());
         }
         Err(error) => return Err(error.into()),
     };
+    if moves_into_gui(paths, hello.daemon.pid) {
+        drop((client, notifications));
+        return move_into_gui(paths).await;
+    }
     client
         .request::<methods::Restart>(&RestartParams {})
         .await?;
@@ -679,13 +685,17 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
                 hello.skew.map(|_| format!("another build ({})", daemon.build))
             };
             if let Some(still) = still {
-                stop(paths, AfterStop::Replacement).await?;
-                let started = connect().await?;
+                let started = replace(paths).await?;
                 println!(
                     "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
                     started.hello.daemon.pid, started.hello.daemon.version,
                 );
                 return Ok(());
+            }
+            // A daemon from before it recorded its login session records it
+            // only now.
+            if moves_into_gui(paths, daemon.pid) {
+                return move_into_gui(paths).await;
             }
             println!(
                 "rho daemon restarted (pid {}, version {})",
@@ -702,6 +712,40 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
             paths.log_file.display()
         ),
     }
+}
+
+/// Whether the daemon running as `pid` is outside the user's GUI login
+/// while one started now would run in it, as its record says.
+fn moves_into_gui(paths: &DaemonPaths, pid: u32) -> bool {
+    daemon::lock_holder(paths)
+        .record()
+        .is_some_and(|record| record.pid == pid && daemon::restart_moves_into_gui(&record))
+}
+
+/// Replaces the daemon running outside the user's GUI login with one in
+/// it, and says where the new one landed: launchd may refuse, or another
+/// client start it first.
+async fn move_into_gui(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let pid = replace(paths).await?.hello.daemon.pid;
+    let session = daemon::lock_holder(paths)
+        .record()
+        .filter(|record| record.pid == pid)
+        .and_then(|record| record.session);
+    if session == Some(daemon::LoginSession::Gui) {
+        println!("rho daemon restarted in your GUI login (pid {pid})");
+        return Ok(());
+    }
+    anyhow::bail!(
+        "rho daemon restarted (pid {pid}) but is still outside your GUI login, so it cannot use the login keychain; see {}",
+        paths.log_file.display()
+    )
+}
+
+/// Stops the running daemon as one being replaced and starts this rho's
+/// in its place.
+async fn replace(paths: &DaemonPaths) -> anyhow::Result<daemon::Connection> {
+    stop(paths, AfterStop::Replacement).await?;
+    Ok(connect().await?)
 }
 
 #[cfg(test)]

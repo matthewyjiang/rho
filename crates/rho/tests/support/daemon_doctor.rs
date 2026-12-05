@@ -87,9 +87,14 @@ fn open_socket_to_others(sandbox: &Sandbox) -> bool {
 #[test]
 fn doctor_reports_the_daemon_it_finds() {
     let sandbox = Sandbox::new();
-    // Where the OS shows no process's environment the row says so.
+    // Where the OS shows no process's environment the row says so; macOS
+    // reports the daemon's login session instead, which no variable
+    // changes: the GUI login, where a client from the runner's or a
+    // developer's screen login starts it.
     let (same, changed) = if cfg!(target_os = "linux") {
         ("ok", "warn")
+    } else if cfg!(target_os = "macos") {
+        ("ok", "ok")
     } else {
         ("info", "info")
     };

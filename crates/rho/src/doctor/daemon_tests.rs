@@ -22,8 +22,9 @@ fn names(names: &[&str]) -> Vec<String> {
 // unless the daemon is an unused older one the next client replaces, a
 // daemon listening where this shell does not look, and a socket someone
 // else can reach. A daemon of another rho version, a unit
-// never enabled, and a network or daemon setting this shell sets that the
-// daemon does not have warn. A daemon that is not running, a service nobody
+// never enabled, a network or daemon setting this shell sets that the
+// daemon does not have, and a macOS daemon outside the GUI login (no
+// keychain) warn. A daemon that is not running, a service nobody
 // installed, and machine variables such as PATH that differ between shells
 // never count as issues. Every row carries a hint.
 // Owner: doctor daemon rows (pure)
@@ -153,6 +154,19 @@ fn row_severity_follows_what_was_observed() {
             environment_check(&DaemonEnvironment::Unknown("no /proc".into())),
             Info,
         ),
+        (
+            environment_check(&DaemonEnvironment::OutsideGuiLogin {
+                restart_moves_it: true,
+            }),
+            Warn,
+        ),
+        (
+            environment_check(&DaemonEnvironment::OutsideGuiLogin {
+                restart_moves_it: false,
+            }),
+            Warn,
+        ),
+        (environment_check(&DaemonEnvironment::InGuiLogin), Ok),
     ];
 
     let unhinted: Vec<_> = rows

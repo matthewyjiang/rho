@@ -22,6 +22,7 @@ use rho_protocol::ProtocolVersion;
 use serde::{Deserialize, Serialize};
 
 use super::{
+    login_session::LoginSession,
     paths::DaemonPaths,
     platform::{self, DaemonPathError},
 };
@@ -43,6 +44,24 @@ pub(crate) struct DaemonRecord {
     /// Unix time, in seconds, when the daemon started.
     pub(crate) started_at: u64,
     pub(crate) socket: PathBuf,
+    /// The login session the daemon runs in, where the platform has more
+    /// than one kind (macOS). `rho doctor` and `rho daemon restart` read it
+    /// ([`super::restart_moves_into_gui`]); no request carries it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_session"
+    )]
+    pub(crate) session: Option<LoginSession>,
+}
+
+/// A session this rho does not know, as a later one might record, reads as
+/// none: an unreadable record would hide the running daemon altogether.
+fn known_session<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LoginSession>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -1,7 +1,8 @@
 //! What `/doctor` and `rho doctor` observe about the daemon (#1674), from
 //! outside and without ever starting one: the handshake and status of the
 //! one running, the socket's permissions, the documented service's files,
-//! and, where the OS shows it, the daemon's environment. Hosts run
+//! and, where the OS shows it, the daemon's environment, or on macOS the
+//! login session its record names. Hosts run
 //! [`observe`] as the [`super::DoctorProbeId::Daemon`] probe;
 //! [`DaemonObservation::rows`] turns what it found into rows.
 //!
@@ -17,7 +18,8 @@ use std::{
 use rho_protocol::{methods::Status, ClientError, StatusParams};
 
 use crate::daemon::{
-    self, ConnectError, DaemonPaths, LockHolder, ServiceManager, SocketFound, VariableKind,
+    self, ConnectError, DaemonPaths, LockHolder, LoginSession, ServiceManager, SocketFound,
+    VariableKind,
 };
 
 use super::{
@@ -71,18 +73,30 @@ pub(super) async fn observe() -> DaemonObservation {
     let (process, store, socket, environment) = match DaemonPaths::of_this_process() {
         Ok(paths) => {
             let (process, store) = ask(&paths, STATUS_DEADLINE).await;
+            let record = daemon::lock_holder(&paths).record();
             // A daemon that did not answer still wrote its record.
-            let pid = daemon_pid(&process).or_else(|| {
-                daemon::lock_holder(&paths)
-                    .record()
-                    .map(|record| record.pid)
-            });
+            let pid = daemon_pid(&process).or_else(|| record.as_ref().map(|record| record.pid));
             let environment = match (&process, pid) {
                 (DaemonProcess::NotRunning, _) => DaemonEnvironment::NotRunning,
-                (_, Some(pid)) => match read_environment(pid) {
-                    Ok(daemon) => compare_environments(&daemon, |name| std::env::var_os(name)),
-                    Err(reason) => DaemonEnvironment::Unknown(reason),
-                },
+                (_, Some(pid)) => {
+                    // Only macOS records a session, and it does not show a
+                    // process's environment.
+                    let running = record.filter(|record| record.pid == pid);
+                    match running.as_ref().map(|record| (record, record.session)) {
+                        Some((record, Some(LoginSession::Background))) => {
+                            DaemonEnvironment::OutsideGuiLogin {
+                                restart_moves_it: daemon::restart_moves_into_gui(record),
+                            }
+                        }
+                        Some((_, Some(LoginSession::Gui))) => DaemonEnvironment::InGuiLogin,
+                        Some((_, None)) | None => match read_environment(pid) {
+                            Ok(daemon) => {
+                                compare_environments(&daemon, |name| std::env::var_os(name))
+                            }
+                            Err(reason) => DaemonEnvironment::Unknown(reason),
+                        },
+                    }
+                }
                 (_, None) => {
                     DaemonEnvironment::Unknown("the daemon did not say which process it is".into())
                 }

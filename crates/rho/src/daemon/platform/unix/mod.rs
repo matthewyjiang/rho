@@ -4,7 +4,10 @@
 mod account;
 mod endpoint;
 mod files;
+mod gui_login;
 mod handoff;
+#[cfg(any(target_os = "macos", test))]
+mod launch_agent;
 mod local;
 mod memory;
 mod process;
@@ -21,6 +24,7 @@ pub(crate) use files::{
     FileIdentity, REPLACEABLE_WHILE_RUNNING,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
+pub(crate) use gui_login::{login_session, session_of_new_daemon};
 pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
