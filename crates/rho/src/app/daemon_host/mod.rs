@@ -224,7 +224,7 @@ impl DaemonHost {
         shutdown: Shutdown,
         store_environment: Option<CredentialStoreBackend>,
     ) -> Self {
-        let forge = Arc::new(crate::app::pull_requests::GhCli::default());
+        let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);
         let logins = Arc::new(Logins::new());

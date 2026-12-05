@@ -52,6 +52,14 @@ fn failures_tell_not_installed_and_signed_out_from_the_rest() {
 /// Environment variables, by name.
 type Vars<'a> = [(&'a str, &'a Path)];
 
+/// An environment, the account's login shell, and the `gh` found and how.
+#[cfg(unix)]
+type Case<'a> = (
+    &'a Vars<'a>,
+    Option<&'a PathBuf>,
+    Option<(&'a PathBuf, GhFoundBy)>,
+);
+
 /// An environment of `vars`, for [`GhCli::new`].
 fn env<'a>(vars: &'a Vars<'a>) -> impl Fn(&str) -> Option<OsString> + 'a {
     |name| {
@@ -139,7 +147,10 @@ fn mise_shims_are_where_mise_puts_them() {
 // Covers: a daemon started with a bare PATH still finds gh through the
 // user's login shell, after whatever its login files print, else among
 // mise's shims, which come after the login shell; a file that can't run is
-// skipped. Each says how it was found, which `rho/forge/status` answers.
+// skipped. The login shell is SHELL, else the account's, as the daemon's
+// reader asks it: an auto-started daemon's environment never names SHELL.
+// Each says how it was found, which `rho/forge/status` answers. An empty
+// folder stands for a bare PATH: GitHub's Linux runners have gh in /usr/bin.
 // Owner: OS or process
 #[cfg(unix)]
 #[tokio::test]
@@ -171,23 +182,41 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
     );
     let no_shell = dir.join("no-such-shell");
     let skipping = PathBuf::from(std::env::join_paths([&unrunnable, &bin]).unwrap());
-    let cases: [(&Vars<'_>, Option<(&PathBuf, GhFoundBy)>); 6] = [
+    // Each environment, the account's login shell, and what is found.
+    let cases: [Case<'_>; 8] = [
         (
             &[
                 ("PATH", &bin),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
+            None,
             Some((&gh, GhFoundBy::Path)),
         ),
-        (&[("PATH", &skipping)], Some((&gh, GhFoundBy::Path))),
+        (&[("PATH", &skipping)], None, Some((&gh, GhFoundBy::Path))),
         (
             &[
                 ("PATH", &empty),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
+            None,
             Some((&via_login, GhFoundBy::LoginShell)),
+        ),
+        (
+            &[("PATH", &empty), ("MISE_SHIMS_DIR", &shims)],
+            Some(&shell),
+            Some((&via_login, GhFoundBy::LoginShell)),
+        ),
+        // SHELL wins over the account's.
+        (
+            &[
+                ("PATH", &empty),
+                ("SHELL", &no_shell),
+                ("MISE_SHIMS_DIR", &shims),
+            ],
+            Some(&shell),
+            Some((&via_mise, GhFoundBy::Mise)),
         ),
         (
             &[
@@ -195,16 +224,24 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
                 ("SHELL", &no_shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
+            None,
             Some((&via_mise, GhFoundBy::Mise)),
         ),
-        (&[("PATH", &empty), ("MISE_SHIMS_DIR", &unrunnable)], None),
-        (&[("PATH", &empty), ("SHELL", &no_shell)], None),
+        (
+            &[("PATH", &empty), ("MISE_SHIMS_DIR", &unrunnable)],
+            None,
+            None,
+        ),
+        (&[("PATH", &empty), ("SHELL", &no_shell)], None, None),
     ];
-    for (vars, expected) in cases {
-        let cli = GhCli::new(env(vars));
+    for (vars, account, expected) in cases {
+        let mut cli = GhCli::new(env(vars));
+        if let Some(account) = account {
+            cli = cli.or_login_shell(account.into());
+        }
         let found = cli.find().await;
         let found = found.as_ref().map(|(gh, how)| (gh, *how));
-        assert_eq!(found, expected, "{vars:?}");
+        assert_eq!(found, expected, "{vars:?}, account's shell {account:?}");
     }
 }
 

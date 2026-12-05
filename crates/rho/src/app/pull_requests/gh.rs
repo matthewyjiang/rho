@@ -6,10 +6,13 @@ use std::{
     ffi::{OsStr, OsString},
     future::Future,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     process::{ExitStatus, Stdio},
-    sync::{Mutex, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, PoisonError,
+    },
     time::Duration,
 };
 
@@ -121,6 +124,13 @@ pub(crate) fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
 /// ([`FORGE_DEADLINE_SECS`]), from the same receipt.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 
+/// How long the login shell may take to say where `gh` is before a read
+/// looks among mise's shims instead: the 30 s `daemon_host::machine` gives
+/// the same shell, from its receipt (`zsh -l -c env` took 10 ms or less),
+/// which catches a login file that waits for input or a home that hangs.
+/// Half of [`DEADLINE`], so the read still reaches mise's step.
+const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
+
 /// What `gh` runs with: never asking, without update notices, spinners or
 /// colors.
 const QUIET: [(&str, &str); 4] = [
@@ -143,25 +153,53 @@ pub(crate) struct GhCli {
     /// The `PATH` to look for `gh` on.
     path: Option<OsString>,
     /// The user's login shell, asked for `gh` when `path` lacks it: a daemon
-    /// started from a desktop launcher inherits its bare `PATH`.
+    /// started from a desktop launcher or over ssh inherits a bare `PATH`.
     shell: Option<OsString>,
     /// `gh` among mise's shims, tried when the login shell doesn't find it
     /// either: mise usually activates from an interactive shell's rc file,
     /// which neither a desktop session nor a non-interactive ssh `sh` reads.
     mise_gh: Option<PathBuf>,
+    /// Whether `shell` ran past [`LOGIN_SHELL_DEADLINE`]: it is not asked
+    /// again, as one that hung would hang again.
+    shell_hung: AtomicBool,
     /// Where `gh` was found; forgotten when it no longer starts, so a later
     /// read looks again.
     found: Mutex<Option<PathBuf>>,
 }
 
-impl Default for GhCli {
-    /// Looks for `gh` in the daemon's own environment.
-    fn default() -> Self {
-        Self::new(|name| std::env::var_os(name))
-    }
-}
-
 impl GhCli {
+    /// The daemon's reader: it looks for `gh` in the daemon's own
+    /// environment, asking the account's login shell, as the passwd
+    /// database names it, when that environment names no `SHELL`. An
+    /// auto-started daemon's never does (`daemon::spawn_env`). A `SHELL`
+    /// it names wins: whoever started the daemon by hand chose it.
+    pub(crate) fn for_daemon() -> Self {
+        let cli = Self::new(|name| std::env::var_os(name));
+        #[cfg(unix)]
+        let cli = if cli.shell.is_some() {
+            cli
+        } else {
+            match crate::daemon::login_account() {
+                Ok(account) => cli.or_login_shell(account.shell.into()),
+                Err(error) => {
+                    tracing::warn!(
+                        "pull request reads can't ask the login shell for gh: {error:#}"
+                    );
+                    cli
+                }
+            }
+        };
+        cli
+    }
+
+    /// This reader, asking `shell` for `gh` when its environment names no
+    /// `SHELL`.
+    #[cfg(unix)]
+    fn or_login_shell(mut self, shell: OsString) -> Self {
+        self.shell.get_or_insert(shell);
+        self
+    }
+
     /// A reader that looks for `gh` in the environment `var` reads, by name:
     /// its `PATH`, `SHELL`, and the variables [`mise_shims_dir`] reads. An
     /// empty variable counts as unset.
@@ -175,6 +213,7 @@ impl GhCli {
                     .join("gh")
                     .with_extension(std::env::consts::EXE_EXTENSION)
             }),
+            shell_hung: AtomicBool::new(false),
             found: Mutex::new(None),
         }
     }
@@ -187,9 +226,19 @@ impl GhCli {
         if let Some(gh) = self.on_path() {
             return Some((gh, GhFoundBy::Path));
         }
-        if let Some(shell) = &self.shell {
-            if let Some(gh) = login_shell_gh(shell, None).await {
-                return Some((gh, GhFoundBy::LoginShell));
+        let shell = self.shell.as_ref();
+        if let Some(shell) = shell.filter(|_| !self.shell_hung.load(Ordering::Relaxed)) {
+            match tokio::time::timeout(LOGIN_SHELL_DEADLINE, login_shell_gh(shell, None)).await {
+                Ok(Some(gh)) => return Some((gh, GhFoundBy::LoginShell)),
+                Ok(None) => {}
+                Err(_) => {
+                    self.shell_hung.store(true, Ordering::Relaxed);
+                    tracing::warn!(
+                        shell = %Path::new(shell).display(),
+                        "the login shell didn't say where gh is within {} s (LOGIN_SHELL_DEADLINE), so pull request reads stop asking it until the daemon restarts",
+                        LOGIN_SHELL_DEADLINE.as_secs()
+                    );
+                }
             }
         }
         self.among_mise().map(|gh| (gh, GhFoundBy::Mise))
