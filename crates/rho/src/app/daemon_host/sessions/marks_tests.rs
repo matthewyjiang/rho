@@ -15,7 +15,7 @@ use super::{
         test_sessions::{git, load_on, Load},
         LoadedSession, Sessions,
     },
-    after_merge, Remark, TurnOrigin,
+    finished, Remark, Said, TurnClose, TurnOrigin,
 };
 use crate::{
     app::{
@@ -57,61 +57,173 @@ fn a_merge_marks_a_session_done_unless_the_person_set_it_apart() {
     ];
     let marked: Vec<_> = cases
         .iter()
-        .map(|(mark, _)| after_merge(*mark, MERGED_AT, NOW))
+        .map(|(mark, _)| finished(*mark, MERGED_AT, NOW))
         .collect();
     assert_eq!(marked, cases.map(|(_, after)| after));
 }
 
 // Covers: which turn ends mark a session done again, and how. A turn that
-// told of a merge does, as `after_merge` says, unless the person prompted
-// it after the merge; so does a session-control prompt's turn that told of
+// told of a merge does, as `finished` says, unless the person prompted it
+// after the merge; so does a session-control prompt's turn that told of
 // one. A session-control prompt's turn that told of none keeps a session
 // done that read as finished as it began, or was marked done since, and
 // leaves any other mark as it is. A person's turn or the daemon's that told
-// of none marks nothing. Owner: daemon session marks.
+// of none marks nothing.
+// For a session that reports to its starter, what the turn told the
+// starter comes first: `done` marks it done, as `finished` says, whoever
+// started the turn and whatever merge it told of; anything else told, a
+// report of another kind or a failure, clears a done mark and leaves any
+// other; a turn that told nothing keeps a finished session finished, as a
+// session-control prompt's does, also when the daemon started it, but not
+// when the person prompted it; a daemon turn of any other session can't.
+// What the turn told is its report if it answered; any other end of a
+// turn that began, but the daemon's stop, is told as it is; a turn that
+// never began told nothing. Owner: daemon session marks.
 #[test]
 fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
-    use SessionMark::{Done, Kept, Pinned};
+    use crate::app::starter_report::ReportKind;
+    use SessionMark::{Done, Kept, Pinned, Snoozed};
     const MERGED_MS: u64 = 2_000_000;
     let after_merge = Some(Remark::AfterMerge { merged_at: 2_000 });
+    let still_done = Some(Remark::StillDone { done_since: 500 });
     let lead = TurnOrigin::SessionControl { done_since: 500 };
+    let daemon = TurnOrigin::Daemon {
+        done_since: Some(500),
+    };
+    // Of a session that does not report to its starter.
+    let daemon_plain = TurnOrigin::Daemon { done_since: None };
+    let person = TurnOrigin::Person { at: 0 };
+    let done = Some(Said::Done { at: 2_100 });
+    let reported_done = Some(Remark::ReportedDone { at: 2_100 });
     let remarks = [
         (
             TurnOrigin::Person { at: MERGED_MS },
             Some(MERGED_MS),
+            None,
             after_merge,
         ),
         (
             TurnOrigin::Person { at: MERGED_MS + 1 },
             Some(MERGED_MS),
             None,
+            None,
         ),
-        (TurnOrigin::Person { at: 0 }, None, None),
-        (TurnOrigin::Daemon, Some(MERGED_MS), after_merge),
-        (TurnOrigin::Daemon, None, None),
-        (lead, Some(MERGED_MS), after_merge),
-        (lead, None, Some(Remark::StillDone { done_since: 500 })),
+        (person, None, None, None),
+        (daemon_plain, Some(MERGED_MS), None, after_merge),
+        (daemon_plain, None, None, None),
+        (lead, Some(MERGED_MS), None, after_merge),
+        (lead, None, None, still_done),
+        // A session that reports to its starter.
+        (person, None, done, reported_done),
+        (daemon, Some(MERGED_MS), done, reported_done),
+        (lead, None, Some(Said::Other), Some(Remark::Reopened)),
+        (
+            daemon,
+            Some(MERGED_MS),
+            Some(Said::Other),
+            Some(Remark::Reopened),
+        ),
+        (daemon, None, Some(Said::Nothing), still_done),
+        (lead, None, Some(Said::Nothing), still_done),
+        (daemon, Some(MERGED_MS), Some(Said::Nothing), after_merge),
+        (person, None, Some(Said::Nothing), None),
     ];
     let got: Vec<_> = remarks
         .iter()
-        .map(|(origin, told, _)| origin.remark(*told))
+        .map(|(origin, told, said, _)| origin.remark(*told, *said))
         .collect();
-    assert_eq!(got, remarks.map(|(_, _, remark)| remark));
+    assert_eq!(got, remarks.map(|(_, _, _, remark)| remark));
 
-    const NOW: u64 = 900;
+    const NOW: u64 = 2_200;
     let still_done = Remark::StillDone { done_since: 500 };
+    let reported_done = Remark::ReportedDone { at: 2_100 };
     let marks = [
-        (Some(Done { at: 500 }), Some(Done { at: NOW })),
-        (Some(Done { at: 499 }), Some(Done { at: 499 })),
-        (Some(Kept { at: 600 }), Some(Kept { at: 600 })),
-        (Some(Pinned { at: 600 }), Some(Pinned { at: 600 })),
-        (None, None),
+        (still_done, Some(Done { at: 500 }), Some(Done { at: NOW })),
+        (still_done, Some(Done { at: 499 }), Some(Done { at: 499 })),
+        (still_done, Some(Kept { at: 600 }), Some(Kept { at: 600 })),
+        (
+            still_done,
+            Some(Pinned { at: 600 }),
+            Some(Pinned { at: 600 }),
+        ),
+        (still_done, None, None),
+        (reported_done, None, Some(Done { at: NOW })),
+        (Remark::Reopened, Some(Done { at: 2_000 }), None),
+        (
+            Remark::Reopened,
+            Some(Pinned { at: 600 }),
+            Some(Pinned { at: 600 }),
+        ),
+        (
+            Remark::Reopened,
+            Some(Snoozed { until: NOW + 1 }),
+            Some(Snoozed { until: NOW + 1 }),
+        ),
+        (Remark::Reopened, None, None),
     ];
     let marked: Vec<_> = marks
         .iter()
-        .map(|(mark, _)| still_done.mark(*mark, NOW))
+        .map(|(remark, mark, _)| remark.mark(*mark, NOW))
         .collect();
-    assert_eq!(marked, marks.map(|(_, after)| after));
+    assert_eq!(marked, marks.map(|(_, _, after)| after));
+
+    let answered = wire::TurnOutcome::Answered {
+        text: "the report".into(),
+        stop: wire::AnswerStop::EndTurn,
+    };
+    let cancelled = wire::TurnOutcome::Cancelled;
+    let (done_report, other) = (Some(ReportKind::Done), Some(Said::Other));
+    let said = [
+        (TurnEnd::Completed, Some(&answered), done_report, true, done),
+        (
+            TurnEnd::Completed,
+            Some(&answered),
+            None,
+            true,
+            Some(Said::Nothing),
+        ),
+        (
+            TurnEnd::Completed,
+            Some(&answered),
+            Some(ReportKind::NeedsDecision),
+            true,
+            other,
+        ),
+        (
+            TurnEnd::Failed("boom".into()),
+            None,
+            done_report,
+            true,
+            other,
+        ),
+        (TurnEnd::Cancelled, Some(&cancelled), None, true, other),
+        (
+            TurnEnd::Cancelled,
+            Some(&cancelled),
+            None,
+            false,
+            Some(Said::Nothing),
+        ),
+        (
+            TurnEnd::Interrupted,
+            None,
+            done_report,
+            true,
+            Some(Said::Nothing),
+        ),
+    ];
+    let got: Vec<_> = said
+        .iter()
+        .map(|(end, outcome, report, began, _)| {
+            let close = TurnClose {
+                end,
+                outcome: *outcome,
+                began: *began,
+            };
+            Some(Said::of(&close, *report, 2_100))
+        })
+        .collect();
+    assert_eq!(got, said.map(|(_, _, _, _, said)| said));
 }
 
 /// What the agent answers the turn that tells it of the merge.
@@ -161,6 +273,21 @@ impl Fixture {
     /// As [`Self::watching`], loaded as `load` says, with no watch: its
     /// agent answers one turn more with [`NOTED`].
     async fn prompted(told: Told, load: Load) -> Self {
+        let answers = [NOTED].map(|text| {
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                text.into(),
+            )]))
+        });
+        Self::answering(told, load, answers).await
+    }
+
+    /// As [`Self::prompted`], its agent answering the requests after its
+    /// first prompt's with `answers`.
+    async fn answering(
+        told: Told,
+        load: Load,
+        answers: impl IntoIterator<Item = ScriptedTurn>,
+    ) -> Self {
         let home = TempDir::new().unwrap();
         let root = tempfile::Builder::new()
             .prefix("sessions")
@@ -173,11 +300,10 @@ impl Fixture {
             home.path(),
             forge.clone(),
         );
-        let answers = ["hello", NOTED].map(|text| {
-            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-                text.into(),
-            )]))
-        });
+        let hello = ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+            "hello".into(),
+        )]));
+        let answers: Vec<ScriptedTurn> = std::iter::once(hello).chain(answers).collect();
         let provider = ScriptedProvider::new(ModelIdentity::new("test", "test", "model"), answers);
         let session = load_on(&sessions, &root, load, Arc::new(provider)).await;
         // As the session is added.
@@ -744,3 +870,6 @@ async fn the_merge_of_its_own_branch_pull_request_marks_a_session_done() {
     }
     assert_eq!(settled, expected);
 }
+
+#[path = "marks_reports_tests.rs"]
+mod reports;

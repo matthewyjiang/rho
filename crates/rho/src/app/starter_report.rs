@@ -75,16 +75,22 @@ impl StarterReport {
     /// Marks the turn under way as reporting `kind`; a later mark in the
     /// same turn replaces it.
     pub(crate) fn mark(&self, kind: ReportKind) {
-        *self.marked() = Some(kind);
+        *self.slot() = Some(kind);
+    }
+
+    /// The report the turn under way, or the one that just ended, marked so
+    /// far, if any; it stays marked until [`Self::take`].
+    pub(crate) fn marked(&self) -> Option<ReportKind> {
+        *self.slot()
     }
 
     /// The report the turn that just ended marked, if it marked one; the
     /// next turn starts unmarked.
     pub(crate) fn take(&self) -> Option<ReportKind> {
-        self.marked().take()
+        self.slot().take()
     }
 
-    fn marked(&self) -> MutexGuard<'_, Option<ReportKind>> {
+    fn slot(&self) -> MutexGuard<'_, Option<ReportKind>> {
         // Only ever replaced or taken whole.
         self.marked.lock().unwrap_or_else(PoisonError::into_inner)
     }

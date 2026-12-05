@@ -666,7 +666,7 @@ impl UntoldEnd {
 /// How a turn that ended as `end` with `outcome`, having marked `report`,
 /// reads to its starter. Only an answer carries the report: a turn that
 /// ended any other way could not finish reporting, so it tells as it ended.
-fn turn_end(
+pub(super) fn turn_end(
     end: &TurnEnd,
     outcome: Option<&wire::TurnOutcome>,
     report: Option<ReportKind>,

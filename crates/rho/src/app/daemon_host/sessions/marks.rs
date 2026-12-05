@@ -40,8 +40,30 @@
 //! it started for a pull request not yet opened, or one it starts in the
 //! turn that tells it of the merge: that work is the session's too.
 //! Nothing marks the session when that job ends; it stays listed until
-//! the person or a later merge settles it. Past that, [`after_merge`] is
+//! the person or a later merge settles it. Past that, [`finished`] is
 //! the whole rule.
+//!
+//! A session that reports to the session that started it (see
+//! `app::starter_report`), as an orchestrator does, settles on what it
+//! reports too, since its work may link no pull request of its own: an
+//! orchestrator merges its workers' with `gh`. Its mark follows what its
+//! turns tell its starter (see `peer_wake`). A turn that reports `done`
+//! marks it done just after the turn's end is told, unless a pull request
+//! linked to it is left unmerged, open or closed, after a lookup of its own
+//! worktree's branch. The report is its own word that its work is over, so
+//! a job it started still in progress, as a worker's turn that tells that
+//! worker of its merge, holds nothing back. A turn that tells its starter
+//! anything else, another kind of report or an end it could not report
+//! from, as a failure, makes it active again: its done mark is cleared, so
+//! a client that reads the mark alone sees it too. A turn that tells
+//! nothing, as a CI round or a lead's "merged, clean up" does, keeps a
+//! session that read as finished finished, as a session-control prompt's
+//! turn does any session's ([`Remark::StillDone`]), unless the person
+//! prompted it. So does a turn that ended before it began, which saved
+//! nothing and whose prompt's answer alone tells its end, and one the
+//! daemon's stop cut short: the daemon stopping is no word of the
+//! session's. The mark is saved with the session, so it needs nothing of
+//! the report across a daemon restart.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
@@ -54,8 +76,11 @@ use super::{
 };
 use crate::{
     app::{
+        daemon_host::jobs::TurnEnd,
+        peer_sessions::PeerTurnEnd,
         pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
         session_runtime::SessionRuntime,
+        starter_report::ReportKind,
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
 };
@@ -80,7 +105,7 @@ impl Sessions {
     }
 
     /// Marks done each session whose linked pull requests have all merged,
-    /// as [`after_merge`] says, until the daemon starts stopping: a merge
+    /// as [`finished`] says, until the daemon starts stopping: a merge
     /// it read before that is marked first. Not a session that started a
     /// job still in progress, which nothing marks once that job ends.
     pub(super) async fn mark_merged_done(&self) {
@@ -98,8 +123,8 @@ impl Sessions {
                 continue;
             }
             let merged_at = at / 1000;
-            let change = self
-                .change_saved_mark(&session, move |mark, now| after_merge(mark, merged_at, now));
+            let change =
+                self.change_saved_mark(&session, move |mark, now| finished(mark, merged_at, now));
             match change.await {
                 Ok(Some(change)) => self.tell_mark(&session, change),
                 // Deleted since, or it never saved a turn.
@@ -151,25 +176,25 @@ pub(super) enum Sender {
 }
 
 /// What started a turn, which decides whether its end marks the session
-/// (see [`turn_ended`]).
+/// (see [`turn_ended`]). Each `done_since` is the session's `updated_at`
+/// (unix seconds) as the turn began: a done mark at or after it read as
+/// finished then, or came since.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum TurnOrigin {
-    /// The daemon, to tell the agent what waited for it.
-    Daemon,
+    /// The daemon, to tell the agent what waited for it. `done_since` is
+    /// read only for a session that reports to its starter, the one a turn
+    /// of the daemon's can keep finished; `None` for any other.
+    Daemon { done_since: Option<u64> },
     /// A [`Sender::Person`] prompt sent at `at`, in unix milliseconds.
     Person { at: u64 },
-    /// A prompt sent through session control to a session whose
-    /// `updated_at` was `done_since` (unix seconds) as its turn began: a
-    /// done mark at or after it read as finished then, or came since.
+    /// A prompt sent through session control.
     SessionControl { done_since: u64 },
 }
 
 impl TurnOrigin {
     /// The origin of the turn of a prompt `sender` sent at `at` (unix
     /// milliseconds), as it begins on `runtime`, before the prompt saves
-    /// anything. For session control, the session's `updated_at` then; when
-    /// it cannot be read, which is logged, the prompt's time, so only a
-    /// mark made since counts.
+    /// anything.
     pub(super) fn prompt(
         session: &LoadedSession,
         runtime: &SessionRuntime,
@@ -178,26 +203,32 @@ impl TurnOrigin {
     ) -> Self {
         match sender {
             Sender::Person => Self::Person { at },
-            Sender::SessionControl => {
-                let updated_at = runtime.listed_updated_at().unwrap_or_else(|error| {
-                    tracing::warn!(
-                        session = %session.id,
-                        error = format!("{error:#}"),
-                        "could not read when a session was last active as session control prompted it"
-                    );
-                    None
-                });
-                Self::SessionControl {
-                    done_since: updated_at.unwrap_or(at / 1000),
-                }
-            }
+            Sender::SessionControl => Self::SessionControl {
+                done_since: done_since(session, runtime, at),
+            },
+        }
+    }
+
+    /// The origin of a turn the daemon starts on `runtime` at `at` (unix
+    /// milliseconds), as it begins.
+    pub(super) fn daemon(session: &LoadedSession, runtime: &SessionRuntime, at: u64) -> Self {
+        let reports = runtime.starter_report().is_some();
+        Self::Daemon {
+            done_since: reports.then(|| done_since(session, runtime, at)),
         }
     }
 
     /// How the end of this turn marks the session again, given when rho
     /// found the merge the turn `told` the agent of, if it told one (unix
-    /// milliseconds); `None` for not at all. See [`turn_ended`].
-    fn remark(self, told: Option<u64>) -> Option<Remark> {
+    /// milliseconds), and, for a session that reports to its starter, what
+    /// the turn `said` to it; `None` for not at all. See [`turn_ended`].
+    fn remark(self, told: Option<u64>, said: Option<Said>) -> Option<Remark> {
+        // What a reporting session tells its starter decides first.
+        match said {
+            Some(Said::Done { at }) => return Some(Remark::ReportedDone { at }),
+            Some(Said::Other) => return Some(Remark::Reopened),
+            Some(Said::Nothing) | None => {}
+        }
         let after_merge = |merged_at: u64| Remark::AfterMerge {
             merged_at: merged_at / 1000,
         };
@@ -206,47 +237,131 @@ impl TurnOrigin {
             (Self::Person { at }, Some(merged_at)) if at <= merged_at => {
                 Some(after_merge(merged_at))
             }
-            (Self::Person { .. }, _) | (Self::Daemon, None) => None,
-            (Self::Daemon | Self::SessionControl { .. }, Some(merged_at)) => {
+            (Self::Person { .. }, _) | (Self::Daemon { done_since: None }, None) => None,
+            (Self::Daemon { .. } | Self::SessionControl { .. }, Some(merged_at)) => {
                 Some(after_merge(merged_at))
             }
-            (Self::SessionControl { done_since }, None) => Some(Remark::StillDone { done_since }),
+            // Not the person turning to the session: a reporting session's
+            // silent turn, or a session-control prompt's.
+            (
+                Self::Daemon {
+                    done_since: Some(done_since),
+                },
+                None,
+            )
+            | (Self::SessionControl { done_since }, None) => Some(Remark::StillDone { done_since }),
         }
     }
 }
 
-/// Call as `session`'s turn on `runtime`, which `origin` started, ended,
-/// after its last save and before its end is told. A turn that told the
-/// agent a watched pull request merged, and leaves the session with every
-/// linked pull request merged, marks it done again, as [`after_merge`]
-/// says: at or after the `updated_at` the turn leaves, so clients read the
-/// session as done once the turn is over. Not the turn of a person's
-/// prompt sent since rho found the merge, as when the news waited for one:
-/// the person turned to the session again, so it stays active.
+/// `session`'s `updated_at` on `runtime` as a turn begins, before it saves
+/// anything; when it cannot be read, which is logged, `at` (unix
+/// milliseconds), so only a mark made since counts.
+fn done_since(session: &LoadedSession, runtime: &SessionRuntime, at: u64) -> u64 {
+    let updated_at = runtime.listed_updated_at().unwrap_or_else(|error| {
+        tracing::warn!(
+            session = %session.id,
+            error = format!("{error:#}"),
+            "could not read when a session was last active as its turn began"
+        );
+        None
+    });
+    updated_at.unwrap_or(at / 1000)
+}
+
+/// How a turn ended, as its end is about to be told.
+pub(super) struct TurnClose<'a> {
+    pub(super) end: &'a TurnEnd,
+    pub(super) outcome: Option<&'a wire::TurnOutcome>,
+    /// Whether the turn began: one that ends before it did saved nothing,
+    /// and only its prompt's answer tells its end (see `DaemonView`).
+    pub(super) began: bool,
+}
+
+/// What a turn of a session that reports to its starter told it as it
+/// ended (see `peer_wake`), which the session's mark follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    /// It reported its work done, as its turn ended at `at` (unix seconds).
+    Done { at: u64 },
+    /// Nothing of the session's: it answered without a report, ended before
+    /// it began, or the daemon's stop cut it short.
+    Nothing,
+    /// Anything else: another kind of report, or an end it could not
+    /// report from, as a failure, which leaves its starter to decide.
+    Other,
+}
+
+impl Said {
+    /// What a turn that ended as `close` says, having marked `report`,
+    /// told the session's starter, at `at` (unix seconds).
+    fn of(close: &TurnClose<'_>, report: Option<ReportKind>, at: u64) -> Self {
+        if !close.began {
+            return Self::Nothing;
+        }
+        match super::peer_wake::turn_end(close.end, close.outcome, report) {
+            PeerTurnEnd::Answered { report, .. } => match report {
+                Some(ReportKind::Done) => Self::Done { at },
+                None => Self::Nothing,
+                Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
+            },
+            PeerTurnEnd::Interrupted => Self::Nothing,
+            PeerTurnEnd::StepLimit { .. }
+            | PeerTurnEnd::Failed { .. }
+            | PeerTurnEnd::Cancelled
+            | PeerTurnEnd::TimedOut { .. } => Self::Other,
+        }
+    }
+}
+
+/// Call as `session`'s turn on `runtime`, which `origin` started, ended as
+/// `close` says, after its last save and before its end is told. A turn
+/// that told the agent a watched pull request merged, and leaves the
+/// session with every linked pull request merged, marks it done again, as
+/// [`finished`] says: at or after the `updated_at` the turn leaves, so
+/// clients read the session as done once the turn is over. Not the turn of
+/// a person's prompt sent since rho found the merge, as when the news
+/// waited for one: the person turned to the session again, so it stays
+/// active.
 ///
 /// A prompt sent through session control is not the person turning to the
 /// session again, as a lead telling a child its pull request merged and to
 /// clean up is not: its turn keeps a session finished that read finished as
 /// it began, or that was marked done while it ran. For such a session
-/// alone, as its mark says now, this returns a [`StillDone`] to settle once
+/// alone, as its mark says now, this returns a [`Settle`] to settle once
 /// the turn's end is told. Neither marks a session that leaves a job it
 /// started still in progress, as one the turn started on hearing of the
 /// merge; nothing marks the session once that job ends.
+///
+/// A session that reports to its starter settles on what the turn told it
+/// first, as the module says: a `done` report returns a [`Settle`], and
+/// anything else told clears a done mark now.
 pub(super) fn turn_ended(
     session: &LoadedSession,
     runtime: &SessionRuntime,
     origin: TurnOrigin,
-) -> Option<StillDone> {
+    close: &TurnClose<'_>,
+) -> Option<Settle> {
     let told = runtime
         .tools()
         .pull_requests()
         .and_then(PullRequestInbox::take_merge_told);
-    let remark = origin.remark(told)?;
-    if session.jobs.session_started_in_progress(&session.id) {
-        return None;
-    }
-    match remark {
-        Remark::AfterMerge { .. } => {
+    let said = runtime
+        .starter_report()
+        .map(|report| Said::of(close, report.marked(), unix_ms() / 1000));
+    let over = match said {
+        Some(_) => WorkOver::Reported,
+        None => WorkOver::Merged,
+    };
+    match origin.remark(told, said)? {
+        remark @ Remark::Reopened => {
+            remark_saved(session, runtime, remark);
+            None
+        }
+        // The session's own word that its work is over.
+        Remark::ReportedDone { at } => Some(Settle::ReportedDone { at }),
+        _ if session.jobs.session_started_in_progress(&session.id) => None,
+        remark @ Remark::AfterMerge { .. } => {
             remark_saved(session, runtime, remark);
             None
         }
@@ -261,7 +376,7 @@ pub(super) fn turn_ended(
             });
             match mark {
                 Some(SessionMark::Done { at }) if at >= done_since => {
-                    Some(StillDone { done_since })
+                    Some(Settle::StillDone { done_since, over })
                 }
                 _ => None,
             }
@@ -269,30 +384,44 @@ pub(super) fn turn_ended(
     }
 }
 
-/// A session-control turn's end that found the session still finished,
-/// which [`StillDone::settle`] marks done again once that end is told.
-pub(super) struct StillDone {
-    done_since: u64,
+/// A turn's end that leaves the session done while its work is over, which
+/// [`Settle::settle`] marks once that end is told.
+pub(super) enum Settle {
+    /// [`Remark::StillDone`], while its work is over as `over` says.
+    StillDone { done_since: u64, over: WorkOver },
+    /// [`Remark::ReportedDone`], while no linked pull request is left
+    /// unmerged ([`WorkOver::Reported`]).
+    ReportedDone { at: u64 },
 }
 
-impl StillDone {
-    /// Marks `session` on `runtime` done again ([`Remark::StillDone`])
-    /// while its linked pull requests are all still merged
-    /// ([`work_still_merged`]): a lead that gives a finished worker new work
-    /// that opens a pull request leaves it active until that one merges.
-    /// Call after the turn's end is told, so the lookup that takes delays
-    /// no client, and before the session's next turn can start, so no
-    /// prompt sent meanwhile is marked done.
+/// What says a session's work is over as a turn's end settles it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum WorkOver {
+    /// Its linked pull requests: they all merged, and one has.
+    Merged,
+    /// Its own report to its starter that it is done: none of its linked
+    /// pull requests, if it has any, is left unmerged.
+    Reported,
+}
+
+impl Settle {
+    /// Marks `session` on `runtime` as it says while its work is still over
+    /// ([`work_over`]): a lead that gives a finished worker new work that
+    /// opens a pull request leaves it active until that one merges. Call
+    /// after the turn's end is told, so the lookup that takes delays no
+    /// client, and before the session's next turn can start, so no prompt
+    /// sent meanwhile is marked done.
     pub(super) async fn settle(
         self,
         session: &LoadedSession,
         runtime: &SessionRuntime,
         pull_requests: &PullRequests,
     ) {
-        if work_still_merged(session, pull_requests).await {
-            let remark = Remark::StillDone {
-                done_since: self.done_since,
-            };
+        let (remark, over) = match self {
+            Self::StillDone { done_since, over } => (Remark::StillDone { done_since }, over),
+            Self::ReportedDone { at } => (Remark::ReportedDone { at }, WorkOver::Reported),
+        };
+        if work_over(session, pull_requests, over).await {
             remark_saved(session, runtime, remark);
         }
     }
@@ -307,20 +436,19 @@ fn remark_saved(session: &LoadedSession, runtime: &SessionRuntime, remark: Remar
         Err(error) => tracing::warn!(
             session = %session.id,
             error = format!("{error:#}"),
-            "could not mark a session done again as its turn ended"
+            "could not mark a session again as its turn ended"
         ),
     }
 }
 
-/// Whether `session`'s linked pull requests, as the daemon's
-/// `pull_requests` keep them, are all still merged as a session-control
-/// turn ends, the condition a merge marks it done on ([`after_merge`]):
+/// Whether `session`'s work is over as `over` says, by its linked pull
+/// requests as the daemon's `pull_requests` keep them as a turn ends:
 /// first, for a session in a worktree of its own, a lookup of its branch
 /// now links a pull request the turn opened there, as a worker's `gh pr
 /// create` does, which no client may have listed it for. Read from the
 /// service, not the session's tools: a session a lead opens through session
 /// control has no inbox there, as its client asked for no idle wake.
-async fn work_still_merged(session: &LoadedSession, pull_requests: &PullRequests) -> bool {
+async fn work_over(session: &LoadedSession, pull_requests: &PullRequests, over: WorkOver) -> bool {
     let inbox = pull_requests.inbox(&session.id, &session.workspace);
     let own = session
         .jobs
@@ -329,51 +457,67 @@ async fn work_still_merged(session: &LoadedSession, pull_requests: &PullRequests
         .flatten();
     let worktree = worktree_of(&session.workspace, own.as_ref());
     inbox.look_up_own_branch(worktree, unix_ms()).await;
-    inbox.all_merged()
+    match over {
+        WorkOver::Merged => inbox.all_merged(),
+        WorkOver::Reported => inbox.none_unmerged(),
+    }
 }
 
 /// How [`turn_ended`] marks the session again; every time is unix seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Remark {
-    /// The turn told of a merge rho found at `merged_at`: [`after_merge`].
+    /// The turn told of a merge rho found at `merged_at`: [`finished`].
     AfterMerge { merged_at: u64 },
     /// The turn of a session-control prompt, as [`TurnOrigin::SessionControl`]
-    /// says, that left the session's linked pull requests all merged: a
+    /// says, or one that told the starter of a reporting session nothing,
+    /// unless the person prompted it, that left the session's work over: a
     /// session still marked done at or after `done_since`, which read as
     /// finished as the turn began or was marked done since, as when rho
     /// found its merge while the turn ran, is done as of the turn's end.
     /// Any other mark stands, a pin or a restore the person made while the
     /// turn ran included.
     StillDone { done_since: u64 },
+    /// The turn reported the session's work done as it ended at `at`:
+    /// [`finished`].
+    ReportedDone { at: u64 },
+    /// The turn told the starter of a reporting session something else,
+    /// which it decides on: a session marked done is active again. Any
+    /// other mark stands.
+    Reopened,
 }
 
 impl Remark {
     /// The mark a session with `mark` gets at `now`.
     fn mark(self, mark: Option<SessionMark>, now: u64) -> Option<SessionMark> {
         match (self, mark) {
-            (Self::AfterMerge { merged_at }, _) => after_merge(mark, merged_at, now),
+            (Self::AfterMerge { merged_at: at } | Self::ReportedDone { at }, _) => {
+                finished(mark, at, now)
+            }
             (Self::StillDone { done_since }, Some(SessionMark::Done { at }))
                 if at >= done_since =>
             {
                 Some(SessionMark::Done { at: now })
             }
             (Self::StillDone { .. }, _) => mark,
+            (Self::Reopened, Some(SessionMark::Done { .. })) => None,
+            (Self::Reopened, _) => mark,
         }
     }
 }
 
-/// The mark of a session whose last unmerged pull request rho found merged at
-/// `merged_at`, as of `now`, both unix seconds, given the `mark` it has:
-/// done as of `now`, unless the person set it apart. A pinned session
-/// stays pinned, and a snoozed one snoozed until its snooze ends. One the
-/// person put back on the active list since the merge stays there, so the
-/// second marking, at the end of the turn that tells the agent, does not
-/// undo a restore made while that turn ran.
-fn after_merge(mark: Option<SessionMark>, merged_at: u64, now: u64) -> Option<SessionMark> {
+/// The mark of a session whose work rho found over at `finished_at`, as
+/// its last unmerged pull request merged or it reported done, as of `now`,
+/// both unix seconds, given the `mark` it has: done as of `now`, unless the
+/// person set it apart. A pinned session stays pinned, and a snoozed one
+/// snoozed until its snooze ends. One the person put back on the active
+/// list since stays there, so the second marking, at the end of the turn
+/// that tells the agent of a merge, does not undo a restore made while
+/// that turn ran.
+fn finished(mark: Option<SessionMark>, finished_at: u64, now: u64) -> Option<SessionMark> {
     match mark {
         Some(SessionMark::Pinned { .. }) => mark,
         Some(SessionMark::Snoozed { until }) if until > now => mark,
-        Some(SessionMark::Kept { at }) if at >= merged_at => mark,
+        Some(SessionMark::Kept { at }) if at >= finished_at => mark,
         None
         | Some(SessionMark::Done { .. } | SessionMark::Snoozed { .. } | SessionMark::Kept { .. }) => {
             Some(SessionMark::Done { at: now })

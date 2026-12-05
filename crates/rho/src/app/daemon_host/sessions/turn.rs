@@ -244,8 +244,9 @@ impl TurnTask {
         // Declared after the lock, so even a panic records the end (see
         // `DaemonView`'s drop) before the lock is released.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message);
-        // What the turn's end settles once it is told.
-        let mut still_done: Option<marks::StillDone> = None;
+        // What started the turn, for a Rho runtime's, which its end marks
+        // the session by (see `marks::turn_ended`).
+        let mut origin: Option<marks::TurnOrigin> = None;
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
             // The daemon began stopping while the turn waited for the
@@ -308,12 +309,14 @@ impl TurnTask {
             Some(Engine::Rho(runtime)) => {
                 // Before the prompt saves anything, which moves the
                 // session's `updated_at`.
-                let origin = match &input {
+                origin = Some(match &input {
                     TurnInput::Prompt { sender, .. } => {
                         marks::TurnOrigin::prompt(&session, runtime, *sender, prompted_at)
                     }
-                    TurnInput::Daemon(_) => marks::TurnOrigin::Daemon,
-                };
+                    TurnInput::Daemon(_) => {
+                        marks::TurnOrigin::daemon(&session, runtime, prompted_at)
+                    }
+                });
                 let (ended, timed_out) = {
                     let turn = async {
                         let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
@@ -359,8 +362,6 @@ impl TurnTask {
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
                 wake::prompt_ended(&session, runtime, &stopping).await;
-                // After the turn's last save, so the mark is not before it.
-                still_done = marks::turn_ended(&session, runtime, origin);
                 (
                     ended.map_err(|error| failure(&session, runtime, &error)),
                     timed_out,
@@ -384,12 +385,25 @@ impl TurnTask {
                 (Some(outcome), end)
             }
         };
+        // After the turn's last save, so the mark is not before it, and
+        // before its end is told.
+        let settle = match (origin, &*runtime) {
+            (Some(origin), Some(Engine::Rho(runtime))) => {
+                let close = marks::TurnClose {
+                    end: &end,
+                    outcome: outcome.as_ref(),
+                    began: view.began_by(&end),
+                };
+                marks::turn_ended(&session, runtime, origin, &close)
+            }
+            _ => None,
+        };
         view.end(outcome, end);
         // Its forge lookup delays no client's news of the end; still under
         // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(still_done), Some(Engine::Rho(runtime))) = (still_done, &*runtime) {
+        if let (Some(settle), Some(Engine::Rho(runtime))) = (settle, &*runtime) {
             tokio::select! {
-                () = still_done.settle(&session, runtime, &pull_requests) => {}
+                () = settle.settle(&session, runtime, &pull_requests) => {}
                 () = stopping.cancelled() => {}
             }
         }

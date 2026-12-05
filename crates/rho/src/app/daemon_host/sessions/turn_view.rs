@@ -95,6 +95,14 @@ impl DaemonView {
         });
     }
 
+    /// Whether the turn, about to end as `end`, began. One that ends any
+    /// other way before it began ran nothing, and only the request that
+    /// sent its prompt hears its end (see [`Self::finish`]).
+    pub(super) fn began_by(&self, end: &TurnEnd) -> bool {
+        matches!(end, TurnEnd::Completed | TurnEnd::Interrupted)
+            || *self.start.borrow() != PromptStart::Pending
+    }
+
     /// Records that the turn ended as `end`, telling clients `outcome`
     /// when there are clients to tell (`None` while the daemon stops).
     pub(super) fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
