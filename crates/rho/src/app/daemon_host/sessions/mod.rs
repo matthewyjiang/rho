@@ -539,6 +539,11 @@ impl LoadedSession {
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
         let told = self.peer_wake.ended(&end, outcome.as_ref());
+        // Told here, so no later daemon tells the starter again; but for a
+        // turn the daemon's end interrupts, as nothing delivers the notice
+        // while the daemon stops (see `peer_wake`).
+        let told_for_good = told.is_some() && end != TurnEnd::Interrupted;
+        let ended_turn = turn.clone();
         let ended = outcome
             .clone()
             .map(|outcome| rho_protocol::SessionEvent::TurnEnded { turn, outcome });
@@ -561,6 +566,9 @@ impl LoadedSession {
         // finds the turn ended.
         if let Some((owed, end)) = told {
             owed.tell_ended(self.feed.name(), end);
+        }
+        if told_for_good {
+            self.jobs.told_starter(&self.job, &ended_turn);
         }
         // Whatever this turn left unanswered of the questions the sessions
         // it started told it of is the person's now.
@@ -735,7 +743,7 @@ impl Sessions {
             agent,
             title: entry.feed.title(),
         };
-        let refused = {
+        let refused = 'added: {
             let mut loaded = self.loaded();
             match self
                 .refuse_when_stopping()
@@ -754,9 +762,13 @@ impl Sessions {
                     if let Some(loaded) = tool_sources {
                         tool_sources::attach_when_loaded(&entry, loaded);
                     }
+                    drop(loaded);
+                    // Once `loaded` is free: it takes other sessions' turn
+                    // locks.
+                    self.tell_untold_ends(&entry);
                     return Ok(entry);
                 }
-                Err(error) => error,
+                Err(error) => break 'added error,
             }
         };
         // Never added, so nothing else holds the runtime or queues on it.

@@ -18,6 +18,18 @@
 //! and tells nobody. A turn that owes a notice keeps its starter loaded and
 //! active (see `unload` and `settle`), so the notice finds it.
 //!
+//! The notice lives in the daemon's memory, so the turn's job also records
+//! whom it owes one, until the daemon tells it. A turn the daemon's end
+//! interrupts, as a restart's does, ends with its notice untold, since the
+//! daemon delivers nothing while it stops; so does a turn that continues
+//! it and ends before its starter loads. Each tells the starter once a
+//! client that takes the daemon's turns loads it, as rho-ui and the TUI do
+//! as they show it (see [`Sessions::tell_untold_ends`]): exactly one
+//! notice of each such turn. No restart
+//! continues the turn of a session `sessions new` opened, which takes no
+//! daemon turns (see `restart_resume`): its starter decides whether to
+//! prompt it again.
+//!
 //! Of what a turn waits for, only questions the starter may answer are
 //! told, as each opens and never again: only a person can answer an
 //! approval, or a question for the user alone, as an MCP server's
@@ -41,7 +53,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use rho_protocol::{self as wire, IdempotencyKey};
 use rho_sdk::SessionId;
 
-use super::{super::jobs::TurnEnd, LoadedSession, Sessions};
+use super::{
+    super::jobs::{Owing, TurnEnd, UntoldEnd},
+    LoadedSession, Sessions,
+};
 use crate::app::{
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd},
     session_runtime::SessionRuntime,
@@ -166,10 +181,16 @@ impl Drop for PeerWake {
 }
 
 impl Sessions {
-    /// Makes `session`'s turn, which a prompt naming `key` just started,
-    /// owe a notice to the session that registered that prompt, if one
-    /// did. Call under `session`'s turn lock, right after the turn started.
-    pub(super) fn claim_starter(&self, session: &LoadedSession, key: Option<&IdempotencyKey>) {
+    /// Makes `session`'s turn `turn`, which a prompt naming `key` just
+    /// started, owe a notice to the session that registered that prompt, if
+    /// one did, and records so on the turn's job. Call under `session`'s
+    /// turn lock, right after the turn started.
+    pub(super) fn claim_starter(
+        &self,
+        session: &LoadedSession,
+        turn: &wire::TurnId,
+        key: Option<&IdempotencyKey>,
+    ) {
         let Some(key) = key.filter(|key| PeerInbox::may_claim(key)) else {
             return;
         };
@@ -182,6 +203,87 @@ impl Sessions {
                 session: Arc::downgrade(loaded),
             })
         });
+        if let Some(owed) = owed {
+            self.jobs.owe_starter(&session.job, turn, owed.starter());
+            *session.peer_wake.owed() = Some(owed);
+        }
+    }
+
+    /// Tells `starter`, a session just loaded, of each turn it started that
+    /// ended untold: an earlier daemon's end interrupted it, which that
+    /// daemon could not tell, as the notice lived in its memory, or it
+    /// continued that interrupted turn and ended while `starter` was not
+    /// loaded. A turn that continues one and still runs owes `starter` its
+    /// end from here on, as if `starter` had been loaded as it started.
+    /// Only a session whose client takes the daemon's turns hears, as of
+    /// any started turn's end; one that loads otherwise is told when it
+    /// next loads with such a client. Call holding no lock: it takes each
+    /// loaded session's turn lock in turn, the lock a turn ends under, so
+    /// each turn either ended before and is told here, or tells as it ends.
+    pub(super) fn tell_untold_ends(&self, starter: &Arc<LoadedSession>) {
+        let Some(inbox) = starter.peer_wake.inbox() else {
+            return;
+        };
+        let others: Vec<Arc<LoadedSession>> = self
+            .loaded()
+            .values()
+            .filter(|loaded| loaded.id != starter.id)
+            .cloned()
+            .collect();
+        let mut untold = Vec::new();
+        for session in &others {
+            let _turn = session.turn();
+            // It tells of its own end once it continues.
+            if self.restart_resumes.waits(&session.id) {
+                continue;
+            }
+            match self.jobs.owing(&session.job, &starter.id) {
+                Owing::Nothing => {}
+                Owing::Running => {
+                    let mut owed = session.peer_wake.owed();
+                    if owed.is_none() {
+                        *owed = Some(Owed {
+                            notice: inbox.expect(session.id.as_str()),
+                            starter: starter.id.clone(),
+                            session: Arc::downgrade(starter),
+                        });
+                    }
+                }
+                Owing::Ended(end) => untold.push(end),
+            }
+        }
+        // The rest are not loaded, so none ends a turn meanwhile. A turn
+        // that will continue tells of its own end instead.
+        let loaded = |session: &SessionId| others.iter().any(|other| other.id == *session);
+        untold.extend(self.jobs.take_untold_ends(&starter.id, |session| {
+            loaded(session) || self.restart_resumes.waits(session)
+        }));
+        for end in untold {
+            let peer_end = end.peer_end();
+            inbox.tell_ended(end.session.as_str(), end.title, peer_end);
+        }
+    }
+
+    /// Makes `session`'s turn `turn`, which continues one a restart
+    /// interrupted, owe its end to `starter`, whose call started the
+    /// interrupted turn: on the turn's job, and in memory when `starter` is
+    /// loaded and hears of its starts. A starter not loaded then hears of
+    /// the end as it loads (see [`Self::tell_untold_ends`]). Call under
+    /// `session`'s turn lock, right after the turn started.
+    pub(super) fn carry_starter(
+        &self,
+        session: &LoadedSession,
+        turn: &wire::TurnId,
+        starter: SessionId,
+    ) {
+        let owed = self.loaded().get(&starter).and_then(|loaded| {
+            Some(Owed {
+                notice: loaded.peer_wake.inbox()?.expect(session.id.as_str()),
+                starter: loaded.id.clone(),
+                session: Arc::downgrade(loaded),
+            })
+        });
+        self.jobs.owe_starter(&session.job, turn, &starter);
         if owed.is_some() {
             *session.peer_wake.owed() = owed;
         }
@@ -232,6 +334,13 @@ fn ask_of(question: &wire::QuestionAsk) -> String {
         .find(|text| !text.trim().is_empty())
         .cloned()
         .unwrap_or_default()
+}
+
+impl UntoldEnd {
+    /// How the turn's end reads to its starter.
+    pub(super) fn peer_end(&self) -> PeerTurnEnd {
+        turn_end(&self.end, self.outcome.as_ref())
+    }
 }
 
 /// How a turn that ended as `end` with `outcome` reads to its starter.

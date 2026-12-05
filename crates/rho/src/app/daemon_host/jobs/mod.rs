@@ -28,7 +28,8 @@ mod state;
 mod store;
 
 pub(super) use registry::{
-    AnswerRefused, JobRegistry, Moved, RegisterError, SessionJob, StartTurnError, TransitionError,
+    AnswerRefused, JobRegistry, Moved, Owing, RegisterError, SessionJob, StartTurnError,
+    TransitionError, UntoldEnd,
 };
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
@@ -290,6 +291,15 @@ pub(super) struct TurnRecord {
     /// that had one, such as `rho run --detach --timeout`'s.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) continues_after_restart: bool,
+    /// The session whose `sessions` call started the turn, at any depth,
+    /// or the interrupted turn this one continues, while the turn owes it
+    /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once
+    /// the daemon tells the starter. That notice lives in the daemon's
+    /// memory, so a turn that ended untold, as one the daemon's end
+    /// interrupted, tells a starter that loads in a later daemon (see
+    /// [`JobRegistry::take_untold_ends`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) starter: Option<rho_sdk::SessionId>,
 }
 
 impl TurnRecord {
@@ -302,6 +312,7 @@ impl TurnRecord {
             began: false,
             message: None,
             continues_after_restart: false,
+            starter: None,
         }
     }
 }

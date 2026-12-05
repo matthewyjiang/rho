@@ -39,7 +39,8 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    awaited::AwaitedWork, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions, TurnTask,
+    awaited::AwaitedWork, restart_resume, DaemonTurn, Entered, LoadedSession, OpenWith, Sessions,
+    TurnTask,
 };
 use crate::app::session_runtime::{BackgroundWait, SessionRuntime};
 
@@ -124,6 +125,21 @@ impl Sessions {
         // A turn starting releases held results, so the hold is read here.
         if session.wake_held() || !background.has_result() {
             return None;
+        }
+        // A turn the restart interrupted continues first, here when its
+        // session's results wait before the attach that reopened it starts
+        // it (see `restart_resume`); it takes them at its first boundary.
+        if let Some(turn) = self.resume_interrupted(session, &mut slot) {
+            drop(slot);
+            let id = turn.id.clone();
+            TurnTask {
+                session: Arc::clone(session),
+                turn,
+                stopping: self.stopping.clone(),
+                pull_requests: self.pull_requests.service().clone(),
+            }
+            .spawn_daemon(restart_resume::resume_turn());
+            return Some(id);
         }
         let grant = self.jobs.grant_of(&session.job)?;
         let with = OpenWith {

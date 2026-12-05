@@ -156,7 +156,16 @@ pub(super) async fn load_started(
     insert(sessions, session)
 }
 
-fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
+/// A session that takes daemon turns, as [`load`] loads one, opened but not
+/// yet added, so a test can record what waits for its id before it loads.
+pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> LoadedSession {
+    let provider = Arc::new(HangUntilCancel);
+    opened(sessions, root, Load::Waking, provider, /*parent*/ None).await
+}
+
+/// Adds `session` to `sessions`' loaded sessions, as the daemon adds one,
+/// without the watchers it starts.
+pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
     let session = Arc::new(session);
     sessions
         .loaded()

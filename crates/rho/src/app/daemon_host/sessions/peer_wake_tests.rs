@@ -11,7 +11,10 @@ use tokio::{sync::mpsc, time::timeout};
 use super::super::{
     inputs::Asker,
     test_events::{approval, elicitation, plan, question},
-    test_sessions::{load, load_started, prompts_shown, seen, until, Load, Seen, TEST_BUDGET},
+    test_sessions::{
+        insert, load, load_started, opened_waking, prompts_shown, seen, until, Load, Seen,
+        TEST_BUDGET,
+    },
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -670,5 +673,43 @@ async fn a_turn_that_ends_during_the_delivery_turn_wakes_the_starter_again() {
             vec![Some(first.id.to_string()), Some(second.id.to_string())],
             false,
         )
+    );
+}
+
+// Covers: a turn that owes its end to a starter not loaded as it started,
+// as one that continues a turn a restart interrupted does when its own
+// client attached first, still runs as the starter loads. From that load
+// the turn owes the starter in memory, so its end tells the starter once,
+// as it ends, and a later load tells nothing more. A miss leaves an idle
+// starter that stays loaded unwoken, or tells it twice.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_once() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let worker = load(&sessions, &root, Load::Saved).await;
+    let turn = prompt(&sessions, &worker, /*key*/ None)
+        .await
+        .expect("the prompt starts a turn");
+    let starter = opened_waking(&sessions, &root).await;
+    // As `carry_starter` records it while the starter is not loaded.
+    sessions.jobs.owe_starter(&worker.job, &turn, &starter.id);
+
+    let starter = insert(&sessions, starter);
+    // As the daemon's `add` does once it added the starter.
+    sessions.tell_untold_ends(&starter);
+    let told_while_running = inbox(&starter).take().notices;
+    cancel(&sessions, &worker).await;
+    let told_at_end = inbox(&starter).take().notices;
+    sessions.tell_untold_ends(&starter);
+    let told_at_next_load = inbox(&starter).take().notices;
+
+    assert_eq!(
+        (told_while_running, told_at_end, told_at_next_load),
+        (Vec::new(), vec![ended(&worker)], Vec::new())
     );
 }
