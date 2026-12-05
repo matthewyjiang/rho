@@ -1,11 +1,107 @@
 //! What a session job's turns owe the session that started them: whether
-//! a turn owes its starter the notice of its end, what it reported, and the
-//! ends no daemon told (see `sessions/peer_wake.rs`).
+//! a turn owes its starter the notice of its end, what it reported, what a
+//! session that reports to its starter owes it between turns, and the ends
+//! and stops no starter took yet (see `sessions/peer_wake.rs`).
+//!
+//! Notices live in the starter's memory until its turn takes them, so the
+//! record keeps what was told until the notice is delivered
+//! ([`JobRegistry::delivered`]): a daemon restart before then tells it
+//! again as the starter loads.
+
+use serde::{Deserialize, Serialize};
 
 use super::{persist, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
+
+/// What a session that reports to its starter owes it between turns, as
+/// its job keeps it ([`JobRecord::word`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::app::daemon_host) struct OwedWord {
+    /// The session it reports to.
+    pub(in crate::app::daemon_host) starter: rho_sdk::SessionId,
+    #[serde(flatten)]
+    pub(in crate::app::daemon_host) word: Word,
+}
+
+/// Where a session that reports to its starter stands with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "word", rename_all = "snake_case")]
+pub(in crate::app::daemon_host) enum Word {
+    /// It owes a report: its starter asked for work it has not reported
+    /// on.
+    Working,
+    /// Its last turn answered with `answer` and no report; something may
+    /// still wake it to report.
+    Unreported { answer: String },
+    /// It stopped without a report: it settled with nothing left to wake
+    /// it, its last turn having answered with `answer`, or a daemon's end
+    /// stopped it, with `answer` absent. Its starter was told, or is told
+    /// as it loads, and hears no more of it once that notice is delivered.
+    Stopped { answer: Option<String> },
+}
+
+/// What a turn's end does to the word its session owes its starter (see
+/// [`JobRegistry::end_turn`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum WordChange {
+    /// Nothing: the session does not report to its starter, or the turn
+    /// did not answer.
+    Keep,
+    /// The turn answered with a report: the session owes nothing more.
+    Reported,
+    /// The turn answered with `answer` and no report: a session that owes
+    /// a report now owes it with that answer.
+    Answered { answer: String },
+    /// The turn ended without answering, as one that failed, and its end is
+    /// told: a session that owes a report stopped without one, which that
+    /// notice tells.
+    Stopped,
+}
+
+impl WordChange {
+    /// Applies the change to `record`'s word.
+    pub(super) fn apply(self, record: &mut JobRecord) {
+        match self {
+            Self::Keep => {}
+            Self::Reported => record.word = None,
+            Self::Answered { answer } => {
+                if let Some(owed) = &mut record.word {
+                    owed.word = Word::Unreported { answer };
+                }
+            }
+            Self::Stopped => {
+                if let Some(owed) = &mut record.word {
+                    owed.word = Word::Stopped { answer: None };
+                }
+            }
+        }
+    }
+}
+
+/// A notice that was delivered: its starter's turn took it (see
+/// [`JobRegistry::delivered`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum Delivered {
+    /// The notice of turn `turn`'s end.
+    End {
+        turn: rho_protocol::TurnId,
+        starter: rho_sdk::SessionId,
+    },
+    /// The notice that the session stopped without a report.
+    Stopped { starter: rho_sdk::SessionId },
+}
+
+/// A session that stopped without a report, its starter to be told (see
+/// [`JobRegistry::stop_words`]).
+pub(in crate::app::daemon_host) struct StoppedWord {
+    pub(in crate::app::daemon_host) job: JobId,
+    pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
+    pub(in crate::app::daemon_host) title: Option<String>,
+    /// Its last turn's answer, absent when a daemon's end stopped it.
+    pub(in crate::app::daemon_host) answer: Option<String>,
+}
 
 impl JobRegistry {
     /// Records that job `id`'s turn `turn` owes session `starter` the notice
@@ -27,22 +123,133 @@ impl JobRegistry {
         }
     }
 
+    /// Records that job `id`'s session, which reports to `starter`, owes it
+    /// a report: `starter` just asked it for work.
+    pub(in crate::app::daemon_host) fn owe_word(&self, id: &JobId, starter: &rho_sdk::SessionId) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            record.word = Some(OwedWord {
+                starter: starter.clone(),
+                word: Word::Working,
+            });
+            persist(&self.store, record);
+        }
+    }
+
+    /// What job `id`'s session owes the session it reports to, if anything.
+    pub(in crate::app::daemon_host) fn word_of(&self, id: &JobId) -> Option<OwedWord> {
+        self.lock().get(id)?.word.clone()
+    }
+
+    /// Job `id`'s session, which reports to its starter, settled with
+    /// nothing left to wake it: should its last turn have answered without
+    /// a report, it stopped without one. Returns the starter and that
+    /// answer, the stop recorded. Nothing while a turn is under way, which
+    /// a turn starting under this lock rules out: a stop is never told
+    /// once a turn started.
+    pub(in crate::app::daemon_host) fn stop_unreported(
+        &self,
+        id: &JobId,
+    ) -> Option<(rho_sdk::SessionId, String)> {
+        let mut jobs = self.lock();
+        let record = jobs.get_mut(id)?;
+        if record.state.in_progress() {
+            return None;
+        }
+        let owed = record.word.as_mut()?;
+        let Word::Unreported { answer } = &owed.word else {
+            return None;
+        };
+        let answer = answer.clone();
+        owed.word = Word::Stopped {
+            answer: Some(answer.clone()),
+        };
+        let starter = owed.starter.clone();
+        persist(&self.store, record);
+        Some((starter, answer))
+    }
+
+    /// Job `id`'s session, which reports to `starter`, is not working on
+    /// what it owes `starter`, as a starter that just loaded finds it: it
+    /// is not loaded, as after a daemon's end, or settled. Records the
+    /// stop and returns it, unless the session owes `starter` nothing.
+    pub(in crate::app::daemon_host) fn stop_word(
+        &self,
+        id: &JobId,
+        starter: &rho_sdk::SessionId,
+    ) -> Option<StoppedWord> {
+        stop(&self.store, self.lock().get_mut(id)?, starter)
+    }
+
+    /// [`Self::stop_word`] for every session that owes `starter` word,
+    /// but those `skip` names, as one this daemon has loaded.
+    pub(in crate::app::daemon_host) fn stop_words(
+        &self,
+        starter: &rho_sdk::SessionId,
+        skip: impl Fn(&rho_sdk::SessionId) -> bool,
+    ) -> Vec<StoppedWord> {
+        let mut jobs = self.lock();
+        jobs.values_mut()
+            .filter(|record| {
+                record
+                    .subject
+                    .session()
+                    .is_none_or(|session| !skip(session))
+            })
+            .filter_map(|record| stop(&self.store, record, starter))
+            .collect()
+    }
+
+    /// Job `id`'s notice `delivered` reached its starter: the record no
+    /// longer keeps it to tell again. Does nothing once a later turn or
+    /// word replaced what the notice told.
+    pub(in crate::app::daemon_host) fn delivered(&self, id: &JobId, delivered: &Delivered) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        let changed = match delivered {
+            // A stop told with the end goes with it.
+            Delivered::End { turn, starter } => {
+                let ended = record
+                    .turn
+                    .as_mut()
+                    .filter(|record| record.id == *turn && record.starter.as_ref() == Some(starter))
+                    .map(|turn| turn.starter = None)
+                    .is_some();
+                if ended && stopped_for(record, starter) {
+                    record.word = None;
+                }
+                ended
+            }
+            Delivered::Stopped { starter } => {
+                let stopped = stopped_for(record, starter);
+                if stopped {
+                    record.word = None;
+                }
+                stopped
+            }
+        };
+        if changed {
+            persist(&self.store, record);
+        }
+    }
+
     /// The session job `id`'s last turn tells of its end, if one does.
     pub(in crate::app::daemon_host) fn starter_of(&self, id: &JobId) -> Option<rho_sdk::SessionId> {
         self.lock().get(id)?.turn.as_ref()?.starter.clone()
     }
 
     /// What job `id`'s last turn owes `starter`, whose call started it or
-    /// the interrupted turn it continues. An ended turn's untold end is
-    /// taken, on disk too, so `starter` hears of it once. Call under the
-    /// job's session's turn lock, which the turn ends under.
+    /// the interrupted turn it continues. Call under the job's session's
+    /// turn lock, which the turn ends under.
     pub(in crate::app::daemon_host) fn owing(
         &self,
         id: &JobId,
         starter: &rho_sdk::SessionId,
     ) -> Owing {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
+        let jobs = self.lock();
+        let Some(record) = jobs.get(id) else {
             return Owing::Nothing;
         };
         let owes = record
@@ -55,42 +262,43 @@ impl JobRegistry {
         if record.state.in_progress() {
             return Owing::Running;
         }
-        match take_untold(&self.store, record, starter) {
+        match untold(id, record, starter) {
             Some(untold) => Owing::Ended(untold),
             None => Owing::Nothing,
         }
     }
 
-    /// Job `id`'s last turn's end, which `starter` was never told of, if
-    /// it ended so: see [`Self::take_untold_ends`].
-    pub(in crate::app::daemon_host) fn take_untold_end(
+    /// Job `id`'s last turn's end, which `starter` has yet to take, if it
+    /// ended so: see [`Self::untold_ends`].
+    pub(in crate::app::daemon_host) fn untold_end(
         &self,
         id: &JobId,
         starter: &rho_sdk::SessionId,
     ) -> Option<UntoldEnd> {
-        take_untold(&self.store, self.lock().get_mut(id)?, starter)
+        untold(id, self.lock().get(id)?, starter)
     }
 
     /// The ended last turns that `starter` started, or that continue one it
-    /// started, which no daemon told it of: a daemon's end interrupted them,
-    /// or they ended while `starter` was not loaded to hear. Leaves out the
-    /// sessions `skip` names, as one whose turn will continue and tell of
-    /// its own end. Each is taken, on disk too, so `starter` hears of it
-    /// once.
-    pub(in crate::app::daemon_host) fn take_untold_ends(
+    /// started, which `starter` has yet to take: a daemon's end interrupted
+    /// them, they ended while `starter` was not loaded to hear, or their
+    /// notice was not delivered before `starter` unloaded or the daemon
+    /// ended. Leaves out the sessions `skip` names, as one whose turn will
+    /// continue and tell of its own end. Each stays recorded until its
+    /// notice is [`Self::delivered`].
+    pub(in crate::app::daemon_host) fn untold_ends(
         &self,
         starter: &rho_sdk::SessionId,
         skip: impl Fn(&rho_sdk::SessionId) -> bool,
     ) -> Vec<UntoldEnd> {
-        let mut jobs = self.lock();
-        jobs.values_mut()
-            .filter(|record| {
+        let jobs = self.lock();
+        jobs.iter()
+            .filter(|(_, record)| {
                 record
                     .subject
                     .session()
                     .is_none_or(|session| !skip(session))
             })
-            .filter_map(|record| take_untold(&self.store, record, starter))
+            .filter_map(|(id, record)| untold(id, record, starter))
             .collect()
     }
 }
@@ -99,11 +307,10 @@ impl JobRegistry {
 /// started it, as [`JobRegistry::end_turn`] records with the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum StarterNotice {
-    /// Nothing more: the turn told its starter in this daemon's memory, so
-    /// no later daemon tells it again, or it tells nothing of itself.
-    Told,
+    /// Nothing: the turn tells nothing of itself.
+    Nothing,
     /// The notice of its end, if the turn owes one, with what it reported,
-    /// for a starter told later.
+    /// kept until the notice is delivered.
     Owed {
         report: Option<crate::app::starter_report::ReportKind>,
     },
@@ -113,7 +320,7 @@ impl StarterNotice {
     /// Records what `turn`, which just ended, still owes its starter.
     pub(super) fn record(self, turn: &mut TurnRecord) {
         match self {
-            Self::Told => turn.starter = None,
+            Self::Nothing => turn.starter = None,
             Self::Owed { report } => turn.report = report,
         }
     }
@@ -125,41 +332,79 @@ pub(in crate::app::daemon_host) enum Owing {
     Nothing,
     /// The turn runs, and tells of its end as it ends.
     Running,
-    /// The turn ended untold.
+    /// The turn ended, and `starter` has yet to take its end.
     Ended(UntoldEnd),
 }
 
-/// `record`'s last turn's end, if the turn ended without telling `starter`,
-/// which it owed: taken, so the record owes it no more.
-fn take_untold(
-    store: &JobStore,
-    record: &mut JobRecord,
-    starter: &rho_sdk::SessionId,
-) -> Option<UntoldEnd> {
+/// Whether `record`'s session stopped without the report it owes
+/// `starter`.
+fn stopped_for(record: &JobRecord, starter: &rho_sdk::SessionId) -> bool {
+    record
+        .word
+        .as_ref()
+        .is_some_and(|owed| owed.starter == *starter && matches!(owed.word, Word::Stopped { .. }))
+}
+
+/// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take
+/// it.
+fn untold(id: &JobId, record: &JobRecord, starter: &rho_sdk::SessionId) -> Option<UntoldEnd> {
     let JobSubject::Session { session } = &record.subject else {
         return None;
     };
-    let (JobState::Ended(end), Some(turn)) = (&record.state, record.turn.as_mut()) else {
+    let (JobState::Ended(end), Some(turn)) = (&record.state, record.turn.as_ref()) else {
         return None;
     };
     if turn.starter.as_ref() != Some(starter) {
         return None;
     }
-    turn.starter = None;
-    let untold = UntoldEnd {
+    Some(UntoldEnd {
+        job: id.clone(),
+        turn: turn.id.clone(),
         session: session.clone(),
         title: record.title.clone(),
         end: end.clone(),
         outcome: record.outcome.clone(),
         report: turn.report,
-    };
-    persist(store, record);
-    Some(untold)
+    })
 }
 
-/// A session's ended turn that its starter was never told of (see
-/// [`JobRegistry::take_untold_ends`]).
+/// Records that `record`'s session, which reports to `starter`, stopped
+/// without a report (see [`JobRegistry::stop_word`]).
+fn stop(
+    store: &JobStore,
+    record: &mut JobRecord,
+    starter: &rho_sdk::SessionId,
+) -> Option<StoppedWord> {
+    let JobSubject::Session { session } = &record.subject else {
+        return None;
+    };
+    let owed = record
+        .word
+        .as_mut()
+        .filter(|owed| owed.starter == *starter)?;
+    let answer = match &owed.word {
+        Word::Working => None,
+        Word::Unreported { answer } => Some(answer.clone()),
+        Word::Stopped { answer } => answer.clone(),
+    };
+    owed.word = Word::Stopped {
+        answer: answer.clone(),
+    };
+    let stopped = StoppedWord {
+        job: record.id.clone(),
+        session: session.clone(),
+        title: record.title.clone(),
+        answer,
+    };
+    persist(store, record);
+    Some(stopped)
+}
+
+/// A session's ended turn whose starter has yet to take its end (see
+/// [`JobRegistry::untold_ends`]).
 pub(in crate::app::daemon_host) struct UntoldEnd {
+    pub(in crate::app::daemon_host) job: JobId,
+    pub(in crate::app::daemon_host) turn: rho_protocol::TurnId,
     pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
     pub(in crate::app::daemon_host) title: Option<String>,
     pub(in crate::app::daemon_host) end: TurnEnd,
@@ -167,3 +412,7 @@ pub(in crate::app::daemon_host) struct UntoldEnd {
     /// What the turn reported, for a session that reports to its starter.
     pub(in crate::app::daemon_host) report: Option<crate::app::starter_report::ReportKind>,
 }
+
+#[cfg(test)]
+#[path = "registry_starter_tests.rs"]
+mod tests;

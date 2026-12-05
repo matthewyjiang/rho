@@ -55,8 +55,8 @@ use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
     jobs::{
-        Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, StarterNotice,
-        TurnEnd,
+        Admission, Delivered, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob,
+        StarterNotice, TurnEnd,
     },
     subagents::Subagents,
     wire::state_event,
@@ -174,6 +174,7 @@ use peer_wake::TurnTells;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
 use queued::Queued;
+use reopen::FirstTurn;
 use reopen::ReopenLocks;
 use restart_resume::RestartResumes;
 use start::Entered;
@@ -326,6 +327,10 @@ struct LoadedSession {
     /// keeps it loaded no longer (see [`unload`]); cleared as a turn starts.
     /// Only [`settle`]'s methods touch it.
     wake_held: AtomicBool,
+    /// Set while the prompt that reopened the session has yet to start its
+    /// turn, which takes the session's results (see
+    /// [`LoadedSession::hold_wake_for_prompt`]).
+    wake_held_for_prompt: AtomicBool,
     /// The session's side of the watcher that takes its subagents'
     /// questions, when a person can be asked (see [`child_questions`]).
     child_questions: Option<ChildQuestions>,
@@ -457,6 +462,7 @@ impl LoadedSession {
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
+            wake_held_for_prompt: AtomicBool::new(false),
             cache_warm,
             held_context: Mutex::new(held_context),
             peer_wake,
@@ -550,25 +556,29 @@ impl LoadedSession {
             Some(TurnOutcome::Answered { text, .. }) => Some(text.clone()),
             _ => None,
         };
-        let told = self.peer_wake.ended(&end, outcome.as_ref());
-        // Told here, so no later daemon tells the starter again; but for a
-        // turn the daemon's end interrupts, as nothing delivers the notice
-        // while the daemon stops (see `peer_wake`). A turn that tells
-        // nothing of itself is done telling too. Recorded with the end, in
-        // one write.
+        let word = self.jobs.word_of(&self.job);
+        let (told, word) = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
+        // Kept until the notice is delivered, so a daemon that ends first,
+        // as one whose end interrupts this turn, tells it again as the
+        // starter loads (see `peer_wake`). A turn that tells nothing of
+        // itself is done telling. Recorded with the end, in one write.
         let starter = match &told {
-            TurnTells::Tell(..) if end != TurnEnd::Interrupted => StarterNotice::Told,
-            TurnTells::Silent => StarterNotice::Told,
-            TurnTells::Tell(..) => StarterNotice::Owed { report: None },
+            TurnTells::Tell(_, end) => StarterNotice::Owed {
+                report: end.report(),
+            },
+            TurnTells::Silent => StarterNotice::Nothing,
             TurnTells::Untold { report } => StarterNotice::Owed { report: *report },
         };
         let ended = outcome
             .clone()
-            .map(|outcome| rho_protocol::SessionEvent::TurnEnded { turn, outcome });
+            .map(|outcome| rho_protocol::SessionEvent::TurnEnded {
+                turn: turn.clone(),
+                outcome,
+            });
         self.feed.publish_change(|| {
             let moved = self
                 .jobs
-                .end_turn(&self.job, end, outcome, starter)
+                .end_turn(&self.job, end, outcome, starter, word)
                 .inspect_err(|error| {
                     tracing::warn!(job = %self.job, %error, "could not record a turn's end");
                 })
@@ -583,7 +593,15 @@ impl LoadedSession {
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
         if let TurnTells::Tell(owed, end) = told {
-            owed.tell_ended(self.feed.name(), end);
+            let receipt = peer_wake::jobs_receipt(
+                &self.jobs,
+                self.job.clone(),
+                Delivered::End {
+                    turn: turn.clone(),
+                    starter: owed.starter().clone(),
+                },
+            );
+            owed.tell_ended(self.feed.name(), end, receipt);
         }
         // Whatever this turn left unanswered of the questions it held moves
         // on.
@@ -730,6 +748,7 @@ impl Sessions {
         &self,
         job: SessionJobRecord,
         opened: OpenedSession,
+        first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
         let agent = opened.engine.job_agent();
@@ -754,6 +773,11 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        match first {
+            FirstTurn::Daemon => {}
+            // Before its idle watcher starts.
+            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+        }
         let opening = JobOpening {
             agent,
             title: entry.feed.title(),

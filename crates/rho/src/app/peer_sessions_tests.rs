@@ -7,7 +7,7 @@ use rho_protocol::{
     AnswerStop, InputRequestId, SessionId,
 };
 
-use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd};
+use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt};
 use crate::{
     app::{
         boundary_results::BoundaryResults, boundary_sources::Reserved, starter_report::ReportKind,
@@ -42,9 +42,11 @@ fn answered(stop: AnswerStop) -> PeerTurnEnd {
 #[test]
 fn a_boundary_renders_one_card_per_notice_in_order() {
     let inbox = PeerInbox::default();
-    inbox
-        .expect_for_tests("child-a")
-        .tell_ended(Some("Fix the build".into()), answered(AnswerStop::EndTurn));
+    inbox.expect_for_tests("child-a").tell_ended(
+        Some("Fix the build".into()),
+        answered(AnswerStop::EndTurn),
+        Receipt::new(|| {}),
+    );
     let child_b = inbox.expect_for_tests("child-b");
     child_b.tell_waiting(
         /*title*/ None,
@@ -340,9 +342,11 @@ fn the_inbox_keeps_each_sessions_latest_notice() {
                 }
                 Step::End(session) => {
                     let owed = if session == "a" { &mut a } else { &mut b };
-                    owed.take()
-                        .unwrap()
-                        .tell_ended(/*title*/ None, PeerTurnEnd::Cancelled);
+                    owed.take().unwrap().tell_ended(
+                        /*title*/ None,
+                        PeerTurnEnd::Cancelled,
+                        Receipt::new(|| {}),
+                    );
                 }
                 Step::Take => taken = inbox.take(),
                 Step::Restore => inbox.restore(&taken),
@@ -371,7 +375,11 @@ fn a_turn_owes_a_notice_until_it_ends_or_goes() {
     let claimed_after_refusal = inbox.claim("a", &key).is_some();
     let owed = inbox.expect_for_tests("a");
     let while_owed = expecting();
-    owed.tell_ended(/*title*/ None, PeerTurnEnd::Interrupted);
+    owed.tell_ended(
+        /*title*/ None,
+        PeerTurnEnd::Interrupted,
+        Receipt::new(|| {}),
+    );
     let once_told = expecting();
     inbox.take();
     let once_taken = expecting();
@@ -406,4 +414,62 @@ fn a_turn_owes_a_notice_until_it_ends_or_goes() {
             ]
         )
     );
+}
+
+// Covers: a notice's receipt runs only once a turn's boundary delivered
+// the batch that holds it, as `boundary_sources::Reserved::commit` does,
+// and stays with notices a turn put back; a notice a newer one of its
+// session replaced runs its receipt with the newer one. A miss forgets an
+// end or stop the daemon must tell again after a restart, or tells one
+// twice.
+// Owner: peer inbox delivery receipts.
+#[test]
+fn a_receipt_runs_once_its_notice_is_delivered() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    #[derive(Clone, Copy, Debug)]
+    enum Delivery {
+        Take,
+        Restore,
+        Commit,
+    }
+    use Delivery::{Commit, Restore, Take};
+    // How many notices of the session are told, the steps, and how many
+    // receipts ran.
+    let cases = [
+        (1, vec![Take], 0),
+        (1, vec![Take, Commit], 1),
+        (1, vec![Take, Restore], 0),
+        (1, vec![Take, Restore, Take, Commit], 1),
+        (2, vec![Take, Commit], 2),
+    ];
+    for (told, steps, expected) in cases {
+        let name = format!("{told} told, {steps:?}");
+        let ran = Arc::new(AtomicUsize::new(0));
+        let inbox = PeerInbox::default();
+        for _ in 0..told {
+            let ran = Arc::clone(&ran);
+            let receipt = Receipt::new(move || {
+                ran.fetch_add(1, Ordering::Relaxed);
+            });
+            inbox.tell_ended(
+                "a",
+                /*name*/ None,
+                PeerTurnEnd::Cancelled,
+                Some(receipt),
+            );
+        }
+        let mut batch = PeerBatch::default();
+        for step in steps {
+            match step {
+                Take => batch = inbox.take(),
+                Restore => inbox.restore(&batch),
+                Commit => batch.commit(),
+            }
+        }
+
+        assert_eq!(ran.load(Ordering::Relaxed), expected, "{name}");
+    }
 }

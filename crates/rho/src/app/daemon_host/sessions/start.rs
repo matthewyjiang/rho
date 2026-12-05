@@ -26,8 +26,8 @@ use super::{
     engine::Engine,
     grant, marks,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    stopping, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind, TurnLimit,
-    TurnSlot, TurnTask,
+    stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind,
+    TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
     app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
@@ -156,17 +156,22 @@ impl Sessions {
             .any(|block| matches!(block, ContentBlock::Image { .. }));
         let (sent, sent_again) = loop {
             let (session, entered) = self
-                .enter_session(&params.session, &with, |session, turn| {
-                    if attaches {
-                        session.require(SessionCapability::Attachments)?;
-                    }
-                    let limit = params.timeout_ms.map(TurnLimit::starting_now);
-                    let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
-                    if let Entered::Started(_) = &entered {
-                        session.show_until_titled(&params.content);
-                    }
-                    Ok(entered)
-                })
+                .enter_session(
+                    &params.session,
+                    &with,
+                    FirstTurn::Prompt,
+                    |session, turn| {
+                        if attaches {
+                            session.require(SessionCapability::Attachments)?;
+                        }
+                        let limit = params.timeout_ms.map(TurnLimit::starting_now);
+                        let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
+                        if let Entered::Started(_) = &entered {
+                            session.show_until_titled(&params.content);
+                        }
+                        Ok(entered)
+                    },
+                )
                 .await?;
             match entered {
                 Entered::Started(turn) => {
@@ -188,7 +193,11 @@ impl Sessions {
                     .spawn(prompt, params.author, sender);
                     break (sent, /*sent_again*/ false);
                 }
-                Entered::SentAgain(sent) => break (sent, /*sent_again*/ true),
+                Entered::SentAgain(sent) => {
+                    // No turn of its own takes the results it held for one.
+                    session.release_wake_for_prompt();
+                    break (sent, /*sent_again*/ true);
+                }
                 // Free once the cancelled wait recorded its end.
                 Entered::BehindWakeWait => drop(session.engine.lock().await),
             }

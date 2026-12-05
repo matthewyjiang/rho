@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{JobRegistry, RegisterError, RunsUnder, SessionJob, StartTurnError, StarterNotice};
+use super::{
+    JobRegistry, RegisterError, RunsUnder, SessionJob, StartTurnError, StarterNotice, WordChange,
+};
 use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
 };
@@ -287,7 +289,13 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             Ends::Turn(end) => {
                 let registry = stopping(&store, job, endings);
                 registry
-                    .end_turn(&id, end, None, StarterNotice::Owed { report: None })
+                    .end_turn(
+                        &id,
+                        end,
+                        None,
+                        StarterNotice::Owed { report: None },
+                        WordChange::Keep,
+                    )
                     .unwrap();
             }
             Ends::Closed => stopping(&store, job, endings).close(),

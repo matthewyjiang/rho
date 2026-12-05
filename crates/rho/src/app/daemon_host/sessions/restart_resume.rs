@@ -44,6 +44,7 @@ use rho_protocol::SessionSetup;
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
+    super::jobs::Delivered,
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot,
 };
@@ -198,9 +199,16 @@ impl Sessions {
             .as_ref()
             .and_then(|starter| starter.peer_wake.inbox())
         {
-            if let Some(untold) = self.jobs.take_untold_end(&session.job, &starter) {
+            if let Some(untold) = self.jobs.untold_end(&session.job, &starter) {
                 let end = untold.peer_end();
-                inbox.tell_ended(untold.session.as_str(), untold.title, end);
+                let receipt = self.receipt(
+                    untold.job.clone(),
+                    Delivered::End {
+                        turn: untold.turn.clone(),
+                        starter: starter.clone(),
+                    },
+                );
+                inbox.tell_ended(untold.session.as_str(), untold.title, end, Some(receipt));
             }
         }
     }

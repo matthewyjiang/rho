@@ -484,3 +484,51 @@ async fn a_held_result_starts_no_delivery_turn_until_the_next_turn() {
     );
     fixture.shutdown().await;
 }
+
+// Covers: a session a prompt reopens holds the results it waits on for
+// that prompt's turn, so the daemon starts no turn to deliver them first,
+// which would leave the prompt `SessionBusy`; the prompt's turn starting
+// ends the hold, and a prompt that starts no turn gives it back, so the
+// daemon delivers them as before. A miss refuses a lead's re-prompt after
+// a restart, or strands the results of a session whose prompt was refused.
+// Owner: daemon idle wake (the reopening prompt's hold).
+#[tokio::test]
+async fn a_reopening_prompts_hold_lasts_until_its_turn_or_its_refusal() {
+    #[derive(Debug)]
+    enum Then {
+        Nothing,
+        /// The prompt is refused, or sent again, and starts no turn.
+        Released,
+        /// The prompt's turn starts and ends, cancelled, leaving the result.
+        PromptTurn,
+    }
+    for (then, delivers) in [
+        (Then::Nothing, false),
+        (Then::Released, true),
+        (Then::PromptTurn, true),
+    ] {
+        let fixture = Fixture::new(BackgroundWait::HostTurns).await;
+        fixture.finish_subagent();
+        let work = fixture.session.background.awaited().unwrap();
+        fixture.session.hold_wake_for_prompt();
+        match then {
+            Then::Nothing => {}
+            Then::Released => fixture.session.release_wake_for_prompt(),
+            Then::PromptTurn => {
+                let turn = fixture.start_turn();
+                fixture.end_turn(turn, TurnEnd::Cancelled);
+            }
+        }
+        // Held here, so a delivery turn ends cancelled before it begins.
+        let runtime = fixture.session.engine.lock().await;
+        let delivered = fixture
+            .sessions
+            .deliver_idle_results(&fixture.session, &work)
+            .is_some();
+        fixture.session.cancel_turn();
+        drop(runtime);
+
+        assert_eq!(delivered, delivers, "{then:?}");
+        fixture.shutdown().await;
+    }
+}

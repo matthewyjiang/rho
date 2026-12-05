@@ -36,7 +36,7 @@ use std::{
 
 use rho_sdk::SessionId;
 
-use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
+use super::{open::OpenWith, reopen::FirstTurn, store::store_blocking, LoadedSession, Sessions};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
@@ -277,7 +277,10 @@ impl Sessions {
         let Some(opening) = self.pull_requests.opening_for_news(id) else {
             return;
         };
-        match self.session(&session_to_wire(id.clone()), &opening).await {
+        match self
+            .session(&session_to_wire(id.clone()), &opening, FirstTurn::Daemon)
+            .await
+        {
             Ok(_) => {
                 tracing::info!(session = %id, "reopened an unloaded session for its pull request news");
             }

@@ -78,6 +78,12 @@ impl IdleWatch {
     pub(super) fn turn_ended(&self) {
         self.turns_ended.send_modify(|ended| *ended += 1);
     }
+
+    /// The watcher looks again for results to deliver, as once a turn
+    /// ended: a hold on them was given back.
+    pub(super) fn look_again(&self) {
+        self.turn_ended();
+    }
 }
 
 impl Drop for IdleWatch {

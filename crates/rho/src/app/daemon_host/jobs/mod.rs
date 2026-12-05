@@ -27,9 +27,11 @@ mod retention;
 mod state;
 mod store;
 
+#[cfg(test)]
+pub(super) use registry::Word;
 pub(super) use registry::{
-    AnswerRefused, JobRegistry, Moved, Owing, RegisterError, SessionJob, StartTurnError,
-    StarterNotice, TransitionError, UntoldEnd,
+    AnswerRefused, Delivered, JobRegistry, Moved, OwedWord, Owing, RegisterError, SessionJob,
+    StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
 };
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
@@ -239,6 +241,12 @@ pub(super) struct JobRecord {
     /// session job's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) title: Option<String>,
+    /// What a session that reports to its starter owes it between turns,
+    /// kept here so a starter that loads later, after a daemon restart
+    /// too, hears of it (see `sessions/peer_wake.rs`). `None` while it owes
+    /// nothing, and for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) word: Option<OwedWord>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -432,6 +440,7 @@ impl JobRecord {
             resume_after_restart: false,
             agent: None,
             title: None,
+            word: None,
             keeping: Keeping::Stored,
         }
     }

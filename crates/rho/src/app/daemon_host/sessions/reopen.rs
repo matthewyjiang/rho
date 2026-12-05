@@ -44,13 +44,15 @@ use crate::{
 
 impl Sessions {
     /// The session `id` names, loaded: one the daemon has loaded, which
-    /// leaves `with` unused, or a saved one it reopens with what `with`
-    /// brings. Two requests for the same unloaded session open it once;
-    /// different sessions open at the same time.
+    /// leaves `with` and `first` unused, or a saved one it reopens with
+    /// what `with` brings, its waiting results for `first` to take. Two
+    /// requests for the same unloaded session open it once; different
+    /// sessions open at the same time.
     pub(super) async fn session(
         &self,
         id: &rho_protocol::SessionId,
         with: &OpenWith,
+        first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let id = parse_session(id)?;
         if let Some(session) = self.loaded().get(&id) {
@@ -61,7 +63,7 @@ impl Sessions {
         let loaded = self.loaded().get(&id).cloned();
         match loaded {
             Some(session) => Ok(session),
-            None => self.reopen(&id, with).await,
+            None => self.reopen(&id, with, first).await,
         }
     }
 
@@ -71,19 +73,25 @@ impl Sessions {
     /// unload took after the lookup is looked up again, which reopens it,
     /// or finds nothing saved for one it discarded: an unloaded session is
     /// never in `loaded`.
+    /// A session it reopens for a prompt (`first`) waits for the prompt's
+    /// turn to take its results, which a refused prompt gives back.
     pub(super) async fn enter_session<T>(
         &self,
         id: &rho_protocol::SessionId,
         with: &OpenWith,
+        first: FirstTurn,
         use_session: impl FnOnce(&LoadedSession, &mut TurnSlot) -> Result<T, RpcError>,
     ) -> Result<(Arc<LoadedSession>, T), RpcError> {
         loop {
-            let session = self.session(id, with).await?;
+            let session = self.session(id, with, first).await?;
             let Some(mut turn) = session.enter() else {
                 continue;
             };
             let used = use_session(&session, &mut turn);
             drop(turn);
+            if used.is_err() {
+                session.release_wake_for_prompt();
+            }
             return used.map(|used| (session, used));
         }
     }
@@ -109,6 +117,7 @@ impl Sessions {
         &self,
         id: &SessionId,
         with: &OpenWith,
+        first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         // This request brings its own opening, so one an unload kept for
         // pull request news goes (see `pull_request_wake`).
@@ -153,10 +162,24 @@ impl Sessions {
             &job,
         )
         .await?;
-        let session = self.add(record, opened).await?;
+        let session = self.add(record, opened, first).await?;
         tracing::info!(session = %id, %job, "reopened session");
         Ok(session)
     }
+}
+
+/// Which turn takes the results a session waits on first, when a request
+/// opens it, as the notices its load tells it of the sessions it started,
+/// after a restart (see `Sessions::tell_untold_ends`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FirstTurn {
+    /// One the daemon starts to deliver them, as it does once the session
+    /// loads.
+    Daemon,
+    /// The opening prompt's, at its first boundary: the daemon starts none
+    /// for them meanwhile, which would find the session busy as the prompt
+    /// starts its turn (see `LoadedSession::hold_wake_for_prompt`).
+    Prompt,
 }
 
 /// One lock per saved session being reopened, so concurrent requests for a

@@ -19,7 +19,7 @@ use super::super::{
 };
 use crate::app::{
     daemon_host::{
-        jobs::{JobRegistry, JobStore, TurnEnd},
+        jobs::{JobRegistry, JobStore, OwedWord, TurnEnd, Word, WordChange},
         wire::session_to_wire,
     },
     peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
@@ -718,38 +718,57 @@ async fn a_turn_that_ends_during_the_delivery_turn_wakes_the_starter_again() {
 // as one that continues a turn a restart interrupted does when its own
 // client attached first, still runs as the starter loads. From that load
 // the turn owes the starter in memory, so its end tells the starter once,
-// as it ends, and a later load tells nothing more. A miss leaves an idle
-// starter that stays loaded unwoken, or tells it twice.
+// as it ends; a later load tells nothing more once a starter's turn took
+// that notice, and tells it again if none did, as when the daemon ended
+// first. A miss leaves an idle starter that stays loaded unwoken, tells it
+// twice, or loses an end the daemon's end kept from it.
 // Owner: daemon wake for started sessions.
 #[tokio::test]
-async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_once() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        ScriptedForge::new(),
-    );
-    let worker = load(&sessions, &root, Load::Saved).await;
-    let turn = prompt(&sessions, &worker, /*key*/ None)
-        .await
-        .expect("the prompt starts a turn");
-    let starter = opened_waking(&sessions, &root).await;
-    // As `carry_starter` records it while the starter is not loaded.
-    sessions.jobs.owe_starter(&worker.job, &turn, &starter.id);
+async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered() {
+    #[derive(Debug)]
+    enum Notice {
+        Delivered,
+        Undelivered,
+    }
+    for notice in [Notice::Delivered, Notice::Undelivered] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let worker = load(&sessions, &root, Load::Saved).await;
+        let turn = prompt(&sessions, &worker, /*key*/ None)
+            .await
+            .expect("the prompt starts a turn");
+        let starter = opened_waking(&sessions, &root).await;
+        // As `carry_starter` records it while the starter is not loaded.
+        sessions.jobs.owe_starter(&worker.job, &turn, &starter.id);
 
-    let starter = insert(&sessions, starter);
-    // As the daemon's `add` does once it added the starter.
-    sessions.tell_untold_ends(&starter);
-    let told_while_running = inbox(&starter).take().notices;
-    cancel(&sessions, &worker).await;
-    let told_at_end = inbox(&starter).take().notices;
-    sessions.tell_untold_ends(&starter);
-    let told_at_next_load = inbox(&starter).take().notices;
+        let starter = insert(&sessions, starter);
+        // As the daemon's `add` does once it added the starter.
+        sessions.tell_untold_ends(&starter);
+        let told_while_running = inbox(&starter).take().notices;
+        cancel(&sessions, &worker).await;
+        let mut at_end = inbox(&starter).take();
+        let told_at_end = at_end.notices.clone();
+        match notice {
+            Notice::Delivered => at_end.commit(),
+            Notice::Undelivered => {}
+        }
+        sessions.tell_untold_ends(&starter);
+        let told_at_next_load = inbox(&starter).take().notices;
 
-    assert_eq!(
-        (told_while_running, told_at_end, told_at_next_load),
-        (Vec::new(), vec![ended(&worker)], Vec::new())
-    );
+        let again = match notice {
+            Notice::Delivered => Vec::new(),
+            Notice::Undelivered => vec![ended(&worker)],
+        };
+        assert_eq!(
+            (told_while_running, told_at_end, told_at_next_load),
+            (Vec::new(), vec![ended(&worker)], again),
+            "{notice:?}"
+        );
+    }
 }
 
 /// What [`super::PeerWake::ended`] told, comparably.
@@ -786,15 +805,17 @@ fn ended_as(end: TurnEnd, mark: Option<ReportKind>) -> Turn {
     }
 }
 
-// Covers: what each turn tells the session that started its session. A
-// turn of a session that reports to its starter tells the report it marked
-// when it answered, cut off or not, and nothing when it answered without
-// one, its notice still owed for the safety net, unless it reported since
-// it was last prompted, a mark on a turn that did not answer delivering
-// no report; any other end tells as it is, marked or not. A
-// session that does not report tells every end. A miss wakes the starter
-// for progress, never for a failure, or warns it of a session that already
-// reported.
+// Covers: what each turn tells the session that started its session, and
+// what it does to the word the session owes it on its job. A turn of a
+// session that reports to its starter tells the report it marked when it
+// answered, cut off or not, which delivers what it owes, and nothing when
+// it answered without one, which leaves it owing with that answer for the
+// safety net, unless it reported since it was last prompted, a mark on a
+// turn that did not answer delivering no report; any other end tells as it
+// is, marked or not, and stops what it owes. A session that does not
+// report tells every end and owes no word. A miss wakes the starter for
+// progress, never for a failure, warns it of a session that already
+// reported, or loses the safety net across a restart.
 // Owner: daemon wake for started sessions (the reporting-turn rule).
 #[test]
 fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
@@ -809,32 +830,34 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
     };
     let failed = || TurnEnd::Failed("provider down".into());
     let reports = true;
-    // The session reports, its turns, what the last told, and whether the
-    // session still owes its starter word after it.
+    // The session reports, its turns, what the last told, and what it did
+    // to the word the session owes.
     let cases = vec![
         (
             reports,
             vec![answered_turn(Some(Done), EndTurn)],
             reported(Done, EndTurn),
-            false,
+            WordChange::Reported,
         ),
         (
             reports,
             vec![answered_turn(Some(NeedsDecision), EndTurn)],
             reported(NeedsDecision, EndTurn),
-            false,
+            WordChange::Reported,
         ),
         (
             reports,
             vec![answered_turn(Some(Blocked), MaxTokens)],
             reported(Blocked, MaxTokens),
-            false,
+            WordChange::Reported,
         ),
         (
             reports,
             vec![answered_turn(None, EndTurn)],
             Told::Nothing,
-            true,
+            WordChange::Answered {
+                answer: "merged both".into(),
+            },
         ),
         (
             reports,
@@ -843,7 +866,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
                 answered_turn(None, EndTurn),
             ],
             Told::Nothing,
-            false,
+            WordChange::Keep,
         ),
         (
             reports,
@@ -851,13 +874,13 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
             Told::Now(PeerTurnEnd::Failed {
                 error: "provider down".into(),
             }),
-            false,
+            WordChange::Stopped,
         ),
         (
             reports,
             vec![ended_as(TurnEnd::Cancelled, Some(Done))],
             Told::Now(PeerTurnEnd::Cancelled),
-            false,
+            WordChange::Stopped,
         ),
         (
             reports,
@@ -866,13 +889,15 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
                 answered_turn(None, EndTurn),
             ],
             Told::Nothing,
-            true,
+            WordChange::Answered {
+                answer: "merged both".into(),
+            },
         ),
         (
             reports,
             vec![ended_as(TurnEnd::Interrupted, None)],
             Told::Now(PeerTurnEnd::Interrupted),
-            false,
+            WordChange::Stopped,
         ),
         (
             !reports,
@@ -882,34 +907,47 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
                 stop: EndTurn,
                 report: None,
             }),
-            false,
+            WordChange::Keep,
         ),
     ];
 
-    for (reporting, turns, told, owes_word) in cases {
+    for (reporting, turns, told, change) in cases {
         let name = format!("{told:?}");
-        let report = reporting.then(|| StarterReport::to(rho_sdk::SessionId::new()));
+        let starter_id = rho_sdk::SessionId::new();
+        let report = reporting.then(|| StarterReport::to(starter_id.clone()));
         let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
         let starter = PeerInbox::default();
+        // Its starter's prompt owes the word; each turn starting resets it
+        // to working until a report delivers it (see `jobs`).
+        let mut word = reporting.then(|| OwedWord {
+            starter: starter_id.clone(),
+            word: Word::Working,
+        });
         let mut last = None;
         for turn in turns {
             // Every turn of a reporting session owes its starter.
             *wake.owed() = Some(super::Owed {
                 notice: starter.expect("child"),
-                starter: rho_sdk::SessionId::new(),
+                starter: starter_id.clone(),
                 session: std::sync::Weak::new(),
-                unreported: None,
             });
             if let (Some(report), Some(kind)) = (&report, turn.mark) {
                 report.mark(kind);
             }
-            last = Some(match wake.ended(&turn.end, turn.outcome.as_ref()) {
-                super::TurnTells::Tell(_, end) => Told::Now(end),
-                super::TurnTells::Untold { report } => Told::Later(report),
-                super::TurnTells::Silent => Told::Nothing,
-            });
+            let (told, changed) = wake.ended(&turn.end, turn.outcome.as_ref(), word.as_ref());
+            if changed == WordChange::Reported {
+                word = None;
+            }
+            last = Some((
+                match told {
+                    super::TurnTells::Tell(_, end) => Told::Now(end),
+                    super::TurnTells::Untold { report } => Told::Later(report),
+                    super::TurnTells::Silent => Told::Nothing,
+                },
+                changed,
+            ));
         }
 
-        assert_eq!((last, wake.owes_word()), (Some(told), owes_word), "{name}");
+        assert_eq!(last, Some((told, change)), "{name}");
     }
 }
