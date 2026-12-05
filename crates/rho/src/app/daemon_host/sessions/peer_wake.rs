@@ -214,12 +214,20 @@ impl PeerWake {
     /// one, its notice still owed. Call under the turn lock.
     pub(super) fn ended(&self, end: &TurnEnd, outcome: Option<&wire::TurnOutcome>) -> TurnTells {
         let report = self.report.as_ref().and_then(StarterReport::take);
+        let peer_end = turn_end(end, outcome, report);
+        // Only an answer delivers the report the turn marked.
         let reported = {
             let mut reported = self.reported();
-            *reported |= report.is_some();
+            *reported |= matches!(
+                peer_end,
+                PeerTurnEnd::Answered {
+                    report: Some(_),
+                    ..
+                }
+            );
             *reported
         };
-        match (turn_end(end, outcome, report), &self.report) {
+        match (peer_end, &self.report) {
             (
                 PeerTurnEnd::Answered {
                     answer,

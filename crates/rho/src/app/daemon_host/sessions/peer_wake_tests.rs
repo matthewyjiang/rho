@@ -753,7 +753,8 @@ fn ended_as(end: TurnEnd, mark: Option<ReportKind>) -> Turn {
 // turn of a session that reports to its starter tells the report it marked
 // when it answered, cut off or not, and nothing when it answered without
 // one, its notice still owed for the safety net, unless it reported since
-// it was last prompted; any other end tells as it is, marked or not. A
+// it was last prompted, a mark on a turn that did not answer delivering
+// no report; any other end tells as it is, marked or not. A
 // session that does not report tells every end. A miss wakes the starter
 // for progress, never for a failure, or warns it of a session that already
 // reported.
@@ -820,6 +821,15 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
             vec![ended_as(TurnEnd::Cancelled, Some(Done))],
             Told::Now(PeerTurnEnd::Cancelled),
             false,
+        ),
+        (
+            reports,
+            vec![
+                ended_as(TurnEnd::Cancelled, Some(Done)),
+                answered_turn(None, EndTurn),
+            ],
+            Told::Nothing,
+            true,
         ),
         (
             reports,
