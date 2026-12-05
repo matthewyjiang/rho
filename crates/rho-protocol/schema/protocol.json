@@ -4317,6 +4317,23 @@
       ],
       "type": "object"
     },
+    "DevicePushReloadParams": {
+      "description": "Params of [`DEVICE_PUSH_RELOAD`].",
+      "type": "object"
+    },
+    "DevicePushReloadResponse": {
+      "description": "Result of [`DEVICE_PUSH_RELOAD`].",
+      "properties": {
+        "on": {
+          "description": "Push is set up now, as the setup read says.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "DevicePushUnregisterParams": {
       "description": "Params of [`DEVICE_PUSH_UNREGISTER`].",
       "type": "object"
@@ -21109,6 +21126,14 @@
       },
       "result": {
         "$ref": "#/$defs/DevicePushRegisterResponse"
+      }
+    },
+    "rho/device/push/reload": {
+      "params": {
+        "$ref": "#/$defs/DevicePushReloadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DevicePushReloadResponse"
       }
     },
     "rho/device/push/unregister": {

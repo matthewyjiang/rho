@@ -71,6 +71,7 @@ use crate::{
 };
 
 use self::replay::{Replayed, ReplayedFrom};
+
 use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
@@ -947,6 +948,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_spells.rs"]
+mod spells;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

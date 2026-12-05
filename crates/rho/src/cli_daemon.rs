@@ -91,6 +91,44 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonBridgeCommand,
     },
+    /// Set up push notifications to the devices paired with the bridge, or
+    /// undo it.
+    Push {
+        #[command(subcommand)]
+        command: DaemonPushCommand,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum DaemonPushCommand {
+    /// Save your APNs signing key, so the daemon notifies the devices
+    /// registered for push when a session needs you.
+    ///
+    /// The key goes only into rho's credential store. A running daemon
+    /// takes it at once, without a restart.
+    Setup {
+        /// The `.p8` file Apple's developer site gave you for the key.
+        #[arg(long, value_name = "AUTHKEY_P8")]
+        key: std::path::PathBuf,
+        /// The key's 10-character id.
+        #[arg(long, value_name = "ID")]
+        key_id: String,
+        /// Your team's 10-character id.
+        #[arg(long, value_name = "ID")]
+        team_id: String,
+        /// The app's bundle id, such as com.matthewyjiang.rho.
+        #[arg(long, value_name = "BUNDLE_ID")]
+        topic: String,
+    },
+    /// Delete the APNs key from the credential store and stop sending.
+    Remove,
+    /// Send a test notification now to DEVICE, or to every registered
+    /// device.
+    Test {
+        /// The device's name, as `rho daemon token list` shows it.
+        #[arg(value_name = "DEVICE")]
+        device: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]

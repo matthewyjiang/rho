@@ -17,6 +17,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
 | `rho daemon bridge setup` | Run the bridge as a service for rho-ui and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. |
 | `rho daemon bridge pair <name>` | Pair another device with that bridge: rotate token `<name>` and print its pairing string once ([Pairing more devices](/bridge#pairing-more-devices)). |
+| `rho daemon push setup` | Save your APNs key so the daemon notifies registered devices when a session needs you; `push test` sends a test notification and `push remove` undoes it, all without restarting the daemon ([Push notifications](/push)). |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
 | `rho worktrees prune [--dry-run]` | Remove worktrees that are clean and merged ([Sessions in worktrees](#sessions-in-worktrees)). |
 | `rho worktrees status` | Show each worktree's size and what a prune would free. |

@@ -37,6 +37,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/device/list`: the devices paired with the bridge ([below](#pairing-a-device))
   - `rho/device/pair`: pairing a device with the bridge ([below](#pairing-a-device))
   - `rho/device/push/register`: [push notifications](/push)
+  - `rho/device/push/reload`: internal, for `rho daemon push` ([below](#pairing-a-device))
   - `rho/device/push/unregister`: [push notifications](/push)
   - `rho/device/revoke`: the devices paired with the bridge ([below](#pairing-a-device))
   - `rho/forge/fetch`: the forge CLI on the daemon's machine ([below](#the-forge-cli-on-the-daemon-s-machine))
@@ -1138,6 +1139,8 @@ A daemon that names the `devices` feature serves `rho/device/*`: the devices pai
 `rho/device/list` answers `devices`, one per bridge token, by name: `platform`, what the device said it runs when it redeemed a code; `paired_at`, when its token got its secret; `last_seen`, when it last reached the bridge, at most about a minute behind while a connection stays open; and `connected`, whether a connection through the bridge is open now. Times are Unix seconds, and each is absent when unknown, as for a token an earlier rho saved. `this_device` names the caller's own device when the caller came through the bridge, which sets `bridge_device` on every hello it relays, replacing any the client sent. The daemon can't tell the bridge's connection from another of the same user's processes, so `bridge_device` is trusted only to that boundary ([which device is "this device"](/bridge#which-device-is-this-device)); a client sends none itself.
 
 `rho/device/push/register` and `rho/device/push/unregister` register the caller's own device for push notifications and stop them. A client calls them only once the daemon's hello names the `push` feature, as push is then set up, and a daemon from before push answers them with `MethodNotFound` though it names `devices`; [Push notifications](/push) gives the registration, the notification and how its content is sealed. They act only for the device whose bridge token opened the connection (`bridge_device`), so a connection that didn't come through the bridge gets `NotABridgeDevice`. A list's devices then carry `push`, the environment a device registered in.
+
+`rho/device/push/reload` is internal: `rho daemon push setup` and `push remove` send it to a running daemon after they change the setup in the credential store, so it reads the setup again and answers `on`, whether push is set up now. It needs the `answer` capability, and no feature names it. Clients see `push` turn on or off at their next hello; no notification tells a connection already open.
 
 `rho/device/revoke` deletes the token `name` names and answers `revoked`, whether one was paired; revoking one that isn't is no error. Tokens have no scopes, so any device may revoke any device, the caller's own included: the daemon answers first, then the bridge closes that device's connections at its next token check, within 5 seconds.
 

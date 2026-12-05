@@ -1,0 +1,59 @@
+//! A feed's waiting spells: whether a change of the session's input
+//! requests started the session waiting on the person, decided under the
+//! feed's lock from the requests it keeps open, before and after the
+//! change, so it never drifts from them. Push schedules a notification for
+//! each spell (see `app::push::trigger`).
+
+use rho_protocol as wire;
+
+use super::{Feed, FeedState};
+
+impl Feed {
+    /// [`Self::publish`]es `events`, a change of the session's input
+    /// requests, and returns the request that started a waiting spell, if
+    /// the change started one: the session went from no open request
+    /// waiting on the person to one ([`wire::InputRequest::for_person`]).
+    pub(in crate::app::daemon_host::sessions) fn publish_inputs(
+        &self,
+        events: impl IntoIterator<Item = wire::SessionEvent>,
+    ) -> Option<wire::InputRequest> {
+        let mut state = self.state();
+        let was_waiting = state.waiting_on_person();
+        for event in events {
+            state.push(event);
+        }
+        state.spell_started(was_waiting)
+    }
+
+    /// Whether open request `id` waits on the person now: the check a push
+    /// makes as its grace period ends.
+    pub(in crate::app::daemon_host::sessions) fn waits_on_person(
+        &self,
+        id: wire::InputRequestId,
+    ) -> bool {
+        self.state()
+            .inputs
+            .get(&id)
+            .is_some_and(wire::InputRequest::for_person)
+    }
+}
+
+impl FeedState {
+    /// Whether any open request waits on the person.
+    pub(super) fn waiting_on_person(&self) -> bool {
+        self.inputs.values().any(wire::InputRequest::for_person)
+    }
+
+    /// The request that started a waiting spell, as the open requests now
+    /// stand, when the session was not `was_waiting` on the person before:
+    /// the oldest that waits on the person.
+    pub(super) fn spell_started(&self, was_waiting: bool) -> Option<wire::InputRequest> {
+        if was_waiting {
+            return None;
+        }
+        self.inputs
+            .values()
+            .find(|request| request.for_person())
+            .cloned()
+    }
+}

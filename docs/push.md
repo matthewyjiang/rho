@@ -2,6 +2,45 @@
 
 A device paired with a machine's [bridge](/bridge) can register for push notifications, so it hears when a session needs you while the app isn't open. The daemon sends nothing until push is set up on the machine and a device registers. Its hello names the `push` feature exactly while push is set up, so an app offers push, and registers, only then: a daemon from before push names `devices` but answers the push methods with `MethodNotFound`. This page is the contract between the daemon, which seals and sends, and the app, which opens and shows: the registration, the notification, and how its content is sealed.
 
+## Setting up push
+
+Push sends with your own APNs signing key. Make one on Apple's developer site under **Certificates, Identifiers & Profiles → Keys**, with the Apple Push Notifications service enabled, and download its `.p8` file. Then, on the machine:
+
+```bash
+rho daemon push setup --key ~/Downloads/AuthKey_ABC123DEFG.p8 \
+  --key-id ABC123DEFG --team-id TEAM456HIJ --topic com.matthewyjiang.rho
+```
+
+- **`--key`** is the `.p8` file. Setup checks that it signs before saving anything.
+- **`--key-id`** and **`--team-id`** are the key's and your team's 10-character ids, as Apple shows them.
+- **`--topic`** is the app's bundle id. It has no default; rho's iOS app is `com.matthewyjiang.rho`.
+
+Setup saves all of it as one entry in rho's [credential store](/authentication-and-models#where-credentials-live), never in `config.toml`. A running daemon takes it at once: setup tells it to read the store again, so no turn is interrupted. Apps see push turn on from their next connection. With no daemon running, the next one starts with it.
+
+```bash
+rho daemon push test          # a test notification to every registered device
+rho daemon push test phone    # to one device, by its name
+rho daemon push remove        # delete the key and stop sending
+```
+
+`push test` sends straight from the command, with the same sealing and delivery the daemon uses, and says what APNs answered for each device. `push remove` deletes the key from the credential store and turns push off in a running daemon the same way; a notification still waiting out its grace period is then not sent either.
+
+All three use the daemon's credential store, the one its config selects, even when your shell sets `RHO_CREDENTIAL_STORE` to another, as a daemon doesn't take that variable from the shell that starts it.
+
+### Keeping the key safe
+
+- **An APNs key is team-scoped.** Apple's keys can push to every app of your team, in every environment, unless you limit them. Prefer a key scoped to one environment, or to this app's topic, when Apple's developer site offers it, so a leaked key can do less.
+- **It lives in your credential store.** With the OS store (Keychain, Secret Service), it's encrypted at rest. The `file` store keeps it in `credentials/secrets.json` under your rho home, private to your user but **not encrypted at rest**. Anyone who can read your files can read the key.
+- **Only your own daemon sends.** With push off, the daemon opens no connection to Apple and does no work per request.
+
+## When the daemon sends
+
+A session's **waiting spell** starts when it opens a request a person must answer, while none was open, the same moment the `input_requested` [hook](/hooks) fires. It ends once every such request is answered or withdrawn. The daemon sends at most one notification per spell, to every registered device. A question the daemon gave the session that started the asking one, which may answer it, starts no spell.
+
+The notification waits out a **grace period** first and goes only if the request that started the spell is still open, so one you answer at your desk doesn't buzz your phone. The period is the `push.grace_secs` setting, 10 seconds by default; a change applies from the next spell.
+
+**Delivery** is HTTP/2 to Apple's endpoint for the device's environment, with an ES256 provider token signed by your key and renewed every 40 minutes. A `429` or `5xx`, or no answer, is retried 5 times with a doubling gap from 1 second; anything else is not. When APNs answers `410 Unregistered` or `400 BadDeviceToken`, the device's token is dead and its registration is dropped; the app registers again when it next runs. The daemon logs failures by device name, never with a token or the payload.
+
 ## Registering a device
 
 A device registers itself with `rho/device/push/register` ([protocol](/protocol#pairing-a-device)):
@@ -51,8 +90,18 @@ The daemon sends one notification per waiting spell of a session, when it needs 
   | `rho.secret` | A secret an MCP server reads | None: open the app |
 
   Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. Request numbers start over when the daemon restarts or reloads a session, and a notification can sit on the lock screen through that, so the daemon refuses an answer whose `fingerprint` no longer matches what the request asks, rather than approve a different one; the app then opens instead. The app never computes a fingerprint: it echoes the one it got. (The answer's `fingerprint` and its check arrive with the follow-up to this format; until then, don't offer lock-screen actions.)
-- **`thread-id`** groups a session's notifications. The session's id is opaque, but it is in the clear.
+- **`thread-id`** groups a session's notifications: the session's id, or its SHA-256 when over 64 bytes. It's opaque, but it is in the clear.
 - **`rho`** is the sealed content, below.
+
+The request carries these headers:
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `apns-push-type` | `alert` | A notification the person sees. |
+| `apns-topic` | the setup's `--topic` | The app it's for. |
+| `apns-collapse-id` | the session's id (its SHA-256 when over 64 bytes) | A newer notification about a session replaces an older one. |
+| `apns-expiration` | now + 1 hour | Apple keeps trying a device it can't reach for an hour. Past that, "needs you" is likely stale: you've answered elsewhere or the turn moved on. |
+| `apns-priority` | `10` | Delivered at once. |
 
 ## The sealed content
 
@@ -85,12 +134,12 @@ On iOS 17 and later, CryptoKit opens it with `HPKE.Recipient(privateKey:ciphersu
 
 ### Fitting in 4 KB
 
-APNs takes at most 4096 bytes per notification. The daemon cuts the content to fit before sealing it, never cutting `session`, `request` or `choices`:
+APNs takes at most 4096 bytes per notification. The daemon cuts the content to fit before sealing it, never cutting `session`, `request`, `fingerprint` or `choices`:
 
 1. **The question first**, down to 40 characters, ending in `…`.
 2. **Then the title**, down to 20 characters.
 
-The content's JSON gets at most 2800 bytes (`PUSH_CONTENT_MAX_BYTES`): sealing adds a 16-byte tag, base64url a third, and the clear part about 270 bytes with a machine name and session id of up to 64 each. If even the shortest content doesn't fit, the daemon sends the clear alert without `rho`.
+The content's JSON gets at most 2800 bytes (`PUSH_CONTENT_MAX_BYTES`): sealing adds a 16-byte tag, base64url a third, and the clear part about 270 bytes with a machine name of up to 64 bytes and a session id the daemon hashes when it's longer. If even the shortest content doesn't fit, or the whole notification would still pass 4096 bytes, as with a very long machine name, the daemon sends the clear alert without `rho`.
 
 ## Test vector
 
