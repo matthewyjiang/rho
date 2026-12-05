@@ -5198,7 +5198,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "base64 0.23.1",
  "pretty_assertions",
