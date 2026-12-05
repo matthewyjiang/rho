@@ -11,8 +11,8 @@ use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
     AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
-    BUILTIN_TOOL_CAPABILITIES,
+    ModelSelection, PromptPolicy, ReasoningLevel, StarterHears, ToolCapability, ToolCapabilitySet,
+    ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
@@ -51,7 +51,8 @@ impl AgentDefinition {
     /// Switches runtime, carrying compatible model/reasoning and resetting the rest.
     ///
     /// Switching to Antigravity forces `prompt: extend`
-    /// because ACP cannot replace the system prompt.
+    /// because ACP cannot replace the system prompt. Switching off Rho
+    /// resets `starter_hears`, which only a Rho agent sets.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
             return false;
@@ -62,11 +63,14 @@ impl AgentDefinition {
         let reasoning = self.reasoning();
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
+        // Only a Rho agent reports to its starter (see the parser).
         match next {
             AgentRuntime::Antigravity => {
                 let _ = self.set_prompt_policy_kind("extend");
+                self.starter_hears = StarterHears::TurnEnds;
             }
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
+            AgentRuntime::ClaudeCli => self.starter_hears = StarterHears::TurnEnds,
+            AgentRuntime::Rho => {}
         }
         true
     }

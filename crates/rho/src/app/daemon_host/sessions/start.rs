@@ -9,8 +9,8 @@
 //! may yet, the prompt starts nothing and answers as the first one does.
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, IdempotencyKey, ProjectTrustMismatch, PromptAuthor, RpcError,
-    SessionCapability, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
+    ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
+    RpcError, SessionCapability, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
     SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
@@ -294,9 +294,16 @@ impl Sessions {
         }
         // A restart continues the turn with one the daemon starts, under no
         // limit (see `restart_resume`): only for a client that takes such
-        // turns, and only for a turn that had no limit to lose.
+        // turns, and only for a turn that had no limit to lose. A session
+        // the daemon takes turns for though no client asked, as one that
+        // reports to its starter, has no client to attach and continue it,
+        // so its starter is told it was interrupted instead (see
+        // `peer_wake`).
+        let client_takes_turns = session.setup.idle_wake == IdleWake::Turn;
         let record = TurnRecord {
-            continues_after_restart: session.idle_wake.is_some() && limit.is_none(),
+            continues_after_restart: session.idle_wake.is_some()
+                && client_takes_turns
+                && limit.is_none(),
             ..TurnRecord::starting(digest.clone())
         };
         let id = record.id.clone();

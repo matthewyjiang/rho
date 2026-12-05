@@ -339,6 +339,18 @@ impl AgentBinder {
                 );
             }
         }
+        // An agent that reports to the session that starts it needs turns
+        // of its own to be woken for, which no delegated run or workflow
+        // node has; one the `agent` tool names though it was never offered
+        // fails here rather than run without them.
+        match (definition.starter_hears, invocation.role) {
+            (StarterHears::Reports, AgentRole::Delegated | AgentRole::Workflow) => anyhow::bail!(
+                "agent '{}' reports to the session that starts it, so it runs only as a session; start it with the sessions tool",
+                definition.id
+            ),
+            (StarterHears::Reports, AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot)
+            | (StarterHears::TurnEnds, _) => {}
+        }
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.

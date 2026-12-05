@@ -7,9 +7,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{methods::JobList, Client, JobListParams, JobState, JobSummary, SessionId};
 use serde_json::json;
 
-use super::{job_of, native, restart, session_notifications};
+use super::{
+    attach_taking_turns, job_of, native, notified, restart, session_notifications,
+    started_while_idle, taking_turns,
+};
 use crate::{
-    mcp::{bash, Sandbox},
+    mcp::{bash, Sandbox, BLOCKED},
     sessions::settled_job,
 };
 
@@ -204,6 +207,50 @@ async fn a_started_session_that_reports_hears_its_own_sessions_across_a_restart(
     assert_eq!(
         (plain_notices, notices.iter().map(names).collect::<Vec<_>>()),
         (Vec::<String>::new(), vec![(true, false), (false, true)]),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `rho daemon restart` interrupts the turn of a session that reports
+// to its starter. No client follows that session to continue the turn, so
+// once a client that takes the daemon's turns attaches to the starter, the
+// starter is told the turn was interrupted, as of any started session's,
+// rather than wait on it for good.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_tells_the_starter_its_reporting_sessions_turn_was_interrupted() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
+    let workspace = workspace_named(&sandbox, "reporter-work");
+    let client = sandbox.start_daemon("tool-call").await;
+    let agent = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let start = native(json!({
+        "action": "new",
+        "workspace": workspace,
+        "agent": "reporter",
+        "prompt": bash(BLOCKED),
+    }));
+    sandbox.prompt_tool_call(&client, &agent, &start).await;
+    let reporter = started_while_idle(&sandbox, &client, &agent).await;
+
+    let client = restart(&sandbox).await;
+    attach_taking_turns(&sandbox, &client, &agent).await;
+    let notices = notified(&sandbox, &client, &agent).await;
+    let reporter_state = job_of(&client, &reporter).await.state;
+
+    assert_eq!(
+        (
+            reporter_state,
+            notices
+                .iter()
+                .map(|text| text.contains(reporter.as_str()))
+                .collect::<Vec<_>>(),
+        ),
+        (JobState::Interrupted, vec![true]),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

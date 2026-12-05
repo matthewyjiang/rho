@@ -151,11 +151,7 @@ pub(super) fn open(
 /// saved. Its agent asks that person what its policy leaves to one; nobody
 /// answers in a session an agent started or opened.
 fn attendance(opening: &Opening, opener: Opener) -> anyhow::Result<Attendance> {
-    let started = match opening {
-        Opening::New { started_by, .. } => started_by.is_some(),
-        Opening::Saved(stored) | Opening::Fork(stored) => stored.started_by()?.is_some(),
-    };
-    Ok(match (opener, started) {
+    Ok(match (opener, opening.started_by_session()?) {
         (Opener::Person, false) => Attendance::Attended,
         (Opener::Person, true) | (Opener::SessionControl, _) => Attendance::Unattended,
     })

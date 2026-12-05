@@ -798,16 +798,13 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
 }
 
 fn parse_starter_hears(path: &Path, value: &str) -> Result<StarterHears, AgentCatalogError> {
-    [StarterHears::TurnEnds, StarterHears::Reports]
-        .into_iter()
-        .find(|hears| hears.as_str() == value)
-        .ok_or_else(|| {
-            AgentCatalogError::at_field(
-                path.to_path_buf(),
-                "starter_hears",
-                format!("unknown value '{value}'; expected turn_ends or reports"),
-            )
-        })
+    StarterHears::from_front_matter(value).ok_or_else(|| {
+        AgentCatalogError::at_field(
+            path.to_path_buf(),
+            "starter_hears",
+            format!("unknown value '{value}'; expected turn_ends or reports"),
+        )
+    })
 }
 
 fn parse_bool(path: &Path, field: &str, value: &str) -> Result<bool, AgentCatalogError> {

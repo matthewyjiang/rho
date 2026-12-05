@@ -152,7 +152,7 @@ impl Opening {
     /// Whether a session started the session this opens through session
     /// control, as its file records. A fork is its person's own: its file
     /// records no starter, whoever started the session it forks.
-    fn started_by_session(&self) -> anyhow::Result<bool> {
+    pub(super) fn started_by_session(&self) -> anyhow::Result<bool> {
         Ok(match self {
             Self::New { started_by, .. } => started_by.is_some(),
             Self::Saved(stored) => stored.started_by()?.is_some(),

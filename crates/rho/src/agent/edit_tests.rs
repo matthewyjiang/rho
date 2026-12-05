@@ -488,3 +488,40 @@ fn fast_mode_available_requires_every_login_when_auth_is_unset() {
         );
     }
 }
+
+// Covers: switching a Rho agent that reports to its starter to another
+// runtime resets `starter_hears`, so the editor's save is not refused for a
+// value only Rho takes (an Antigravity draft still needs its tools).
+// Owner: agent edit
+#[test]
+fn switching_off_rho_resets_starter_hears() {
+    let reporter = parse_definition(
+        std::path::Path::new("agent.md"),
+        "agent",
+        "---\ndescription: demo\nstarter_hears: reports\n---\nbody\n",
+    )
+    .unwrap();
+    let switched = |runtime: &str| {
+        let mut draft = reporter.clone();
+        assert!(draft.switch_runtime_kind(runtime));
+        let saved = parse_definition(
+            std::path::Path::new("agent.md"),
+            "agent",
+            &serialize_definition(&draft),
+        );
+        let refused_field = saved.err().and_then(|error| error.field);
+        (
+            draft.starter_hears,
+            refused_field.as_deref() == Some("starter_hears"),
+        )
+    };
+
+    assert_eq!(
+        ["rho", "claude-cli", "antigravity"].map(switched),
+        [
+            (crate::agent::StarterHears::Reports, false),
+            (crate::agent::StarterHears::TurnEnds, false),
+            (crate::agent::StarterHears::TurnEnds, false),
+        ]
+    );
+}

@@ -516,6 +516,16 @@ impl StarterHears {
             Self::Reports => "reports",
         }
     }
+
+    /// The value front matter `value` names, if any: the inverse of
+    /// [`Self::as_str`].
+    pub fn from_front_matter(value: &str) -> Option<Self> {
+        match value {
+            "turn_ends" => Some(Self::TurnEnds),
+            "reports" => Some(Self::Reports),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
