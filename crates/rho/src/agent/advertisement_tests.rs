@@ -70,3 +70,28 @@ fn the_built_in_lead_is_not_advertised_but_a_users_own_is() {
     let with_own = AgentCatalog::discover_with_home(root.path(), Some(root.path())).unwrap();
     assert_eq!(advertised(&with_own), Some("mine".to_owned()));
 }
+
+// Covers: an agent that reports to the session that starts it runs only as
+// a started session, so it is not offered for delegation.
+// Owner: agent catalog advertisement.
+#[test]
+fn an_agent_that_reports_to_its_starter_is_not_advertised() {
+    let root = tempfile::tempdir().unwrap();
+    let agents = root.path().join(".rho/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    for (id, front_matter) in [("plain", ""), ("reporter", "starter_hears: reports\n")] {
+        std::fs::write(
+            agents.join(format!("{id}.md")),
+            format!("---\ndescription: {id}\n{front_matter}---\n"),
+        )
+        .unwrap();
+    }
+    let catalog = AgentCatalog::discover_with_home(root.path(), Some(root.path())).unwrap();
+    let offered = |id: &str| {
+        AdvertisedAgents::from_catalog(&catalog)
+            .iter()
+            .any(|(advertised, _)| advertised == id)
+    };
+
+    assert_eq!([offered("plain"), offered("reporter")], [true, false]);
+}

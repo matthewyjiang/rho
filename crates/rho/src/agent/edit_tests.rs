@@ -19,6 +19,7 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -33,6 +34,7 @@ fn claude_draft() -> AgentDefinition {
             model: None,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -58,6 +60,7 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
             }),
             reasoning: Some(ReasoningLevel::Off),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("claude-cli"));
@@ -95,6 +98,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
             }),
             reasoning: Some(ReasoningLevel::High),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("antigravity"));
@@ -140,6 +144,7 @@ fn switching_to_rho_keeps_compatible_fields() {
             model: Some("opus".into()),
             reasoning: Some(ReasoningLevel::High),
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("rho"));
@@ -381,6 +386,7 @@ fn save_definition_rejects_empty_replace_without_writing() {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
     let error = save_definition(&draft, &path, "").unwrap_err();
     assert!(matches!(error, SaveDefinitionError::Validation(_)));

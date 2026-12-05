@@ -26,6 +26,7 @@ fn definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             tools: ToolPolicy::Allow([ToolCapability::ReadFile].into()),
             reasoning: Some(rho_sdk::ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     })
 }
 

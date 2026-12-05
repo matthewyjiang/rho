@@ -26,6 +26,7 @@ fn definition(tools: ToolPolicy) -> Arc<AgentDefinition> {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     })
 }
 
@@ -545,6 +546,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             model: claude_model,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     })
 }
 

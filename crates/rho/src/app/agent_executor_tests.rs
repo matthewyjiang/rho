@@ -70,6 +70,7 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             model: Some("opus".into()),
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     });
 
     // Bind before the parent model changes.

@@ -21,6 +21,7 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -35,6 +36,7 @@ fn claude_draft() -> AgentDefinition {
             model: None,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -47,6 +49,7 @@ fn antigravity_draft() -> AgentDefinition {
             tools: vec![AntigravityTool::ReadFile],
             model: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
