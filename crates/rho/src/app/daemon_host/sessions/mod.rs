@@ -134,6 +134,7 @@ mod pull_request_wake;
 mod pull_requests;
 mod queued;
 mod reopen;
+mod restart_notice;
 mod restart_resume;
 mod search;
 mod secret_answer;
@@ -178,6 +179,7 @@ use prompt_keys::PromptKeys;
 use queued::Queued;
 use reopen::FirstTurn;
 use reopen::ReopenLocks;
+use restart_notice::RestartNotices;
 use restart_resume::RestartResumes;
 use self_questions::OwnQuestions;
 use start::Entered;
@@ -234,6 +236,10 @@ pub(super) struct Sessions {
     /// The sessions whose turn the restart that ran this daemon interrupted,
     /// which continue once a client attaches (see [`restart_resume`]).
     restart_resumes: RestartResumes,
+    /// The sessions that reported and wait on unmerged pull requests, as
+    /// the daemon started, whose starters are yet to hear of them (see
+    /// `restart_notice`).
+    restart_notices: RestartNotices,
     /// Signals each time the models clients may pick may have changed
     /// (see [`Self::models_changed`]).
     model_lists: tokio::sync::watch::Sender<()>,
@@ -693,6 +699,7 @@ impl Sessions {
             wakes: WakeDir::in_home(rho_home),
             worktrees: crate::worktree::root(rho_home),
             restart_resumes: RestartResumes::default(),
+            restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
             browsers,
@@ -791,6 +798,7 @@ impl Sessions {
         let opening = JobOpening {
             agent,
             title: entry.feed.title(),
+            reports_to: entry.peer_wake.reports_to().cloned(),
         };
         let refused = 'added: {
             let mut loaded = self.loaded();

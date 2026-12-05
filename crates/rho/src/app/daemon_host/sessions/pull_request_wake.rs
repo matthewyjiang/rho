@@ -21,7 +21,8 @@
 //! its last watch ended, when the session is deleted, and when the daemon
 //! stops. It holds the client's environment, credentials included, so it
 //! lives only here, in memory, is never logged, and has no `Debug`. After a
-//! daemon restart there is none: news waits for the next attach.
+//! daemon restart there is none: news waits for the next attach, and the
+//! starter of a session that reports to it is told so (see `restart_notice`).
 //!
 //! A session's pull requests go when it is deleted: at once when the
 //! daemon deletes it, and otherwise at the daemon's next check for sessions

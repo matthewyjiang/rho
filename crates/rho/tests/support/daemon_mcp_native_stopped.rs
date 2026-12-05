@@ -2,6 +2,8 @@
 //! stops midway: the lead hears once that it stopped, and its re-prompt
 //! carries the workstream down to the worker and its report back up, and
 //! a question the worker asked opens again under the session that held it.
+//! A restart that stops none of the lead's sessions still tells it of each
+//! that reported and waits on an unmerged pull request.
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -14,7 +16,10 @@ use super::{
     native, notified_times, report, restart, script, session_in, taking_turns, told, tool_call,
     workspace_named, write_agent, Children,
 };
-use crate::mcp::Sandbox;
+use crate::{
+    mcp::Sandbox,
+    pull_requests::{rho_reading_github, CAPTURED_OPEN, OPEN_PULL_REQUEST},
+};
 
 /// The `sessions` call that prompts the session the notice names again.
 fn prompt_notified(id: &str) -> serde_json::Value {
@@ -373,6 +378,77 @@ async fn a_restart_keeps_an_answer_no_turn_took_yet() {
             ],
             vec![SESSION_ANSWERED.to_owned()],
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a restart that stops none of a lead's sessions. Its worker
+// reported done on an open pull request it watches and waits, idle, for the
+// lead to merge it; the restart lost what woke the worker for that pull
+// request's news. Once a client that takes the daemon's turns attaches to
+// the lead, the lead hears exactly once that the daemon restarted, naming
+// the worker and its pull request, and its re-prompt reaches the worker,
+// whose report comes back. A miss leaves the pull request stalled with
+// nobody told, or tells the lead twice.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_tells_the_lead_of_a_reported_worker_whose_pull_request_is_open() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
+    let worker_work = workspace_named(&sandbox, "worker-work");
+    let daemon = rho_reading_github(&sandbox, "tool-call", CAPTURED_OPEN);
+    let (_daemon, client) = sandbox.spawn_daemon(daemon, &[]).await;
+    let watch = tool_call(
+        "watch",
+        "watch_pull_request",
+        json!({ "pull_request": OPEN_PULL_REQUEST }),
+    );
+    let worker_steps = [vec![watch, report("done")], vec![report("done")]];
+    let mut start_worker = native(json!({
+        "action": "new",
+        "workspace": worker_work,
+        "agent": "reporter",
+        "prompt": script(&worker_steps),
+    }));
+    start_worker["id"] = json!("worker");
+    let lead_steps = [
+        vec![start_worker],
+        vec![],
+        vec![prompt_notified("again")],
+        vec![],
+    ];
+    let lead = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    sandbox
+        .prompt_tool_call(&client, &lead, &json!({ "script": lead_steps }))
+        .await;
+    notified_times(&sandbox, &client, &lead, 1).await;
+    let worker = session_in(
+        &children(&sandbox, &client, &lead, Children::Started, 1).await,
+        None,
+    );
+
+    let client = restart(&sandbox).await;
+    attach_taking_turns(&sandbox, &client, &lead).await;
+    let lead_notices = notified_times(&sandbox, &client, &lead, 3).await;
+
+    let reported = (worker.to_string(), "completed, reporting done".to_owned());
+    assert_eq!(
+        told(&lead_notices),
+        vec![
+            reported.clone(),
+            (
+                worker.to_string(),
+                format!(
+                    "completed, but the rho daemon restarted since, so it no longer hears of the \
+                     unmerged pull requests it watches ({OPEN_PULL_REQUEST}); prompt it to carry on"
+                ),
+            ),
+            reported,
+        ],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

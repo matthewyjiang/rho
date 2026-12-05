@@ -138,6 +138,8 @@ pub(super) fn job_summary(
         keeping: _,
         // Not on the wire yet: the notices it makes are.
         word: _,
+        // Not on the wire: the notices it makes are.
+        reports_to: _,
         // On the wire as the session's open input requests, once loaded.
         questions: _,
     } = record;

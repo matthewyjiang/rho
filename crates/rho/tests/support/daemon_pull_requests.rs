@@ -3,7 +3,7 @@
 //! attached client hears each change. The daemon reads GitHub with the `gh`
 //! on its own `PATH`, here a script that answers with a captured read.
 
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::{os::unix::fs::PermissionsExt, process::Command};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -30,24 +30,41 @@ const CAPTURED: &str = concat!(
     "/src/app/pull_requests/fixtures/gh_conversation.json"
 );
 
-/// Writes an executable `gh` into `bin` that answers with [`CAPTURED`]
-/// under the alias it is asked: `p0` for a detail read, else `l0`, which
-/// a summary read of the one linked pull request asks and which the same
-/// object answers, a detail holding every field of a summary. So a poll
-/// that reads the link between the requests below, as one 15 s after the
-/// show's read may, reads it as the show did, however slow the run.
-fn fake_gh(bin: &Path) {
-    std::fs::create_dir_all(bin).unwrap();
+/// A detail read, as [`CAPTURED`] is, of [`OPEN_PULL_REQUEST`], which is
+/// open with its checks running.
+pub(super) const CAPTURED_OPEN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/app/pull_requests/fixtures/gh_checks_running.json"
+);
+
+/// The pull request [`CAPTURED_OPEN`] is of.
+pub(super) const OPEN_PULL_REQUEST: &str = "https://github.com/matthewyjiang/rho-ui/pull/105";
+
+/// `rho` in `sandbox` with the fixture provider in `mode`, as
+/// [`Sandbox::rho`], whose `PATH` leads with a `gh` that answers every read
+/// with `captured`, under the alias it is asked: `p0` for a detail read,
+/// else `l0`, which a summary read of the one linked pull request asks and
+/// which the same object answers, a detail holding every field of a
+/// summary. So a poll that reads the link between a test's requests, as
+/// one 15 s after a show's read may, reads it as the show did, however slow
+/// the run.
+pub(super) fn rho_reading_github(sandbox: &Sandbox, mode: &str, captured: &str) -> Command {
+    let bin = sandbox.isolated.rho_home().join("fake-gh-bin");
+    std::fs::create_dir_all(&bin).unwrap();
     let gh = bin.join("gh");
     let script = format!(
         "#!/bin/sh\n\
          case \"$*\" in\n\
-         *'p0: pullRequest'*) cat '{CAPTURED}' ;;\n\
-         *) sed 's/\"p0\":/\"l0\":/' '{CAPTURED}' ;;\n\
+         *'p0: pullRequest'*) cat '{captured}' ;;\n\
+         *) sed 's/\"p0\":/\"l0\":/' '{captured}' ;;\n\
          esac\n"
     );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = sandbox.rho(mode);
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    command.env("PATH", path);
+    command
 }
 
 /// Whether an event carries the session's pull requests, as `done` wants
@@ -65,11 +82,7 @@ fn carrying(done: impl Fn(&SessionPullRequests) -> bool) -> impl Fn(&SessionEven
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_links_shows_lists_and_unlinks_a_pull_request() {
     let sandbox = Sandbox::new();
-    let bin = sandbox.isolated.rho_home().join("fake-gh-bin");
-    fake_gh(&bin);
-    let mut command = sandbox.rho("fixed");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    command.env("PATH", path);
+    let command = rho_reading_github(&sandbox, "fixed", CAPTURED);
     let (_daemon, client) = sandbox.spawn_daemon(command, &[]).await;
     let session = sandbox.new_session(&client).await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;

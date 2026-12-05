@@ -233,6 +233,14 @@ fn a_notice_reads_as_what_its_session_did() {
             Outcome::Unreported,
             Urgency::Notable,
         ),
+        (
+            PeerEvent::Restarted {
+                pull_requests: vec!["https://github.com/acme/widgets/pull/12".into()],
+            },
+            NotificationTone::Warning,
+            Outcome::Interrupted,
+            Urgency::Notable,
+        ),
     ];
     for (event, tone, outcome, urgency) in cases {
         let name = format!("{event:?}");

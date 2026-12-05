@@ -30,8 +30,8 @@ mod store;
 #[cfg(test)]
 pub(super) use registry::Word;
 pub(super) use registry::{
-    AnswerRefused, Delivered, JobRegistry, Moved, OwedWord, Owing, RegisterError, SessionJob,
-    StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
+    AnswerRefused, Delivered, JobRegistry, Moved, OwedWord, Owing, RegisterError, Reporter,
+    SessionJob, StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
@@ -248,6 +248,13 @@ pub(super) struct JobRecord {
     /// nothing, and for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) word: Option<OwedWord>,
+    /// The session a session job's session reports to (see
+    /// `app::starter_report`), as it last opened, kept so a later daemon
+    /// knows whom to tell that it restarted (see
+    /// `sessions/restart_notice.rs`). `None` for other sessions and jobs,
+    /// and in a record an earlier daemon wrote until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reports_to: Option<rho_sdk::SessionId>,
     /// The questions a session that reports to its starter asked without
     /// waiting whose answers no turn took yet, oldest first (see
     /// `sessions/self_questions.rs`). Empty for other sessions and jobs.
@@ -448,6 +455,7 @@ impl JobRecord {
             agent: None,
             title: None,
             word: None,
+            reports_to: None,
             questions: Vec::new(),
             keeping: Keeping::Stored,
         }

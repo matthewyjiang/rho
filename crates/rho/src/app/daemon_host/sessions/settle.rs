@@ -61,7 +61,7 @@ impl LoadedSession {
     /// turn starts under, so a turn that starts meanwhile wins and nothing
     /// is told (see `jobs::JobRegistry::stop_unreported`).
     fn stop_unreported(&self) {
-        if !self.peer_wake.reports() {
+        if self.peer_wake.reports_to().is_none() {
             return;
         }
         self.peer_wake.tell_stopped(

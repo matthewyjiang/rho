@@ -338,9 +338,9 @@ impl PeerWake {
         self.owed().is_some()
     }
 
-    /// Whether the session reports to the session that started it.
-    pub(super) fn reports(&self) -> bool {
-        self.report.is_some()
+    /// The session that started this one, if this one reports to it.
+    pub(super) fn reports_to(&self) -> Option<&SessionId> {
+        self.report.as_ref().map(StarterReport::starter)
     }
 
     /// Tells the session's starter, while it is loaded to hear, that the
@@ -453,7 +453,10 @@ impl Sessions {
     /// that reports to `starter` and stopped without the report it owes:
     /// one not loaded, which a daemon's end stopped, or that settled while
     /// `starter` was not loaded to hear. So a lead that loads after a
-    /// restart hears once of each workstream the restart stopped.
+    /// restart hears once of each workstream the restart stopped. And of
+    /// each session that reports to `starter`, reported, and waits on an
+    /// unmerged pull request since the daemon started (see
+    /// `restart_notice`).
     ///
     /// A turn that continues one, or runs, or a session that reports to
     /// `starter` and still works on what it owes, owes `starter` from here
@@ -511,7 +514,7 @@ impl Sessions {
             // Still at work on it, or news may wake it to, unless the end
             // told here, of a turn a daemon's end interrupted, is its word:
             // it tells as it reports or stops.
-            if !ended && session.peer_wake.reports() && !session.nothing_may_wake() {
+            if !ended && session.peer_wake.reports_to().is_some() && !session.nothing_may_wake() {
                 owe_starter(session);
             } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter.id) {
                 stops.push(stopped);
@@ -523,10 +526,10 @@ impl Sessions {
         let skip = |session: &SessionId| {
             others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
         };
+        let wakes =
+            |session: &SessionId| skip(session) || self.pull_requests.keeps_opening(session);
         ends.extend(self.jobs.untold_ends(&starter.id, skip));
-        stops.extend(self.jobs.stop_words(&starter.id, |session| {
-            skip(session) || self.pull_requests.keeps_opening(session)
-        }));
+        stops.extend(self.jobs.stop_words(&starter.id, wakes));
         // Stops first: an end of the same session replaces its stop, as the
         // fuller word, and both receipts run once it is delivered.
         for stopped in stops {
@@ -547,6 +550,8 @@ impl Sessions {
         for end in ends {
             self.tell_untold(inbox, &starter.id, end);
         }
+        // Last: a session told anything else here is told that instead.
+        self.tell_restarted(&starter.id, inbox, wakes);
     }
 
     /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to
