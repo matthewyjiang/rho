@@ -1,5 +1,55 @@
 # Changelog
 
+## [3.12.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.11.0...rho-coding-agent-v3.12.0) (2026-12-05)
+
+
+### Features
+
+* **acp:** record a delegated Claude run's v2 subagents as its child jobs ([#2304](https://github.com/matthewyjiang/rho/issues/2304)) ([f03dfef](https://github.com/matthewyjiang/rho/commit/f03dfefdb1e51ffcc11d90b15aa0e6ca43693353))
+* **acp:** record Claude Code's v2 subagents as runs of their own ([#2292](https://github.com/matthewyjiang/rho/issues/2292)) ([ae0ad15](https://github.com/matthewyjiang/rho/commit/ae0ad1507228c615e8a26e691b743acd8590de18))
+* **acp:** show Claude Code's v2 subagents as child jobs of their session ([#2294](https://github.com/matthewyjiang/rho/issues/2294)) ([50cd4fa](https://github.com/matthewyjiang/rho/commit/50cd4fa43f8664f301e01fa0886d621dd03a4c90))
+* **agents:** add the orchestrator and pr-worker agents and a lead that uses them ([#2337](https://github.com/matthewyjiang/rho/issues/2337)) ([29aafb1](https://github.com/matthewyjiang/rho/commit/29aafb1945297312741ce4e33dbec6a4a6e617f1))
+* **browser:** send the page's cursor under a person's pointer to the tab's watches ([#2312](https://github.com/matthewyjiang/rho/issues/2312)) ([79348b3](https://github.com/matthewyjiang/rho/commit/79348b357e493006e79100b9939095e2e7167216))
+* **daemon:** keep a reporting session's questions across a daemon restart ([#2335](https://github.com/matthewyjiang/rho/issues/2335)) ([9dd9df9](https://github.com/matthewyjiang/rho/commit/9dd9df98a90f4d0c9c5fb55afa975a6564092c62))
+* **daemon:** keep what a reporting session owes its starter across a restart ([#2334](https://github.com/matthewyjiang/rho/issues/2334)) ([f73513a](https://github.com/matthewyjiang/rho/commit/f73513ac5c3b4251ad259e78763242568d0bfb26))
+* **daemon:** name the program in a shell's foreground (rho/host/shell/foreground) ([#2310](https://github.com/matthewyjiang/rho/issues/2310)) ([e24e94b](https://github.com/matthewyjiang/rho/commit/e24e94b105584a1948de551818ed9dd4fa2b66d7))
+* **daemon:** pair each device with the bridge under its own token ([#2317](https://github.com/matthewyjiang/rho/issues/2317)) ([b590d36](https://github.com/matthewyjiang/rho/commit/b590d36709e717ffa98c5262041855915f447e6d))
+* **daemon:** pass a question its holder leaves unanswered up to the session it reports to ([#2332](https://github.com/matthewyjiang/rho/issues/2332)) ([a3c5425](https://github.com/matthewyjiang/rho/commit/a3c5425062c0ae96201b4c6085a7153ad7f7e842))
+* **daemon:** redeem a pairing code for a device's own bridge token ([#2321](https://github.com/matthewyjiang/rho/issues/2321)) ([138c325](https://github.com/matthewyjiang/rho/commit/138c3258f07c9606f19a5c1e7a5278a41559aff9))
+* **daemon:** report a reporting session's work to its starter ([#2329](https://github.com/matthewyjiang/rho/issues/2329)) ([7ae6041](https://github.com/matthewyjiang/rho/commit/7ae60417b47cd60f18ce585d5890e95c8cad69e4))
+* **daemon:** run a session that reports to its starter on the daemon's turns ([#2328](https://github.com/matthewyjiang/rho/issues/2328)) ([42d643e](https://github.com/matthewyjiang/rho/commit/42d643e3bd0505b798c017521c28d23d87efe220))
+* **daemon:** run a terminal's shell on the daemon's machine (rho/host/shell/*) ([#2307](https://github.com/matthewyjiang/rho/issues/2307)) ([a090bfe](https://github.com/matthewyjiang/rho/commit/a090bfea87bc747216c632fe23951c5e45a17914))
+* **daemon:** set up rho-ui's WebSocket bridge with one command ([#2302](https://github.com/matthewyjiang/rho/issues/2302)) ([e0c36db](https://github.com/matthewyjiang/rho/commit/e0c36db39be917d3f14ff67ab2d35332f0b54a07))
+* **daemon:** show whether a bridge machine has a newer rho (rho/daemon/update/check) ([#2298](https://github.com/matthewyjiang/rho/issues/2298)) ([8a4a1a8](https://github.com/matthewyjiang/rho/commit/8a4a1a8333e27e7a9629ac01f5e6a0ec070aa341))
+* **protocol:** let a host stream's reads queue behind one another ([#2309](https://github.com/matthewyjiang/rho/issues/2309)) ([d4eb8be](https://github.com/matthewyjiang/rho/commit/d4eb8be59cb4ab77d5e53402c3141b9f561027b6))
+* **protocol:** list and revoke the devices paired with the bridge ([#2322](https://github.com/matthewyjiang/rho/issues/2322)) ([05fc271](https://github.com/matthewyjiang/rho/commit/05fc2718723a48226f051e2dc612ba0d4376fe65))
+* **protocol:** pair a device from a connected client with a one-time code ([#2320](https://github.com/matthewyjiang/rho/issues/2320)) ([4827bd1](https://github.com/matthewyjiang/rho/commit/4827bd172eb53703886e97e40efe1f934a6fa686))
+* **session:** reopen a session with the instructions it was created with ([#2336](https://github.com/matthewyjiang/rho/issues/2336)) ([da420c6](https://github.com/matthewyjiang/rho/commit/da420c6681837a97a14da966c13ac5009f5b4e96))
+
+
+### Bug Fixes
+
+* **agents:** reopen a session under the built-in text it was created with ([#2326](https://github.com/matthewyjiang/rho/issues/2326)) ([dbb531f](https://github.com/matthewyjiang/rho/commit/dbb531fdd5b7f59b59bcd3cae876c08c30d3cbee))
+* **browser:** let a person drive a session's browser when its agent has no browser tools ([#2300](https://github.com/matthewyjiang/rho/issues/2300)) ([9afd9b2](https://github.com/matthewyjiang/rho/commit/9afd9b273f98d4637bd8dd51c87c8beb0ad16b8e))
+* **browser:** tab chips follow a title the page sets while a person drives ([#2308](https://github.com/matthewyjiang/rho/issues/2308)) ([5e0fb9b](https://github.com/matthewyjiang/rho/commit/5e0fb9b4d9941c1eb5aa289e414ef74378ac4174))
+* **daemon:** ask the account's login shell for gh when the daemon has no SHELL ([#2319](https://github.com/matthewyjiang/rho/issues/2319)) ([68bdee9](https://github.com/matthewyjiang/rho/commit/68bdee92d55ec67b73ba61552e850e549a6a51cd))
+* **daemon:** settle a worker whose own pull request merged while no client listed it ([#2316](https://github.com/matthewyjiang/rho/issues/2316)) ([9b43bcf](https://github.com/matthewyjiang/rho/commit/9b43bcfbe8477cc13e211d8bc081111756ab291e))
+* **daemon:** start the daemon in your GUI login on macOS so its tools can use the keychain ([#2327](https://github.com/matthewyjiang/rho/issues/2327)) ([02e6ee0](https://github.com/matthewyjiang/rho/commit/02e6ee01d68bfbcbe0524d608a531bda658118a5))
+* **daemon:** tell a lead which of its workers' turns a restart interrupted ([#2325](https://github.com/matthewyjiang/rho/issues/2325)) ([a7518f0](https://github.com/matthewyjiang/rho/commit/a7518f03ab79a2dad8beee9812936df352bb904d))
+* **subagents:** stop a finishing run from erasing its generated title ([#2331](https://github.com/matthewyjiang/rho/issues/2331)) ([89ddeb1](https://github.com/matthewyjiang/rho/commit/89ddeb145761be9a45ee021e9e971665c013e662))
+
+
+### Performance Improvements
+
+* **browser:** merge a person's mouse moves so input waits behind at most one ([#2303](https://github.com/matthewyjiang/rho/issues/2303)) ([1859ea0](https://github.com/matthewyjiang/rho/commit/1859ea0db47bdba098ab7ef21d7141073f77229a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.7.0 to 3.8.0
+
 ## [3.11.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.10.0...rho-coding-agent-v3.11.0) (2026-12-04)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.11.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.10.0...rho-agent-tools-v2.11.0) (2026-12-05)
+
+
+### Features
+
+* **daemon:** show whether a bridge machine has a newer rho (rho/daemon/update/check) ([#2298](https://github.com/matthewyjiang/rho/issues/2298)) ([8a4a1a8](https://github.com/matthewyjiang/rho/commit/8a4a1a8333e27e7a9629ac01f5e6a0ec070aa341))
+
 ## [2.10.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.9.1...rho-agent-tools-v2.10.0) (2026-12-04)
 
 
