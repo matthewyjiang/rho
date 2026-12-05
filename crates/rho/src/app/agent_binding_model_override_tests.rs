@@ -27,6 +27,7 @@ fn definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             reasoning: Some(rho_sdk::ReasoningLevel::Low),
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 

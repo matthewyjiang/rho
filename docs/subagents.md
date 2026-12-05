@@ -7,6 +7,8 @@ Rho uses one agent definition model for interactive sessions, `rho run`, and del
 - `default` - standard root coding-agent behavior
 - `explorer` - fast read-only investigation
 - `lead` - takes a goal to merged pull requests by running other sessions; see [Leading a goal](#leading-a-goal)
+- `orchestrator` - runs one workstream of several pull requests for the session that started it; see [Leading a goal](#leading-a-goal)
+- `pr-worker` - owns one change and its pull request for the session that started it; see [Leading a goal](#leading-a-goal)
 - `reviewer` - code review and verification; it can run shell commands (diffs, targeted tests) but is instructed never to change code or repository state
 - `worker` - independent implementation
 
@@ -83,10 +85,16 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
 | `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
+| `session_model` | no | `started_sessions` (default) or `starter`, with `runtime: rho` and no `model` or `reasoning` of its own. With `starter`, a session another session starts as this agent opens on its starter's own model and reasoning instead of the model chosen for the sessions its starter starts |
 
 ## Leading a goal
 
-`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It plans a goal as pull requests, starts one [session](/daemon#sessions-other-sessions-start) per pull request in a worktree of its own, answers those sessions' questions when its instructions settle them, watches the pull requests, and asks you for the decisions it was not given.
+`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It plans a goal as pull requests and groups them into workstreams: pull requests that share a contract, an order, or a stack. It hands each workstream to one [session](/daemon#sessions-other-sessions-start) and asks you for the decisions it was not given.
+
+- A workstream of one pull request goes to a `pr-worker`, in a worktree of its own. The worker implements the change, opens the pull request, and keeps it green through CI, review and rebases. It reports once the pull request is ready, or when it needs a decision.
+- A workstream of several goes to an `orchestrator`, in a folder of its own beside the brief. The orchestrator writes the workstream's shared contract and a brief for each worker, starts a `pr-worker` per pull request, answers them from its brief, and merges their pull requests in order when the lead's merge rule lets it. It reports once the workstream is done, or when it needs a decision. It runs on the lead's own model; the workers run on the model chosen for the sessions the lead starts.
+
+Both report to the session that started them (`starter_hears: reports`), so the lead hears of a workstream only when it reports, stops without a report, or asks something its orchestrator could not answer, and after a daemon restart. Neither is offered to the `agent` tool. A session saved under an earlier `lead` text keeps that text when it reopens.
 
 What it knows between turns is a file, `brief.md` in its working directory: the goal, where it may work, what it may decide without you, the pull requests, and a log of decisions. It writes the brief from your first message when none exists, asking for the goal first when that message has none, and keeps it current as the work moves: it records a change to the goal, the scope, a pull request, or a decision in the turn it happens, without being asked. It reads the brief when it starts and again after its context is compacted, not every turn, since the conversation is still in its context until then. You can edit the brief at any time, but the lead does not see your edit until it rereads the file, so tell it when you change it. Start a lead in a directory of its own, since it spans repositories. The directories you add to its session (`--add-dir`, `/add-dir`, or a client's own control) are repositories it takes as chosen for it: it lists them in the brief with any you name, and asks before working in one you have not chosen.
 

@@ -49,6 +49,7 @@ flowchart TD
 | `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity` |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
 | `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
+| `session_model` | enum | no | `started_sessions` | `started_sessions` \| `starter`. `starter` only with `runtime: rho` and no `model` or `reasoning` of its own. A session another session starts as an agent with `starter` opens on its starter's own model, auth and reasoning, rather than the model chosen for the sessions its starter starts, and keeps it when it reopens. The sessions it starts still open on the chosen model. A `model` the `new` call names replaces it; a starter that is not loaded or runs on another runtime leaves it on the chosen model |
 
 Scalars are plain or single/double quoted. Booleans are only `true` / `false`. Lists use `[a, b]` form (comma-separated). Nested YAML maps/objects are not accepted.
 
@@ -271,6 +272,11 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
       "type": "string",
       "enum": ["turn_ends", "reports"],
       "default": "turn_ends"
+    },
+    "session_model": {
+      "type": "string",
+      "enum": ["started_sessions", "starter"],
+      "default": "started_sessions"
     }
   },
   "allOf": [
@@ -365,6 +371,27 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
         "required": ["model-policy"]
       },
       "then": { "required": ["model"] }
+    },
+    {
+      "if": {
+        "properties": { "session_model": { "const": "starter" } },
+        "required": ["session_model"]
+      },
+      "then": {
+        "properties": {
+          "runtime": { "const": "rho" },
+          "model-policy": { "const": "inherit" }
+        },
+        "not": {
+          "anyOf": [
+            { "required": ["model"] },
+            { "required": ["provider"] },
+            { "required": ["auth"] },
+            { "required": ["fast"] },
+            { "required": ["reasoning"] }
+          ]
+        }
+      }
     }
   ]
 }
@@ -432,4 +459,4 @@ tools: [read_file, run_command]
 Review the requested changes. Prefer reading before editing.
 ```
 
-Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast` and `starter_hears: reports` when set, not file paths or formatting. Sessions also store the agent's instructions, and resume with the agent's current definition and the instructions they were created with (see [attachment and artifacts](attachment-and-artifacts.md)).
+Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast`, `starter_hears: reports` and `session_model: starter` when set, not file paths or formatting. Sessions also store the agent's instructions, and resume with the agent's current definition and the instructions they were created with (see [attachment and artifacts](attachment-and-artifacts.md)).

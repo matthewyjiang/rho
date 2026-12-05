@@ -154,12 +154,13 @@ fn edit_capability_format_names_match_edit() {
     }
 }
 
-/// Golden v1 fingerprints for builtin agents, so resume keeps accepting the
-/// values sessions stored before the runtime axis.
+/// Golden v1 fingerprints for builtin agents, so a reopen keeps recognizing
+/// the values sessions stored before the runtime axis as the current
+/// definition, and runs its instructions rather than reading them back from
+/// the session's saved prompt.
 ///
-/// Editing a builtin definition changes its fingerprint and stops older
-/// sessions for that agent from resuming. Update a value here only alongside a
-/// deliberate change to the matching `builtin_agents/*.md`.
+/// Editing a builtin definition changes these. Update a value here only
+/// alongside a deliberate change to the matching `builtin_agents/*.md`.
 #[test]
 fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
     let root = tempfile::tempdir().unwrap();

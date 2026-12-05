@@ -288,8 +288,9 @@ pub(crate) struct NewParams {
     #[serde(default)]
     pub(crate) runtime: Option<Runtime>,
     /// The model, as `provider/model` or a model id one provider alone
-    /// offers; when absent, the agent's own when it names one, else the one
-    /// a person chose for the sessions the calling session starts, else the
+    /// offers; when absent, the agent's own when it names one, else the
+    /// calling session's own for an agent that opens on it, else the one a
+    /// person chose for the sessions the calling session starts, else the
     /// workspace's default.
     #[serde(default)]
     pub(crate) model: Option<String>,

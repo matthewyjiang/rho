@@ -9,14 +9,15 @@
 //! Field order is fixed so diffs stay small when one field changes:
 //! `id`, `description`, `prompt`, `runtime`, `model-policy`, `model`,
 //! `provider`, `auth`, `fast`, `reasoning`, `inherit_claude_config`,
-//! `starter_hears`, `tools`. A field at its default is left out where the
-//! parser defaults it, as `starter_hears` is.
+//! `starter_hears`, `session_model`, `tools`. A field at its default is
+//! left out where the parser defaults it, as `starter_hears` and
+//! `session_model` are.
 
 use std::fmt::Write;
 
 use super::definition::{
-    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, PromptPolicy, StarterHears,
-    ToolPolicy,
+    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, PromptPolicy, SessionModel,
+    StarterHears, ToolPolicy,
 };
 
 /// Serializes `definition` into the Markdown frontmatter + body file format.
@@ -57,6 +58,12 @@ fn write_frontmatter(out: &mut String, definition: &AgentDefinition) {
         StarterHears::TurnEnds => {}
         StarterHears::Reports => {
             let _ = writeln!(out, "starter_hears: {}", StarterHears::Reports.as_str());
+        }
+    }
+    match definition.session_model {
+        SessionModel::StartedSessions => {}
+        SessionModel::Starter => {
+            let _ = writeln!(out, "session_model: {}", SessionModel::Starter.as_str());
         }
     }
     write_tools(out, &definition.runtime);

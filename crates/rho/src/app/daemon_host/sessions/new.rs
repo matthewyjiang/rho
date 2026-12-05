@@ -40,12 +40,13 @@ use rho_sdk::SessionId;
 
 use super::{
     acp_turns,
-    configure::{set_up_new_session, set_up_started_agent_session},
+    configure::{set_up_new_session, set_up_started_agent_session, NewModel},
     engine::Engine,
     grant,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, Workspace},
     options, reopen,
     reopen::FirstTurn,
+    started_agent::{OwnModel, StartRequest},
     store::store_blocking,
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
@@ -188,20 +189,30 @@ impl Sessions {
             };
             return Err(RpcError::new(ErrorCode::SessionOpenFailed, message));
         }
-        let global = config_for_new(&self.settings).await?;
-        // A model the client names, else the one the starting session
-        // chose for rho's loop, which the session switches to once it opens
-        // all the same (below). An agent on another runtime takes its chosen
-        // model once it opened.
-        let opens_on = match (engine, &with.setup.model, chosen) {
-            (crate::agent::AgentRuntime::Rho, Some(asked), _) => {
-                Some(OpensOn::Asked(asked.clone()))
-            }
-            (crate::agent::AgentRuntime::Rho, None, Some(chosen)) if chosen.runtime.is_none() => {
-                chosen.model.map(OpensOn::Chosen)
+        // What the agent it names takes from its starter, for a session
+        // another starts on rho's loop, refused when its starter's choice of
+        // runtime may not run it: read before a worktree is added, so a
+        // refusal adds none.
+        let own_model = match (&runtime, &with.setup.model) {
+            (_, Some(_)) => OwnModel::Named,
+            (Some(_), None) => OwnModel::OnNamedRuntime,
+            (None, None) => OwnModel::Undecided,
+        };
+        let started_agent = match (engine, &choosing) {
+            (crate::agent::AgentRuntime::Rho, Some(choosing)) => {
+                let request = StartRequest {
+                    workspace: workspace.path(),
+                    agent: agent.as_deref(),
+                    trust: with.environment.project_trusts(),
+                    choosing: &choosing.id,
+                    own_model,
+                };
+                let chosen_runtime = chosen.as_ref().and_then(|chosen| chosen.runtime);
+                self.started_agent(request, chosen_runtime).await?
             }
             _ => None,
         };
+        let global = config_for_new(&self.settings).await?;
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
         let (workspace, worktree) = match worktree {
@@ -213,6 +224,36 @@ impl Sessions {
                 (workspace, Some(added))
             }
         };
+        // The model its starter runs on, for an agent that opens on it.
+        let starters = started_agent
+            .as_ref()
+            .and_then(|started| started.starters.clone());
+        // A model the client names, else its starter's for an agent that
+        // opens on it, else the one the starting session chose for rho's
+        // loop, which the session switches to once it opens all the same
+        // (below). An agent on another runtime takes its chosen model once
+        // it opened.
+        let opens_on = match (engine, &with.setup.model, starters, chosen) {
+            (crate::agent::AgentRuntime::Rho, Some(asked), ..) => {
+                Some(OpensOn::Asked(asked.clone()))
+            }
+            (crate::agent::AgentRuntime::Rho, None, Some(starters), _) => {
+                Some(OpensOn::Starters(starters))
+            }
+            (crate::agent::AgentRuntime::Rho, None, None, Some(chosen))
+                if chosen.runtime.is_none() =>
+            {
+                chosen.model.map(OpensOn::Chosen)
+            }
+            _ => None,
+        };
+        let new_model = match (&with.setup.model, &opens_on) {
+            (Some(asked), _) => NewModel::Asked(asked),
+            (None, Some(OpensOn::Starters(_))) => NewModel::Starters,
+            (None, Some(OpensOn::Asked(_) | OpensOn::Chosen(_)) | None) => NewModel::Chosen,
+        };
+        // Named again once it opened, should the choice refuse it then.
+        let opened_agent = agent.clone();
         let job = JobId::generate();
         let mut opened = open_session(
             Opening::New {
@@ -241,7 +282,15 @@ impl Sessions {
             None => Ok(None),
         };
         // A runtime the choice decided that changed meanwhile fails the
-        // open rather than run the session on one nobody chose now.
+        // open rather than run the session on one nobody chose now; so does
+        // a choice of another runtime made meanwhile for an agent that runs
+        // only on rho's loop.
+        let started = match (&started_agent, started) {
+            (Some(started_agent), Ok(Some((choosing, now)))) => started_agent
+                .refused_under(opened_agent.as_deref(), choosing, now.runtime)
+                .map(|()| Some((choosing, now))),
+            (_, started) => started,
+        };
         let started = match (runtime_from, started) {
             (RuntimeFrom::Choice(decided), Ok(Some((choosing, now)))) if now.runtime != decided => {
                 Err(RpcError::new(
@@ -256,8 +305,7 @@ impl Sessions {
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {
-                let asked = with.setup.model.as_ref();
-                set_up_new_session(runtime, &opened.config, started, asked).await
+                set_up_new_session(runtime, &opened.config, started, new_model).await
             }
             (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
                 set_up_started_agent_session(turns, engine, choosing, chosen)

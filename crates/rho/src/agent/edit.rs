@@ -11,8 +11,8 @@ use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
     AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, StarterHears, ToolCapability, ToolCapabilitySet,
-    ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+    ModelSelection, PromptPolicy, ReasoningLevel, SessionModel, StarterHears, ToolCapability,
+    ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
@@ -52,7 +52,8 @@ impl AgentDefinition {
     ///
     /// Switching to Antigravity forces `prompt: extend`
     /// because ACP cannot replace the system prompt. Switching off Rho
-    /// resets `starter_hears`, which only a Rho agent sets.
+    /// resets `starter_hears` and `session_model`, which only a Rho agent
+    /// sets.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
             return false;
@@ -63,13 +64,18 @@ impl AgentDefinition {
         let reasoning = self.reasoning();
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
-        // Only a Rho agent reports to its starter (see the parser).
+        // Only a Rho agent reports to its starter or opens on its starter's
+        // model (see the parser).
         match next {
             AgentRuntime::Antigravity => {
                 let _ = self.set_prompt_policy_kind("extend");
                 self.starter_hears = StarterHears::TurnEnds;
+                self.session_model = SessionModel::StartedSessions;
             }
-            AgentRuntime::ClaudeCli => self.starter_hears = StarterHears::TurnEnds,
+            AgentRuntime::ClaudeCli => {
+                self.starter_hears = StarterHears::TurnEnds;
+                self.session_model = SessionModel::StartedSessions;
+            }
             AgentRuntime::Rho => {}
         }
         true
@@ -293,7 +299,12 @@ impl AgentDefinition {
         self.set_model_policy(policy);
     }
 
+    /// Sets the model policy. A model of the agent's own replaces its
+    /// starter's, so it resets `session_model` (see the parser).
     pub(crate) fn set_model_policy(&mut self, policy: ModelPolicy) {
+        if !matches!(policy, ModelPolicy::Inherit) {
+            self.session_model = SessionModel::StartedSessions;
+        }
         if let Some(model) = self.runtime.pass_through_model_mut() {
             *model = match policy {
                 ModelPolicy::Inherit => None,
@@ -311,7 +322,12 @@ impl AgentDefinition {
         }
     }
 
+    /// Sets the reasoning level. A level of the agent's own replaces its
+    /// starter's, so it resets `session_model` (see the parser).
     pub(crate) fn set_reasoning(&mut self, level: Option<ReasoningLevel>) {
+        if level.is_some() {
+            self.session_model = SessionModel::StartedSessions;
+        }
         match &mut self.runtime {
             AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning = level,
             AgentRuntimeSpec::ClaudeCli(config) => {

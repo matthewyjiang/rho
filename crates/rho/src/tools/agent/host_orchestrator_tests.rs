@@ -93,6 +93,7 @@ fn child_task_routes_through_the_child_rebind() {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let cases = [
         (

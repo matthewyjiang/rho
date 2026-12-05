@@ -5,8 +5,8 @@ use rho_providers::credentials::CredentialStore;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec,
-        AntigravityTool, ModelPolicy, PromptPolicy, ReasoningLevel, StarterHears, ToolCapability,
-        ToolPolicy,
+        AntigravityTool, ModelPolicy, PromptPolicy, ReasoningLevel, SessionModel, StarterHears,
+        ToolCapability, ToolPolicy,
     },
     config::{AuthOrigin, Config, ConversationModel},
 };
@@ -439,6 +439,7 @@ impl AgentBinder {
             runtime: AgentRuntimeSpec::default(),
             // A workflow node is no session's started session.
             starter_hears: StarterHears::TurnEnds,
+            session_model: SessionModel::StartedSessions,
         });
         let runtime = match frozen.runtime {
             crate::workflow::AgentRuntime::Rho => {

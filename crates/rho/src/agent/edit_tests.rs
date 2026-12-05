@@ -20,6 +20,7 @@ fn rho_draft() -> AgentDefinition {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -35,6 +36,7 @@ fn claude_draft() -> AgentDefinition {
             reasoning: None,
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -61,6 +63,7 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
             reasoning: Some(ReasoningLevel::Off),
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("claude-cli"));
@@ -99,6 +102,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
             reasoning: Some(ReasoningLevel::High),
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("antigravity"));
@@ -145,6 +149,7 @@ fn switching_to_rho_keeps_compatible_fields() {
             reasoning: Some(ReasoningLevel::High),
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
 
     assert!(draft.switch_runtime_kind("rho"));
@@ -387,6 +392,7 @@ fn save_definition_rejects_empty_replace_without_writing() {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let error = save_definition(&draft, &path, "").unwrap_err();
     assert!(matches!(error, SaveDefinitionError::Validation(_)));
@@ -489,39 +495,66 @@ fn fast_mode_available_requires_every_login_when_auth_is_unset() {
     }
 }
 
-// Covers: switching a Rho agent that reports to its starter to another
-// runtime resets `starter_hears`, so the editor's save is not refused for a
-// value only Rho takes (an Antigravity draft still needs its tools).
+/// An edit [`an_edit_that_conflicts_resets_what_only_rho_takes`] makes.
+#[derive(Clone, Copy, Debug)]
+enum Edit {
+    Runtime(&'static str),
+    ModelPolicy(&'static str),
+    Reasoning(&'static str),
+}
+
+// Covers: an edit to a Rho agent that reports to its starter and opens on
+// its starter's model resets what the edit makes invalid, so the editor's
+// save is not refused: another runtime resets both `starter_hears` and
+// `session_model`, which only Rho takes; a model or reasoning of the
+// agent's own resets `session_model`, which they would replace. An edit
+// that conflicts with neither keeps both.
 // Owner: agent edit
 #[test]
-fn switching_off_rho_resets_starter_hears() {
-    let reporter = parse_definition(
+fn an_edit_that_conflicts_resets_what_only_rho_takes() {
+    use crate::agent::{SessionModel, StarterHears};
+    let orchestrator = parse_definition(
         std::path::Path::new("agent.md"),
         "agent",
-        "---\ndescription: demo\nstarter_hears: reports\n---\nbody\n",
+        "---\ndescription: demo\nstarter_hears: reports\nsession_model: starter\n---\nbody\n",
     )
     .unwrap();
-    let switched = |runtime: &str| {
-        let mut draft = reporter.clone();
-        assert!(draft.switch_runtime_kind(runtime));
+    let edited = |edit: Edit| {
+        let mut draft = orchestrator.clone();
+        let applied = match edit {
+            Edit::Runtime(runtime) => draft.switch_runtime_kind(runtime),
+            Edit::ModelPolicy(policy) => draft.set_model_policy_kind(policy),
+            Edit::Reasoning(level) => draft.set_reasoning_kind(level),
+        };
+        assert!(applied, "{edit:?}");
         let saved = parse_definition(
             std::path::Path::new("agent.md"),
             "agent",
             &serialize_definition(&draft),
         );
-        let refused_field = saved.err().and_then(|error| error.field);
-        (
-            draft.starter_hears,
-            refused_field.as_deref() == Some("starter_hears"),
-        )
+        // A draft may still lack what another field needs, as an
+        // Antigravity agent its tools; only these two fields count here.
+        let refused = saved
+            .err()
+            .and_then(|error| error.field)
+            .is_some_and(|field| ["starter_hears", "session_model"].contains(&field.as_str()));
+        (draft.starter_hears, draft.session_model, refused)
     };
+    let kept = (StarterHears::Reports, SessionModel::Starter, false);
+    let no_model = (StarterHears::Reports, SessionModel::StartedSessions, false);
+    let off_rho = (StarterHears::TurnEnds, SessionModel::StartedSessions, false);
 
     assert_eq!(
-        ["rho", "claude-cli", "antigravity"].map(switched),
         [
-            (crate::agent::StarterHears::Reports, false),
-            (crate::agent::StarterHears::TurnEnds, false),
-            (crate::agent::StarterHears::TurnEnds, false),
+            Edit::Runtime("rho"),
+            Edit::Runtime("claude-cli"),
+            Edit::Runtime("antigravity"),
+            Edit::ModelPolicy("inherit"),
+            Edit::ModelPolicy("select"),
+            Edit::Reasoning("inherit"),
+            Edit::Reasoning("high"),
         ]
+        .map(edited),
+        [kept, off_rho, off_rho, kept, no_model, kept, no_model,]
     );
 }

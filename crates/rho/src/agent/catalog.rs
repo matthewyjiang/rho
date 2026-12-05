@@ -57,6 +57,11 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("explorer", include_str!("../builtin_agents/explorer.md")),
     (LEAD_AGENT_ID, include_str!("../builtin_agents/lead.md")),
+    (
+        "orchestrator",
+        include_str!("../builtin_agents/orchestrator.md"),
+    ),
+    ("pr-worker", include_str!("../builtin_agents/pr-worker.md")),
     ("reviewer", include_str!("../builtin_agents/reviewer.md")),
     ("worker", include_str!("../builtin_agents/worker.md")),
     // The runtimes' session agents: see `AgentRuntime::session_agent`.

@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::parse_definition;
 use crate::agent::{
     AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, ModelPolicy, ModelSelection,
-    StarterHears, ToolPolicy,
+    SessionModel, StarterHears, ToolPolicy,
 };
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
@@ -238,6 +238,53 @@ fn starter_hears_defaults_to_turn_ends_and_only_reports_changes_the_fingerprint(
             Ok((StarterHears::TurnEnds, true, true)),
             Ok((StarterHears::TurnEnds, true, true)),
             Ok((StarterHears::Reports, false, false)),
+            refused.clone(),
+            refused,
+        ]
+    );
+}
+
+// Covers: `session_model` defaults to started_sessions, which keeps the
+// fingerprint of a definition written before the field; starter changes
+// the fingerprint and has no legacy v1 one; an unknown value, starter on
+// another runtime, or starter beside a model or reasoning of the agent's
+// own, which would replace its starter's, is refused at the field.
+// Owner: agent definition parser.
+#[test]
+fn session_model_defaults_to_started_sessions_and_starter_takes_no_model_of_its_own() {
+    let base = parse("---\ndescription: demo\n---\nbody\n").unwrap();
+    let read = |front_matter: &str| {
+        parse(&format!(
+            "---\ndescription: demo\n{front_matter}---\nbody\n"
+        ))
+        .map(|definition| {
+            (
+                definition.session_model,
+                definition.fingerprint() == base.fingerprint(),
+                definition.legacy_v1_fingerprint().is_some(),
+            )
+        })
+        .map_err(|error| error.field)
+    };
+    let refused = Err(Some("session_model".to_owned()));
+
+    assert_eq!(
+        [
+            "",
+            "session_model: started_sessions\n",
+            "session_model: starter\n",
+            "session_model: parent\n",
+            "runtime: claude-cli\nsession_model: starter\n",
+            "model: openai/gpt-5\nsession_model: starter\n",
+            "reasoning: high\nsession_model: starter\n",
+        ]
+        .map(read),
+        [
+            Ok((SessionModel::StartedSessions, true, true)),
+            Ok((SessionModel::StartedSessions, true, true)),
+            Ok((SessionModel::Starter, false, false)),
+            refused.clone(),
+            refused.clone(),
             refused.clone(),
             refused,
         ]

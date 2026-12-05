@@ -16,9 +16,11 @@ use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 /// The deepest a session the core starts or prompts may run by default: a
 /// session at depth 3 may, and asking for depth 4 is refused.
 //
-// Tripwire. Depth 1 is a session an outside agent or a person's session
-// starts, depth 2 one that session hands work to; no known flow goes
-// further. One spare level, then a recursion stops within a few starts.
+// Tripwire. The deepest known flow is the built-in lead's: the lead, a
+// person's session, at depth 0, its `orchestrator` at 1, and that
+// orchestrator's `pr-worker`s at 2. The spare level lets a lead an outside
+// agent starts, at depth 1, still reach workers at 3; then a recursion
+// stops within a few starts.
 pub(crate) const DEFAULT_MAX_DEPTH: u32 = 3;
 
 /// How many sessions one caller of `rho mcp serve` may have running unless

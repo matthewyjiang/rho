@@ -22,6 +22,7 @@ fn rho_draft() -> AgentDefinition {
             reasoning: None,
         },
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -37,6 +38,7 @@ fn claude_draft() -> AgentDefinition {
             reasoning: None,
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
@@ -50,6 +52,7 @@ fn antigravity_draft() -> AgentDefinition {
             model: None,
         }),
         starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     }
 }
 
