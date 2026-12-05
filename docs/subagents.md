@@ -82,6 +82,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `reasoning` | no | For `runtime: rho`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. For `runtime: claude-cli`: maps to Claude `effort` as `low`, `medium`, `high`, `xhigh`, or `max`. Omit to inherit Claude's default. `off` and `minimal` are rejected on `claude-cli` |
 | `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
+| `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
 
 ## Leading a goal
 

@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::parse_definition;
 use crate::agent::{
     AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, ModelPolicy, ModelSelection,
-    ToolPolicy,
+    StarterHears, ToolPolicy,
 };
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
@@ -199,6 +199,49 @@ fn inherit_claude_config_is_opt_in_for_claude_runtime_only() {
     .unwrap_err();
     assert_eq!(bad_bool.field.as_deref(), Some("inherit_claude_config"));
     assert!(bad_bool.to_string().contains("expected true or false"));
+}
+
+// Covers: `starter_hears` defaults to turn_ends, which keeps the fingerprint
+// of a definition written before the field, so its saved sessions keep
+// reopening; reports changes the fingerprint and has no legacy v1 one; an
+// unknown value, or reports on another runtime, which no session starts, is
+// refused at the field.
+// Owner: agent definition parser.
+#[test]
+fn starter_hears_defaults_to_turn_ends_and_only_reports_changes_the_fingerprint() {
+    let base = parse("---\ndescription: demo\n---\nbody\n").unwrap();
+    let read = |front_matter: &str| {
+        parse(&format!(
+            "---\ndescription: demo\n{front_matter}---\nbody\n"
+        ))
+        .map(|definition| {
+            (
+                definition.starter_hears,
+                definition.fingerprint() == base.fingerprint(),
+                definition.legacy_v1_fingerprint().is_some(),
+            )
+        })
+        .map_err(|error| error.field)
+    };
+    let refused = Err(Some("starter_hears".to_owned()));
+
+    assert_eq!(
+        [
+            "",
+            "starter_hears: turn_ends\n",
+            "starter_hears: reports\n",
+            "starter_hears: always\n",
+            "runtime: claude-cli\nstarter_hears: reports\n",
+        ]
+        .map(read),
+        [
+            Ok((StarterHears::TurnEnds, true, true)),
+            Ok((StarterHears::TurnEnds, true, true)),
+            Ok((StarterHears::Reports, false, false)),
+            refused.clone(),
+            refused,
+        ]
+    );
 }
 
 #[test]

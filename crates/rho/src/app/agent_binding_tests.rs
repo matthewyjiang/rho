@@ -26,6 +26,7 @@ fn definition(tools: ToolPolicy) -> Arc<AgentDefinition> {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     })
 }
 
@@ -545,6 +546,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             model: claude_model,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     })
 }
 
@@ -1283,5 +1285,40 @@ fn configured_model_override_skips_built_in_agents() {
             config.expect_conversation_model().model.as_str()
         ),
         ("openai-codex", "gpt-5.5")
+    );
+}
+
+// Covers: an agent that reports to its starter binds only as a session's
+// root, since a delegated run or a workflow node has no turns of its own to
+// be woken for; the `agent` tool can name one it was never offered.
+// Owner: agent binding by role.
+#[test]
+fn an_agent_that_reports_to_its_starter_binds_only_as_a_root() {
+    let reporter = Arc::new(AgentDefinition {
+        starter_hears: crate::agent::StarterHears::Reports,
+        ..(*definition(ToolPolicy::All)).clone()
+    });
+    let binds = |role| {
+        AgentBinder::bind(
+            Arc::clone(&reporter),
+            AgentInvocation {
+                role,
+                available_tools: capabilities(),
+            },
+            &Config::with_test_model(),
+        )
+        .is_ok()
+    };
+
+    assert_eq!(
+        [
+            AgentRole::InteractiveRoot,
+            AgentRole::DaemonRoot,
+            AgentRole::AutomationRoot,
+            AgentRole::Delegated,
+            AgentRole::Workflow,
+        ]
+        .map(binds),
+        [true, true, true, false, false]
     );
 }

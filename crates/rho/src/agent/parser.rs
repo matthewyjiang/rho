@@ -7,7 +7,7 @@ use super::{
     definition::{
         AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
         ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, PromptPolicy,
-        ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+        StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
     },
 };
 
@@ -30,6 +30,7 @@ struct RawDefinition {
     inherit_claude_config: Option<bool>,
     fast: Option<bool>,
     tools: Option<RawTools>,
+    starter_hears: Option<StarterHears>,
 }
 
 enum RawTools {
@@ -102,6 +103,20 @@ pub(crate) fn parse_definition(
         }
         AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
     }
+    // Only its runtime's own agent runs a session on another runtime, so
+    // an agent there would be started by no session, and, never offered
+    // for delegation either, would run nowhere.
+    let starter_hears = raw.starter_hears.unwrap_or_default();
+    match (runtime, starter_hears) {
+        (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity, StarterHears::Reports) => {
+            return Err(AgentCatalogError::at_field(
+                path.to_path_buf(),
+                "starter_hears",
+                format!("reports needs runtime: rho; another session never starts an agent of {runtime}"),
+            ))
+        }
+        (AgentRuntime::Rho, _) | (_, StarterHears::TurnEnds) => {}
+    }
 
     let model = parse_model_policy(
         path,
@@ -125,6 +140,7 @@ pub(crate) fn parse_definition(
             model,
             reasoning,
         )?,
+        starter_hears,
     })
 }
 
@@ -729,6 +745,7 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
                 | "inherit_claude_config"
                 | "fast"
                 | "tools"
+                | "starter_hears"
         ) {
             return Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
@@ -773,10 +790,21 @@ fn parse_fields(path: &Path, lines: &[&str]) -> Result<RawDefinition, AgentCatal
             "fast" => raw.fast = Some(parse_bool(path, "fast", &value)?),
             "tools" if value == "all" => raw.tools = Some(RawTools::All),
             "tools" => raw.tools = Some(RawTools::Names(parse_inline_list(path, &value)?)),
+            "starter_hears" => raw.starter_hears = Some(parse_starter_hears(path, &value)?),
             _ => unreachable!(),
         }
     }
     Ok(raw)
+}
+
+fn parse_starter_hears(path: &Path, value: &str) -> Result<StarterHears, AgentCatalogError> {
+    StarterHears::from_front_matter(value).ok_or_else(|| {
+        AgentCatalogError::at_field(
+            path.to_path_buf(),
+            "starter_hears",
+            format!("unknown value '{value}'; expected turn_ends or reports"),
+        )
+    })
 }
 
 fn parse_bool(path: &Path, field: &str, value: &str) -> Result<bool, AgentCatalogError> {

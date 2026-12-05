@@ -5,8 +5,8 @@
 //!
 //! A loaded session's idle watcher hears its inbox (see `idle_wake`). An
 //! unloaded one has no watcher, so the idle unload keeps the opening of a
-//! session that watches a pull request and whose client asked for daemon
-//! turns (`idle_wake: turn`): the environment and grant of its last prompt
+//! session that watches a pull request and that the daemon takes turns for
+//! (`idle_wake: turn`, or started as an agent that reports to its starter): the environment and grant of its last prompt
 //! and the setup it opened with. News reopens it with that, as a request
 //! would: adding it starts its idle watcher, which finds the news and
 //! starts the delivery turn.

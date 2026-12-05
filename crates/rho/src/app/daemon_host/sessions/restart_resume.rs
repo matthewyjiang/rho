@@ -4,16 +4,18 @@
 //! The restarting daemon marks the job of each session whose turn its stop
 //! interrupts, if the turn may be continued (see `jobs`): only a turn with
 //! no time limit, of a session whose client takes the turns the daemon
-//! starts (`idle_wake: turn`, see [`super::idle_wake`]). The turn that
+//! starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
+//! records. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
 //! that had a limit, stays interrupted. The daemon the restart re-executes
 //! takes the marks as it starts, and every daemon start clears them, so a
 //! turn is continued at most once and only right after the restart that
 //! cut it short: a stop, a crash, a signal, or a client's cancel never
-//! continues one. A session session control opened takes no daemon turns,
-//! so its turn stays interrupted; the session that started that turn is
-//! told so (see `peer_wake`). A continuing turn tells the session that
+//! continues one. A session session control opened has no client to
+//! attach, so its turn stays interrupted, even one the daemon takes turns
+//! for since it reports to its starter; the session that started that
+//! turn is told so (see `peer_wake`). A continuing turn tells the session that
 //! started the interrupted one of its end, as that turn would have.
 //!
 //! A session's idle watcher, which starts as the attach adds the session,

@@ -92,6 +92,7 @@ fn child_task_routes_through_the_child_rebind() {
             }),
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
     let cases = [
         (

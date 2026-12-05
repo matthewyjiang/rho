@@ -37,6 +37,7 @@ fn definition() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: Some(rho_providers::reasoning::ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 

@@ -6,8 +6,9 @@
 //! starter is woken by a turn the daemon starts for it (see `idle_wake`), as
 //! for its finished background work, with no client attached.
 //!
-//! Only a session opened with `idle_wake: turn` has an inbox: no other would
-//! be woken to take a notice. Its `sessions` tool registers each prompt
+//! Only a session the daemon takes turns for has an inbox, one opened with
+//! `idle_wake: turn` or started as an agent that reports to its starter
+//! (see `open`): no other would be woken to take a notice. Its `sessions` tool registers each prompt
 //! before it sends it, under the idempotency key the prompt carries, and a
 //! turn owes a notice only when its prompt's key claims a registration as
 //! the turn starts (see [`Sessions::claim_starter`]). So a turn tells the
@@ -26,9 +27,9 @@
 //! client that takes the daemon's turns loads it, as rho-ui and the TUI do
 //! as they show it (see [`Sessions::tell_untold_ends`]): exactly one
 //! notice of each such turn. No restart
-//! continues the turn of a session `sessions new` opened, which takes no
-//! daemon turns (see `restart_resume`): its starter decides whether to
-//! prompt it again.
+//! continues the turn of a session `sessions new` opened, which no client
+//! attaches to continue, even one the daemon takes turns for (see
+//! `restart_resume`): its starter decides whether to prompt it again.
 //!
 //! Of what a turn waits for, only questions the starter may answer are
 //! told, as each opens and never again: only a person can answer an

@@ -9,7 +9,7 @@ use crate::config::{InternalAgentModelConfig, InternalAgentTarget, ProviderConfi
 
 use super::{
     read_only_tools, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
-    ToolPolicy,
+    StarterHears, ToolPolicy,
 };
 
 pub(crate) const SESSION_TITLE_AGENT_ID: &str = "session-title";
@@ -49,6 +49,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                     model: ModelPolicy::Inherit,
                     reasoning: Some(ReasoningLevel::Low),
                 },
+                starter_hears: StarterHears::TurnEnds,
             },
             requires_own_model: false,
             accepts_claude_runtime: false,
@@ -65,6 +66,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                     model: ModelPolicy::Inherit,
                     reasoning: Some(ReasoningLevel::Medium),
                 },
+                starter_hears: StarterHears::TurnEnds,
             },
             // An advisor that mirrors the executor adds nothing, so it stays
             // unconfigured until a model is selected.
@@ -91,6 +93,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                     model: ModelPolicy::Inherit,
                     reasoning: Some(ReasoningLevel::Low),
                 },
+                starter_hears: StarterHears::TurnEnds,
             },
             requires_own_model: true,
             accepts_claude_runtime: false,
@@ -110,6 +113,7 @@ static INTERNAL_AGENTS: LazyLock<Vec<InternalAgent>> = LazyLock::new(|| {
                     model: ModelPolicy::Inherit,
                     reasoning: None,
                 },
+                starter_hears: StarterHears::TurnEnds,
             },
             requires_own_model: false,
             accepts_claude_runtime: false,

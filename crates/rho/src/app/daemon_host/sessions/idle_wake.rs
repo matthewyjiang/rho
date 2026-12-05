@@ -1,5 +1,6 @@
 //! Wakes an idle session whose client asked for it (`idle_wake: turn`, as
-//! the TUI does) when its background work finishes: the daemon starts a
+//! the TUI does), or that another session started as an agent that
+//! reports to its starter (see `open`), when its background work finishes: the daemon starts a
 //! turn of its own, with no prompt, whose first boundary gives the model
 //! the result. A session an agent of another runtime runs is woken alike
 //! for the work of the tools it is served; its delivery turn sends the
@@ -60,8 +61,8 @@ impl IdleWatch {
     }
 
     /// The wake state of a session whose background work waits as `wait`,
-    /// whatever runs its turns: only one whose client takes the turns the
-    /// daemon starts is woken.
+    /// whatever runs its turns: only one the daemon takes turns for is
+    /// woken.
     pub(super) fn for_wait(wait: BackgroundWait) -> Option<Self> {
         match wait {
             BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => None,

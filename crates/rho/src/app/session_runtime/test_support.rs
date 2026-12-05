@@ -43,6 +43,7 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
                 model: ModelPolicy::Inherit,
                 reasoning: None,
             },
+            starter_hears: crate::agent::StarterHears::TurnEnds,
         }),
         AgentInvocation {
             role: AgentRole::AutomationRoot,

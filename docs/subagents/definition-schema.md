@@ -48,6 +48,7 @@ flowchart TD
 | `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.5+/GPT-6, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
 | `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity` |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
+| `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
 
 Scalars are plain or single/double quoted. Booleans are only `true` / `false`. Lists use `[a, b]` form (comma-separated). Nested YAML maps/objects are not accepted.
 
@@ -265,6 +266,11 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
     "fast": {
       "type": "boolean",
       "default": false
+    },
+    "starter_hears": {
+      "type": "string",
+      "enum": ["turn_ends", "reports"],
+      "default": "turn_ends"
     }
   },
   "allOf": [
@@ -426,4 +432,4 @@ tools: [read_file, run_command]
 Review the requested changes. Prefer reading before editing.
 ```
 
-Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast` when enabled, not file paths or formatting. Resume also accepts the exact pre-runtime-axis v1 fingerprint for unchanged default Rho definitions (`runtime: rho`, `inherit_claude_config: false`, Rho tools encoding). Real definition changes still fail resume, except that a session created under an earlier text of a built-in agent resumes under that text, which Rho keeps.
+Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast` and `starter_hears: reports` when set, not file paths or formatting. Resume also accepts the exact pre-runtime-axis v1 fingerprint for unchanged default Rho definitions (`runtime: rho`, `inherit_claude_config: false`, `starter_hears: turn_ends`, Rho tools encoding). Real definition changes still fail resume, except that a session created under an earlier text of a built-in agent resumes under that text, which Rho keeps.

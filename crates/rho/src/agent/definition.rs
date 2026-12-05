@@ -492,12 +492,49 @@ impl AgentRuntimeSpec {
     }
 }
 
+/// What a session another session started as this agent tells its
+/// starter, and so how it runs: front matter `starter_hears`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StarterHears {
+    /// The end of each turn its starter starts in it, the turn's only way
+    /// to report; its prompts wait for the work they start, as its starter
+    /// gave it no turns of the daemon's (`turn_ends`).
+    #[default]
+    TurnEnds,
+    /// What it reports. It works on its own between reports, so the daemon
+    /// runs it on its own turns, as a client that asks for them gets: it
+    /// watches pull requests and hears the sessions it starts, and keeps
+    /// both across a reopen (`reports`).
+    Reports,
+}
+
+impl StarterHears {
+    /// The front matter value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TurnEnds => "turn_ends",
+            Self::Reports => "reports",
+        }
+    }
+
+    /// The value front matter `value` names, if any: the inverse of
+    /// [`Self::as_str`].
+    pub fn from_front_matter(value: &str) -> Option<Self> {
+        match value {
+            "turn_ends" => Some(Self::TurnEnds),
+            "reports" => Some(Self::Reports),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentDefinition {
     pub id: AgentId,
     pub description: String,
     pub prompt: PromptPolicy,
     pub runtime: AgentRuntimeSpec,
+    pub starter_hears: StarterHears,
 }
 
 impl AgentDefinition {
@@ -546,13 +583,15 @@ impl AgentDefinition {
     /// `inherit_claude_config: false`, and Rho tool policy. Used so sessions
     /// created before the runtime axis can resume without treating unchanged
     /// builtins as definition changes. Absent for Claude agents and any
-    /// definition that cannot be expressed in the old encoding.
+    /// definition that cannot be expressed in the old encoding, such as one
+    /// that reports to its starter.
     pub fn legacy_v1_fingerprint(&self) -> Option<AgentFingerprint> {
-        match &self.runtime {
-            AgentRuntimeSpec::Rho { tools, .. } => {
+        match (&self.runtime, self.starter_hears) {
+            (AgentRuntimeSpec::Rho { tools, .. }, StarterHears::TurnEnds) => {
                 Some(self.hash_semantic(FingerprintEncoding::LegacyV1 { tools }))
             }
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => None,
+            (AgentRuntimeSpec::Rho { .. }, StarterHears::Reports)
+            | (AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_), _) => None,
         }
     }
 
@@ -653,6 +692,12 @@ impl AgentDefinition {
                 hash_field(&mut hash, b"inherit_claude_config:true");
             } else {
                 hash_field(&mut hash, b"inherit_claude_config:false");
+            }
+            // Hashed only when set, so every definition written before the
+            // field keeps its fingerprint and its sessions keep reopening.
+            match self.starter_hears {
+                StarterHears::TurnEnds => {}
+                StarterHears::Reports => hash_field(&mut hash, b"starter_hears:reports"),
             }
         }
         AgentFingerprint(hash.finalize().into())

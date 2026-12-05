@@ -19,6 +19,7 @@ fn rho_draft() -> AgentDefinition {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -33,6 +34,7 @@ fn claude_draft() -> AgentDefinition {
             model: None,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 
@@ -58,6 +60,7 @@ fn switching_to_claude_cli_resets_incompatible_fields() {
             }),
             reasoning: Some(ReasoningLevel::Off),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("claude-cli"));
@@ -95,6 +98,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
             }),
             reasoning: Some(ReasoningLevel::High),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("antigravity"));
@@ -140,6 +144,7 @@ fn switching_to_rho_keeps_compatible_fields() {
             model: Some("opus".into()),
             reasoning: Some(ReasoningLevel::High),
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     assert!(draft.switch_runtime_kind("rho"));
@@ -381,6 +386,7 @@ fn save_definition_rejects_empty_replace_without_writing() {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
     let error = save_definition(&draft, &path, "").unwrap_err();
     assert!(matches!(error, SaveDefinitionError::Validation(_)));
@@ -481,4 +487,41 @@ fn fast_mode_available_requires_every_login_when_auth_is_unset() {
             "{provider}/{model} {auth:?}"
         );
     }
+}
+
+// Covers: switching a Rho agent that reports to its starter to another
+// runtime resets `starter_hears`, so the editor's save is not refused for a
+// value only Rho takes (an Antigravity draft still needs its tools).
+// Owner: agent edit
+#[test]
+fn switching_off_rho_resets_starter_hears() {
+    let reporter = parse_definition(
+        std::path::Path::new("agent.md"),
+        "agent",
+        "---\ndescription: demo\nstarter_hears: reports\n---\nbody\n",
+    )
+    .unwrap();
+    let switched = |runtime: &str| {
+        let mut draft = reporter.clone();
+        assert!(draft.switch_runtime_kind(runtime));
+        let saved = parse_definition(
+            std::path::Path::new("agent.md"),
+            "agent",
+            &serialize_definition(&draft),
+        );
+        let refused_field = saved.err().and_then(|error| error.field);
+        (
+            draft.starter_hears,
+            refused_field.as_deref() == Some("starter_hears"),
+        )
+    };
+
+    assert_eq!(
+        ["rho", "claude-cli", "antigravity"].map(switched),
+        [
+            (crate::agent::StarterHears::Reports, false),
+            (crate::agent::StarterHears::TurnEnds, false),
+            (crate::agent::StarterHears::TurnEnds, false),
+        ]
+    );
 }

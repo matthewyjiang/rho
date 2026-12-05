@@ -12,6 +12,7 @@ fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
         description: "draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime,
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     }
 }
 

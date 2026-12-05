@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 use super::{bash, call, elsewhere, stdio_server, stopped, McpClient, Sandbox, BLOCKED, DEADLINE};
 use crate::sessions::{settled_job, Follower, REPLY};
 
+#[path = "daemon_mcp_native_reports.rs"]
+mod reports;
+
 /// A `tool-call` fixture prompt that calls the native `sessions` tool with
 /// `arguments`.
 fn native(arguments: Value) -> Value {

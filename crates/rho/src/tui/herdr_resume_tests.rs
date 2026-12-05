@@ -328,6 +328,7 @@ fn agent_bound_model_is_not_drift() {
             }),
             reasoning: Some(ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
     let host = crate::config::Config {
         reasoning: ReasoningLevel::High,

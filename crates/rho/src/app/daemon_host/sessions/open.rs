@@ -57,7 +57,8 @@ use super::{
 };
 use crate::{
     agent::{
-        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, DEFAULT_AGENT_ID,
+        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, StarterHears,
+        DEFAULT_AGENT_ID,
     },
     app::{
         agent_binding::{
@@ -146,6 +147,17 @@ impl Opening {
             } => cwd,
             Self::Saved(stored) | Self::Fork(stored) => stored.cwd(),
         }
+    }
+
+    /// Whether a session started the session this opens through session
+    /// control, as its file records. A fork is its person's own: its file
+    /// records no starter, whoever started the session it forks.
+    pub(super) fn started_by_session(&self) -> anyhow::Result<bool> {
+        Ok(match self {
+            Self::New { started_by, .. } => started_by.is_some(),
+            Self::Saved(stored) => stored.started_by()?.is_some(),
+            Self::Fork(_) => false,
+        })
     }
 }
 
@@ -539,11 +551,6 @@ async fn open_runtime(
         persistence,
         adds_to_saved,
     } = setup;
-    // Whether the daemon wakes the idle session for its background results,
-    // whatever runs its turns: it gates what news the session takes and
-    // the tools that need a wake, for Rho's loop and an agent of another
-    // runtime alike.
-    let background_wait = BackgroundWait::of(children, idle_turns);
     // The config each session opens with publishes its custom providers to
     // the daemon, as each rho process publishes its own at startup.
     global.providers.activate()?;
@@ -560,10 +567,11 @@ async fn open_runtime(
         &config,
         LaunchTools::from_flags(left_out.tools, left_out.subagents),
     );
-    let (opening, agent) = {
+    let (opening, agent, started) = {
         let (config, available_tools, environment) =
             (config.clone(), available_tools.clone(), environment.clone());
         crate::credential_store::read_off_workers(move || -> anyhow::Result<_> {
+            let started = opening.started_by_session()?;
             let cwd = opening.cwd();
             let agent = match &opening {
                 Opening::New { agent, .. } => bind_agent(
@@ -577,10 +585,23 @@ async fn open_runtime(
                     bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
                 }
             };
-            Ok((opening, agent))
+            Ok((opening, agent, started))
         })
         .await??
     };
+    // A session another session started as an agent that reports to its
+    // starter runs on the daemon's turns, whatever its client asked. Its
+    // file decides on every open, so a reopen keeps them, which a client's
+    // setup, never saved, could not: a prompt carries none.
+    let idle_turns = match (started, agent.definition().starter_hears) {
+        (true, StarterHears::Reports) => IdleTurns::Host,
+        (true, StarterHears::TurnEnds) | (false, _) => idle_turns,
+    };
+    // Whether the daemon wakes the idle session for its background results,
+    // whatever runs its turns: it gates what news the session takes and
+    // the tools that need a wake, for Rho's loop and an agent of another
+    // runtime alike.
+    let background_wait = BackgroundWait::of(children, idle_turns);
     // An agent on another runtime runs the session's turns itself, with
     // none of what Rho's loop builds below.
     let agent = match agent.into_external() {

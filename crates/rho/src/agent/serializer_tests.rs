@@ -12,7 +12,8 @@ fn parse(contents: &str) -> AgentDefinition {
     parse_definition(Path::new("agent.md"), "agent", contents).expect("fixture parses")
 }
 
-// Covers: every supported runtime and policy shape survives canonical file serialization.
+// Covers: every supported runtime and policy shape survives canonical file serialization,
+// so the agent editor's save keeps what the file set.
 // Owner: agent definition serializer
 #[test]
 fn supported_definitions_round_trip() {
@@ -26,6 +27,7 @@ fn supported_definitions_round_trip() {
         "---\ndescription: demo\nruntime: claude-cli\ninherit_claude_config: true\nreasoning: high\ntools: [Read]\n---\nbody\n",
         "---\ndescription: demo\nruntime: claude-cli\ntools: []\n---\nbody\n",
         "---\ndescription: demo\nprompt: replace\n---\nReplacement body.\n",
+        "---\ndescription: demo\nstarter_hears: reports\n---\nbody\n",
         "---\ndescription: demo\n---\nFirst line.\n\nSecond paragraph.\n- bullet\n- bullet\n",
         "---\ndescription: demo\nmodel-policy: prefer\nmodel: grok-4.5\nprovider: xai\nauth: xai-oauth\n---\nbody\n",
         "---\nid: demo\ndescription: demo\nruntime: antigravity\nmodel: gemini-3.8-flash\ntools: [read_file, run_command]\n---\nbody\n",
@@ -53,6 +55,7 @@ fn empty_extend_body_stays_empty() {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     let serialized = serialize_definition(&definition);
@@ -88,6 +91,7 @@ fn canonicalizes_ordered_fields() {
             }),
             reasoning: Some(ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
     };
 
     let serialized = serialize_definition(&definition);

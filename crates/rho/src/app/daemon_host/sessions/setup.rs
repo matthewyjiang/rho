@@ -61,7 +61,9 @@ pub(super) struct Setup {
     /// Who runs its children: the host's threads when the request says so.
     pub(super) children: ChildAgents,
     /// Whether the daemon starts a turn when its background work finishes
-    /// idle: when the request says so.
+    /// idle: when the request says so. `open_runtime` decides past it for a
+    /// session another session started as an agent that reports to its
+    /// starter, which the request cannot see.
     pub(super) idle_turns: IdleTurns,
     /// The directories it adds: those its file keeps that still exist, and
     /// the request's.
