@@ -687,6 +687,15 @@ impl Feed {
         moved
     }
 
+    /// The open requests `ids` names, as they stand now: the questions
+    /// [`Self::move_held`] just gave the person, for push.
+    pub(super) fn open_requests(&self, ids: &[wire::InputRequestId]) -> Vec<wire::InputRequest> {
+        let state = self.state();
+        ids.iter()
+            .filter_map(|id| state.inputs.get(id).cloned())
+            .collect()
+    }
+
     /// What `rho/job/list` reports of the session's job from its stream.
     pub(super) fn live(&self) -> wire::JobLive {
         let state = self.state();

@@ -118,8 +118,51 @@ impl Push {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()?;
         let due = self.spells.follow(session, events)?;
+        Some(self.schedule(active, due, context, title))
+    }
+
+    /// Hears that questions of `session`, which a session held, came back
+    /// to the person (see [`trigger::Spells::follow_returned`]): a spell
+    /// that starts schedules its push as [`Self::notice`] does.
+    pub(crate) fn notice_returned(
+        &self,
+        session: &SessionId,
+        returned: &[trigger::Returned<'_>],
+        context: Arc<dyn PushContext>,
+        title: impl Fn() -> Option<String> + Send + 'static,
+    ) {
+        self.notice_returned_then(session, returned, context, title);
+    }
+
+    /// [`Self::notice_returned`], returning the task that sends the push a
+    /// spell started, if it started one: tests wait on it.
+    fn notice_returned_then(
+        &self,
+        session: &SessionId,
+        returned: &[trigger::Returned<'_>],
+        context: Arc<dyn PushContext>,
+        title: impl Fn() -> Option<String> + Send + 'static,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let active = self
+            .active
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        let due = self.spells.follow_returned(session, returned)?;
+        Some(self.schedule(active, due, context, title))
+    }
+
+    /// Sends `due` once its grace period passes, if its request still
+    /// keeps the session waiting.
+    fn schedule(
+        &self,
+        active: Arc<Active>,
+        due: Due,
+        context: Arc<dyn PushContext>,
+        title: impl Fn() -> Option<String> + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
         let spells = Arc::clone(&self.spells);
-        Some(tokio::spawn(async move {
+        tokio::spawn(async move {
             tokio::time::sleep(context.grace().await).await;
             if !spells.still_open(&due.session, due.request) {
                 tracing::debug!(session = %due.session.as_str(), "answered within the push grace period");
@@ -127,7 +170,7 @@ impl Push {
             }
             let title = title().unwrap_or_default();
             send_due(&due, &title, active.sender.as_ref(), context.as_ref()).await;
-        }))
+        })
     }
 
     /// Forgets `session`'s spell, as when it unloads.

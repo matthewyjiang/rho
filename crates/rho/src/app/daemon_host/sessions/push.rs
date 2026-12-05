@@ -87,6 +87,41 @@ impl super::LoadedSession {
         );
     }
 
+    /// Gives the questions `requests` to the person: moves those `holder`
+    /// still holds, telling clients, then hands them to push as questions
+    /// now waiting on the person, as [`Self::notice_inputs`] does for one
+    /// that opened theirs. Cheap while push is off.
+    pub(super) fn return_held(
+        self: &Arc<Self>,
+        requests: &[rho_protocol::InputRequestId],
+        holder: &rho_protocol::SessionId,
+    ) {
+        let moved: Vec<_> = self
+            .feed
+            .move_held(requests, holder, /*to*/ None)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let Some(session_push) = self.push.get() else {
+            return;
+        };
+        if moved.is_empty() {
+            return;
+        }
+        let open = self.feed.open_requests(&moved);
+        let returned: Vec<_> = open
+            .iter()
+            .map(|request| crate::app::push::trigger::Returned { request })
+            .collect();
+        let session = Arc::downgrade(self);
+        session_push.push.notice_returned(
+            &rho_protocol::SessionId::new(self.id.as_str()),
+            &returned,
+            Arc::clone(&session_push.context),
+            move || session.upgrade().and_then(|session| session.feed.name()),
+        );
+    }
+
     /// Forgets the session's spell, as it unloads.
     pub(super) fn forget_push(&self) {
         if let Some(session_push) = self.push.get() {
