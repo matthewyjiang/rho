@@ -19,10 +19,10 @@
 //! | [`DEVICE_REVOKE`] | [`DeviceRevokeParams`] | [`DeviceRevokeResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
-//! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
+//! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
 //! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
-//! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments beside it | [`SessionSteerResponse`] |
+//! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerParams`] | [`SessionAnswerResponse`] |
 //! | [`SESSION_ANSWER_QUESTION`] | [`SessionAnswerQuestionParams`] | [`SessionAnswerQuestionResponse`] |
@@ -117,7 +117,7 @@
 //!
 //! | Notification | Params |
 //! |---|---|
-//! | [`SESSION_EVENT`] | [`SessionEventEnvelope`]: [`SessionEventParams`], with the event's time and notification beside it |
+//! | [`SESSION_EVENT`] | [`SessionEventEnvelope`]: [`SessionEventParams`], with the event's time, notification, entry and origin beside it |
 //! | [`SESSION_DETACHED`] | [`SessionDetachedParams`] |
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
@@ -172,6 +172,7 @@ mod mcp_probe;
 mod mcp_secret;
 mod models;
 mod options;
+mod origin;
 mod outcome;
 mod plugins;
 mod process;
@@ -225,6 +226,7 @@ pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use models::*;
 pub use options::*;
+pub use origin::*;
 pub use outcome::*;
 pub use plugins::*;
 pub use process::*;
@@ -311,6 +313,26 @@ impl Method for SessionPromptAnswered {
     type Result = SessionPromptAnswer;
 }
 
+/// [`SESSION_PROMPT`] as the daemon reads and answers it, which
+/// [`crate::Client::request`] sends and decodes whole: [`SessionPromptQuery`]
+/// and [`SessionPromptAnswer`], where [`SessionPromptAnswered`] sends its
+/// [`SessionPromptParams`] alone. The schema publishes the method once,
+/// under [`SessionPrompt`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+///
+/// [`SessionPromptParams`] cannot gain fields in a minor, so the query that
+/// carries the sender travels under this marker until the major.
+pub struct SessionPromptQueried;
+
+impl Method for SessionPromptQueried {
+    const NAME: &'static str = SESSION_PROMPT;
+    type Params = SessionPromptQuery;
+    type Result = SessionPromptAnswer;
+}
+
 /// [`SESSION_BACKGROUND_LIST`] as the daemon answers it, which
 /// [`crate::Client::request`] decodes whole:
 /// [`SessionBackgroundListAnswer`], where [`SessionBackgroundList`] reads
@@ -393,7 +415,7 @@ impl Method for SessionNewQueried {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// [`SessionSteerParams`] cannot gain fields in a minor, so the query that
 /// carries the attachments travels under this marker until the major.
@@ -530,10 +552,11 @@ protocol! {
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
         // NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-        SessionPrompt = SESSION_PROMPT: SessionPromptParams => SessionPromptResponse as SessionPromptAnswer,
+        // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+        SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
         SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
-        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+        // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
         SessionAnswer = SESSION_ANSWER: SessionAnswerParams => SessionAnswerResponse,

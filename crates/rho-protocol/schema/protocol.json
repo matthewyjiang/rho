@@ -3709,6 +3709,11 @@
           "type": "string"
         },
         {
+          "const": "message_origins",
+          "description": "It reads [`super::SessionPromptQuery::from`] and\n[`super::SessionSteerQuery::from`], and marks each user message\nanother session sent, or rho wrote, with\n[`super::SessionEventEnvelope::origin`] and\n[`super::HistoryEvent::origin`], live and on replay. An earlier daemon\nignores `from` and marks no message, so every user message looks like\nthe person's.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5997,6 +6002,17 @@
             }
           ],
           "description": "As [`super::SessionEventEnvelope::notification`]."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`super::SessionEventEnvelope::origin`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin."
         }
       },
       "required": [
@@ -9182,6 +9198,65 @@
       "description": "Identifies one message in a session's event stream: chunks with the\nsame id extend one message.",
       "type": "string"
     },
+    "MessageOrigin": {
+      "anyOf": [
+        {
+          "description": "Another session sent it with session control's prompt or steer.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "kind": {
+              "const": "session",
+              "type": "string"
+            },
+            "title": {
+              "description": "The sending session's title as it was when it sent the message;\nlater renames leave it. Absent while that session had none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rho wrote it, for the reason `notice` names.",
+          "properties": {
+            "kind": {
+              "const": "rho",
+              "type": "string"
+            },
+            "notice": {
+              "$ref": "#/$defs/RhoNotice"
+            }
+          },
+          "required": [
+            "kind",
+            "notice"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`] or\n[`Self::rho`], and match a kind with `..`."
+    },
     "ModelChoice": {
       "description": "One model a session may switch to.",
       "properties": {
@@ -11334,7 +11409,7 @@
       "anyOf": [
         {
           "const": "person",
-          "description": "The person: the daemon saves the prompt as their message and shows\nit to attached clients.",
+          "description": "The person, or a session that sends it for them\n([`super::SessionPromptQuery::from`]): the daemon saves the prompt\nas a user message and shows it to attached clients.",
           "type": "string"
         },
         {
@@ -12887,6 +12962,26 @@
         }
       ],
       "description": "What became of a [`RewoundFile`], tagged by `kind`."
+    },
+    "RhoNotice": {
+      "anyOf": [
+        {
+          "const": "restart",
+          "description": "It continues a turn a daemon restart cut short.",
+          "type": "string"
+        },
+        {
+          "const": "notification",
+          "description": "It tells the session, in a turn of its own, of something that\nhappened outside its turns, such as a subagent's result.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why rho wrote a user message. Protocol minors may add values."
     },
     "RuntimeInfo": {
       "description": "One runtime a session may run on. A client labels it by `runtime`.",
@@ -14567,7 +14662,7 @@
           "type": "object"
         },
         {
-          "description": "A user message, whole.",
+          "description": "A user message, whole. Who wrote it, when the person did not, rides\nbeside it ([`super::SessionEventEnvelope::origin`]).",
           "properties": {
             "content": {
               "items": {
@@ -15256,6 +15351,17 @@
             }
           ],
           "description": "What the [`SessionEvent::Card`] beside it is about, typed, when that\ncard shows a notification. Absent beside any other event, and beside\na card saved before the daemon typed them."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who wrote the [`SessionEvent::UserMessage`] beside it, when the\nperson did not: another session ([`super::SessionPromptQuery::from`]), or\nrho itself. Live and replayed alike. Absent beside any other event,\nbeside the person's own message, and from a daemon that does not\nname [`super::DaemonFeature::MessageOrigins`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.\n\n[`SessionEvent::UserMessage`]'s fields are public and the variant is\nnot `#[non_exhaustive]`, so a field is a major change; until then the\norigin rides beside the event."
         },
         "seq": {
           "$ref": "#/$defs/Seq",
@@ -16722,12 +16828,12 @@
       ],
       "type": "object"
     },
-    "SessionPromptParams": {
-      "description": "Params of [`SESSION_PROMPT`].",
+    "SessionPromptQuery": {
+      "description": "What [`super::SESSION_PROMPT`]'s params carry: [`SessionPromptParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat sends only [`SessionPromptParams`] prompts as the person; one that\nsends this type asks with [`super::SessionPromptQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.\n\n`SessionPromptParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_PROMPT`]'s params as this type.",
       "properties": {
         "author": {
           "$ref": "#/$defs/PromptAuthor",
-          "description": "Who the prompt speaks for; absent, the person."
+          "description": "Who the prompt speaks for, which decides whether the daemon saves\nand shows it as a user message; absent, the person. Which session\nsent a saved one is [`super::SessionPromptQuery::from`]."
         },
         "content": {
           "description": "The user message: at least one block besides\n[`ContentBlock::Context`], which reaches the model but is not part of\nthe saved message, or the prompt is refused as\n[`crate::ErrorCode::InvalidParams`], as is one with an image whose\ndata is not a base64 PNG, JPEG, GIF, or WebP of the declared type\nwithin the daemon's image limit. Text and images reach the model as\nwritten. A resource reaches it as its text, and a resource link as\nits description, else its name, each fenced under its URI (#1670). A\nslash command the message starts with that the session runs, such as\n`/init`, a prompt template, or an MCP prompt, is expanded first, as\n`rho run` expands it.",
@@ -16739,6 +16845,17 @@
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The prompting client's environment, which the processes this turn\nstarts run with, and those of later turns until another prompt\nbrings another. Processes already running keep theirs. One whose\nproject trust is not the session's is refused as\n[`crate::ErrorCode::ProjectTrustMismatch`]."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose turn sends the prompt, as session control names\nit. `params.author` still decides whether the daemon saves and shows\nthe prompt as a user message; `from` decides whose message it is.\nThe daemon saves it with the message, marks the message with it\n([`super::SessionEventEnvelope::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on\nit. A prompt from [`super::PromptAuthor::Client`] saves no message,\nand a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`] ignores `from`."
         },
         "grant": {
           "anyOf": [
@@ -17506,7 +17623,7 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone; one that sends\nthis type asks with [`super::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`]'s params as this type.",
+      "description": "What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`super::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`]'s params as this type.",
       "properties": {
         "attachments": {
           "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`super::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
@@ -17514,6 +17631,17 @@
             "$ref": "#/$defs/ContentBlock"
           },
           "type": "array"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose turn sends the steer, as\n[`super::SessionPromptQuery::from`] names a prompt's."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -21569,7 +21697,7 @@
     },
     "rho/session/prompt": {
       "params": {
-        "$ref": "#/$defs/SessionPromptParams"
+        "$ref": "#/$defs/SessionPromptQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionPromptAnswer"

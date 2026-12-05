@@ -23,7 +23,7 @@ pub(crate) enum ServiceCall {
     Replace(ReplaceParams),
     NewSession(SessionNewQuery),
     ForkSession(SessionForkParams),
-    PromptSession(SessionPromptParams),
+    PromptSession(SessionPromptQuery),
     PromptSent(SessionPromptSentParams),
     CancelSession(SessionCancelParams),
     SteerSession(SessionSteerQuery),
@@ -133,7 +133,9 @@ impl ServiceCall {
             DAEMON_REPLACE => decode_params::<Replace>(params).map(Self::Replace),
             SESSION_NEW => decode_params::<SessionNewQueried>(params).map(Self::NewSession),
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
-            SESSION_PROMPT => decode_params::<SessionPrompt>(params).map(Self::PromptSession),
+            SESSION_PROMPT => {
+                decode_params::<SessionPromptQueried>(params).map(Self::PromptSession)
+            }
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
             SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
             SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
@@ -257,7 +259,10 @@ impl ServiceCall {
     /// answer the connection sends first.
     pub(crate) fn session(&self) -> Option<&SessionId> {
         match self {
-            Self::PromptSession(SessionPromptParams { session, .. })
+            Self::PromptSession(SessionPromptQuery {
+                params: SessionPromptParams { session, .. },
+                ..
+            })
             | Self::PromptSent(SessionPromptSentParams { session, .. })
             | Self::CancelSession(SessionCancelParams { session, .. })
             | Self::SteerSession(SessionSteerQuery {
@@ -354,7 +359,10 @@ impl ServiceCall {
             Self::Browser(_) => Schedule::OwnTask,
             // Behind the changes and turns read before it
             // ([`crate::SessionOrder`]).
-            Self::PromptSession(SessionPromptParams { session, .. })
+            Self::PromptSession(SessionPromptQuery {
+                params: SessionPromptParams { session, .. },
+                ..
+            })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::RewindSession(SessionRewindParams { session, .. }) => {
                 Schedule::InTurn(session.clone())
@@ -465,8 +473,8 @@ impl ServiceCall {
             Self::ForkSession(params) => {
                 encode_result::<SessionFork>(&service.fork_session(params).await?)
             }
-            Self::PromptSession(params) => {
-                encode_result::<SessionPromptAnswered>(&service.answer_prompt(params).await?)
+            Self::PromptSession(query) => {
+                encode_result::<SessionPromptAnswered>(&service.answer_prompt_query(query).await?)
             }
             Self::PromptSent(params) => {
                 encode_result::<SessionPromptSent>(&service.prompt_sent(params).await?)

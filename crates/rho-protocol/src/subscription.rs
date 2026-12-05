@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{
 
 use crate::{
     display::NotificationInfo,
-    methods::{DetachReason, EntryId, Seq, SessionEvent},
+    methods::{DetachReason, EntryId, HistoryEvent, MessageOrigin, Seq, SessionEvent},
 };
 
 /// Opens a subscription that first sends `replay`, the events a client
@@ -87,10 +87,38 @@ pub struct StreamEvent {
     /// The saved entry the events before it show the conversation through
     /// ([`crate::SessionEventEnvelope::after_entry`]).
     pub after_entry: Option<EntryId>,
+    /// Who wrote the event, a user message, when the person did not
+    /// ([`crate::SessionEventEnvelope::origin`]).
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    pub origin: Option<MessageOrigin>,
+}
+
+/// The event as a [`crate::methods::SESSION_HISTORY`] page carries it:
+/// all of it but its seq, which saved entries have none of.
+impl From<StreamEvent> for HistoryEvent {
+    fn from(event: StreamEvent) -> Self {
+        let StreamEvent {
+            seq: _,
+            event,
+            at,
+            notification,
+            after_entry,
+            origin,
+        } = event;
+        let mut page = HistoryEvent::new(event);
+        page.at = at;
+        page.notification = notification;
+        page.after_entry = after_entry;
+        page.origin = origin;
+        page
+    }
 }
 
 impl StreamEvent {
-    /// `event` at `seq`, with no time, notification or entry.
+    /// `event` at `seq`, with no time, notification, entry or origin.
     pub fn new(seq: Seq, event: SessionEvent) -> Self {
         Self {
             seq,
@@ -98,6 +126,7 @@ impl StreamEvent {
             at: None,
             notification: None,
             after_entry: None,
+            origin: None,
         }
     }
 }

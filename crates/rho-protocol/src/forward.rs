@@ -322,6 +322,7 @@ async fn forward(
             at,
             notification,
             after_entry,
+            origin,
         } = event;
         let envelope = SessionEventEnvelope {
             params: SessionEventParams {
@@ -332,6 +333,7 @@ async fn forward(
             at,
             notification,
             after_entry,
+            origin,
         };
         // A publisher sends only events that encode (`Publisher`), replayed
         // or live.

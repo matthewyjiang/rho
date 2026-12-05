@@ -230,6 +230,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "McpTransport",
             reads_as(unseen_tag(), McpTransport::Unknown),
         ),
+        (
+            "MessageOrigin",
+            reads_as(unseen_kind(), MessageOrigin::Unknown),
+        ),
         ("ModelListKind", reads_as(unseen(), ModelListKind::Unknown)),
         (
             "ModelRefreshOutcome",
@@ -353,6 +357,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "RewoundFileResult",
             reads_as(unseen_kind(), RewoundFileResult::Unknown),
         ),
+        ("RhoNotice", reads_as(unseen(), RhoNotice::Unknown)),
         (
             "RuntimeModels",
             reads_as(

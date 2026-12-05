@@ -2,6 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
+use crate::methods::{MessageOrigin, RhoNotice, SessionPromptQuery};
 
 // Covers: a prompt carries its message as content blocks, every kind in its
 // wire form, with absent optionals left out (#1670).
@@ -81,13 +82,13 @@ fn a_clients_environment_leaves_out_names_no_command_takes() {
     );
 }
 
-// Covers: `rho/session/event` carries an event's time and notification
-// flat beside `session`, `seq` and `event`, leaves them out when absent, and
-// a client that reads only `SessionEventParams` reads the same notification,
-// ignoring them.
+// Covers: `rho/session/event` carries an event's time, notification and a
+// user message's origin flat beside `session`, `seq` and `event`, leaves
+// them out when absent, and a client that reads only `SessionEventParams`
+// reads the same notification, ignoring them.
 // Owner: protocol wire contract.
 #[test]
-fn an_event_envelope_adds_its_time_and_notification_beside_the_params() {
+fn an_event_envelope_adds_its_time_notification_and_origin_beside_the_params() {
     let params = SessionEventParams {
         session: SessionId::new("s1"),
         seq: Seq(7),
@@ -104,6 +105,22 @@ fn an_event_envelope_adds_its_time_and_notification_beside_the_params() {
     let mut timed = SessionEventEnvelope::new(params.clone());
     timed.at = Some(1_764_158_400_123);
     timed.notification = Some(Box::new(info));
+    let mut sent = SessionEventEnvelope::new(SessionEventParams {
+        event: SessionEvent::UserMessage {
+            message: MessageId::new("m1"),
+            content: vec![ContentBlock::Text {
+                text: "ready".into(),
+            }],
+            steer: None,
+        },
+        ..params.clone()
+    });
+    sent.origin = Some(MessageOrigin::session(
+        SessionId::new("s0"),
+        Some("ARCTIC loader".into()),
+    ));
+    let mut resumed = SessionEventEnvelope::new(sent.params.clone());
+    resumed.origin = Some(MessageOrigin::rho(RhoNotice::Restart));
     let cases = [
         (
             SessionEventEnvelope::new(params.clone()),
@@ -128,6 +145,32 @@ fn an_event_envelope_adds_its_time_and_notification_beside_the_params() {
                 },
             }),
         ),
+        (
+            sent,
+            json!({
+                "session": "s1",
+                "seq": 7,
+                "event": {
+                    "type": "user_message",
+                    "message": "m1",
+                    "content": [{"type": "text", "text": "ready"}],
+                },
+                "origin": {"kind": "session", "id": "s0", "title": "ARCTIC loader"},
+            }),
+        ),
+        (
+            resumed,
+            json!({
+                "session": "s1",
+                "seq": 7,
+                "event": {
+                    "type": "user_message",
+                    "message": "m1",
+                    "content": [{"type": "text", "text": "ready"}],
+                },
+                "origin": {"kind": "rho", "notice": "restart"},
+            }),
+        ),
     ];
     for (envelope, wire) in cases {
         assert_eq!(serde_json::to_value(&envelope).unwrap(), wire);
@@ -137,7 +180,57 @@ fn an_event_envelope_adds_its_time_and_notification_beside_the_params() {
         );
         assert_eq!(
             serde_json::from_value::<SessionEventParams>(wire).unwrap(),
-            params
+            envelope.params
         );
     }
+}
+
+// Covers: a prompt's and a steer's sender travels flat beside their params,
+// left out for the person, so a daemon that reads only the params, one that
+// predates `from`, still takes the message.
+// Owner: protocol wire contract.
+#[test]
+fn a_sessions_prompt_and_steer_name_their_sender_beside_the_params() {
+    let prompt = SessionPromptParams {
+        author: PromptAuthor::Person,
+        session: SessionId::new("s1"),
+        content: vec![ContentBlock::Text { text: "go".into() }],
+        timeout_ms: None,
+        environment: ClientEnvironment::default(),
+        idempotency_key: None,
+        grant: None,
+    };
+    let steer = SessionSteerParams {
+        session: SessionId::new("s1"),
+        text: "stop".into(),
+    };
+    let sender = SessionId::new("s0");
+
+    let sent = SessionPromptQuery::from(prompt.clone()).sent_by(sender.clone());
+    let wire = json!({"session": "s1", "content": [{"type": "text", "text": "go"}], "environment": {}, "from": "s0"});
+    assert_eq!(serde_json::to_value(&sent).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<SessionPromptQuery>(wire.clone()).unwrap(),
+        sent
+    );
+    assert_eq!(
+        serde_json::from_value::<SessionPromptParams>(wire).unwrap(),
+        prompt
+    );
+    assert_eq!(
+        serde_json::to_value(SessionPromptQuery::from(prompt.clone())).unwrap(),
+        serde_json::to_value(&prompt).unwrap()
+    );
+
+    let sent = SessionSteerQuery::from(steer.clone()).sent_by(sender);
+    let wire = json!({"session": "s1", "text": "stop", "from": "s0"});
+    assert_eq!(serde_json::to_value(&sent).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<SessionSteerQuery>(wire.clone()).unwrap(),
+        sent
+    );
+    assert_eq!(
+        serde_json::from_value::<SessionSteerParams>(wire).unwrap(),
+        steer
+    );
 }

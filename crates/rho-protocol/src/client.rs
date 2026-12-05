@@ -59,11 +59,13 @@ pub struct Notifications {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DaemonNotification {
-    /// A session event, without its time and notification. Yielded unless
+    /// A session event, without its time, notification, entry and the
+    /// origin of a user message. Yielded unless
     /// the [`Notifications`] opted into [`Self::SessionEventEnvelope`].
     SessionEvent(SessionEventParams),
-    /// A session event with its time, the typed notification of a card and
-    /// its saved entry ([`SessionEventEnvelope`]), yielded in place of
+    /// A session event with its time, the typed notification of a card,
+    /// its saved entry and who wrote a user message the person did not
+    /// ([`SessionEventEnvelope`]), yielded in place of
     /// [`Self::SessionEvent`] once
     /// [`Notifications::with_session_event_envelopes`] opts in.
     ///
@@ -550,9 +552,10 @@ impl Client {
 impl Notifications {
     /// These notifications, yielding each `rho/session/event` as
     /// [`DaemonNotification::SessionEventEnvelope`], with when the event
-    /// happened and the typed notification of a card, instead of
+    /// happened, the typed notification of a card, its saved entry and the
+    /// origin of a user message, instead of
     /// [`DaemonNotification::SessionEvent`]. The wire is the same either
-    /// way: the daemon always sends both beside the event.
+    /// way: the daemon always sends them beside the event.
     pub fn with_session_event_envelopes(mut self) -> Self {
         self.envelopes = true;
         self
