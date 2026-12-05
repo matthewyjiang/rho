@@ -11,7 +11,17 @@
 //! takes the marks as it starts, and every daemon start clears them, so a
 //! turn is continued at most once and only right after the restart that
 //! cut it short: a stop, a crash, a signal, or a client's cancel never
-//! continues one.
+//! continues one. A session session control opened takes no daemon turns,
+//! so its turn stays interrupted; the session that started that turn is
+//! told so (see `peer_wake`). A continuing turn tells the session that
+//! started the interrupted one of its end, as that turn would have.
+//!
+//! A session's idle watcher, which starts as the attach adds the session,
+//! can find a result waiting before the attach takes the turn lock, such as
+//! a notice of a turn this session started that the restart interrupted.
+//! It then starts the continuing turn in the attach's place (see
+//! `idle_wake`), which takes that result at its first boundary, so neither
+//! is lost to the other.
 //!
 //! The restarted daemon continues a session's turn once a client attaches
 //! to the session, rather than reopening the session itself: only a
@@ -62,6 +72,11 @@ impl RestartResumes {
         self.lock().remove(session)
     }
 
+    /// Whether `session`'s interrupted turn still waits to continue.
+    pub(super) fn waits(&self, session: &SessionId) -> bool {
+        self.lock().contains(session)
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
         // Only inserted into and removed from whole.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -99,6 +114,19 @@ impl Sessions {
         if !self.restart_resumes.take(&session.id) {
             return None;
         }
+        let started = self.continue_interrupted(session, turn);
+        if started.is_none() {
+            self.tell_starter_it_stays(session);
+        }
+        started
+    }
+
+    /// [`Self::resume_interrupted`], once it took `session`'s mark.
+    fn continue_interrupted(
+        &self,
+        session: &LoadedSession,
+        turn: &mut TurnSlot,
+    ) -> Option<StartedTurn> {
         let skipped = |reason: &str| {
             tracing::info!(
                 session = %session.id,
@@ -115,6 +143,8 @@ impl Sessions {
             skipped("the session's job is not recorded");
             return None;
         };
+        // The interrupted turn's, read before the continuing turn replaces it.
+        let starter = self.jobs.starter_of(&session.job);
         let with = OpenWith {
             environment: session.environment.current(),
             // Unread: `start_turn` takes the environment and grant alone,
@@ -124,6 +154,9 @@ impl Sessions {
         };
         match self.start_turn(session, turn, &with, /*key*/ None, /*limit*/ None) {
             Ok(Entered::Started(started)) => {
+                if let Some(starter) = starter {
+                    self.carry_starter(session, &started.id, starter);
+                }
                 tracing::info!(
                     session = %session.id,
                     job = %session.job,
@@ -143,6 +176,29 @@ impl Sessions {
                     "could not continue the turn the restart interrupted"
                 );
                 None
+            }
+        }
+    }
+}
+
+impl Sessions {
+    /// Tells the session whose call started `session`'s interrupted turn,
+    /// which no turn continues after all, that it stays interrupted, if
+    /// that session is loaded: it was told nothing as it loaded, since the
+    /// turn waited to continue then (see `peer_wake`). One that loads later
+    /// is told as it loads.
+    fn tell_starter_it_stays(&self, session: &LoadedSession) {
+        let Some(starter) = self.jobs.starter_of(&session.job) else {
+            return;
+        };
+        let loaded = self.loaded().get(&starter).cloned();
+        if let Some(inbox) = loaded
+            .as_ref()
+            .and_then(|starter| starter.peer_wake.inbox())
+        {
+            if let Some(untold) = self.jobs.take_untold_end(&session.job, &starter) {
+                let end = untold.peer_end();
+                inbox.tell_ended(untold.session.as_str(), untold.title, end);
             }
         }
     }

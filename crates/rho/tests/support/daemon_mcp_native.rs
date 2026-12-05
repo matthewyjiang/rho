@@ -10,15 +10,15 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAnswer, SessionAnswerQuestion},
+    methods::{JobList, SessionAnswer, SessionAnswerQuestion, SessionAttach},
     Client, ErrorCode, IdleWake, InputAnswer, InputRequestId, JobListParams, JobState, JobSummary,
-    QuestionAnswer, Resolution, SessionAnswerParams, SessionAnswerQuestionParams, SessionEvent,
-    SessionId, SessionSetup,
+    QuestionAnswer, Resolution, SessionAnswerParams, SessionAnswerQuestionParams,
+    SessionAttachParams, SessionEvent, SessionId, SessionSetup,
 };
 use serde_json::{json, Value};
 
 use super::{bash, call, elsewhere, stdio_server, stopped, McpClient, Sandbox, BLOCKED, DEADLINE};
-use crate::sessions::{Follower, REPLY};
+use crate::sessions::{settled_job, Follower, REPLY};
 
 /// A `tool-call` fixture prompt that calls the native `sessions` tool with
 /// `arguments`.
@@ -601,6 +601,35 @@ fn boundary_inputs(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
         .collect()
 }
 
+/// The session notifications `session` saved as boundary inputs, in order.
+fn session_notifications(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
+    boundary_inputs(sandbox, session)
+        .into_iter()
+        .filter(|text| text.lines().next() == Some("[session notification]"))
+        .collect()
+}
+
+/// The session `agent`'s turn started through the native tool, once that
+/// turn ended while the started session's turn still runs.
+async fn started_while_idle(sandbox: &Sandbox, client: &Client, agent: &SessionId) -> SessionId {
+    let agent_job = job_of(client, agent).await.id;
+    sandbox
+        .poll_until("the agent's turn to end", async || {
+            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let agent_ended = jobs
+                .jobs
+                .iter()
+                .any(|job| job.id == agent_job && job.state == JobState::Completed);
+            let child = jobs
+                .jobs
+                .into_iter()
+                .find(|job| job.parent.as_ref() == Some(&agent_job))?;
+            let child_runs = child.state == JobState::Running;
+            (agent_ended && child_runs).then_some(child.session?)
+        })
+        .await
+}
+
 // Covers: an agent in a daemon session that no client follows, and whose
 // client asked for daemon turns, starts a session elsewhere and ends its own
 // turn; once the started session's turn ends, the daemon wakes the agent with
@@ -627,37 +656,167 @@ async fn a_started_sessions_end_wakes_its_idle_starter() {
     let start = native(json!({"action": "new", "workspace": workspace, "prompt": bash(BLOCKED)}));
 
     sandbox.prompt_tool_call(&client, &agent, &start).await;
-    let agent_job = job_of(&client, &agent).await.id;
-    // The agent's turn ended while the session it started still runs.
-    let child = sandbox
-        .poll_until("the agent's turn to end", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
-            let agent_ended = jobs
-                .jobs
-                .iter()
-                .any(|job| job.id == agent_job && job.state == JobState::Completed);
-            let child = jobs
-                .jobs
-                .into_iter()
-                .find(|job| job.parent.as_ref() == Some(&agent_job))?;
-            agent_ended.then_some(child.session?)
-        })
-        .await;
+    let child = started_while_idle(&sandbox, &client, &agent).await;
     std::fs::write(workspace.join("go"), "").unwrap();
     let child_answer = answer(&host, &child).await;
     // Settled again: the turn the daemon started took the notice. The
     // fixture answers a turn with no prompt with its last tool result, so
     // the turn's own answer says nothing here.
     stopped(&host, &agent).await;
-    let notices: Vec<String> = boundary_inputs(&sandbox, &agent)
-        .into_iter()
-        .filter(|text| text.lines().next() == Some("[session notification]"))
-        .collect();
+    let notices = session_notifications(&sandbox, &agent);
     let names = |text: &String| (text.contains(child.as_str()), text.contains(&child_answer));
 
     assert_eq!(
         notices.iter().map(names).collect::<Vec<_>>(),
         vec![(true, true)],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// A session setup that takes the daemon's turns, as rho-ui and the TUI
+/// open and reopen their sessions.
+fn taking_turns() -> SessionSetup {
+    SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    }
+}
+
+/// Runs `rho daemon restart`, and connects to the restarted daemon.
+async fn restart(sandbox: &Sandbox) -> Client {
+    let restarted = sandbox
+        .rho("tool-call")
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    assert!(
+        restarted.success(),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+    sandbox.connect().await
+}
+
+/// Attaches `client` to `session` with [`taking_turns`], which reopens it
+/// that way.
+async fn attach_taking_turns(sandbox: &Sandbox, client: &Client, session: &SessionId) {
+    client
+        .request::<SessionAttach>(&SessionAttachParams {
+            session: session.clone(),
+            after: None,
+            environment: sandbox.client_environment(),
+            setup: taking_turns(),
+        })
+        .await
+        .unwrap();
+}
+
+/// The session notifications `agent` took, once it took one and its turns
+/// settled.
+async fn notified(sandbox: &Sandbox, client: &Client, agent: &SessionId) -> Vec<String> {
+    sandbox
+        .poll_until("the agent to take a notification", async || {
+            (!session_notifications(sandbox, agent).is_empty()).then_some(())
+        })
+        .await;
+    settled_job(sandbox, client, agent).await;
+    session_notifications(sandbox, agent)
+}
+
+// Covers: `rho daemon restart` interrupts the turn an idle agent started in
+// another session through the native tool, a session that takes no daemon
+// turns, so nothing continues it. The agent is still owed the notice of that
+// turn's end: once a client that takes the daemon's turns attaches to the
+// agent again, the restarted daemon wakes it with one notification naming
+// the interrupted session, so the agent can prompt it again rather than wait
+// on it for good.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_tells_the_idle_starter_of_the_turn_it_interrupted() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let workspace = elsewhere(&sandbox);
+    let client = sandbox.start_daemon("tool-call").await;
+    let agent = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let start = native(json!({"action": "new", "workspace": workspace, "prompt": bash(BLOCKED)}));
+    sandbox.prompt_tool_call(&client, &agent, &start).await;
+    let child = started_while_idle(&sandbox, &client, &agent).await;
+
+    let client = restart(&sandbox).await;
+    attach_taking_turns(&sandbox, &client, &agent).await;
+    let notices = notified(&sandbox, &client, &agent).await;
+    let child_state = job_of(&client, &child).await.state;
+
+    assert_eq!(
+        (
+            child_state,
+            notices
+                .iter()
+                .map(|text| text.contains(child.as_str()))
+                .collect::<Vec<_>>(),
+        ),
+        (JobState::Interrupted, vec![true]),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an idle agent prompts, through the native tool, a session that
+// takes the daemon's turns, and a restart interrupts that turn. The
+// session's client attaches first, so its turn continues and ends while
+// the agent is not loaded to hear. The agent, once its client attaches,
+// is woken with exactly one notification, of the continued turn's real end
+// rather than of the interruption.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starter_loaded_after_the_continued_turn_ended_hears_its_end_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let agent = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let worker = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let prompt = native(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}));
+    sandbox.prompt_tool_call(&client, &agent, &prompt).await;
+    let (agent_job, worker_job) = (
+        job_of(&client, &agent).await.id,
+        job_of(&client, &worker).await.id,
+    );
+    sandbox
+        .poll_until("the agent idle while the worker runs", async || {
+            let jobs = client
+                .request::<JobList>(&JobListParams {})
+                .await
+                .unwrap()
+                .jobs;
+            let state = |id| jobs.iter().find(|job| job.id == id).map(|job| job.state);
+            (state(agent_job.clone()) == Some(JobState::Completed)
+                && state(worker_job.clone()) == Some(JobState::Running))
+            .then_some(())
+        })
+        .await;
+
+    let client = restart(&sandbox).await;
+    attach_taking_turns(&sandbox, &client, &worker).await;
+    let worker_state = settled_job(&sandbox, &client, &worker).await.state;
+    attach_taking_turns(&sandbox, &client, &agent).await;
+    let notices = notified(&sandbox, &client, &agent).await;
+
+    assert_eq!(
+        (
+            worker_state,
+            notices
+                .iter()
+                .map(|text| (text.contains(worker.as_str()), text.contains(REPLY)))
+                .collect::<Vec<_>>(),
+        ),
+        (JobState::Completed, vec![(true, true)]),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

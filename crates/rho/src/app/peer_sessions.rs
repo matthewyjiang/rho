@@ -19,7 +19,10 @@
 //! only of its end. A question is told as it opens, and its notice waits
 //! until a turn takes it, though the question may close first. Nothing here
 //! is saved: a daemon restart forgets notices not yet delivered and the
-//! turns that owed one.
+//! turns that owed one. The daemon records whom a turn owes, so a turn the
+//! daemon's end interrupted still tells its starter after a restart
+//! ([`PeerInbox::tell_ended`]), and a turn that continues it owes the same
+//! starter ([`PeerInbox::expect`]).
 
 use std::{
     collections::HashSet,
@@ -182,11 +185,18 @@ impl PeerInbox {
         if !state.registered.remove(&(session.to_owned(), key.clone())) {
             return None;
         }
-        state.owed += 1;
-        Some(Expectation {
+        drop(state);
+        Some(self.expect(session))
+    }
+
+    /// What session `session`'s turn owes this inbox, for a turn that
+    /// continues one that owed it, which a restart interrupted.
+    pub(crate) fn expect(&self, session: &str) -> Expectation {
+        self.state().owed += 1;
+        Expectation {
             inbox: self.clone(),
             session: session.to_owned(),
-        })
+        }
     }
 
     /// Whether a prompt naming `key` may claim a registration: only a key
@@ -256,6 +266,17 @@ impl PeerInbox {
         self.shared.arrived.notify_waiters();
     }
 
+    /// Tells this inbox that session `session`'s turn ended as `end`: one
+    /// an [`Expectation`] stands for, or one an earlier daemon ran, which
+    /// that daemon never told this inbox of.
+    pub(crate) fn tell_ended(&self, session: &str, name: Option<String>, end: PeerTurnEnd) {
+        self.queue(PeerNotice {
+            session: session.to_owned(),
+            name,
+            event: PeerEvent::TurnEnded(end),
+        });
+    }
+
     /// Queues `notice`, replacing the one of its session that waits.
     fn queue(&self, notice: PeerNotice) {
         {
@@ -312,11 +333,7 @@ impl Expectation {
     /// Tells the starter that the turn ended as `end`. Queued before the
     /// turn stops owing it, so [`PeerInbox::outstanding`] holds throughout.
     pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd) {
-        self.inbox.queue(PeerNotice {
-            session: self.session.clone(),
-            name,
-            event: PeerEvent::TurnEnded(end),
-        });
+        self.inbox.tell_ended(&self.session, name, end);
     }
 }
 
