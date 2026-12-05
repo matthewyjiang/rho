@@ -151,6 +151,8 @@ mod t3_wake;
 #[cfg(test)]
 mod test_events;
 #[cfg(test)]
+mod test_push;
+#[cfg(test)]
 mod test_sessions;
 mod tool_output;
 mod tool_sources;

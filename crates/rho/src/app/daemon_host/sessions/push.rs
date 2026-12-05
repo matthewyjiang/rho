@@ -1,7 +1,8 @@
 //! The sessions' side of push notifications (`app/push`): a change of a
-//! loaded session's input requests that starts a waiting spell, as the
-//! feed decides it, schedules the spell's push, which does nothing while
-//! push is off.
+//! loaded session's input requests, or a question a session held coming
+//! back to the person (`held_questions.rs`), that starts a waiting spell,
+//! as the feed decides it, schedules the spell's push, which does nothing
+//! while push is off.
 
 use std::{sync::Arc, time::Duration};
 
@@ -62,22 +63,21 @@ impl super::LoadedSession {
     /// is off it does nothing beyond the feed's own check of its requests.
     pub(super) fn publish_inputs(self: &Arc<Self>, events: Vec<rho_protocol::SessionEvent>) {
         if let Some(started) = self.feed.publish_inputs(events) {
-            self.schedule_push(&started);
+            self.schedule_push(started);
         }
     }
 
-    /// Schedules the push of the spell `started` began: after the grace
-    /// period it goes if push is still on and the request still waits on the
-    /// person. Builds nothing while push is off.
-    pub(super) fn schedule_push(self: &Arc<Self>, started: &rho_protocol::InputRequest) {
+    /// Schedules the push of spell `started`: after the grace period it goes
+    /// if push is still on, the spell is still under way and its request
+    /// still waits on the person. Builds nothing while push is off.
+    pub(super) fn schedule_push(self: &Arc<Self>, started: super::feed::Spell) {
         let Some(session_push) = self.push.get() else {
             return;
         };
         if !session_push.push.is_on() {
             return;
         }
-        let due = due_for(&self.wire_id(), started);
-        let request = due.request;
+        let due = due_for(&self.wire_id(), &started.request);
         let (waiting, titled) = (Arc::downgrade(self), Arc::downgrade(self));
         // Read as the spell starts, so a change applies to the next one; a
         // config that does not load keeps the default.
@@ -100,7 +100,7 @@ impl super::LoadedSession {
             move || {
                 waiting
                     .upgrade()
-                    .is_some_and(|session| session.feed.waits_on_person(request))
+                    .is_some_and(|session| session.feed.spell_waits(&started))
             },
             move || titled.upgrade().and_then(|session| session.feed.name()),
         );

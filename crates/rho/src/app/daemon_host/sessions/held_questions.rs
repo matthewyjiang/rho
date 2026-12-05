@@ -49,15 +49,20 @@ pub(super) enum Kept {
 impl LoadedSession {
     /// Moves each of `requests`, questions of this session still open and
     /// held by `from`, a session, or the person, to `to`, either, keeping
-    /// the move as `kept` says. Returns the questions it moved.
+    /// the move as `kept` says. Returns the questions it moved. A question
+    /// given back to the person is pushed as one that opened theirs is: the
+    /// first starts a waiting spell when none is under way (see `push`).
     pub(super) fn give_held(
-        &self,
+        self: &Arc<Self>,
         requests: &[wire::InputRequestId],
         from: Option<&wire::SessionId>,
         to: Option<&wire::SessionId>,
         kept: Kept,
     ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
-        let moved = self.feed.move_held(requests, from, to);
+        let (moved, started) = self.feed.move_held(requests, from, to);
+        if let Some(started) = started {
+            self.schedule_push(started);
+        }
         match kept {
             Kept::Saved(held_by) => {
                 let inputs = self

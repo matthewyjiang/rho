@@ -5,17 +5,19 @@
 //! A session is in a waiting spell while any request it has open waits on
 //! the person ([`wire::InputRequest::for_person`]): not one a session holds
 //! (`held_by`). The spell starts when the first such request opens, the
-//! moment the `input_requested` hook fires, and ends once none is left.
-//! The feed,
+//! moment the `input_requested` hook fires, or when a question a session
+//! held comes back to the person as the holder's turn ends unanswered or
+//! the holder goes, and ends once none is left. The feed,
 //! which keeps the session's open requests, decides each change under its
 //! own lock from the requests open before and after, and names the request
 //! that started the spell, so nothing here can drift from it, as while push
 //! is off. Only once push is on does [`due_for`] make it a push.
 //!
-//! The push waits out the grace period first and goes only if the request
-//! that started the spell is still open and the person's: answered
-//! meanwhile, as at the desk, it never goes. A request opened later in the
-//! same spell sends nothing.
+//! The push waits out the grace period first and goes only if the spell is
+//! still the one under way and the request that started it is still open
+//! and the person's: answered meanwhile, as at the desk, it never goes, and
+//! a later spell, even on the same request, sends its own push instead. A
+//! request opened later in the same spell sends nothing.
 
 use std::time::Duration;
 
@@ -28,8 +30,8 @@ use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
 // on the device (M7).
 pub(crate) const DEFAULT_GRACE: Duration = Duration::from_secs(10);
 
-/// A push that is due once its grace period passes, if its request still
-/// waits on the person then.
+/// A push that is due once its grace period passes, if its spell is still
+/// under way and its request still waits on the person then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Due {
     pub(crate) session: SessionId,

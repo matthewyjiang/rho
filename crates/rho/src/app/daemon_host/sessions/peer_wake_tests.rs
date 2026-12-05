@@ -557,6 +557,62 @@ async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_per
     );
 }
 
+// Covers: a question a session held comes back to the person when the
+// holder's turn ends unanswered, and that starts a waiting spell as a
+// question that opened theirs does: nothing while the session held it, and
+// a push only once the grace period has passed. Which moves start a spell
+// is the feed's (`feed_spells_tests.rs`). A miss leaves the
+// person unaware of a question that now waits only on them.
+// Owner: daemon question holders -> push.
+#[tokio::test]
+async fn a_held_question_that_comes_back_to_the_person_pushes_after_the_grace() {
+    use std::time::Duration;
+
+    use crate::app::push::Push;
+
+    let fixture = Fixture::unwatched().await;
+    let push = Arc::new(Push::default());
+    let recording = super::super::test_push::recording();
+    push.set(Some(Arc::clone(&recording) as _));
+    let grace = Duration::from_millis(300);
+    let child = fixture.session().await;
+    child.link_push(
+        Arc::clone(&push),
+        Arc::new(super::super::test_push::OneDevice),
+        grace,
+    );
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let (control, _answers) = mpsc::unbounded_channel();
+    child.change_inputs(|inputs| {
+        inputs.note(Asker::Turn, &control, &question("pick"), SystemTime::now());
+    });
+    // Held by the starter, which may answer it: no spell, so no push.
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    assert_eq!(listed_holders(&child), vec![(Some(starter_id), false)]);
+    fixture.inbox().take();
+    let returned_at = tokio::time::Instant::now();
+    fixture
+        .starter
+        .pass_on_held(/*note*/ None, /*starter*/ None);
+    assert_eq!(listed_holders(&child), vec![(None, true)]);
+
+    timeout(TEST_BUDGET, recording.notify.notified())
+        .await
+        .expect("the returned question is pushed");
+    assert!(
+        returned_at.elapsed() >= grace,
+        "pushed before the grace period"
+    );
+    // How many a spell sends is the feed's (`feed_spells_tests.rs`); this
+    // checks the returned question's push is the question's.
+    let sent = recording.sent.lock().unwrap().clone();
+    let body = sent.first().expect("the push the notice woke for");
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["aps"]["category"], "rho.question");
+}
+
 // Covers: a question whose notice still waits in its holder's inbox, which
 // no turn of the holder took, stays with the holder as a turn of it ends;
 // once a turn took the notice, the question moves on, here to the person.
