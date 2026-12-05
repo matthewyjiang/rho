@@ -16,8 +16,9 @@ use std::{
 
 use rho_protocol::{
     Caller, ConnectionId, DeviceListParams, DeviceListResponse, DevicePairParams,
-    DevicePairResponse, DeviceRevokeParams, DeviceRevokeResponse, DeviceService, ErrorCode,
-    RpcError,
+    DevicePairResponse, DevicePushRegisterParams, DevicePushRegisterResponse,
+    DevicePushUnregisterParams, DevicePushUnregisterResponse, DeviceRevokeParams,
+    DeviceRevokeResponse, DeviceService, ErrorCode, RpcError,
 };
 
 use super::{
@@ -27,7 +28,7 @@ use super::{
 };
 use crate::app::daemon_http::{
     device_pair::{self, PairRefused},
-    devices,
+    devices::{self, PushRefused},
     pairing_codes::DeviceName,
 };
 
@@ -112,6 +113,66 @@ impl DeviceService for Devices {
         Ok(DeviceRevokeResponse::new(revoked))
     }
 
+    async fn push_register(
+        &self,
+        caller: Caller,
+        params: DevicePushRegisterParams,
+    ) -> Result<DevicePushRegisterResponse, RpcError> {
+        let device = own_device(&caller, "register for push")?;
+        let DevicePushRegisterParams {
+            token,
+            push_environment: environment,
+            key,
+            ..
+        } = params;
+        let registering = device.clone();
+        let moved = off_workers(move || {
+            open_store()?;
+            devices::register_push(&registering, token, environment, key).map_err(|refused| {
+                match refused {
+                    PushRefused::Invalid(why) => RpcError::new(ErrorCode::InvalidParams, why),
+                    // Revoked while it registered: it is no bridge device now.
+                    refused @ PushRefused::NotPaired(_) => {
+                        RpcError::new(ErrorCode::NotABridgeDevice, refused.to_string())
+                    }
+                    PushRefused::Failed(error) => store_error(error),
+                }
+            })
+        })
+        .await?;
+        let moved = log_failure(&caller, "register a device for push", moved)?;
+        tracing::info!(
+            connection = ?caller.connection,
+            device = %device,
+            ?environment,
+            moved_from = ?moved,
+            "registered a device for push"
+        );
+        Ok(DevicePushRegisterResponse::new(device, moved))
+    }
+
+    async fn push_unregister(
+        &self,
+        caller: Caller,
+        _: DevicePushUnregisterParams,
+    ) -> Result<DevicePushUnregisterResponse, RpcError> {
+        let device = own_device(&caller, "unregister from push")?;
+        let unregistering = device.clone();
+        let removed = off_workers(move || {
+            open_store()?;
+            devices::unregister_push(&unregistering).map_err(store_error)
+        })
+        .await?;
+        let removed = log_failure(&caller, "unregister a device from push", removed)?;
+        tracing::info!(
+            connection = ?caller.connection,
+            device = %device,
+            unregistered = removed,
+            "unregistered a device from push"
+        );
+        Ok(DevicePushUnregisterResponse::new(removed))
+    }
+
     async fn pair(
         &self,
         caller: Caller,
@@ -139,6 +200,23 @@ impl DeviceService for Devices {
         }
         answer
     }
+}
+
+/// The caller's own bridge device, which a push registration is always
+/// for, or [`ErrorCode::NotABridgeDevice`] on a connection the bridge did
+/// not open, logged as a refusal to `what`.
+fn own_device(caller: &Caller, what: &str) -> Result<String, RpcError> {
+    caller.bridge_device().map(str::to_owned).ok_or_else(|| {
+        tracing::warn!(
+            connection = ?caller.connection,
+            client = ?caller.client.name,
+            "refused to {what}: the connection did not come through the bridge"
+        );
+        RpcError::new(
+            ErrorCode::NotABridgeDevice,
+            format!("only a device connected through the bridge with its own token may {what}"),
+        )
+    })
 }
 
 /// Logs that `caller` asked for `what`.

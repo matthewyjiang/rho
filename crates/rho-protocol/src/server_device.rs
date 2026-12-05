@@ -67,6 +67,29 @@ pub trait DeviceService: Send + Sync {
         let _ = (caller, params);
         unsupported(DEVICE_REVOKE)
     }
+
+    /// Answers `rho/device/push/register`: registers the caller's own
+    /// device ([`Caller::bridge_device`]) for push notifications, refusing
+    /// a caller without one with [`ErrorCode::NotABridgeDevice`].
+    fn push_register(
+        &self,
+        caller: Caller,
+        params: DevicePushRegisterParams,
+    ) -> impl Future<Output = Result<DevicePushRegisterResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_PUSH_REGISTER)
+    }
+
+    /// Answers `rho/device/push/unregister`: stops push notifications to
+    /// the caller's own device, as [`Self::push_register`] finds it.
+    fn push_unregister(
+        &self,
+        caller: Caller,
+        params: DevicePushUnregisterParams,
+    ) -> impl Future<Output = Result<DevicePushUnregisterResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_PUSH_UNREGISTER)
+    }
 }
 
 /// A `rho/device/*` call whose params decoded.
@@ -74,6 +97,8 @@ pub(crate) enum DeviceCall {
     Pair(DevicePairParams),
     List(DeviceListParams),
     Revoke(DeviceRevokeParams),
+    PushRegister(DevicePushRegisterParams),
+    PushUnregister(DevicePushUnregisterParams),
 }
 
 impl DeviceCall {
@@ -87,6 +112,12 @@ impl DeviceCall {
             DEVICE_PAIR => decode_params::<DevicePair>(params).map(Self::Pair),
             DEVICE_LIST => decode_params::<DeviceList>(params).map(Self::List),
             DEVICE_REVOKE => decode_params::<DeviceRevoke>(params).map(Self::Revoke),
+            DEVICE_PUSH_REGISTER => {
+                decode_params::<DevicePushRegister>(params).map(Self::PushRegister)
+            }
+            DEVICE_PUSH_UNREGISTER => {
+                decode_params::<DevicePushUnregister>(params).map(Self::PushUnregister)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -106,6 +137,12 @@ impl DeviceCall {
             Self::List(params) => call.answer::<DeviceList>(devices.list(caller, params).await),
             Self::Revoke(params) => {
                 call.answer::<DeviceRevoke>(devices.revoke(caller, params).await)
+            }
+            Self::PushRegister(params) => {
+                call.answer::<DevicePushRegister>(devices.push_register(caller, params).await)
+            }
+            Self::PushUnregister(params) => {
+                call.answer::<DevicePushUnregister>(devices.push_unregister(caller, params).await)
             }
         }
     }

@@ -23,7 +23,7 @@ fn the_list_shows_each_tokens_record() {
     tokens.rotate_at("desk", 1_700_000_000).unwrap();
     let connected = BTreeSet::from(["phone".to_owned()]);
     assert_eq!(
-        devices(&tokens, &connected),
+        devices(&tokens, Default::default(), &connected),
         [
             Device::new("desk").with_times(Some(1_700_000_000), None),
             Device::new("old-laptop"),

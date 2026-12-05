@@ -10,10 +10,11 @@ use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     frame_channel,
-    methods::{DeviceList, DevicePair, DeviceRevoke},
+    methods::{DeviceList, DevicePair, DevicePushRegister, DevicePushUnregister, DeviceRevoke},
     AnyPairing, Client, ClientHello, ClientInfo, CodePairing, DaemonFeature, DeviceListParams,
-    DevicePairParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse,
-    PAIRING_CODE_TTL_SECS,
+    DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
+    DevicePushUnregisterParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse,
+    PushEnvironment, PAIRING_CODE_TTL_SECS,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -204,31 +205,10 @@ async fn connect_over_bridge(
 // Owner: daemon device pairing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_device_redeems_its_code_on_the_bridge() {
-    let sandbox = Sandbox::new();
-    let address = format!("127.0.0.1:{}", free_port());
-    install_bridge_record(&sandbox, &format!("ws://{address}/ws"), &address);
-    let client = sandbox.start_daemon("fixed").await;
-    let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
-    bridge
-        .args(["daemon", "serve", "--http", &address])
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut bridge = bridge.spawn().unwrap();
-    let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
-    tokio::time::timeout(DEADLINE, stderr.next_line())
-        .await
-        .expect("the bridge says where it listens")
-        .unwrap();
-
-    let paired = client
-        .request::<DevicePair>(&DevicePairParams::unnamed())
-        .await
-        .unwrap();
-    let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
-        panic!("a v2 pairing string, not {:?}", paired.pairing);
-    };
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let bridge = Bridge::start().await;
+    let (sandbox, client, address) = (&bridge.sandbox, &bridge.client, bridge.address.as_str());
+    let pairing = bridge.pair().await;
+    let http = &bridge.http;
     let redeem = |pairing: &CodePairing| {
         http.post(pairing.redeem_url())
             .json(&PairRequest::new(&pairing.code, "Test Phone").with_platform("ios"))
@@ -261,7 +241,7 @@ async fn a_new_device_redeems_its_code_on_the_bridge() {
         [426, 403]
     );
 
-    let (phone, phone_closed) = connect_over_bridge(&address, &token.token, "rho-ui").await;
+    let (phone, phone_closed) = connect_over_bridge(address, &token.token, "rho-ui").await;
     // The bridge records the device seen as its first token check runs,
     // beside the relay, so the list may be asked before that write lands.
     let listed = sandbox
@@ -313,4 +293,187 @@ async fn a_new_device_redeems_its_code_on_the_bridge() {
         .await
         .unwrap();
     assert_eq!(after.devices, []);
+}
+
+/// A daemon and a real `rho daemon serve --http` in a sandbox whose bridge
+/// setup recorded where devices reach it, with a frontend connected to the
+/// daemon directly, as over ssh.
+struct Bridge {
+    sandbox: Sandbox,
+    client: Client,
+    address: String,
+    http: reqwest::Client,
+    _bridge: tokio::process::Child,
+}
+
+impl Bridge {
+    async fn start() -> Self {
+        let sandbox = Sandbox::new();
+        let address = format!("127.0.0.1:{}", free_port());
+        install_bridge_record(&sandbox, &format!("ws://{address}/ws"), &address);
+        let client = sandbox.start_daemon("fixed").await;
+        let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
+        bridge
+            .args(["daemon", "serve", "--http", &address])
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut bridge = bridge.spawn().unwrap();
+        let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
+        tokio::time::timeout(DEADLINE, stderr.next_line())
+            .await
+            .expect("the bridge says where it listens")
+            .unwrap();
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = stderr.next_line().await {
+                eprintln!("bridge: {line}");
+            }
+        });
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Self {
+            sandbox,
+            client,
+            address,
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            _bridge: bridge,
+        }
+    }
+
+    /// A fresh pairing from the directly connected frontend.
+    async fn pair(&self) -> CodePairing {
+        let paired = self
+            .client
+            .request::<DevicePair>(&DevicePairParams::unnamed())
+            .await
+            .unwrap();
+        let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
+            panic!("a v2 pairing string, not {:?}", paired.pairing);
+        };
+        pairing
+    }
+
+    /// A device named `name` paired and connected through the bridge.
+    async fn device(&self, name: &str) -> (Client, String) {
+        let pairing = self.pair().await;
+        let token: PairResponse = self
+            .http
+            .post(pairing.redeem_url())
+            .json(&PairRequest::new(&pairing.code, name))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let (client, _) = connect_over_bridge(&self.address, &token.token, "").await;
+        (client, token.name)
+    }
+}
+
+// Covers: a device registers for push only as itself, through the bridge,
+// before push is set up, which the hello does not name yet:
+// a direct connection, over ssh or local, is refused with
+// `NotABridgeDevice`; a bad key, and a token that would change a sender's
+// URL path, are refused; the list shows the
+// registration; a push token another device registered moves to the
+// registering one; unregistering clears it, and so does revoking the
+// device.
+// Owner: daemon device push registration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_registers_itself_for_push() {
+    let bridge = Bridge::start().await;
+    // Registering is served before push is set up; nothing is sent until.
+    assert!(!bridge
+        .client
+        .daemon_features()
+        .contains(&DaemonFeature::Push));
+    let (phone, phone_name) = bridge.device("Phone").await;
+    let (tablet, tablet_name) = bridge.device("Tablet").await;
+    let key = "QxDul9iMwfCIpVdsd6sM9cOseX89lROcbIS1QpxZZio";
+    let register = |token: &str, key: &str| {
+        DevicePushRegisterParams::new(token, PushEnvironment::Sandbox, key)
+    };
+
+    let direct = bridge
+        .client
+        .request::<DevicePushRegister>(&register("apns-1", key))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    let bad_key = phone
+        .request::<DevicePushRegister>(&register("apns-1", "short"))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    // A sender puts the token in APNs's URL path.
+    let path_token = phone
+        .request::<DevicePushRegister>(&register("../other?x", key))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    assert_eq!(
+        [direct.code, bad_key.code, path_token.code],
+        [
+            ErrorCode::NotABridgeDevice.code(),
+            ErrorCode::InvalidParams.code(),
+            ErrorCode::InvalidParams.code()
+        ]
+    );
+
+    let first = phone
+        .request::<DevicePushRegister>(&register("apns-1", key))
+        .await
+        .unwrap();
+    assert_eq!(first, DevicePushRegisterResponse::new(&phone_name, None));
+    let moved = tablet
+        .request::<DevicePushRegister>(&register("apns-1", key))
+        .await
+        .unwrap();
+    assert_eq!(
+        moved,
+        DevicePushRegisterResponse::new(&tablet_name, Some(phone_name.clone()))
+    );
+    let pushes =
+        |listed: rho_protocol::DeviceListResponse| -> Vec<(String, Option<PushEnvironment>)> {
+            listed
+                .devices
+                .into_iter()
+                .map(|device| (device.name, device.push))
+                .collect()
+        };
+    let list = async || {
+        bridge
+            .client
+            .request::<DeviceList>(&DeviceListParams::default())
+            .await
+    };
+    assert_eq!(
+        pushes(list().await.unwrap()),
+        [
+            (phone_name.clone(), None),
+            (tablet_name.clone(), Some(PushEnvironment::Sandbox)),
+        ]
+    );
+
+    let unregistered = tablet
+        .request::<DevicePushUnregister>(&DevicePushUnregisterParams::default())
+        .await
+        .unwrap();
+    let again = tablet
+        .request::<DevicePushUnregister>(&DevicePushUnregisterParams::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        [unregistered.unregistered, again.unregistered],
+        [true, false]
+    );
+    phone
+        .request::<DevicePushRegister>(&register("apns-2", key))
+        .await
+        .unwrap();
+    bridge
+        .client
+        .request::<DeviceRevoke>(&DeviceRevokeParams::new(&phone_name))
+        .await
+        .unwrap();
+    assert_eq!(pushes(list().await.unwrap()), [(tablet_name, None)]);
 }

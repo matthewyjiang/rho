@@ -10,6 +10,15 @@
 //! unpairs one. Tokens have no scopes, so any device may revoke any other,
 //! its own included.
 //!
+//! [`DEVICE_PUSH_REGISTER`] registers the caller's own device for push
+//! notifications, and [`DEVICE_PUSH_UNREGISTER`] stops them. A client
+//! calls them only once the daemon names [`super::DaemonFeature::Push`],
+//! when push is set up on its machine: a daemon from before push names
+//! [`super::DaemonFeature::Devices`] but not these. The device is always
+//! the one whose bridge token opened the connection
+//! ([`crate::Caller::bridge_device`]); on a connection the bridge did not
+//! open they answer [`crate::ErrorCode::NotABridgeDevice`].
+//!
 //! A daemon that serves these names [`super::DaemonFeature::Devices`].
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], as a pairing hands out a credential
@@ -136,6 +145,10 @@ pub struct Device {
     /// Absent until it first does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
+    /// The device is registered for push notifications
+    /// ([`DEVICE_PUSH_REGISTER`]), in this environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<PushEnvironment>,
     /// The device has a connection to the daemon open through the bridge
     /// right now.
     pub connected: bool,
@@ -150,8 +163,14 @@ impl Device {
             platform: None,
             paired_at: None,
             last_seen: None,
+            push: None,
             connected: false,
         }
+    }
+
+    /// The device, registered for push in `push`, if registered.
+    pub fn with_push(self, push: Option<PushEnvironment>) -> Self {
+        Self { push, ..self }
     }
 
     /// The device, which said it runs `platform`.
@@ -204,5 +223,114 @@ impl DeviceRevokeResponse {
     /// Whether a device was `revoked`.
     pub fn new(revoked: bool) -> Self {
         Self { revoked }
+    }
+}
+
+/// Register the caller's own device for push notifications.
+pub const DEVICE_PUSH_REGISTER: &str = "rho/device/push/register";
+
+/// Stop push notifications to the caller's own device.
+pub const DEVICE_PUSH_UNREGISTER: &str = "rho/device/push/unregister";
+
+/// Which push service environment a token belongs to: Apple's sandbox for
+/// development builds, production for TestFlight and the App Store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PushEnvironment {
+    Sandbox,
+    Production,
+    /// A value a newer client sends that this crate does not know; the
+    /// daemon refuses it as [`crate::ErrorCode::InvalidParams`].
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`DEVICE_PUSH_REGISTER`]. The device registered is always the
+/// caller's own ([`crate::Caller::bridge_device`]), never one these name.
+/// `Debug` leaves the token out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushRegisterParams {
+    /// The push service's token for the device, as the platform gives it
+    /// (APNs: the device token's hex): at most 512 ASCII letters, digits,
+    /// `-` or `_`.
+    pub token: String,
+    /// Which of the push service's environments `token` is for. Not named
+    /// `environment`, which every request that carries one holds the
+    /// client's environment variables in, and the bridge fills.
+    pub push_environment: PushEnvironment,
+    /// The device's X25519 public key, 32 bytes, unpadded base64url, which
+    /// notifications' content is sealed to ([`crate::PushContent`]). The
+    /// device keeps the private key.
+    pub key: String,
+}
+
+impl DevicePushRegisterParams {
+    /// Registering push `token` in `push_environment`, sealed to `key`.
+    pub fn new(
+        token: impl Into<String>,
+        push_environment: PushEnvironment,
+        key: impl Into<String>,
+    ) -> Self {
+        Self {
+            token: token.into(),
+            push_environment,
+            key: key.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for DevicePushRegisterParams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DevicePushRegisterParams")
+            .field("token", &"..")
+            .field("push_environment", &self.push_environment)
+            .field("key", &self.key)
+            .finish()
+    }
+}
+
+/// Result of [`DEVICE_PUSH_REGISTER`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushRegisterResponse {
+    /// The caller's device, which the registration is now on.
+    pub device: String,
+    /// Another device whose registration held the same push token, which
+    /// moved to this one: a push token reaches one device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
+}
+
+impl DevicePushRegisterResponse {
+    /// Registered on `device`, the token moved from `moved_from` if any.
+    pub fn new(device: impl Into<String>, moved_from: Option<String>) -> Self {
+        Self {
+            device: device.into(),
+            moved_from,
+        }
+    }
+}
+
+/// Params of [`DEVICE_PUSH_UNREGISTER`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushUnregisterParams {}
+
+/// Result of [`DEVICE_PUSH_UNREGISTER`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushUnregisterResponse {
+    /// The device had a registration, now gone. `false` when it had none,
+    /// which is no error.
+    pub unregistered: bool,
+}
+
+impl DevicePushUnregisterResponse {
+    /// Whether a registration was removed.
+    pub fn new(unregistered: bool) -> Self {
+        Self { unregistered }
     }
 }

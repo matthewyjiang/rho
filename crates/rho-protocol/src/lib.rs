@@ -106,6 +106,7 @@ mod login_relay;
 pub mod methods;
 mod pairing;
 mod pairing_redeem;
+mod push_payload;
 mod root_methods;
 pub mod schema;
 mod server;
@@ -161,6 +162,12 @@ pub use pairing::{
     PairingCode, PairingCodeError, PairingError,
 };
 pub use pairing_redeem::{PairRequest, PairResponse};
+pub use push_payload::{
+    check_push_key, AskFingerprint, PushContent, PushKeyError, SealedPush, PUSH_CONTENT_MAX_BYTES,
+    PUSH_CONTENT_VERSION, PUSH_INFO,
+};
+#[cfg(feature = "push-seal")]
+pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
 pub use root_methods::*;
 pub use server::Service;
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};

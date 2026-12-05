@@ -541,6 +541,8 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 (DEVICE_LIST, None, CAPABILITY_REQUIRED),
                 (DEVICE_PAIR, None, CAPABILITY_REQUIRED),
+                (DEVICE_PUSH_REGISTER, None, CAPABILITY_REQUIRED),
+                (DEVICE_PUSH_UNREGISTER, None, CAPABILITY_REQUIRED),
                 (DEVICE_REVOKE, None, CAPABILITY_REQUIRED),
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),

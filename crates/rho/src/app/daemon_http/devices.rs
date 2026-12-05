@@ -1,31 +1,46 @@
-//! The devices paired with the bridge, as `rho/device/list` and
-//! `rho/device/revoke` see them: one per daemon HTTP token
-//! ([`DaemonTokenSet`]), in the credential store rho opened.
+//! The devices paired with the bridge, as `rho/device/list`,
+//! `rho/device/revoke` and `rho/device/push/*` see them: one per daemon
+//! HTTP token ([`DaemonTokenSet`]), with its push registration
+//! ([`PushRegistrations`]), in the credential store rho opened.
 
 use std::collections::BTreeSet;
 
-use rho_protocol::Device;
+use rho_protocol::{check_push_key, Device, PushEnvironment};
 
-use super::tokens::DaemonTokenSet;
-use crate::app::mcp_server::token_store;
+use super::{
+    push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
+    tokens::{unix_now, DaemonTokenSet},
+};
+use crate::{app::mcp_server::token_store, credential_store::UntrackedCredentialStore};
 
 /// Every paired device, by name, `connected` naming those with a
 /// connection open through the bridge now.
 pub(crate) fn list(connected: &BTreeSet<String>) -> anyhow::Result<Vec<Device>> {
-    let tokens: DaemonTokenSet =
-        token_store::load(&crate::credential_store::UntrackedCredentialStore)?;
-    Ok(devices(&tokens, connected))
+    let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
+    let pushes: PushRegistrations = token_store::load(&UntrackedCredentialStore)?;
+    Ok(devices(&tokens, pushes, connected))
 }
 
-/// The devices `tokens` pair, sorted by name.
-pub(super) fn devices(tokens: &DaemonTokenSet, connected: &BTreeSet<String>) -> Vec<Device> {
+/// The devices `tokens` pair, with their registrations in `pushes`, sorted
+/// by name.
+pub(super) fn devices(
+    tokens: &DaemonTokenSet,
+    pushes: PushRegistrations,
+    connected: &BTreeSet<String>,
+) -> Vec<Device> {
+    let pushes = push_registrations::live(pushes, tokens);
     let mut devices: Vec<Device> = tokens
         .tokens
         .iter()
         .map(|token| {
+            let push = pushes
+                .iter()
+                .find(|push| push.device == token.name)
+                .map(|push| push.environment);
             Device::new(&token.name)
                 .with_platform(token.platform.clone())
                 .with_times(token.paired_at, token.last_seen)
+                .with_push(push)
                 .connected(connected.contains(&token.name))
         })
         .collect();
@@ -37,6 +52,80 @@ pub(super) fn devices(tokens: &DaemonTokenSet, connected: &BTreeSet<String>) -> 
 /// close once the bridge reads the tokens again.
 pub(crate) fn revoke(name: &str) -> anyhow::Result<bool> {
     token_store::update(|tokens: &mut DaemonTokenSet| Ok(tokens.revoke(name)))
+}
+
+/// The longest push token a device may register.
+const PUSH_TOKEN_MAX: usize = 512;
+
+/// Why a device's push registration was refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PushRefused {
+    /// The params are not a registration: say which.
+    #[error("{0}")]
+    Invalid(String),
+    /// The device is not paired, as when its token was revoked meanwhile.
+    #[error(transparent)]
+    NotPaired(#[from] NotPaired),
+    /// Reading or saving the tokens failed.
+    #[error(transparent)]
+    Failed(anyhow::Error),
+}
+
+/// Registers device `device` for push to `token` in `environment`, sealed
+/// to `key`; the device the push token moved from, if any.
+pub(crate) fn register_push(
+    device: &str,
+    token: String,
+    environment: PushEnvironment,
+    key: String,
+) -> Result<Option<String>, PushRefused> {
+    if token.is_empty()
+        || token.len() > PUSH_TOKEN_MAX
+        // A sender puts it in a URL's path: nothing may change which path.
+        || !token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(PushRefused::Invalid(format!(
+            "the push token must be 1 to {PUSH_TOKEN_MAX} ASCII letters, digits, '-' or '_'"
+        )));
+    }
+    if environment == PushEnvironment::Unknown {
+        return Err(PushRefused::Invalid(
+            "the push environment must be `sandbox` or `production`".to_owned(),
+        ));
+    }
+    check_push_key(&key).map_err(|_| {
+        PushRefused::Invalid(
+            "the push key must be 32 bytes of X25519 public key in unpadded base64url".to_owned(),
+        )
+    })?;
+    let new = NewRegistration {
+        token,
+        environment,
+        key,
+        registered_at: unix_now(),
+    };
+    // A device not paired is an error inside the update, so nothing is
+    // saved for it.
+    token_store::update(|pushes: &mut PushRegistrations| {
+        let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
+        pushes
+            .register(&tokens, device, new)
+            .map_err(anyhow::Error::new)
+    })
+    .map_err(|error| match error.downcast::<NotPaired>() {
+        Ok(not_paired) => PushRefused::NotPaired(not_paired),
+        Err(error) => PushRefused::Failed(error),
+    })
+}
+
+/// Removes device `device`'s push registration; whether it had one.
+pub(crate) fn unregister_push(device: &str) -> anyhow::Result<bool> {
+    token_store::update(|pushes: &mut PushRegistrations| {
+        let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
+        Ok(pushes.unregister(&tokens, device, /*token*/ None))
+    })
 }
 
 #[cfg(test)]
