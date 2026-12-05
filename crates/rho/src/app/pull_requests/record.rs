@@ -231,12 +231,18 @@ impl SessionRecord {
     /// request of the session's branch that closed without merging does
     /// not count (see [`Link::holds_work`]).
     pub(crate) fn all_merged(&self) -> bool {
-        let mut held = self
-            .links
-            .iter()
-            .filter(|link| link.holds_work())
-            .peekable();
-        held.peek().is_some() && held.all(|link| link.stood == Some(Stood::Merged))
+        self.held().next().is_some() && self.none_unmerged()
+    }
+
+    /// Whether no linked pull request the session's work waits on is left
+    /// unmerged, as of a session with none.
+    pub(crate) fn none_unmerged(&self) -> bool {
+        self.held().all(|link| link.stood == Some(Stood::Merged))
+    }
+
+    /// The links the session's work waits on (see [`Link::holds_work`]).
+    fn held(&self) -> impl Iterator<Item = &Link> {
+        self.links.iter().filter(|link| link.holds_work())
     }
 
     /// Undelivered news, oldest first.

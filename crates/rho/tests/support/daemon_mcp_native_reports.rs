@@ -19,6 +19,8 @@ use crate::{
     sessions::settled_job,
 };
 
+#[path = "daemon_mcp_native_done.rs"]
+mod done;
 #[path = "daemon_mcp_native_held.rs"]
 mod held;
 #[path = "daemon_mcp_native_lead.rs"]

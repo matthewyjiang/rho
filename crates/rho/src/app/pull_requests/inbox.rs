@@ -300,6 +300,18 @@ impl PullRequestInbox {
             .is_some_and(|entry| entry.record.all_merged())
     }
 
+    /// Whether no linked pull request the session's work waits on is left
+    /// unmerged, as of a session with none, which is how a session that
+    /// reports to its starter settles on its report that it is done
+    /// ([`super::record::SessionRecord::none_unmerged`]).
+    pub(crate) fn none_unmerged(&self) -> bool {
+        self.shared
+            .state()
+            .sessions
+            .get(&self.session)
+            .is_none_or(|entry| entry.record.none_unmerged())
+    }
+
     /// Looks the branch the session's workspace has checked out up at
     /// `now` (unix milliseconds), when `worktree` says that workspace is
     /// the session's own, and links the pull request it finds as a tick's
