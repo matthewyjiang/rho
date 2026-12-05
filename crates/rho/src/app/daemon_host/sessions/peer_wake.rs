@@ -475,20 +475,24 @@ impl Sessions {
             if !owes {
                 continue;
             }
-            // Still at work on it: it tells as it reports or stops.
-            if session.peer_wake.reports() && !session.settled_now() {
+            // Still at work on it, or news may wake it to: it tells as it
+            // reports or stops.
+            if session.peer_wake.reports() && (!session.settled_now() || session.news_may_wake()) {
                 owe_starter(session);
             } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter.id) {
                 stops.push(stopped);
             }
         }
         // The rest are not loaded, so none ends a turn meanwhile. A turn
-        // that will continue tells of its own end instead.
+        // that will continue tells of its own end instead, and a session
+        // pull request news reopens may still report.
         let skip = |session: &SessionId| {
             others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
         };
         ends.extend(self.jobs.untold_ends(&starter.id, skip));
-        stops.extend(self.jobs.stop_words(&starter.id, skip));
+        stops.extend(self.jobs.stop_words(&starter.id, |session| {
+            skip(session) || self.pull_requests.keeps_opening(session)
+        }));
         // Stops first: an end of the same session replaces its stop, as the
         // fuller word, and both receipts run once it is delivered.
         for stopped in stops {

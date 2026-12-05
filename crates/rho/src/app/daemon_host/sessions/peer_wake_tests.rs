@@ -1,15 +1,16 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, TurnId,
+    SessionPromptParams, SessionSetup, TurnId,
 };
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
 use super::super::{
     inputs::Asker,
+    open::OpenWith,
     test_events::{approval, elicitation, plan, question},
     test_sessions::{
         insert, load, load_started, opened_waking, prompts_shown, seen, until, Load, Seen,
@@ -17,15 +18,21 @@ use super::super::{
     },
     LoadedSession, Sessions,
 };
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore, OwedWord, TurnEnd, Word, WordChange},
-        wire::session_to_wire,
+use crate::{
+    app::{
+        daemon_host::{
+            jobs::{
+                JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd,
+                TurnRecord, Word, WordChange,
+            },
+            wire::session_to_wire,
+        },
+        peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
+        pull_requests::ScriptedForge,
+        session_runtime::{SessionEvent, TurnControl},
+        starter_report::{ReportKind, StarterReport},
     },
-    peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
-    pull_requests::ScriptedForge,
-    session_runtime::{SessionEvent, TurnControl},
-    starter_report::{ReportKind, StarterReport},
+    caller_context::CallerContext,
 };
 
 /// What every prompt of these tests asks.
@@ -768,6 +775,83 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
             (Vec::new(), vec![ended(&worker)], again),
             "{notice:?}"
         );
+    }
+}
+
+// Covers: a starter that loads, as a lead does after a restart, is told
+// once that a session that reports to it and is not loaded stopped without
+// the report it owes, quoting its last answer, and hears nothing of it
+// again once that notice was delivered; but nothing of one that pull
+// request news reopens, which may still report. A miss leaves a lead
+// waiting on a stopped workstream for good, tells it twice, or tells it a
+// session that watches its pull request stopped.
+// Owner: daemon wake for started sessions, across a restart.
+#[tokio::test]
+async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_it() {
+    #[derive(Debug)]
+    enum Child {
+        Unloaded,
+        KeptForNews,
+    }
+    for child in [Child::Unloaded, Child::KeptForNews] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let starter = load(&sessions, &root, Load::Waking).await;
+        let session = rho_sdk::SessionId::new();
+        let job =
+            JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
+        let id = job.id.clone();
+        sessions.jobs.register(job).unwrap();
+        sessions.jobs.owe_word(&id, &starter.id);
+        sessions
+            .jobs
+            .start_turn(&id, TurnRecord::starting(/*key*/ None), CallerContext::ROOT)
+            .unwrap();
+        let answer = WordChange::Answered {
+            answer: "pushed".into(),
+        };
+        let notice = StarterNotice::Nothing;
+        sessions
+            .jobs
+            .end_turn(&id, TurnEnd::Completed, None, notice, answer)
+            .unwrap();
+        match child {
+            Child::Unloaded => {}
+            Child::KeptForNews => {
+                let opening = OpenWith {
+                    environment: starter.environment.current(),
+                    setup: SessionSetup::default(),
+                    grant: CallerContext::ROOT,
+                };
+                sessions
+                    .pull_requests
+                    .keep_opening_for_tests(&session, opening);
+            }
+        }
+
+        sessions.tell_untold_ends(&starter);
+        let mut first = inbox(&starter).take();
+        let told = first.notices.clone();
+        first.commit();
+        sessions.tell_untold_ends(&starter);
+        let again = inbox(&starter).take().notices;
+
+        let stopped = PeerNotice {
+            session: session.to_string(),
+            name: None,
+            event: PeerEvent::Unreported {
+                answer: "pushed".into(),
+            },
+        };
+        let expected = match child {
+            Child::Unloaded => vec![stopped],
+            Child::KeptForNews => Vec::new(),
+        };
+        assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
     }
 }
 

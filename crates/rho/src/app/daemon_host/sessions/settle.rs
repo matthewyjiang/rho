@@ -36,6 +36,14 @@ impl LoadedSession {
         }
     }
 
+    /// Whether news of a pull request the session watches may still wake
+    /// it, though it settled.
+    pub(super) fn news_may_wake(&self) -> bool {
+        self.background
+            .awaited()
+            .is_some_and(|work| work.watches_pull_requests())
+    }
+
     /// Whether the session is settled, its clients told so if that changed.
     pub(super) fn settled_now(&self) -> bool {
         self.feed.update_activity(|| self.wake_due()) == rho_protocol::SessionActivity::Settled
@@ -50,12 +58,7 @@ impl LoadedSession {
     /// turn starts under, so a turn that starts meanwhile wins and nothing
     /// is told (see `jobs::JobRegistry::stop_unreported`).
     fn stop_unreported(&self) {
-        let may_wake = || {
-            self.background
-                .awaited()
-                .is_some_and(|work| work.watches_pull_requests())
-        };
-        if !self.peer_wake.reports() || may_wake() {
+        if !self.peer_wake.reports() || self.news_may_wake() {
             return;
         }
         let Some((starter, answer)) = self.jobs.stop_unreported(&self.job) else {
