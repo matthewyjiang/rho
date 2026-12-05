@@ -77,11 +77,14 @@ const BUILTINS: &[(&str, &str)] = &[
 /// (#1661), so a session created under one of these reopens under it, as does
 /// a fork of that session, while the agent's id still names the built-in.
 /// They are never listed, advertised, or offered to a new session (see
-/// [`AgentCatalog::find_saved`]). A test pins the current texts'
-/// fingerprints, so a change that forgets to retire one fails it. When a built-in's text changes, its old file
-/// moves here, byte for byte, so the sessions created under it keep
-/// reopening. Never edit one, which would change its fingerprint: one that
-/// stops parsing fails discovery, and is removed instead.
+/// [`AgentCatalog::find_saved`]). When a built-in's text changes, its old
+/// file moves here, byte for byte, so the sessions created under it keep
+/// reopening. Never edit one, which would change its fingerprint. One that
+/// stops parsing, say because a tool it names was removed, is skipped, so
+/// its sessions are refused as before it was retired; remove it then.
+/// `a_saved_fingerprint_finds_the_builtin_text_it_was_created_under` pins
+/// every lead text's fingerprint, current included, so forgetting to retire
+/// a text, editing one, or one that stops parsing fails it.
 const RETIRED_BUILTINS: &[(&str, &str)] = &[
     (
         LEAD_AGENT_ID,
@@ -551,24 +554,22 @@ impl TierLoad {
     }
 }
 
-/// [`RETIRED_BUILTINS`], parsed once. They ship with the binary, and
-/// `a_saved_fingerprint_finds_the_builtin_text_it_was_created_under` parses
-/// each, so one that does not parse fails the tests.
+/// [`RETIRED_BUILTINS`] that parse, parsed once. One that does not is
+/// skipped rather than failing a running daemon; the tests catch it.
 static RETIRED: LazyLock<Vec<AgentCatalogEntry>> = LazyLock::new(|| {
     RETIRED_BUILTINS
         .iter()
-        .map(|(id, contents)| {
+        .filter_map(|(id, contents)| {
             let path = PathBuf::from(format!("<retired:{id}>"));
-            let definition = parse_definition(&path, id, contents)
-                .unwrap_or_else(|error| panic!("a retired built-in text must parse: {error}"));
-            AgentCatalogEntry {
+            let definition = parse_definition(&path, id, contents).ok()?;
+            Some(AgentCatalogEntry {
                 fingerprint: definition.fingerprint(),
                 definition,
                 metadata: AgentCatalogMetadata {
                     origin: AgentOrigin::BuiltIn,
                     path: None,
                 },
-            }
+            })
         })
         .collect()
 });
