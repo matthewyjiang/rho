@@ -90,6 +90,16 @@ pub trait DeviceService: Send + Sync {
         let _ = (caller, params);
         unsupported(DEVICE_PUSH_UNREGISTER)
     }
+
+    /// Answers `rho/device/push/reload`: reads push's setup again.
+    fn push_reload(
+        &self,
+        caller: Caller,
+        params: DevicePushReloadParams,
+    ) -> impl Future<Output = Result<DevicePushReloadResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_PUSH_RELOAD)
+    }
 }
 
 /// A `rho/device/*` call whose params decoded.
@@ -99,6 +109,7 @@ pub(crate) enum DeviceCall {
     Revoke(DeviceRevokeParams),
     PushRegister(DevicePushRegisterParams),
     PushUnregister(DevicePushUnregisterParams),
+    PushReload(DevicePushReloadParams),
 }
 
 impl DeviceCall {
@@ -118,6 +129,7 @@ impl DeviceCall {
             DEVICE_PUSH_UNREGISTER => {
                 decode_params::<DevicePushUnregister>(params).map(Self::PushUnregister)
             }
+            DEVICE_PUSH_RELOAD => decode_params::<DevicePushReload>(params).map(Self::PushReload),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -143,6 +155,9 @@ impl DeviceCall {
             }
             Self::PushUnregister(params) => {
                 call.answer::<DevicePushUnregister>(devices.push_unregister(caller, params).await)
+            }
+            Self::PushReload(params) => {
+                call.answer::<DevicePushReload>(devices.push_reload(caller, params).await)
             }
         }
     }

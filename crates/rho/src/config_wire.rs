@@ -25,12 +25,13 @@ use super::{
 
 /// The agent's settings pages, in display order. Every registry row names
 /// one of these ids.
-const CATEGORIES: [(&str, &str); 6] = [
+const CATEGORIES: [(&str, &str); 7] = [
     ("models", "Models"),
     ("agent", "Agent"),
     ("context", "Context"),
     ("tools", "Tools"),
     ("git", "Git"),
+    ("notifications", "Notifications"),
     ("providers", "Providers"),
 ];
 

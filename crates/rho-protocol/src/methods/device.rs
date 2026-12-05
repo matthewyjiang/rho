@@ -448,6 +448,38 @@ impl DevicePushUnregisterResponse {
     }
 }
 
+/// Read push's setup on the machine again: internal, for `rho daemon push
+/// setup` and `push remove` to tell a running daemon, which then names
+/// [`super::DaemonFeature::Push`] from the next hello, or no longer does.
+/// No feature names it; a daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`]. Not for frontends.
+pub const DEVICE_PUSH_RELOAD: &str = "rho/device/push/reload";
+
+/// Params of [`DEVICE_PUSH_RELOAD`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushReloadParams {}
+
+/// Result of [`DEVICE_PUSH_RELOAD`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct DevicePushReloadResponse {
+    /// Push is set up now, as the setup read says.
+    pub on: bool,
+}
+
+impl DevicePushReloadResponse {
+    /// Push is set up now.
+    pub fn on() -> Self {
+        Self { on: true }
+    }
+
+    /// Push is not set up now.
+    pub fn off() -> Self {
+        Self { on: false }
+    }
+}
+
 #[cfg(test)]
 #[path = "device_tests.rs"]
 mod tests;

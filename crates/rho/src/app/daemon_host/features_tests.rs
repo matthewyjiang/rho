@@ -1,4 +1,4 @@
-use super::features;
+use super::always;
 use pretty_assertions::assert_eq;
 use rho_protocol::DaemonFeature;
 
@@ -10,7 +10,7 @@ use rho_protocol::DaemonFeature;
 #[test]
 fn the_hello_names_the_browser_only_when_built_with_it() {
     assert_eq!(
-        features().contains(&DaemonFeature::Browser),
+        always().contains(&DaemonFeature::Browser),
         cfg!(feature = "browser")
     );
 }

@@ -1,0 +1,320 @@
+//! Push notifications from the daemon to the devices registered for them
+//! (`docs/push.md`).
+//!
+//! Off means off: with no setup ([`setup`]), [`Push`] holds nothing and
+//! opens no connection to Apple, and a spell builds no push: the feed's own
+//! check of its open requests is all a change costs. Once set up, each waiting spell of a session sends one
+//! notification per registered device, sealed to its key, after the grace
+//! period ([`trigger`]), through a [`PushSender`] ([`sender`]).
+
+pub(crate) mod cli;
+pub(crate) mod jwt;
+pub(crate) mod sender;
+pub(crate) mod setup;
+pub(crate) mod trigger;
+
+#[cfg(test)]
+mod test_key;
+
+use std::{
+    future::Future,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+
+use rho_protocol::{seal_push, SealedPush, SessionId};
+use serde_json::json;
+
+pub(crate) use sender::{PushSender, Sent, SharedSender};
+use trigger::Due;
+
+/// One device a notification goes to, as its registration holds it.
+#[derive(Clone)]
+pub(crate) struct Target {
+    /// The device's token name, for logs and to drop a dead registration.
+    pub(crate) device: String,
+    pub(crate) token: String,
+    pub(crate) environment: rho_protocol::PushEnvironment,
+    pub(crate) key: String,
+}
+
+/// Where push finds its devices: those registered, a way to drop a dead
+/// one, and the machine's name. The daemon and `rho daemon push test` use
+/// [`StoreContext`] over a credential store; tests use memory. `targets`
+/// and `unregister` may block on the store, so [`send_due`] and its caller
+/// call them off the async workers.
+pub(crate) trait PushContext: Send + Sync + 'static {
+    /// The devices registered for push now.
+    fn targets(&self) -> anyhow::Result<Vec<Target>>;
+    /// Drops `device`'s registration, whose push token APNs refused as
+    /// dead, if it still holds `token`.
+    fn unregister(&self, device: &str, token: &str) -> anyhow::Result<()>;
+    /// The machine's name, as the clear alert shows it.
+    fn machine(&self) -> String;
+}
+
+/// [`PushContext`] over the devices registered in `store`.
+pub(crate) struct StoreContext<S>(pub(crate) S);
+
+impl<S> PushContext for StoreContext<S>
+where
+    S: rho_providers::credentials::CredentialStore + Send + Sync + 'static,
+{
+    fn targets(&self) -> anyhow::Result<Vec<Target>> {
+        crate::app::daemon_http::devices::push_targets(&self.0)
+    }
+
+    fn unregister(&self, device: &str, token: &str) -> anyhow::Result<()> {
+        crate::app::daemon_http::devices::drop_dead_push(&self.0, device, token).map(drop)
+    }
+
+    fn machine(&self) -> String {
+        crate::app::daemon_http::device_pair::machine_name()
+    }
+}
+
+/// The registered devices `context` names, read off the async workers.
+pub(crate) async fn read_targets(context: &Arc<dyn PushContext>) -> anyhow::Result<Vec<Target>> {
+    let reading = Arc::clone(context);
+    tokio::task::spawn_blocking(move || reading.targets()).await?
+}
+
+/// Push on this daemon: off until set up, then the sender it sends
+/// through. It keeps no state about sessions: the feed decides when a
+/// waiting spell starts and whether its request still waits
+/// ([`trigger`]), so turning push off and on loses nothing.
+#[derive(Default)]
+pub(crate) struct Push {
+    sender: RwLock<Option<SharedSender>>,
+    /// Held across a [`Self::reload`]'s read and set, so a slow read, as
+    /// at the daemon's start waiting on a keychain, never sets a setup over
+    /// a later reload's.
+    reloading: std::sync::Mutex<()>,
+}
+
+impl Push {
+    /// Turns push on, sending through `sender`, or off with `None`. A push
+    /// waiting out its grace period checks again before it sends, so one
+    /// turned off meanwhile sends nothing.
+    pub(crate) fn set(&self, sender: Option<SharedSender>) {
+        *self
+            .sender
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = sender;
+    }
+
+    /// The sender, while push is on.
+    fn sender(&self) -> Option<SharedSender> {
+        self.sender
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether push is set up.
+    pub(crate) fn is_on(&self) -> bool {
+        self.sender().is_some()
+    }
+
+    /// Sends the push a waiting spell made `due` once `grace` resolves, if
+    /// push is still on and `still_waiting` says its request still waits on
+    /// the person, to the devices `context` names then; `title` gives the
+    /// session's title then. Returns the task, which tests wait on; `None`
+    /// while push is off.
+    pub(crate) fn schedule(
+        self: &Arc<Self>,
+        due: Due,
+        context: Arc<dyn PushContext>,
+        grace: impl Future<Output = Duration> + Send + 'static,
+        still_waiting: impl Fn() -> bool + Send + 'static,
+        title: impl Fn() -> Option<String> + Send + 'static,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        self.sender()?;
+        let push = Arc::clone(self);
+        Some(tokio::spawn(async move {
+            tokio::time::sleep(grace.await).await;
+            let Some(sender) = push.sender() else {
+                return;
+            };
+            if !still_waiting() {
+                tracing::debug!(session = %due.session.as_str(), "answered within the push grace period");
+                return;
+            }
+            let targets = match read_targets(&context).await {
+                Ok(targets) => targets,
+                Err(error) => {
+                    tracing::warn!("could not read the devices registered for push: {error:#}");
+                    return;
+                }
+            };
+            let title = title().unwrap_or_default();
+            send_due(&due, &title, targets, sender.as_ref(), &context).await;
+        }))
+    }
+}
+
+/// The sender push's setup in `store` makes, to `endpoints`; `None` when
+/// push is not set up.
+pub(crate) fn sender_from(
+    store: &dyn rho_providers::credentials::CredentialStore,
+    endpoints: sender::Endpoints,
+) -> anyhow::Result<Option<SharedSender>> {
+    let Some(apns) = setup::load(store)? else {
+        return Ok(None);
+    };
+    let signer = jwt::Signer::new(&apns.key_pem, &apns.key_id, &apns.team_id)?;
+    let sender = sender::ApnsSender::new(signer, apns.topic, endpoints)?;
+    Ok(Some(Arc::new(sender)))
+}
+
+impl Push {
+    /// Reads push's setup from `store` again and turns push on or off to
+    /// match: what the daemon does at start and on
+    /// `rho/device/push/reload`. A setup that does not read leaves push off
+    /// and says why.
+    pub(crate) fn reload(
+        &self,
+        store: &dyn rho_providers::credentials::CredentialStore,
+        endpoints: sender::Endpoints,
+    ) -> anyhow::Result<bool> {
+        let _reloading = self
+            .reloading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match sender_from(store, endpoints) {
+            Ok(sender) => {
+                let on = sender.is_some();
+                self.set(sender);
+                Ok(on)
+            }
+            Err(error) => {
+                self.set(None);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// What became of one device's push.
+#[derive(Debug)]
+pub(crate) struct Delivery {
+    pub(crate) device: String,
+    pub(crate) sent: Sent,
+}
+
+/// Sends `due`, titled `title`, to `targets`, and acts on each answer
+/// ([`report`]), dropping a dead registration off the async workers.
+/// Returns what became of each, for `rho daemon push test`.
+pub(crate) async fn send_due(
+    due: &Due,
+    title: &str,
+    targets: Vec<Target>,
+    sender: &dyn PushSender,
+    context: &Arc<dyn PushContext>,
+) -> Vec<Delivery> {
+    let content = due.content(title);
+    let machine = context.machine();
+    let mut deliveries = Vec::new();
+    for target in targets {
+        let body = body(&machine, due, content.as_ref(), &target.key);
+        let outgoing = sender::Outgoing {
+            device_token: target.token.clone(),
+            environment: target.environment,
+            body,
+            collapse_id: hashed_id(&due.session),
+        };
+        let sent = sender.send(outgoing).await;
+        report(&sent, &target, context).await;
+        deliveries.push(Delivery {
+            device: target.device,
+            sent,
+        });
+    }
+    deliveries
+}
+
+/// Acts on what became of a push to `target`, logging neither its token
+/// nor the payload: a dead token drops the device's registration, off the
+/// async workers.
+async fn report(sent: &Sent, target: &Target, context: &Arc<dyn PushContext>) {
+    match sent {
+        Sent::Delivered => tracing::info!(device = %target.device, "pushed a notification"),
+        Sent::Unregistered => {
+            tracing::warn!(
+                device = %target.device,
+                "APNs refused the device's push token as no longer valid; dropping its registration"
+            );
+            let (context, device, token) = (
+                Arc::clone(context),
+                target.device.clone(),
+                target.token.clone(),
+            );
+            let dropped = tokio::task::spawn_blocking(move || context.unregister(&device, &token))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|dropped| dropped);
+            if let Err(error) = dropped {
+                tracing::warn!(device = %target.device, "could not drop the registration: {error:#}");
+            }
+        }
+        Sent::Failed(why) => {
+            tracing::warn!(device = %target.device, "could not push a notification: {why}");
+        }
+    }
+}
+
+/// The most bytes APNs takes in one notification.
+const APNS_MAX_BYTES: usize = 4096;
+
+/// The notification's JSON: the clear alert, and `content` sealed to
+/// `key` under `rho`. The sealed part is left out when there is no content
+/// that fits, the key does not seal, or, as a last check, the whole would
+/// pass APNs's 4 KB, as with a very long machine name: the device then
+/// shows the clear alert alone rather than nothing.
+pub(crate) fn body(
+    machine: &str,
+    due: &Due,
+    content: Option<&rho_protocol::PushContent>,
+    key: &str,
+) -> String {
+    let sealed: Option<SealedPush> = content.and_then(|content| match seal_push(key, content) {
+        Ok(sealed) => Some(sealed),
+        Err(error) => {
+            tracing::warn!("could not seal a push to the device's key: {error}");
+            None
+        }
+    });
+    let mut body = json!({
+        "aps": {
+            "alert": {"title": machine, "body": "Needs you"},
+            "mutable-content": 1,
+            "category": due.category.aps(),
+            "thread-id": hashed_id(&due.session),
+        }
+    });
+    if let Some(sealed) = sealed {
+        body["rho"] = json!(sealed);
+        if body.to_string().len() > APNS_MAX_BYTES {
+            tracing::warn!("a push was over 4 KB with its sealed content; sending the alert alone");
+            if let Some(object) = body.as_object_mut() {
+                object.remove("rho");
+            }
+        }
+    }
+    body.to_string()
+}
+
+/// The session's id as `apns-collapse-id` and `thread-id` carry it, at most
+/// 64 bytes: the id when it fits, else its SHA-256, so a newer push about
+/// it replaces an older and its pushes group.
+fn hashed_id(session: &SessionId) -> String {
+    let id = session.as_str();
+    if id.len() <= 64 {
+        return id.to_owned();
+    }
+    crate::app::http_guard::sha256_hex(id)
+}
+
+#[cfg(test)]
+#[path = "push_tests.rs"]
+mod tests;

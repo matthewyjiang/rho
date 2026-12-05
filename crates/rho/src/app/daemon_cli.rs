@@ -52,6 +52,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
         DaemonCommand::Bridge { command } => daemon_http::cli::bridge(&command, cli).await,
+        DaemonCommand::Push { command } => crate::app::push::cli::push(&command).await,
     }
 }
 
@@ -341,6 +342,13 @@ async fn run_foreground(
         shutdown.clone(),
         store_environment,
     ));
+    // Not awaited: a credential store that waits, as a keychain asking to
+    // trust a new binary does, must not hold the daemon's start. Until it
+    // reads, hellos don't name push.
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.load_push().await }
+    });
     let unloads = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.unload_idle_sessions(unload_idle_after).await })
