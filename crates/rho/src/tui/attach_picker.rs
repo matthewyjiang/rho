@@ -297,7 +297,7 @@ fn nav_badge(candidate: &AttachCandidate) -> PickerBadge {
 fn rail_badge(state: RailState, activity: Option<&str>) -> PickerBadge {
     let tone = match state {
         RailState::Queued | RailState::Starting | RailState::Stopped => PickerBadgeTone::Muted,
-        RailState::Working | RailState::AsksParent => PickerBadgeTone::Internal,
+        RailState::Working | RailState::AsksSession => PickerBadgeTone::Internal,
         RailState::NeedsInput => PickerBadgeTone::Warning,
         RailState::Idle | RailState::Done => PickerBadgeTone::Healthy,
         RailState::Failed => PickerBadgeTone::Error,

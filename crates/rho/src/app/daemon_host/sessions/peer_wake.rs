@@ -88,7 +88,7 @@ pub(super) struct PeerWake {
     owed: Mutex<Option<Owed>>,
     /// The questions this session was given since its last turn ended, by
     /// sessions it started or passed up to it (see `held_questions`).
-    held: Mutex<Vec<Held>>,
+    held: Mutex<Vec<Holding>>,
     /// Where the session's turns mark their reports, when it reports to the
     /// session that started it.
     report: Option<StarterReport>,
@@ -98,10 +98,10 @@ pub(super) struct PeerWake {
 }
 
 /// Questions of the session `asking` that a session holds (see
-/// [`PeerWake::hold`]).
-pub(super) struct Held {
-    pub(super) asking: Weak<LoadedSession>,
-    pub(super) requests: Vec<wire::InputRequestId>,
+/// [`PeerWake::hold_questions`]).
+struct Holding {
+    asking: Weak<LoadedSession>,
+    requests: Vec<wire::InputRequestId>,
 }
 
 /// A notice the session owes, and the session it goes to (see
@@ -158,7 +158,7 @@ impl Owed {
         requests: impl IntoIterator<Item = wire::InputRequestId>,
     ) {
         if let Some(starter) = self.session.upgrade() {
-            starter.peer_wake.hold(asking, requests);
+            starter.peer_wake.hold_questions(asking, requests);
         }
     }
 }
@@ -197,36 +197,34 @@ impl PeerWake {
         &self.owner
     }
 
-    fn held(&self) -> MutexGuard<'_, Vec<Held>> {
+    fn held(&self) -> MutexGuard<'_, Vec<Holding>> {
         // Only ever pushed to, extended, or taken whole.
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Notes that this session holds the questions `requests` of `asking`.
-    pub(super) fn hold(
+    pub(super) fn hold_questions(
         &self,
         asking: &Arc<LoadedSession>,
         requests: impl IntoIterator<Item = wire::InputRequestId>,
     ) {
         let mut held = self.held();
         let asking = Arc::downgrade(asking);
-        let at = match held.iter().position(|held| held.asking.ptr_eq(&asking)) {
-            Some(at) => at,
-            None => {
-                held.push(Held {
-                    asking,
-                    requests: Vec::new(),
-                });
-                held.len() - 1
-            }
-        };
-        held[at].requests.extend(requests);
+        match held.iter_mut().find(|held| held.asking.ptr_eq(&asking)) {
+            Some(holding) => holding.requests.extend(requests),
+            None => held.push(Holding {
+                asking,
+                requests: requests.into_iter().collect(),
+            }),
+        }
     }
 
     /// The questions this session holds, of sessions still loaded, which
     /// it holds no more of: a turn of this session ended (see
     /// `held_questions`).
-    pub(super) fn take_held(&self) -> Vec<(Arc<LoadedSession>, Vec<wire::InputRequestId>)> {
+    pub(super) fn take_held_questions(
+        &self,
+    ) -> Vec<(Arc<LoadedSession>, Vec<wire::InputRequestId>)> {
         std::mem::take(&mut *self.held())
             .into_iter()
             .filter_map(|held| Some((held.asking.upgrade()?, held.requests)))
@@ -345,7 +343,7 @@ impl Drop for PeerWake {
     /// A holder that is gone answers nothing: each question it holds is the
     /// person's.
     fn drop(&mut self) {
-        for (asking, requests) in self.take_held() {
+        for (asking, requests) in self.take_held_questions() {
             asking.feed.move_held(&requests, &self.owner, /*to*/ None);
         }
     }

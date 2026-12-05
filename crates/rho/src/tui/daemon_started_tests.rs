@@ -145,7 +145,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
                 Some(9)
             ),
             row(None, "session 5054a7c5", RailState::Stopped, Some(9)),
-            row(None, "Bench the parser", RailState::AsksParent, Some(7)),
+            row(None, "Bench the parser", RailState::AsksSession, Some(7)),
             None,
         ]
     );

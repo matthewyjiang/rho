@@ -40,7 +40,7 @@ impl LoadedSession {
     /// `PeerWake::report_target`), when that session may act on sessions,
     /// else to the person. Call as the turn ends.
     pub(super) fn pass_on_held(&self, note: Option<String>, starter: Option<Arc<LoadedSession>>) {
-        let held = self.peer_wake.take_held();
+        let held = self.peer_wake.take_held_questions();
         if held.is_empty() {
             return;
         }
@@ -58,7 +58,7 @@ impl LoadedSession {
                 .inbox()
                 .is_some_and(|inbox| inbox.holds_notice_of(asking.id.as_str()))
             {
-                self.peer_wake.hold(&asking, requests);
+                self.peer_wake.hold_questions(&asking, requests);
                 continue;
             }
             let Some((starter, inbox)) = &up else {
@@ -71,8 +71,11 @@ impl LoadedSession {
             if moved.is_empty() {
                 continue;
             }
-            // Told before held, so a turn of the starter that ends between
-            // the two cannot move on a question it was never told of.
+            // Told before held: a turn of the starter that ends between the
+            // two keeps the question rather than moving on one it was never
+            // told of. A turn that also took the notice in that gap leaves
+            // it held until the starter's next turn ends; that takes a
+            // whole model turn between two statements.
             for (request, question) in &moved {
                 inbox.tell_passed_up(
                     asking.id.as_str(),
@@ -87,7 +90,7 @@ impl LoadedSession {
             }
             starter
                 .peer_wake
-                .hold(&asking, moved.into_iter().map(|(request, _)| request));
+                .hold_questions(&asking, moved.into_iter().map(|(request, _)| request));
         }
     }
 }
