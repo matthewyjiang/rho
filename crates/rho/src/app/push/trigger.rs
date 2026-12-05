@@ -4,7 +4,9 @@
 //!
 //! A spell starts when a session with no request a person waits on opens
 //! one ([`wire::InputRequest::for_person`]), the moment the
-//! `input_requested` hook fires, and ends once none is left
+//! `input_requested` hook fires, or when a question a session held comes
+//! back to the person ([`wire::SessionEvent::InputHolderChanged`] with no
+//! holder), and ends once none is left
 //! ([`wire::SessionEvent::InputResolved`]). The push waits out the grace
 //! period first and goes only if the request that started the spell is
 //! still open: answered meanwhile, as at the desk, it never goes. A request
@@ -64,6 +66,13 @@ pub(crate) struct Spells {
     open: Mutex<HashMap<SessionId, HashSet<InputRequestId>>>,
 }
 
+/// A question held by a session that has come back to the person: the
+/// request as it now stands, which [`Spells::follow_returned`] follows as
+/// if it had just opened.
+pub(crate) struct Returned<'a> {
+    pub(crate) request: &'a wire::InputRequest,
+}
+
 impl Spells {
     /// Follows `events`, one change of `session`'s requests: the push that
     /// a new spell is due, if one started.
@@ -95,6 +104,31 @@ impl Spells {
             open.get(session)
                 .is_some_and(|waiting| waiting.contains(&due.request))
         })
+    }
+
+    /// Follows questions of `session` that a session held and gave back to
+    /// the person, as `rho/session/event`'s `input_holder_changed` with no
+    /// holder tells: each now waits on the person, as a question that
+    /// opened theirs does, so the first starts a spell when none is under
+    /// way. The push that spell is due, if one started.
+    pub(crate) fn follow_returned(
+        &self,
+        session: &SessionId,
+        returned: &[Returned<'_>],
+    ) -> Option<Due> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut due = None;
+        for Returned { request } in returned {
+            if !request.for_person() {
+                continue;
+            }
+            let waiting = open.entry(session.clone()).or_default();
+            if waiting.is_empty() && due.is_none() {
+                due = Some(due_for(session, request));
+            }
+            waiting.insert(request.id);
+        }
+        due
     }
 
     /// Whether `request` still keeps `session` waiting.

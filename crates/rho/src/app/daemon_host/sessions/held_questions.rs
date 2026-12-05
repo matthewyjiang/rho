@@ -62,7 +62,7 @@ impl LoadedSession {
                 continue;
             }
             let Some((starter, inbox)) = &up else {
-                asking.feed.move_held(&requests, holder, /*to*/ None);
+                asking.return_held(&requests, holder);
                 continue;
             };
             let moved = asking

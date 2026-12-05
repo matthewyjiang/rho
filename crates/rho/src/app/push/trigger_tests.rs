@@ -137,3 +137,43 @@ fn content_names_the_request_and_no_secrets() {
     );
     assert!(serde_json::to_vec(&content).unwrap().len() <= rho_protocol::PUSH_CONTENT_MAX_BYTES);
 }
+
+// Covers: a question a session held that comes back to the person starts a
+// spell as one that opened theirs does, but not while another request
+// already keeps the session waiting, nor one still held; the spell then
+// ends as usual when it is answered.
+// Owner: push trigger (pure).
+#[test]
+fn a_returned_question_starts_a_spell_like_a_new_one() {
+    use super::Returned;
+
+    let spells = Spells::default();
+    let session = session();
+    let held = |id: u64, holder: Option<&str>| match question(id, holder) {
+        wire::SessionEvent::InputRequested { request } => *request,
+        _ => unreachable!(),
+    };
+    let (mine, still_held) = (held(1, None), held(2, Some("lead")));
+    assert_eq!(
+        spells.follow_returned(
+            &session,
+            &[Returned {
+                request: &still_held
+            }]
+        ),
+        None
+    );
+    let due = spells.follow_returned(&session, &[Returned { request: &mine }]);
+    assert_eq!(
+        due.map(|due| (due.request, due.category)),
+        Some((InputRequestId(1), Category::Question))
+    );
+    // Another returns while the first still waits: same spell.
+    let another = held(3, None);
+    assert_eq!(
+        spells.follow_returned(&session, &[Returned { request: &another }]),
+        None
+    );
+    spells.follow(&session, &[resolved(1), resolved(3)]);
+    assert!(!spells.still_open(&session, InputRequestId(1)));
+}

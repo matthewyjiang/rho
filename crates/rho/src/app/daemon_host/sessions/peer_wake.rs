@@ -344,7 +344,7 @@ impl Drop for PeerWake {
     /// person's.
     fn drop(&mut self) {
         for (asking, requests) in self.take_held_questions() {
-            asking.feed.move_held(&requests, &self.owner, /*to*/ None);
+            asking.return_held(&requests, &self.owner);
         }
     }
 }
