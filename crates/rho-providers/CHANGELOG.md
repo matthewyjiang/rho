@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.8.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.7.0...rho-providers-v3.8.0) (2026-12-05)
+
+
+### Features
+
+* **daemon:** pass a question its holder leaves unanswered up to the session it reports to ([#2332](https://github.com/matthewyjiang/rho/issues/2332)) ([a3c5425](https://github.com/matthewyjiang/rho/commit/a3c5425062c0ae96201b4c6085a7153ad7f7e842))
+* **daemon:** report a reporting session's work to its starter ([#2329](https://github.com/matthewyjiang/rho/issues/2329)) ([7ae6041](https://github.com/matthewyjiang/rho/commit/7ae60417b47cd60f18ce585d5890e95c8cad69e4))
+
 ## [3.7.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.6.0...rho-providers-v3.7.0) (2026-12-04)
 
 

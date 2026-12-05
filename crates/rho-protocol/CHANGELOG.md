@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.12.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.11.0...rho-protocol-v1.12.0) (2026-12-05)
+
+
+### Features
+
+* **browser:** send the page's cursor under a person's pointer to the tab's watches ([#2312](https://github.com/matthewyjiang/rho/issues/2312)) ([79348b3](https://github.com/matthewyjiang/rho/commit/79348b357e493006e79100b9939095e2e7167216))
+* **daemon:** keep a reporting session's questions across a daemon restart ([#2335](https://github.com/matthewyjiang/rho/issues/2335)) ([9dd9df9](https://github.com/matthewyjiang/rho/commit/9dd9df98a90f4d0c9c5fb55afa975a6564092c62))
+* **daemon:** name the program in a shell's foreground (rho/host/shell/foreground) ([#2310](https://github.com/matthewyjiang/rho/issues/2310)) ([e24e94b](https://github.com/matthewyjiang/rho/commit/e24e94b105584a1948de551818ed9dd4fa2b66d7))
+* **daemon:** pass a question its holder leaves unanswered up to the session it reports to ([#2332](https://github.com/matthewyjiang/rho/issues/2332)) ([a3c5425](https://github.com/matthewyjiang/rho/commit/a3c5425062c0ae96201b4c6085a7153ad7f7e842))
+* **daemon:** redeem a pairing code for a device's own bridge token ([#2321](https://github.com/matthewyjiang/rho/issues/2321)) ([138c325](https://github.com/matthewyjiang/rho/commit/138c3258f07c9606f19a5c1e7a5278a41559aff9))
+* **daemon:** report a reporting session's work to its starter ([#2329](https://github.com/matthewyjiang/rho/issues/2329)) ([7ae6041](https://github.com/matthewyjiang/rho/commit/7ae60417b47cd60f18ce585d5890e95c8cad69e4))
+* **daemon:** show whether a bridge machine has a newer rho (rho/daemon/update/check) ([#2298](https://github.com/matthewyjiang/rho/issues/2298)) ([8a4a1a8](https://github.com/matthewyjiang/rho/commit/8a4a1a8333e27e7a9629ac01f5e6a0ec070aa341))
+* **protocol:** add rho/browser/cursor, the page's cursor under a person's pointer ([#2305](https://github.com/matthewyjiang/rho/issues/2305)) ([3bad62b](https://github.com/matthewyjiang/rho/commit/3bad62b575d32b093aad4ee0ee83bdc368106b9e))
+* **protocol:** add the bridge pairing string ([#2295](https://github.com/matthewyjiang/rho/issues/2295)) ([186c031](https://github.com/matthewyjiang/rho/commit/186c031b91be9df7839602ef6438a96682720a6e))
+* **protocol:** answer a hello with the daemon's machine when it asks ([#2311](https://github.com/matthewyjiang/rho/issues/2311)) ([1ed1ddc](https://github.com/matthewyjiang/rho/commit/1ed1ddc5e9deb513098508507af74867cc988bb6))
+* **protocol:** check for a newer rho over the daemon connection ([#2297](https://github.com/matthewyjiang/rho/issues/2297)) ([ae5e47d](https://github.com/matthewyjiang/rho/commit/ae5e47dbe5b8b10e9c3e012539701962b8d288bb))
+* **protocol:** let a host stream's reads queue behind one another ([#2309](https://github.com/matthewyjiang/rho/issues/2309)) ([d4eb8be](https://github.com/matthewyjiang/rho/commit/d4eb8be59cb4ab77d5e53402c3141b9f561027b6))
+* **protocol:** list and revoke the devices paired with the bridge ([#2322](https://github.com/matthewyjiang/rho/issues/2322)) ([05fc271](https://github.com/matthewyjiang/rho/commit/05fc2718723a48226f051e2dc612ba0d4376fe65))
+* **protocol:** pair a device from a connected client with a one-time code ([#2320](https://github.com/matthewyjiang/rho/issues/2320)) ([4827bd1](https://github.com/matthewyjiang/rho/commit/4827bd172eb53703886e97e40efe1f934a6fa686))
+* **protocol:** run a terminal's shell on the daemon's machine ([#2301](https://github.com/matthewyjiang/rho/issues/2301)) ([348eb49](https://github.com/matthewyjiang/rho/commit/348eb49160b3dc8b67c972e7228301c9d9b0acd0))
+
+
+### Bug Fixes
+
+* **browser:** let a person drive a session's browser when its agent has no browser tools ([#2300](https://github.com/matthewyjiang/rho/issues/2300)) ([9afd9b2](https://github.com/matthewyjiang/rho/commit/9afd9b273f98d4637bd8dd51c87c8beb0ad16b8e))
+* **daemon:** settle a worker whose own pull request merged while no client listed it ([#2316](https://github.com/matthewyjiang/rho/issues/2316)) ([9b43bcf](https://github.com/matthewyjiang/rho/commit/9b43bcfbe8477cc13e211d8bc081111756ab291e))
+
+
+### Performance Improvements
+
+* **browser:** merge a person's mouse moves so input waits behind at most one ([#2303](https://github.com/matthewyjiang/rho/issues/2303)) ([1859ea0](https://github.com/matthewyjiang/rho/commit/1859ea0db47bdba098ab7ef21d7141073f77229a))
+
 ## [1.11.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.10.0...rho-protocol-v1.11.0) (2026-12-04)
 
 
