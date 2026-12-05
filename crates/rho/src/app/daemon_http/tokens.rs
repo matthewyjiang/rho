@@ -7,7 +7,7 @@
 //! distinct from workspace-scoped `rho mcp token` credentials.
 
 use anyhow::Context as _;
-use rho_protocol::BridgeToken;
+use rho_protocol::{BridgeToken, PushEnvironment};
 use rho_providers::credentials::CredentialStore;
 use serde::{Deserialize, Serialize};
 
@@ -32,11 +32,7 @@ pub(crate) struct DaemonTokenSet {
 /// what is known of the device holding it (`rho/device/list`). Each field
 /// after the hash is optional, so a record an earlier rho saved loads, and
 /// describes the token's current secret: a rotation clears what was known
-/// of the device that held the last one.
-//
-// P4 adds the device's push registration here, optional like these: its
-// APNs token and environment, and the public key notification titles are
-// sealed to.
+/// of the device that held the last one, its push registration included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DaemonTokenRecord {
     pub(crate) name: String,
@@ -51,6 +47,35 @@ pub(crate) struct DaemonTokenRecord {
     /// a minute ([`DaemonTokenSet::mark_seen`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_seen: Option<u64>,
+    /// Where to push notifications for the device, once it registered
+    /// (`rho/device/push/register`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) push: Option<PushRegistration>,
+}
+
+/// A device's push registration: nothing in it names the service that
+/// sends, so a relay can send in place of the user's own APNs key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PushRegistration {
+    /// The push service's token for the device.
+    pub(crate) token: String,
+    pub(crate) environment: PushEnvironment,
+    /// The X25519 public key notifications' content is sealed to.
+    pub(crate) key: String,
+    /// Unix seconds when the device registered.
+    pub(crate) registered_at: u64,
+}
+
+impl std::fmt::Debug for PushRegistration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PushRegistration")
+            .field("token", &"..")
+            .field("environment", &self.environment)
+            .field("key", &self.key)
+            .field("registered_at", &self.registered_at)
+            .finish()
+    }
 }
 
 impl StoredSet for DaemonTokenSet {
@@ -89,6 +114,7 @@ impl DaemonTokenSet {
             platform: None,
             paired_at: Some(now),
             last_seen: None,
+            push: None,
         };
         match self.tokens.iter_mut().find(|token| token.name == name) {
             Some(token) => *token = record,
@@ -102,6 +128,44 @@ impl DaemonTokenSet {
         if let Some(token) = self.tokens.iter_mut().find(|token| token.name == name) {
             token.platform = platform;
         }
+    }
+
+    /// Registers device `name` for push as `registration`, replacing its
+    /// own, and taking the push token from another device holding it: one
+    /// push token reaches one device. Returns the device it moved from,
+    /// or `None`; an error when no device is named `name`.
+    pub(crate) fn register_push(
+        &mut self,
+        name: &str,
+        registration: PushRegistration,
+    ) -> anyhow::Result<Option<String>> {
+        if !self.contains(name) {
+            anyhow::bail!("device {name:?} is not paired");
+        }
+        let mut moved_from = None;
+        for token in &mut self.tokens {
+            let holds = token
+                .push
+                .as_ref()
+                .is_some_and(|push| push.token == registration.token);
+            if token.name != name && holds {
+                token.push = None;
+                moved_from = Some(token.name.clone());
+            }
+        }
+        if let Some(token) = self.tokens.iter_mut().find(|token| token.name == name) {
+            token.push = Some(registration);
+        }
+        Ok(moved_from)
+    }
+
+    /// Removes device `name`'s push registration; whether it had one.
+    pub(crate) fn unregister_push(&mut self, name: &str) -> bool {
+        self.tokens
+            .iter_mut()
+            .find(|token| token.name == name)
+            .and_then(|token| token.push.take())
+            .is_some()
     }
 
     /// Records that the token whose secret is `presented` was seen at

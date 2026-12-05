@@ -74,3 +74,90 @@ fn records_saved_before_devices_load_and_rotation_starts_a_new_record() {
         (None, Some(1_800_000_200), None)
     );
 }
+
+fn registration(token: &str, key: &str) -> super::PushRegistration {
+    super::PushRegistration {
+        token: token.to_owned(),
+        environment: rho_protocol::PushEnvironment::Production,
+        key: key.to_owned(),
+        registered_at: 1_800_000_000,
+    }
+}
+
+/// Each device's push token, by name.
+fn push_tokens(set: &DaemonTokenSet) -> Vec<(String, Option<String>)> {
+    set.tokens
+        .iter()
+        .map(|token| {
+            (
+                token.name.clone(),
+                token.push.as_ref().map(|push| push.token.clone()),
+            )
+        })
+        .collect()
+}
+
+// Covers: a device's registration replaces its own, a push token another
+// device holds moves to the registering one rather than reaching both,
+// unregistering removes it, and so do revoking and rotating the device's
+// token; only a paired device registers.
+// Owner: daemon_http::tokens.
+#[test]
+fn a_push_token_reaches_one_device_and_goes_with_it() {
+    let mut set = DaemonTokenSet::default();
+    for name in ["phone", "old-phone", "laptop"] {
+        set.rotate(name).unwrap();
+    }
+    let owned = |pairs: &[(&str, Option<&str>)]| -> Vec<(String, Option<String>)> {
+        pairs
+            .iter()
+            .map(|(name, token)| ((*name).to_owned(), token.map(str::to_owned)))
+            .collect()
+    };
+    assert_eq!(
+        set.register_push("old-phone", registration("apns-1", "k1"))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        set.register_push("laptop", registration("apns-2", "k2"))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        set.register_push("phone", registration("apns-1", "k3"))
+            .unwrap(),
+        Some("old-phone".to_owned())
+    );
+    assert_eq!(
+        set.register_push("laptop", registration("apns-4", "k4"))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        push_tokens(&set),
+        owned(&[
+            ("phone", Some("apns-1")),
+            ("old-phone", None),
+            ("laptop", Some("apns-4"))
+        ])
+    );
+    assert!(set
+        .register_push("stranger", registration("apns-5", "k5"))
+        .is_err());
+
+    assert!(set.unregister_push("laptop"));
+    assert!(!set.unregister_push("laptop"));
+    set.rotate("phone").unwrap();
+    assert_eq!(
+        push_tokens(&set),
+        owned(&[("phone", None), ("old-phone", None), ("laptop", None)])
+    );
+    set.register_push("old-phone", registration("apns-6", "k6"))
+        .unwrap();
+    assert!(set.revoke("old-phone"));
+    assert_eq!(
+        push_tokens(&set),
+        owned(&[("phone", None), ("laptop", None)])
+    );
+}
