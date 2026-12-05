@@ -76,25 +76,28 @@ pub(super) async fn observe() -> DaemonObservation {
             let record = daemon::lock_holder(&paths).record();
             // A daemon that did not answer still wrote its record.
             let pid = daemon_pid(&process).or_else(|| record.as_ref().map(|record| record.pid));
-            // Recorded only on macOS, which does not show a process's
-            // environment.
-            let session = record
-                .filter(|record| Some(record.pid) == pid)
-                .and_then(|record| record.session);
-            let environment = match (&process, pid, session) {
-                (DaemonProcess::NotRunning, ..) => DaemonEnvironment::NotRunning,
-                (_, Some(_), Some(LoginSession::Background)) => {
-                    DaemonEnvironment::OutsideGuiLogin {
-                        restart_moves_it: daemon::session_of_new_daemon()
-                            == Some(LoginSession::Gui),
+            let environment = match (&process, pid) {
+                (DaemonProcess::NotRunning, _) => DaemonEnvironment::NotRunning,
+                (_, Some(pid)) => {
+                    // Only macOS records a session, and it does not show a
+                    // process's environment.
+                    let running = record.filter(|record| record.pid == pid);
+                    match running.as_ref().map(|record| (record, record.session)) {
+                        Some((record, Some(LoginSession::Background))) => {
+                            DaemonEnvironment::OutsideGuiLogin {
+                                restart_moves_it: daemon::restart_moves_into_gui(record),
+                            }
+                        }
+                        Some((_, Some(LoginSession::Gui))) => DaemonEnvironment::InGuiLogin,
+                        Some((_, None)) | None => match read_environment(pid) {
+                            Ok(daemon) => {
+                                compare_environments(&daemon, |name| std::env::var_os(name))
+                            }
+                            Err(reason) => DaemonEnvironment::Unknown(reason),
+                        },
                     }
                 }
-                (_, Some(_), Some(LoginSession::Gui)) => DaemonEnvironment::InGuiLogin,
-                (_, Some(pid), None) => match read_environment(pid) {
-                    Ok(daemon) => compare_environments(&daemon, |name| std::env::var_os(name)),
-                    Err(reason) => DaemonEnvironment::Unknown(reason),
-                },
-                (_, None, _) => {
+                (_, None) => {
                     DaemonEnvironment::Unknown("the daemon did not say which process it is".into())
                 }
             };

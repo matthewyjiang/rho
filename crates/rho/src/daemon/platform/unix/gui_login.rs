@@ -63,18 +63,25 @@ pub(super) fn placement(
     }
 }
 
+/// Where a daemon started from this process runs, with this process's own
+/// login session: what `spawn_detached` does, and what
+/// [`session_of_new_daemon`] predicts.
+pub(super) fn new_daemon_placement() -> (Placement, Option<LoginSession>) {
+    let client = login_session();
+    (placement(client, exists), client)
+}
+
 /// The login session a daemon started from this process would run in.
 pub(crate) fn session_of_new_daemon() -> Option<LoginSession> {
-    let client = login_session();
-    match placement(client, exists) {
-        Placement::LaunchAgent => Some(LoginSession::Gui),
-        Placement::ClientSession => client,
+    match new_daemon_placement() {
+        (Placement::LaunchAgent, _) => Some(LoginSession::Gui),
+        (Placement::ClientSession, client) => client,
     }
 }
 
 /// Whether this user is logged in at the screen now: launchd has their GUI
 /// login's domain only then.
-pub(super) fn exists() -> bool {
+fn exists() -> bool {
     #[cfg(target_os = "macos")]
     {
         let domain = super::service::launchd_domain();

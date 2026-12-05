@@ -51,7 +51,6 @@ pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
-pub(crate) use platform::session_of_new_daemon;
 pub(crate) use platform::Stream as RawStream;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]

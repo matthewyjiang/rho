@@ -13,7 +13,10 @@
 //! its own base variables, such as its `SSH_AUTH_SOCK`.
 //!
 //! Once the daemon exits, launchd keeps the agent loaded until the user
-//! logs out, and the next start replaces it ([`LaunchAgent::start`]).
+//! logs out, and the next start replaces it ([`LaunchAgent::start`]). A
+//! daemon there ends with the GUI login, as one a terminal there starts
+//! does: launchd stops it when the user logs out at the screen, and the
+//! next client starts one where it is.
 
 use std::{
     ffi::OsStr,
@@ -133,7 +136,10 @@ impl LaunchAgent {
     /// Writes `plist` as the definition, atomically, so launchd never
     /// reads a partial one.
     fn save(&self, plist: &str) -> io::Result<()> {
-        let dir = self.definition.parent().unwrap_or(Path::new("."));
+        let dir = self
+            .definition
+            .parent()
+            .expect("the definition is a file in the state directory");
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(plist.as_bytes())?;
         file.persist(&self.definition)
@@ -158,7 +164,7 @@ fn utf8(value: &OsStr) -> io::Result<&str> {
 /// Starts the daemon `command` runs as the home's agent in this user's GUI
 /// login.
 #[cfg(target_os = "macos")]
-pub(super) fn start(command: &Command, paths: &DaemonPaths) -> io::Result<()> {
+pub(super) fn start_in_gui_login(command: &Command, paths: &DaemonPaths) -> io::Result<()> {
     paths.prepare_state_dir().map_err(io::Error::other)?;
     let agent = LaunchAgent::of(paths);
     let plist = agent.plist(command)?;

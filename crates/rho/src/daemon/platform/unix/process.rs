@@ -56,6 +56,9 @@ pub(in crate::daemon) fn is_variable(name: &str, listed: &str) -> bool {
 /// when the user has one ([`super::gui_login`]), and as a child of its own
 /// when launchd refuses. A child is reaped if it exits while the caller
 /// still runs.
+///
+/// `command` must clear its environment and set every variable the daemon
+/// gets, as the agent's definition holds only the variables set on it.
 pub(in crate::daemon) fn spawn_detached(
     command: &mut Command,
     paths: &DaemonPaths,
@@ -69,10 +72,9 @@ pub(in crate::daemon) fn spawn_detached(
         // each session in that session's own workspace.
         .current_dir("/");
     #[cfg(target_os = "macos")]
-    if super::gui_login::placement(super::login_session(), super::gui_login::exists)
-        == super::gui_login::Placement::LaunchAgent
+    if let (super::gui_login::Placement::LaunchAgent, _) = super::gui_login::new_daemon_placement()
     {
-        match super::launch_agent::start(command, paths) {
+        match super::launch_agent::start_in_gui_login(command, paths) {
             Ok(()) => return Ok(()),
             Err(error) => warn_in_daemon_log(
                 paths,
