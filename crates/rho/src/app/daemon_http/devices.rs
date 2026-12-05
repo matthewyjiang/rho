@@ -109,6 +109,37 @@ pub(crate) fn unregister_push(device: &str) -> anyhow::Result<bool> {
     token_store::update(|tokens: &mut DaemonTokenSet| Ok(tokens.unregister_push(device)))
 }
 
+/// Every device registered for push, as `store` holds them.
+pub(crate) fn push_targets(
+    store: &dyn rho_providers::credentials::CredentialStore,
+) -> anyhow::Result<Vec<crate::app::push::Target>> {
+    let tokens: DaemonTokenSet = token_store::load(store)?;
+    Ok(tokens
+        .tokens
+        .into_iter()
+        .filter_map(|token| {
+            let push = token.push?;
+            Some(crate::app::push::Target {
+                device: token.name,
+                token: push.token,
+                environment: push.environment,
+                key: push.key,
+            })
+        })
+        .collect())
+}
+
+/// Drops `device`'s push registration if it still holds push `token`, as
+/// when APNs refused that token as dead: one registered since is kept.
+pub(crate) fn drop_dead_push(device: &str, token: &str) -> anyhow::Result<bool> {
+    token_store::update(|tokens: &mut DaemonTokenSet| {
+        let holds = tokens.tokens.iter().any(|record| {
+            record.name == device && record.push.as_ref().is_some_and(|push| push.token == token)
+        });
+        Ok(holds && tokens.unregister_push(device))
+    })
+}
+
 #[cfg(test)]
 #[path = "devices_tests.rs"]
 mod tests;

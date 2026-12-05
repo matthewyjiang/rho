@@ -977,3 +977,138 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
         )
     );
 }
+
+/// A sender that records what it would send, and the devices to send to.
+mod push_recording {
+    use std::{
+        future::Future,
+        pin::Pin,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use crate::app::push::{sender::Outgoing, PushContext, PushSender, Sent, Target};
+
+    #[derive(Default)]
+    pub(super) struct Recording {
+        pub(super) sent: Mutex<Vec<String>>,
+        pub(super) notify: tokio::sync::Notify,
+    }
+
+    impl PushSender for Recording {
+        fn send(&self, outgoing: Outgoing) -> Pin<Box<dyn Future<Output = Sent> + Send + '_>> {
+            self.sent.lock().unwrap().push(outgoing.body);
+            self.notify.notify_one();
+            Box::pin(std::future::ready(Sent::Delivered))
+        }
+    }
+
+    pub(super) struct OneDevice;
+
+    impl PushContext for OneDevice {
+        fn targets(&self) -> anyhow::Result<Vec<Target>> {
+            Ok(vec![Target {
+                device: "phone".to_owned(),
+                token: "aabbccdd".to_owned(),
+                environment: rho_protocol::PushEnvironment::Sandbox,
+                key: "QxDul9iMwfCIpVdsd6sM9cOseX89lROcbIS1QpxZZio".to_owned(),
+            }])
+        }
+
+        fn unregister(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn machine(&self) -> String {
+            "devbox".to_owned()
+        }
+
+        fn grace(&self) -> Pin<Box<dyn Future<Output = Duration> + Send + '_>> {
+            Box::pin(std::future::ready(Duration::ZERO))
+        }
+    }
+
+    pub(super) fn recording() -> Arc<Recording> {
+        Arc::default()
+    }
+}
+
+// Covers: a loaded session's input requests reach push as they open: a
+// request opened while push is off sends nothing, and keeps its spell
+// going once push turns on; once that spell ends, a real approval starts a
+// new one and sends one notification of its kind.
+// Owner: daemon input requests -> push (`LoadedSession::change_inputs`).
+#[tokio::test]
+async fn an_approval_a_person_must_answer_reaches_push() {
+    use std::sync::Arc;
+
+    use crate::app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::{
+                test_sessions::{load, Load},
+                Sessions,
+            },
+        },
+        pull_requests::ScriptedForge,
+        push::Push,
+    };
+
+    let (root, home) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Busy).await;
+    let push = Arc::new(Push::default());
+    session.link_push(Arc::clone(&push), Arc::new(push_recording::OneDevice));
+    let (control, _turn) = mpsc::unbounded_channel();
+
+    session.change_inputs(|inputs| {
+        inputs.note(
+            Asker::Turn,
+            &control,
+            &approval(0),
+            std::time::SystemTime::now(),
+        );
+    });
+    let recording = push_recording::recording();
+    push.set(Some(Arc::clone(&recording) as _));
+    session.change_inputs(|inputs| {
+        inputs.note(
+            Asker::Turn,
+            &control,
+            &approval(1),
+            std::time::SystemTime::now(),
+        );
+    });
+    // The first opened with push off and keeps the spell going.
+    assert!(recording.sent.lock().unwrap().is_empty());
+    session
+        .change_inputs(|inputs| inputs.answer(InputRequestId(0), InputAnswer::AllowOnce))
+        .unwrap();
+    session
+        .change_inputs(|inputs| inputs.answer(InputRequestId(1), InputAnswer::AllowOnce))
+        .unwrap();
+    session.change_inputs(|inputs| {
+        inputs.note(
+            Asker::Turn,
+            &control,
+            &approval(2),
+            std::time::SystemTime::now(),
+        );
+    });
+    tokio::time::timeout(Duration::from_secs(10), recording.notify.notified())
+        .await
+        .expect("the new spell's push is sent");
+    let sent = recording.sent.lock().unwrap().clone();
+    let [body] = sent.as_slice() else {
+        panic!("one push, not {sent:?}");
+    };
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["aps"]["category"], "rho.approval");
+}

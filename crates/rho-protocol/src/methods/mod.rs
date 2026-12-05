@@ -19,6 +19,7 @@
 //! | [`DEVICE_REVOKE`] | [`DeviceRevokeParams`] | [`DeviceRevokeResponse`] |
 //! | [`DEVICE_PUSH_REGISTER`] | [`DevicePushRegisterParams`] | [`DevicePushRegisterResponse`] |
 //! | [`DEVICE_PUSH_UNREGISTER`] | [`DevicePushUnregisterParams`] | [`DevicePushUnregisterResponse`] |
+//! | [`DEVICE_PUSH_RELOAD`] | [`DevicePushReloadParams`] | [`DevicePushReloadResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptParams`] | [`SessionPromptResponse`] |
@@ -530,6 +531,7 @@ protocol! {
         DeviceRevoke = DEVICE_REVOKE: DeviceRevokeParams => DeviceRevokeResponse,
         DevicePushRegister = DEVICE_PUSH_REGISTER: DevicePushRegisterParams => DevicePushRegisterResponse,
         DevicePushUnregister = DEVICE_PUSH_UNREGISTER: DevicePushUnregisterParams => DevicePushUnregisterResponse,
+        DevicePushReload = DEVICE_PUSH_RELOAD: DevicePushReloadParams => DevicePushReloadResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

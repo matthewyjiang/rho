@@ -132,6 +132,7 @@ mod processes;
 mod prompt_keys;
 mod pull_request_wake;
 mod pull_requests;
+mod push;
 mod queued;
 mod reopen;
 mod restart_resume;
@@ -240,6 +241,9 @@ pub(super) struct Sessions {
     browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
+    /// Push notifications, which hear each change of a session's input
+    /// requests; off until push is set up.
+    push: Arc<crate::app::push::Push>,
     /// The calls each session has yet to take in turn, in the order the
     /// daemon read them (see [`line`]).
     lines: line::Lines,
@@ -339,6 +343,9 @@ struct LoadedSession {
     /// what its turn under way owes the session that started it (see
     /// [`peer_wake`]).
     peer_wake: peer_wake::PeerWake,
+    /// Where each change of its input requests goes to push, set once the
+    /// daemon loads it; a test's session has none (see [`push`]).
+    push: std::sync::OnceLock<push::SessionPush>,
 }
 
 /// The state a session's turn lock guards.
@@ -458,6 +465,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             cache_warm,
+            push: std::sync::OnceLock::new(),
             held_context: Mutex::new(held_context),
             peer_wake,
             child_questions,
@@ -669,6 +677,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
             browsers,
             index_build: search::IndexBuild::default(),
+            push: Arc::default(),
             lines: line::Lines::default(),
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
@@ -686,6 +695,11 @@ impl Sessions {
     /// The daemon's settings.
     pub(super) fn settings(&self) -> &ConfigStore {
         &self.settings
+    }
+
+    /// Push notifications, which the machine turns on and off.
+    pub(super) fn push(&self) -> &Arc<crate::app::push::Push> {
+        &self.push
     }
 
     /// Whether the daemon has any session loaded.
@@ -766,6 +780,10 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    let _ = entry.push.set(push::SessionPush::new(
+                        Arc::clone(&self.push),
+                        self.push_context(),
+                    ));
                     loaded.insert(session, Arc::clone(&entry));
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
@@ -930,8 +948,9 @@ impl Sessions {
         if self.stopping.is_cancelled() || !current {
             return false;
         }
-        for (id, _, turn) in sessions {
+        for (id, session, turn) in sessions {
             loaded.remove(*id);
+            session.forget_push();
             turn.residency = Residency::Unloaded;
         }
         true

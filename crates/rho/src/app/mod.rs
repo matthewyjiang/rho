@@ -51,6 +51,7 @@ mod policy;
 mod prompt_content;
 pub(crate) mod provider_context_report;
 pub(crate) mod pull_requests;
+pub(crate) mod push;
 pub(crate) mod question_choices;
 #[cfg(debug_assertions)]
 pub(crate) mod quiet_notice_signal;
