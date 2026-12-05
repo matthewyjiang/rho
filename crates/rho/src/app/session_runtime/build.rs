@@ -91,6 +91,10 @@ pub(crate) struct HostCapabilities {
     /// control arrive, for a daemon session whose host starts its turns;
     /// `None` for a session nothing would wake to deliver them.
     pub(crate) peer_sessions: Option<crate::app::peer_sessions::PeerInbox>,
+    /// Where the session marks its reports to the session that started it,
+    /// for one started as an agent that reports to its starter, which gives
+    /// it the `report_to_starter` tool; `None` for any other.
+    pub(crate) starter_report: Option<crate::app::starter_report::StarterReport>,
     /// Who runs the `agent` tool's children.
     pub(crate) children: ChildAgents,
     /// Whether the host starts a turn when background work finishes idle.
@@ -149,6 +153,7 @@ impl HostCapabilities {
             pull_requests: None,
             browser: None,
             peer_sessions: None,
+            starter_report: None,
             children: ChildAgents::InProcess,
             idle_turns: IdleTurns::Never,
             subagent_pool: SubagentPool::Own,
@@ -448,6 +453,11 @@ pub(super) async fn build_session(
         extend_tools: |mut tools: AppToolSet| {
             if let Some(inbox) = &build.host.peer_sessions {
                 tools.bind_peer_sessions(inbox.clone());
+            }
+            if let Some(report) = &build.host.starter_report {
+                tools.add_bundle(crate::tools::report_to_starter::report_to_starter_bundle(
+                    report.clone(),
+                ));
             }
             if let Some(poster) = &build.host.parent_notices {
                 tools.add_bundle(crate::tools::message_parent_bundle(Arc::clone(poster)));

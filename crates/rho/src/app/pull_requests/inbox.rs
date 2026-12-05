@@ -184,6 +184,16 @@ impl PullRequestInbox {
         }
     }
 
+    /// Whether the session watches any pull request, whose news may still
+    /// wake it.
+    pub(crate) fn watches(&self) -> bool {
+        self.shared
+            .state()
+            .sessions
+            .get(&self.session)
+            .is_some_and(|entry| entry.record.watching().next().is_some())
+    }
+
     /// Whether news waits that no turn has taken.
     pub(crate) fn has_news(&self) -> bool {
         self.shared

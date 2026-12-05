@@ -9,7 +9,9 @@ use rho_protocol::{
 
 use super::{PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd};
 use crate::{
-    app::{boundary_results::BoundaryResults, boundary_sources::Reserved},
+    app::{
+        boundary_results::BoundaryResults, boundary_sources::Reserved, starter_report::ReportKind,
+    },
     display_transcript::{DisplayRow, DisplayTranscript},
 };
 
@@ -75,11 +77,13 @@ fn a_boundary_renders_one_card_per_notice_in_order() {
 
 // Covers: an answer the model cut off or refused does not read as a
 // success, and a question needs the reader while a finished answer is only
-// notable. A miss tells the starter that a refused turn did its work, or
-// files a question among routine cards.
+// notable. A report reads as its kind: only done as a success, and a session
+// that stopped without a report as a warning. A miss tells the starter that
+// a refused or blocked turn did its work, or files a question among routine
+// cards.
 // Owner: started-session notices.
 #[test]
-fn only_a_finished_answer_reads_as_success() {
+fn a_notice_reads_as_what_its_session_did() {
     use NotificationOutcome as Outcome;
     use NotificationUrgency as Urgency;
     let ask = || PeerEvent::WaitingForInput {
@@ -87,6 +91,12 @@ fn only_a_finished_answer_reads_as_success() {
         ask: "Pick a database".into(),
     };
     let ended = |stop| PeerEvent::TurnEnded(answered(stop));
+    let reported = |kind| {
+        PeerEvent::TurnEnded(PeerTurnEnd::Reported {
+            kind,
+            report: "merged both".into(),
+        })
+    };
     let cases = [
         (
             ended(AnswerStop::EndTurn),
@@ -111,6 +121,32 @@ fn only_a_finished_answer_reads_as_success() {
             NotificationTone::Warning,
             Outcome::Question,
             Urgency::NeedsYou,
+        ),
+        (
+            reported(ReportKind::Done),
+            NotificationTone::Success,
+            Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            reported(ReportKind::NeedsDecision),
+            NotificationTone::Warning,
+            Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            reported(ReportKind::Blocked),
+            NotificationTone::Error,
+            Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            PeerEvent::Unreported {
+                answer: "waiting on CI".into(),
+            },
+            NotificationTone::Warning,
+            Outcome::Unreported,
+            Urgency::Notable,
         ),
     ];
     for (event, tone, outcome, urgency) in cases {

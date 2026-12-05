@@ -300,6 +300,11 @@ pub(super) struct TurnRecord {
     /// [`JobRegistry::take_untold_ends`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) starter: Option<rho_sdk::SessionId>,
+    /// What the turn reported to the session that started its session, for
+    /// a session that reports to its starter, so a starter told of the end
+    /// after a restart reads it as the report it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<crate::app::starter_report::ReportKind>,
 }
 
 impl TurnRecord {
@@ -313,6 +318,7 @@ impl TurnRecord {
             message: None,
             continues_after_restart: false,
             starter: None,
+            report: None,
         }
     }
 }

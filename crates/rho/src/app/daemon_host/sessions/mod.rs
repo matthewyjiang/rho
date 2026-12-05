@@ -60,6 +60,7 @@ use super::{
 };
 use crate::app::{
     pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
+    starter_report::StarterReport,
 };
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -166,6 +167,7 @@ use job_record::{JobOpening, SessionJobRecord};
 use open::open_failed;
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
+use peer_wake::TurnTells;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
 use queued::Queued;
@@ -538,11 +540,21 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
-        let told = self.peer_wake.ended(&end, outcome.as_ref());
+        // What the turn reported, kept on its job for a starter told later.
+        let report = self.peer_wake.report().and_then(StarterReport::take);
+        if let Some(report) = report {
+            self.jobs.report_turn(&self.job, &turn, report);
+        }
+        let told = self.peer_wake.ended(&end, outcome.as_ref(), report);
         // Told here, so no later daemon tells the starter again; but for a
         // turn the daemon's end interrupts, as nothing delivers the notice
-        // while the daemon stops (see `peer_wake`).
-        let told_for_good = told.is_some() && end != TurnEnd::Interrupted;
+        // while the daemon stops (see `peer_wake`). A turn that tells
+        // nothing of itself is done telling too.
+        let told_for_good = match &told {
+            TurnTells::Tell(..) => end != TurnEnd::Interrupted,
+            TurnTells::Silent => true,
+            TurnTells::Untold => false,
+        };
         let ended_turn = turn.clone();
         let ended = outcome
             .clone()
@@ -564,7 +576,7 @@ impl LoadedSession {
         });
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
-        if let Some((owed, end)) = told {
+        if let TurnTells::Tell(owed, end) = told {
             owed.tell_ended(self.feed.name(), end);
         }
         if told_for_good {

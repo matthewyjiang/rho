@@ -25,6 +25,7 @@ use crate::app::{
     peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
     pull_requests::ScriptedForge,
     session_runtime::{SessionEvent, TurnControl},
+    starter_report::ReportKind,
 };
 
 /// What every prompt of these tests asks.
@@ -712,4 +713,48 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_once() {
         (told_while_running, told_at_end, told_at_next_load),
         (Vec::new(), vec![ended(&worker)], Vec::new())
     );
+}
+
+// Covers: what a turn of a session that reports to its starter tells it,
+// for every way a turn ends, reported or not. An answered turn tells its
+// report, its answer, only if it reported, and tells nothing otherwise,
+// keeping the answer for the safety net; any other end tells as it is,
+// report or not, since the session could not finish reporting. A miss wakes
+// the starter for progress, or never for a failure.
+// Owner: daemon wake for started sessions (the reporting-turn rule).
+#[test]
+fn a_reporting_turn_tells_its_report_or_any_end_but_a_silent_answer() {
+    let answered = || PeerTurnEnd::Answered {
+        answer: "merged both".into(),
+        stop: wire::AnswerStop::EndTurn,
+    };
+    let others = [
+        PeerTurnEnd::StepLimit {
+            reply: "ran out".into(),
+        },
+        PeerTurnEnd::Failed {
+            error: "provider down".into(),
+        },
+        PeerTurnEnd::Cancelled,
+        PeerTurnEnd::TimedOut { timeout_ms: 5 },
+        PeerTurnEnd::Interrupted,
+    ];
+    let mut cases = vec![(answered(), None, Err("merged both".to_owned()))];
+    for kind in ReportKind::ALL {
+        let report = PeerTurnEnd::Reported {
+            kind,
+            report: "merged both".into(),
+        };
+        cases.push((answered(), Some(kind), Ok(report)));
+    }
+    for end in others {
+        for report in [None, Some(ReportKind::Done)] {
+            cases.push((end.clone(), report, Ok(end.clone())));
+        }
+    }
+
+    for (end, report, told) in cases {
+        let name = format!("{end:?} reporting {report:?}");
+        assert_eq!(super::reported_end(end, report), told, "{name}");
+    }
 }

@@ -120,6 +120,15 @@ impl AwaitedWork {
         any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
     }
 
+    /// Whether the session watches a pull request, whose news may wake it
+    /// though nothing else would: a quiet watch keeps it neither active nor
+    /// loaded.
+    pub(super) fn watches_pull_requests(&self) -> bool {
+        self.pull_requests
+            .as_ref()
+            .is_some_and(PullRequestInbox::watches)
+    }
+
     /// Resolves once pull request news may have arrived, which, unlike every
     /// other result, needs no turn of the session's to start it.
     pub(super) fn outside_news(&self) -> impl Future<Output = ()> + Send + 'static {

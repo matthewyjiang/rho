@@ -177,7 +177,9 @@ impl EngineParts {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
-            peer_wake: PeerWake::new(peers),
+            // Only Rho's loop reports to a starter: the parser refuses
+            // `starter_hears: reports` on another runtime.
+            peer_wake: PeerWake::new(peers, /*report*/ None),
             child_questions: turns
                 .served_mut()
                 .and_then(ServedTools::take_child_questions)

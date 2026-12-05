@@ -48,7 +48,7 @@ flowchart TD
 | `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.5+/GPT-6, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
 | `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity` |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
-| `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
+| `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
 
 Scalars are plain or single/double quoted. Booleans are only `true` / `false`. Lists use `[a, b]` form (comma-separated). Nested YAML maps/objects are not accepted.
 

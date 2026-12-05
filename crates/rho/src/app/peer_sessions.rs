@@ -41,7 +41,7 @@ use rho_protocol::{
 use tokio::sync::Notify;
 
 use crate::{
-    app::prompt_content::longest_backtick_run,
+    app::{prompt_content::longest_backtick_run, starter_report::ReportKind},
     cli_runtime::stream_format::truncate,
     display_transcript::NotificationRow,
     subagent::format_elapsed_secs,
@@ -103,6 +103,10 @@ pub(crate) enum PeerEvent {
         request: InputRequestId,
         ask: String,
     },
+    /// A session that reports to its starter stopped without reporting,
+    /// with nothing left to wake it; its last turn ended with `answer` (see
+    /// `app::starter_report`).
+    Unreported { answer: String },
 }
 
 /// How a started session's turn ended.
@@ -128,6 +132,12 @@ pub(crate) enum PeerTurnEnd {
     },
     /// The daemon stopped before it ended.
     Interrupted,
+    /// A session that reports to its starter reported `kind`, with this
+    /// final answer as the report (see `app::starter_report`).
+    Reported {
+        kind: ReportKind,
+        report: String,
+    },
 }
 
 /// The notices one turn boundary took, oldest first.
@@ -335,6 +345,16 @@ impl Expectation {
     pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd) {
         self.inbox.tell_ended(&self.session, name, end);
     }
+
+    /// Tells the starter that the session, which reports to it, stopped
+    /// without reporting, its last turn having ended with `answer`.
+    pub(crate) fn tell_unreported(self, name: Option<String>, answer: String) {
+        self.inbox.queue(PeerNotice {
+            session: self.session.clone(),
+            name,
+            event: PeerEvent::Unreported { answer },
+        });
+    }
 }
 
 impl Drop for Expectation {
@@ -398,7 +418,7 @@ impl PeerNotice {
     fn reading(&self) -> Reading {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
-        use PeerEvent::{TurnEnded, WaitingForInput};
+        use PeerEvent::{TurnEnded, Unreported, WaitingForInput};
         match &self.event {
             WaitingForInput { request, ask } => Reading {
                 state: "waiting_for_input",
@@ -475,6 +495,29 @@ impl PeerNotice {
                 tone: Accent,
                 outcome: Outcome::Interrupted,
             },
+            TurnEnded(PeerTurnEnd::Reported { kind, .. }) => {
+                let (label, tone) = match kind {
+                    ReportKind::Done => ("Done", Success),
+                    ReportKind::NeedsDecision => ("Needs a decision", Warning),
+                    ReportKind::Blocked => ("Blocked", Error),
+                };
+                Reading {
+                    state: "completed",
+                    said: format!(", reporting {}", kind.as_str()),
+                    label,
+                    tone,
+                    outcome: Outcome::Reported,
+                }
+            }
+            Unreported { .. } => Reading {
+                state: "completed",
+                said: ", but stopped without reporting: nothing is left to wake it, and its \
+                       last turn ended without a report"
+                    .into(),
+                label: "Stopped without a report",
+                tone: Warning,
+                outcome: Outcome::Unreported,
+            },
         }
     }
 
@@ -484,8 +527,12 @@ impl PeerNotice {
             PeerEvent::TurnEnded(
                 PeerTurnEnd::Answered { answer: text, .. }
                 | PeerTurnEnd::StepLimit { reply: text }
-                | PeerTurnEnd::Failed { error: text },
-            ) => Some(text.as_str()).filter(|text| !text.is_empty()),
+                | PeerTurnEnd::Failed { error: text }
+                | PeerTurnEnd::Reported { report: text, .. },
+            )
+            | PeerEvent::Unreported { answer: text } => {
+                Some(text.as_str()).filter(|text| !text.is_empty())
+            }
             PeerEvent::TurnEnded(
                 PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
             )

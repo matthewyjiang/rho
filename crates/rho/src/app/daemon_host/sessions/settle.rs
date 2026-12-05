@@ -18,6 +18,11 @@
 //! starts or ends, and as its waker gives up. Each report reads the work
 //! under the feed's lock, taking only the work's own locks, never the
 //! turn's or the runtime's.
+//!
+//! A session that reports to its starter and settles, with no pull request
+//! watched to wake it either, after a turn that ended without a report,
+//! will never report on its own: its starter hears that it stopped without
+//! a report (see `peer_wake`).
 
 use std::sync::atomic::Ordering;
 
@@ -27,7 +32,19 @@ impl LoadedSession {
     /// Tells the session's clients whether it is settled, if that changed
     /// since they were last told.
     pub(super) fn report_activity(&self) {
-        self.feed.update_activity(|| self.wake_due());
+        let activity = self.feed.update_activity(|| self.wake_due());
+        if activity == rho_protocol::SessionActivity::Settled && !self.watches_pull_requests() {
+            if let Some((owed, answer)) = self.peer_wake.take_unreported() {
+                owed.tell_unreported(self.feed.name(), answer);
+            }
+        }
+    }
+
+    /// Whether a pull request the session watches may still wake it.
+    fn watches_pull_requests(&self) -> bool {
+        self.background
+            .awaited()
+            .is_some_and(|work| work.watches_pull_requests())
     }
 
     /// The daemon will not wake the session for the result its work holds
