@@ -12,7 +12,7 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         background_delivery::BackgroundSources,
-        peer_sessions::{PeerInbox, PeerTurnEnd},
+        peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
         subagent_manager::SubagentManager,
     },
@@ -486,10 +486,11 @@ async fn rejected_boundary_restores_terminal_results() {
         .workflows
         .register_start("wf-run", "fixture", "digest", None));
     Fixture::finish_workflow(&fixture.workflows, "wf-run");
-    fixture
-        .peers
-        .expect_for_tests("started")
-        .tell_ended(/*title*/ None, PeerTurnEnd::Cancelled);
+    fixture.peers.expect_for_tests("started").tell_ended(
+        /*title*/ None,
+        PeerTurnEnd::Cancelled,
+        Receipt::new(|| {}),
+    );
     fixture.run.cancel();
     while fixture.run.next_event().await.is_some() {}
     assert!(matches!(
@@ -546,10 +547,11 @@ async fn rejected_boundary_restores_terminal_results() {
 async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
     let mut fixture = Fixture::new().await;
     let tell = |session: &str, title: Option<&str>| {
-        fixture
-            .peers
-            .expect_for_tests(session)
-            .tell_ended(title.map(str::to_owned), PeerTurnEnd::Cancelled);
+        fixture.peers.expect_for_tests(session).tell_ended(
+            title.map(str::to_owned),
+            PeerTurnEnd::Cancelled,
+            Receipt::new(|| {}),
+        );
     };
     tell("first", None);
     tell("second", None);

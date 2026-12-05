@@ -40,6 +40,7 @@ use rho_protocol::{
 use super::{
     capabilities, grant,
     open::{config_for_new, open_session, OpenWith, OpenedSession, Opening},
+    reopen::FirstTurn,
     reopen::{parse_session, saved_session, SavedFor},
     Admission, JobId, JobRecord, Keeping, SessionJobRecord, Sessions,
 };
@@ -120,7 +121,13 @@ impl Sessions {
                 session.clone(),
             )
         };
-        let added = self.add(SessionJobRecord::Register(record), opened).await?;
+        let added = self
+            .add(
+                SessionJobRecord::Register(record),
+                opened,
+                FirstTurn::Daemon,
+            )
+            .await?;
         tracing::info!(%session, %job, %source, "forked session");
         Ok(SessionForkResponse {
             session: session_to_wire(session),

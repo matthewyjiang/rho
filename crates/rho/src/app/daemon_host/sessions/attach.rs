@@ -7,8 +7,8 @@ use std::sync::Arc;
 use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscription, Surfaces};
 
 use super::{
-    attach_response, grant, host_prompt, open::OpenWith, restart_resume, setup, turn::TurnTask,
-    ResumeFrom, Sessions,
+    attach_response, grant, host_prompt, open::OpenWith, reopen::FirstTurn, restart_resume, setup,
+    turn::TurnTask, ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -50,31 +50,36 @@ impl Sessions {
         // A turn the restart interrupted continues first, so the client
         // attaches to the turn that continues it.
         let (session, (resumed, attached)) = self
-            .enter_session(&params.session, &with, |session, turn| {
-                let resumed = self.resume_interrupted(session, turn);
-                // Read from every attach, not only one that opens the
-                // session: a `ui` call waits for the user only while a
-                // client that draws surfaces follows the session.
-                let viewer = match draws {
-                    Surfaces::Unsupported => None,
-                    Surfaces::Drawn => session
-                        .background
-                        .surfaces()
-                        .map(|surfaces| surfaces.viewer()),
-                };
-                Ok((
-                    resumed,
-                    session.feed.attach_viewer(
-                        ResumeFrom {
-                            after: params.after.as_ref(),
-                            entry: after_entry.as_ref(),
-                            window,
-                            deferral: defer_tool_output,
-                        },
-                        viewer,
-                    ),
-                ))
-            })
+            .enter_session(
+                &params.session,
+                &with,
+                FirstTurn::Daemon,
+                |session, turn| {
+                    let resumed = self.resume_interrupted(session, turn);
+                    // Read from every attach, not only one that opens the
+                    // session: a `ui` call waits for the user only while a
+                    // client that draws surfaces follows the session.
+                    let viewer = match draws {
+                        Surfaces::Unsupported => None,
+                        Surfaces::Drawn => session
+                            .background
+                            .surfaces()
+                            .map(|surfaces| surfaces.viewer()),
+                    };
+                    Ok((
+                        resumed,
+                        session.feed.attach_viewer(
+                            ResumeFrom {
+                                after: params.after.as_ref(),
+                                entry: after_entry.as_ref(),
+                                window,
+                                deferral: defer_tool_output,
+                            },
+                            viewer,
+                        ),
+                    ))
+                },
+            )
             .await?;
         if let Some(prompt) = prompt {
             host_prompt::apply_when_free(&session, prompt, self.stopping.clone());

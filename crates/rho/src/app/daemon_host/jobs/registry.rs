@@ -566,6 +566,12 @@ impl JobRegistry {
         // The outcome kept was the last turn's.
         record.outcome = None;
         record.turn = Some(turn);
+        // A session that owes its starter word is at work on it again: a
+        // stop it was about to be told of no longer holds (see
+        // `stop_unreported`, which this lock orders against).
+        if let Some(owed) = &mut record.word {
+            owed.word = Word::Working;
+        }
         record.grant = record.held(grant);
         let grant = record.grant.clone();
         Ok((self.wrote(record, was_in_progress), grant))
@@ -644,6 +650,7 @@ impl JobRegistry {
         end: TurnEnd,
         outcome: Option<rho_protocol::TurnOutcome>,
         starter: StarterNotice,
+        word: WordChange,
     ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
@@ -652,6 +659,7 @@ impl JobRegistry {
         if let Some(turn) = record.turn.as_mut() {
             starter.record(turn);
         }
+        word.apply(record);
         persist(&self.store, record);
         self.changed.notify_waiters();
         Ok(record.moved())
@@ -860,7 +868,9 @@ fn runs_under<'a>(
 
 #[path = "registry_starter.rs"]
 mod starter;
-pub(in crate::app::daemon_host) use starter::{Owing, StarterNotice, UntoldEnd};
+pub(in crate::app::daemon_host) use starter::{
+    Delivered, OwedWord, Owing, StarterNotice, UntoldEnd, Word, WordChange,
+};
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

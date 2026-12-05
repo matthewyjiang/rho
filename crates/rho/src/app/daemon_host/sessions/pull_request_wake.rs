@@ -36,7 +36,7 @@ use std::{
 
 use rho_sdk::SessionId;
 
-use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
+use super::{open::OpenWith, reopen::FirstTurn, store::store_blocking, LoadedSession, Sessions};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
@@ -121,6 +121,14 @@ impl PullRequestWake {
                 None
             }
         }
+    }
+
+    /// Whether the idle unload's opening of session `id` is kept, so pull
+    /// request news reopens it.
+    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
+        self.kept()
+            .get(id)
+            .is_some_and(|kept| kept.opening.is_some())
     }
 
     fn kept(&self) -> MutexGuard<'_, HashMap<SessionId, Kept>> {
@@ -277,7 +285,10 @@ impl Sessions {
         let Some(opening) = self.pull_requests.opening_for_news(id) else {
             return;
         };
-        match self.session(&session_to_wire(id.clone()), &opening).await {
+        match self
+            .session(&session_to_wire(id.clone()), &opening, FirstTurn::Daemon)
+            .await
+        {
             Ok(_) => {
                 tracing::info!(session = %id, "reopened an unloaded session for its pull request news");
             }
@@ -336,11 +347,10 @@ impl PullRequestWake {
         self.service.tick(TEST_WATCHED_AT + minutes * 60_000).await;
     }
 
-    /// Whether the idle unload's opening of session `id` is kept.
-    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
-        self.kept()
-            .get(id)
-            .is_some_and(|kept| kept.opening.is_some())
+    /// Keeps `opening` for session `id`, as an idle unload does for a
+    /// session that watches a pull request.
+    pub(super) fn keep_opening_for_tests(&self, id: &SessionId, opening: OpenWith) {
+        self.kept().entry(id.clone()).or_default().opening = Some(opening);
     }
 
     /// The daemon's wake requests, the poller's and its own, which no

@@ -20,10 +20,11 @@
 //! `app::starter_report`). A question is told as it opens, and its notice waits
 //! until a turn takes it, though the question may close first. Nothing here
 //! is saved: a daemon restart forgets notices not yet delivered and the
-//! turns that owed one. The daemon records whom a turn owes, so a turn the
-//! daemon's end interrupted still tells its starter after a restart
-//! ([`PeerInbox::tell_ended`]), and a turn that continues it owes the same
-//! starter ([`PeerInbox::expect`]).
+//! turns that owed one. The daemon records whom a turn owes, and keeps it
+//! until the notice is delivered ([`Receipt`]), so a turn the daemon's end
+//! interrupted, or whose notice was not delivered before it, still tells
+//! its starter after a restart ([`PeerInbox::tell_ended`]), and a turn that
+//! continues it owes the same starter ([`PeerInbox::expect`]).
 
 use std::{
     collections::HashSet,
@@ -77,6 +78,9 @@ struct Shared {
 struct State {
     /// The latest notice of each started session, oldest first.
     notices: Vec<PeerNotice>,
+    /// What runs once the notices waiting, and those they replaced, are
+    /// delivered.
+    receipts: Receipts,
     /// How many started turns still owe a notice.
     owed: usize,
     /// The prompts registered whose turn has yet to start: the prompted
@@ -152,10 +156,52 @@ pub(crate) enum PeerTurnEnd {
     Interrupted,
 }
 
+impl PeerTurnEnd {
+    /// What the turn reported, if it answered with a report.
+    pub(crate) fn report(&self) -> Option<ReportKind> {
+        match self {
+            Self::Answered { report, .. } => *report,
+            Self::StepLimit { .. }
+            | Self::Failed { .. }
+            | Self::Cancelled
+            | Self::TimedOut { .. }
+            | Self::Interrupted => None,
+        }
+    }
+}
+
 /// The notices one turn boundary took, oldest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PeerBatch {
     pub(crate) notices: Vec<PeerNotice>,
+    /// What runs once they are delivered ([`Self::commit`]).
+    receipts: Receipts,
+}
+
+/// Runs once the notice it rides is delivered: a turn of the starter took
+/// it at a boundary its run applied (see `boundary_sources::Reserved`). The
+/// daemon keeps on the asking session's job what the notice tells until
+/// then, so a daemon restart, or the starter unloading, before delivery
+/// tells it again as the starter loads, and the receipt drops that record.
+/// A receipt that comes too late, as once a later turn replaced the
+/// record, changes nothing.
+#[derive(Clone)]
+pub(crate) struct Receipt(Arc<dyn Fn() + Send + Sync>);
+
+impl Receipt {
+    pub(crate) fn new(on_delivered: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(on_delivered))
+    }
+}
+
+/// The receipts of the notices an inbox or a batch holds.
+#[derive(Clone, Default)]
+struct Receipts(Vec<Receipt>);
+
+impl fmt::Debug for Receipts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Receipts({})", self.0.len())
+    }
 }
 
 /// A prompt registered and about to be sent. Dropping it withdraws the
@@ -262,8 +308,10 @@ impl PeerInbox {
 
     /// Takes every notice that waits, oldest first.
     pub(crate) fn take(&self) -> PeerBatch {
+        let mut state = self.state();
         PeerBatch {
-            notices: std::mem::take(&mut self.state().notices),
+            notices: std::mem::take(&mut state.notices),
+            receipts: std::mem::take(&mut state.receipts),
         }
     }
 
@@ -284,19 +332,55 @@ impl PeerInbox {
                 .cloned()
                 .collect();
             state.notices.splice(0..0, missing);
+            state.receipts.0.extend(batch.receipts.0.iter().cloned());
         }
         self.shared.arrived.notify_waiters();
     }
 
     /// Tells this inbox that session `session`'s turn ended as `end`: one
-    /// an [`Expectation`] stands for, or one an earlier daemon ran, which
-    /// that daemon never told this inbox of.
-    pub(crate) fn tell_ended(&self, session: &str, name: Option<String>, end: PeerTurnEnd) {
-        self.queue(PeerNotice {
-            session: session.to_owned(),
-            name,
-            event: PeerEvent::TurnEnded(end),
-        });
+    /// an [`Expectation`] stands for, or one an earlier daemon ran, or this
+    /// starter's earlier load, which never delivered it; `receipt` runs
+    /// once it is delivered.
+    pub(crate) fn tell_ended(
+        &self,
+        session: &str,
+        name: Option<String>,
+        end: PeerTurnEnd,
+        receipt: Receipt,
+    ) {
+        self.queue(
+            PeerNotice {
+                session: session.to_owned(),
+                name,
+                event: PeerEvent::TurnEnded(end),
+            },
+            Some(receipt),
+        );
+    }
+
+    /// Tells this inbox that session `session`, which reports to it,
+    /// stopped without reporting: its last turn ended with `answer`, or,
+    /// with `answer` absent, a daemon's end stopped it, which reads as an
+    /// interrupted turn. `receipt` runs once it is delivered.
+    pub(crate) fn tell_stopped(
+        &self,
+        session: &str,
+        name: Option<String>,
+        answer: Option<String>,
+        receipt: Receipt,
+    ) {
+        let event = match answer {
+            Some(answer) => PeerEvent::Unreported { answer },
+            None => PeerEvent::TurnEnded(PeerTurnEnd::Interrupted),
+        };
+        self.queue(
+            PeerNotice {
+                session: session.to_owned(),
+                name,
+                event,
+            },
+            Some(receipt),
+        );
     }
 
     /// Whether a notice of session `session` waits that no turn took.
@@ -318,26 +402,32 @@ impl PeerInbox {
         ask: String,
         passed: PassedUp,
     ) {
-        self.queue(PeerNotice {
-            session: session.to_owned(),
-            name,
-            event: PeerEvent::WaitingForInput {
-                request,
-                ask,
-                passed_up: Some(passed),
+        self.queue(
+            PeerNotice {
+                session: session.to_owned(),
+                name,
+                event: PeerEvent::WaitingForInput {
+                    request,
+                    ask,
+                    passed_up: Some(passed),
+                },
             },
-        });
+            /*receipt*/ None,
+        );
     }
 
     /// Queues `notice`, replacing the one of its session that waits, but
-    /// for a report, which no later notice replaces.
-    fn queue(&self, notice: PeerNotice) {
+    /// for a report, which no later notice replaces, with `receipt`, if
+    /// any. A replaced notice's receipt runs with the rest: what it told
+    /// is no longer owed once its replacement is delivered.
+    fn queue(&self, notice: PeerNotice, receipt: Option<Receipt>) {
         {
             let mut state = self.state();
             state
                 .notices
                 .retain(|queued| queued.session != notice.session || queued.is_report());
             state.notices.push(notice);
+            state.receipts.0.extend(receipt);
         }
         self.shared.arrived.notify_waiters();
     }
@@ -376,31 +466,33 @@ impl Expectation {
     /// `request`, which asks `ask`; the turn still owes the notice of its
     /// end.
     pub(crate) fn tell_waiting(&self, name: Option<String>, request: InputRequestId, ask: String) {
-        self.inbox.queue(PeerNotice {
-            session: self.session.clone(),
-            name,
-            event: PeerEvent::WaitingForInput {
-                request,
-                ask,
-                passed_up: None,
+        self.inbox.queue(
+            PeerNotice {
+                session: self.session.clone(),
+                name,
+                event: PeerEvent::WaitingForInput {
+                    request,
+                    ask,
+                    passed_up: None,
+                },
             },
-        });
+            /*receipt*/ None,
+        );
     }
 
-    /// Tells the starter that the turn ended as `end`. Queued before the
-    /// turn stops owing it, so [`PeerInbox::outstanding`] holds throughout.
-    pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd) {
-        self.inbox.tell_ended(&self.session, name, end);
+    /// Tells the starter that the turn ended as `end`; `receipt` runs once
+    /// it is delivered. Queued before the turn stops owing it, so
+    /// [`PeerInbox::outstanding`] holds throughout.
+    pub(crate) fn tell_ended(self, name: Option<String>, end: PeerTurnEnd, receipt: Receipt) {
+        self.inbox.tell_ended(&self.session, name, end, receipt);
     }
 
     /// Tells the starter that the session, which reports to it, stopped
-    /// without reporting, its last turn having ended with `answer`.
-    pub(crate) fn tell_unreported(self, name: Option<String>, answer: String) {
-        self.inbox.queue(PeerNotice {
-            session: self.session.clone(),
-            name,
-            event: PeerEvent::Unreported { answer },
-        });
+    /// without reporting, its last turn having ended with `answer`;
+    /// `receipt` runs once it is delivered.
+    pub(crate) fn tell_unreported(self, name: Option<String>, answer: String, receipt: Receipt) {
+        self.inbox
+            .tell_stopped(&self.session, name, Some(answer), receipt);
     }
 }
 
@@ -417,6 +509,15 @@ impl Drop for Expectation {
 }
 
 impl PeerBatch {
+    /// The run applied the input that offered the notices: they are
+    /// delivered, and their receipts run.
+    pub(crate) fn commit(&mut self) {
+        for receipt in std::mem::take(&mut self.receipts).0 {
+            (receipt.0)();
+        }
+        self.notices.clear();
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.notices.is_empty()
     }

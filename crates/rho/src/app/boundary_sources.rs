@@ -137,7 +137,7 @@ impl Reserved {
                 inbox.acknowledge(news);
                 *news = NewsBatch::default();
             }
-            Self::Peers(_, notices) => *notices = PeerBatch::default(),
+            Self::Peers(_, notices) => notices.commit(),
         }
     }
 }

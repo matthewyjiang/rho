@@ -18,6 +18,8 @@ use crate::{
 
 #[path = "daemon_mcp_native_held.rs"]
 mod held;
+#[path = "daemon_mcp_native_stopped.rs"]
+mod stopped;
 
 /// A user agent file named `id`, with `front_matter` added to its own.
 fn write_agent(sandbox: &Sandbox, id: &str, front_matter: &str) {

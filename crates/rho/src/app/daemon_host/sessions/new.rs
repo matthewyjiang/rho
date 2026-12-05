@@ -45,6 +45,7 @@ use super::{
     grant,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, Workspace},
     options, reopen,
+    reopen::FirstTurn,
     store::store_blocking,
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
@@ -293,7 +294,11 @@ impl Sessions {
             )
         };
         let added = self
-            .add(SessionJobRecord::Register(record), opened)
+            .add(
+                SessionJobRecord::Register(record),
+                opened,
+                FirstTurn::Daemon,
+            )
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         tracing::info!(%session, %job, "opened session");

@@ -136,6 +136,8 @@ pub(super) fn job_summary(
         agent,
         title,
         keeping: _,
+        // Not on the wire yet: the notices it makes are.
+        word: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

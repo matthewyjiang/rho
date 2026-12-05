@@ -198,9 +198,8 @@ impl Sessions {
             .as_ref()
             .and_then(|starter| starter.peer_wake.inbox())
         {
-            if let Some(untold) = self.jobs.take_untold_end(&session.job, &starter) {
-                let end = untold.peer_end();
-                inbox.tell_ended(untold.session.as_str(), untold.title, end);
+            if let Some(untold) = self.jobs.untold_end(&session.job, &starter) {
+                self.tell_untold(inbox, &starter, untold);
             }
         }
     }
