@@ -180,6 +180,45 @@ async fn opened(
     provider: Arc<dyn ModelProvider>,
     parent: Option<&JobId>,
 ) -> LoadedSession {
+    let (record, opened) = opened_unadded(sessions, root, load, provider, parent).await;
+    let job = record.id.clone();
+    sessions.jobs.register(record).unwrap();
+    match load {
+        Load::Busy => {
+            sessions
+                .jobs
+                .start_turn(
+                    &job,
+                    TurnRecord::starting(/*key*/ None),
+                    crate::caller_context::CallerContext::ROOT,
+                )
+                .unwrap();
+        }
+        Load::Saved
+        | Load::Waking
+        | Load::WakingInOwnWorktree
+        | Load::InOwnWorktree
+        | Load::Unsaved => {}
+    }
+    LoadedSession::new(
+        &sessions.jobs.get(&job).unwrap(),
+        Arc::clone(&sessions.jobs),
+        opened,
+        /*auths*/ &[],
+        &sessions.wakes,
+        &sessions.settings,
+    )
+}
+
+/// A session opened as [`load`] opens one, with the job record it runs
+/// on, neither recorded nor added, as the daemon's `add` takes them.
+pub(super) async fn opened_unadded(
+    sessions: &Sessions,
+    root: &TempDir,
+    load: Load,
+    provider: Arc<dyn ModelProvider>,
+    parent: Option<&JobId>,
+) -> (JobRecord, OpenedSession) {
     let config = Config::with_test_model();
     let sdk = rho_sdk::Rho::builder()
         .provider_shared(Arc::clone(&provider))
@@ -212,28 +251,8 @@ async fn opened(
         }
         Load::Saved | Load::Waking | Load::Busy | Load::Unsaved => {}
     }
-    let job = record.id.clone();
-    sessions.jobs.register(record).unwrap();
-    match load {
-        Load::Busy => {
-            sessions
-                .jobs
-                .start_turn(
-                    &job,
-                    TurnRecord::starting(/*key*/ None),
-                    crate::caller_context::CallerContext::ROOT,
-                )
-                .unwrap();
-        }
-        Load::Saved
-        | Load::Waking
-        | Load::WakingInOwnWorktree
-        | Load::InOwnWorktree
-        | Load::Unsaved => {}
-    }
-    LoadedSession::new(
-        &sessions.jobs.get(&job).unwrap(),
-        Arc::clone(&sessions.jobs),
+    (
+        record,
         OpenedSession {
             engine: super::engine::Engine::Rho(Box::new(runtime)),
             config,
@@ -245,9 +264,6 @@ async fn opened(
             browser: None,
             model_slot: Arc::default(),
         },
-        /*auths*/ &[],
-        &sessions.wakes,
-        &sessions.settings,
     )
 }
 

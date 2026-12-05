@@ -141,18 +141,15 @@ impl JobRegistry {
     /// Job `id`'s session, which reports to its starter, settled with
     /// nothing left to wake it: should its last turn have answered without
     /// a report, it stopped without one. Returns the starter and that
-    /// answer, the stop recorded. Nothing while a turn is under way, which
-    /// a turn starting under this lock rules out: a stop is never told
-    /// once a turn started.
+    /// answer, the stop recorded. Never once a turn started: a turn's start
+    /// puts the word back to working under this lock (see
+    /// [`JobRegistry::start_turn`]), so a stop is never told after it.
     pub(in crate::app::daemon_host) fn stop_unreported(
         &self,
         id: &JobId,
     ) -> Option<(rho_sdk::SessionId, String)> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id)?;
-        if record.state.in_progress() {
-            return None;
-        }
         let owed = record.word.as_mut()?;
         let Word::Unreported { answer } = &owed.word else {
             return None;

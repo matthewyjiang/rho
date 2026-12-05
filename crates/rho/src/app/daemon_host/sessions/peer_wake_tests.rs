@@ -10,11 +10,13 @@ use tokio::{sync::mpsc, time::timeout};
 
 use super::super::{
     inputs::Asker,
+    job_record::SessionJobRecord,
     open::OpenWith,
+    reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
     test_sessions::{
-        insert, load, load_started, opened_waking, prompts_shown, seen, until, Load, Seen,
-        TEST_BUDGET,
+        insert, load, load_started, opened_unadded, opened_waking, prompts_shown, seen, until,
+        Load, Seen, TEST_BUDGET,
     },
     LoadedSession, Sessions,
 };
@@ -29,7 +31,7 @@ use crate::{
         },
         peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
         pull_requests::ScriptedForge,
-        session_runtime::{SessionEvent, TurnControl},
+        session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
         starter_report::{ReportKind, StarterReport},
     },
     caller_context::CallerContext,
@@ -852,6 +854,78 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             Child::KeptForNews => Vec::new(),
         };
         assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
+    }
+}
+
+// Covers: a session a prompt reopens, with notices waiting for it, as an
+// orchestrator a lead re-prompts after a restart has of its workers, gives
+// that prompt the turn: the daemon starts no turn of its own to deliver
+// them first, which would refuse the prompt as busy. One the daemon opens
+// for itself delivers them at once, the race the hold closes. A miss
+// refuses the lead's re-prompt with `SessionBusy` after a restart.
+// Owner: daemon session open (the reopening prompt's turn).
+#[tokio::test]
+async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
+    for (first, expected) in [
+        (FirstTurn::Daemon, Err(Some(ErrorCode::SessionBusy))),
+        (FirstTurn::Prompt, Ok(())),
+    ] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let provider = Arc::new(HangUntilCancel);
+        let (record, opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Waking,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
+        // A session it started, whose end it has yet to hear, as after a
+        // restart.
+        let child = JobRecord::new_session(
+            JobId::generate(),
+            PathBuf::from("/work"),
+            rho_sdk::SessionId::new(),
+        );
+        let child_job = child.id.clone();
+        sessions.jobs.register(child).unwrap();
+        let turn = TurnRecord::starting(/*key*/ None);
+        let turn_id = turn.id.clone();
+        sessions
+            .jobs
+            .start_turn(&child_job, turn, CallerContext::ROOT)
+            .unwrap();
+        let starter = record.subject.session().unwrap().clone();
+        sessions.jobs.owe_starter(&child_job, &turn_id, &starter);
+        let notice = StarterNotice::Owed { report: None };
+        sessions
+            .jobs
+            .end_turn(
+                &child_job,
+                TurnEnd::Interrupted,
+                None,
+                notice,
+                WordChange::Keep,
+            )
+            .unwrap();
+
+        let session = sessions
+            .add(SessionJobRecord::Register(record), opened, first)
+            .await
+            .unwrap();
+        // On this one-thread runtime, the idle watcher the add spawned
+        // runs to its first wait here, as on a busy daemon it may before
+        // the prompt's turn starts.
+        tokio::task::yield_now().await;
+        let prompted = prompt(&sessions, &session, /*key*/ None).await.map(|_| ());
+        session.cancel_turn();
+
+        assert_eq!(prompted, expected, "{first:?}");
     }
 }
 
