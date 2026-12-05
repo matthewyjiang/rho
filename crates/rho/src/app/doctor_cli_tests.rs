@@ -4,7 +4,45 @@ use serde_json::json;
 
 use super::*;
 use crate::doctor::{DoctorCheck, DoctorCheckId, DoctorStatus};
-use rho_providers::credentials::MemoryCredentialStore;
+use rho_providers::{
+    credentials::{CredentialResult, CredentialStore, MemoryCredentialStore},
+    model::provider_models::with_provider_models_cache_dir_for_tests,
+};
+
+/// A store with no secrets and no environment, so no credential the
+/// machine's environment holds picks an auth.
+#[derive(Default)]
+struct NoEnvironment(MemoryCredentialStore);
+
+impl CredentialStore for NoEnvironment {
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.0.get_secret(account)
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        self.0.set_secret(account, secret)
+    }
+
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        self.0.delete_secret(account)
+    }
+
+    fn environment_variable(&self, _name: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Applies `cli`'s overrides to `config` as `rho doctor` does, on an empty
+/// model cache and credential store of the test's own, never the machine's.
+fn apply_on_an_empty_machine(
+    config: &mut crate::config::Config,
+    cli: &Cli,
+) -> anyhow::Result<Option<crate::app::cli_config::ProviderWithoutModel>> {
+    let cache = tempfile::tempdir().unwrap();
+    with_provider_models_cache_dir_for_tests(cache.path().into(), || {
+        apply_doctor_overrides(config, cli, &NoEnvironment::default())
+    })
+}
 
 // Covers: `rho doctor --json` emits summary counts plus sections with
 // snake_case status and tagged check ids.
@@ -90,8 +128,7 @@ async fn collect_probes_times_out_slow_tasks() {
 fn provider_override_with_empty_cache_still_selects_the_host() {
     let mut config = crate::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "ollama", "doctor"]).unwrap();
-    let named =
-        apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).unwrap();
+    let named = apply_on_an_empty_machine(&mut config, &cli).unwrap();
     assert_eq!(
         (named, config.conversation_model),
         (
@@ -110,8 +147,7 @@ fn provider_override_with_empty_cache_still_selects_the_host() {
 fn unknown_provider_override_still_errors() {
     let mut config = crate::config::Config::default();
     let cli = Cli::try_parse_from(["rho", "--provider", "not-a-real-host", "doctor"]).unwrap();
-    let err =
-        apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).unwrap_err();
+    let err = apply_on_an_empty_machine(&mut config, &cli).unwrap_err();
     assert!(
         err.to_string().contains("unknown provider"),
         "expected unknown provider, got {err:#}"
@@ -159,7 +195,7 @@ fn doctor_overrides_reject_errors_that_run_rejects() {
         };
         let cli = Cli::try_parse_from(args).unwrap();
         assert!(
-            apply_doctor_overrides(&mut config, &cli, &MemoryCredentialStore::default()).is_err(),
+            apply_on_an_empty_machine(&mut config, &cli).is_err(),
             "{name} must fail"
         );
         assert_ne!(
