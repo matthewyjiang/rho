@@ -34,6 +34,9 @@ pub struct Caller {
     /// The streams this call opened, which close if it fails: the client
     /// never learns their ids, so nothing else would.
     opened: Arc<Mutex<Vec<HostStreamId>>>,
+    /// The bridge device whose token opened the connection, as its hello
+    /// said ([`Self::bridge_device`]).
+    bridge_device: Option<String>,
 }
 
 impl Caller {
@@ -54,7 +57,31 @@ impl Caller {
             client,
             streams,
             opened: Arc::default(),
+            bridge_device: None,
         }
+    }
+
+    /// The caller, on a connection the bridge opened for the device whose
+    /// token is named `device`.
+    pub fn from_bridge_device(self, device: impl Into<String>) -> Self {
+        Self {
+            bridge_device: Some(device.into()),
+            ..self
+        }
+    }
+
+    /// The name of the bridge token whose device opened the caller's
+    /// connection: what `rho daemon serve --http` set on the connection's
+    /// hello ([`crate::HelloQuery::bridge_device`]). `None` on a connection
+    /// that did not come through the bridge, such as one over ssh or from
+    /// this machine.
+    ///
+    /// The bridge sets it, replacing any value its client sent, but the
+    /// daemon cannot tell the bridge's connection from another of the same
+    /// user's processes, which could name any device: trust it no further
+    /// than that user, who can read the bridge's tokens anyway.
+    pub fn bridge_device(&self) -> Option<&str> {
+        self.bridge_device.as_deref()
     }
 
     /// Resolves once the caller's connection closes, accepted or not: as a
@@ -67,7 +94,10 @@ impl Caller {
     /// The caller of one more call on the same connection, which has
     /// opened no stream yet.
     pub(crate) fn for_call(&self) -> Self {
-        Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
+        Self {
+            bridge_device: self.bridge_device.clone(),
+            ..Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
+        }
     }
 
     /// Encodes what a call of `M` answered, first closing the streams it

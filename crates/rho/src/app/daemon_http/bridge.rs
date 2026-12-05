@@ -148,7 +148,7 @@ fn websocket_config() -> WebSocketConfig {
 pub(super) async fn relay_websocket<S, D>(
     socket: S,
     daemon: D,
-    host_env: &Map<String, Value>,
+    relayed: &Relayed<'_>,
     draining: impl Future<Output = ()>,
     cut_off: impl Future<Output = CloseFrame>,
 ) where
@@ -169,7 +169,7 @@ pub(super) async fn relay_websocket<S, D>(
     let relay = async move {
         let outbound = daemon_to_client(daemon_read, frames.clone(), hello);
         tokio::pin!(outbound);
-        let inbound = client_to_daemon(ws_stream, daemon_write, host_env, hello, draining, cut_off);
+        let inbound = client_to_daemon(ws_stream, daemon_write, relayed, hello, draining, cut_off);
         let first = tokio::select! {
             ended = inbound => First::Client(ended),
             close = &mut outbound => First::Daemon(close),
@@ -306,7 +306,7 @@ impl PendingHellos {
 async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
-    host_env: &Map<String, Value>,
+    relayed: &Relayed<'_>,
     hello: &PendingHellos,
     draining: impl Future<Output = ()>,
     cut_off: impl Future<Output = CloseFrame>,
@@ -338,7 +338,7 @@ where
             Some(Ok(message)) => message,
         };
         match message {
-            WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), host_env) {
+            WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), relayed) {
                 Ok(line) => {
                     // Before the write: the daemon's answer may be read
                     // while the write still waits.
@@ -576,6 +576,16 @@ fn too_large(what: &str) -> CloseFrame {
     )
 }
 
+/// What the bridge adds to what a WebSocket's client sends the daemon.
+pub(super) struct Relayed<'a> {
+    /// The server's environment, the base of the client's.
+    pub(super) host_env: &'a Map<String, Value>,
+    /// The name of the token that authenticated the WebSocket, which every
+    /// `rho/hello` the client sends carries to the daemon as
+    /// `bridge_device`, in place of any the client sent; `None` strips it.
+    pub(super) device: Option<&'a str>,
+}
+
 /// One client frame, ready for the daemon.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct DaemonLine {
@@ -604,10 +614,13 @@ pub(super) struct TooLarge {
 ///   can never smuggle multiple lines; the daemon still answers with a normal
 ///   JSON-RPC `ParseError`.
 /// - A hello names its id, so the bridge knows the answer that may switch
-///   the daemon's side to a codec.
+///   the daemon's side to a codec, and carries the WebSocket's device as
+///   `bridge_device`, which the client cannot set: one it sent is replaced,
+///   or removed when the bridge names none. A hello that is not JSON the
+///   daemon refuses anyway.
 pub(super) fn prepare_daemon_line(
     frame: &str,
-    host_env: &Map<String, Value>,
+    relayed: &Relayed<'_>,
 ) -> Result<DaemonLine, TooLarge> {
     // Raw CR and LF are whitespace between JSON tokens and invalid inside
     // strings, so flattening them first changes no valid frame, and the
@@ -620,8 +633,11 @@ pub(super) fn prepare_daemon_line(
     let mut hello = None;
     let mut bytes = match serde_json::from_str::<Value>(&frame) {
         Ok(mut value) => {
-            apply_host_environment(&mut value, host_env);
+            apply_host_environment(&mut value, relayed.host_env);
             let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
+            if is_hello {
+                stamp_device(&mut value, relayed.device);
+            }
             let bytes = serde_json::to_vec(&value).expect("a serde_json::Value always serializes");
             if is_hello {
                 hello = hello_id(&bytes);
@@ -635,6 +651,31 @@ pub(super) fn prepare_daemon_line(
     }
     bytes.push(b'\n');
     Ok(DaemonLine { bytes, hello })
+}
+
+/// Sets a hello's `params.bridge_device` to `device`, or removes it when
+/// `device` is `None`, so the daemon hears only the bridge's word for which
+/// device opened the connection. Params that are not an object get one
+/// only to carry `device`; the daemon refuses such a hello either way.
+fn stamp_device(hello: &mut Value, device: Option<&str>) {
+    let Some(object) = hello.as_object_mut() else {
+        return;
+    };
+    match (object.get_mut("params"), device) {
+        (Some(Value::Object(params)), Some(device)) => {
+            params.insert("bridge_device".to_owned(), Value::from(device));
+        }
+        (Some(Value::Object(params)), None) => {
+            params.remove("bridge_device");
+        }
+        (_, None) => {}
+        (_, Some(device)) => {
+            object.insert(
+                "params".to_owned(),
+                serde_json::json!({ "bridge_device": device }),
+            );
+        }
+    }
 }
 
 /// For environment-bearing protocol requests, overlays client-provided

@@ -52,6 +52,7 @@ pub(super) enum RedeemRefused {
 pub(super) async fn redeem_in_store(
     code: String,
     device_name: String,
+    platform: Option<String>,
 ) -> Result<PairResponse, RedeemRefused> {
     tokio::task::spawn_blocking(move || {
         let now = unix_now();
@@ -59,27 +60,32 @@ pub(super) async fn redeem_in_store(
         let name = token_store::update(|codes: &mut PairingCodeSet| Ok(codes.take(&code, now)))
             .map_err(RedeemRefused::Failed)?
             .map_err(RedeemRefused::Code)?;
-        token_store::update(|tokens: &mut DaemonTokenSet| pair_device(tokens, name, &device_name))
-            .map_err(RedeemRefused::Failed)
+        token_store::update(|tokens: &mut DaemonTokenSet| {
+            pair_device(tokens, name, &device_name, platform)
+        })
+        .map_err(RedeemRefused::Failed)
     })
     .await
     .map_err(|error| RedeemRefused::Failed(error.into()))?
 }
 
 /// Mints the token of the device a code pairs, as `rho daemon token rotate`
-/// mints one. A name the pairing chose is rotated, replacing the device
-/// that held it. A device that names itself gets `device_name`, made a
-/// token name, with a suffix when another device holds it.
+/// mints one, recording when, and the `platform` the device said it runs.
+/// A name the pairing chose is rotated, replacing the device that held it.
+/// A device that names itself gets `device_name`, made a token name, with a
+/// suffix when another device holds it.
 pub(super) fn pair_device(
     tokens: &mut DaemonTokenSet,
     name: DeviceName,
     device_name: &str,
+    platform: Option<String>,
 ) -> anyhow::Result<PairResponse> {
     let name = match name {
         DeviceName::Chosen(name) => name,
         DeviceName::FromDevice => unclaimed(&token_name(device_name), tokens),
     };
     let token = tokens.rotate(&name)?;
+    tokens.set_platform(&name, platform);
     Ok(PairResponse::new(token.secret(), name))
 }
 
@@ -129,10 +135,8 @@ fn unclaimed(base: &str, tokens: &DaemonTokenSet) -> String {
 }
 
 /// What a device says it runs, kept to [`PLATFORM_MAX`] ASCII letters,
-/// digits, `-`, `_` and `.`, for the log; `None` when nothing is left.
-//
-// P3's device record stores it; until then the token record has no place
-// for it.
+/// digits, `-`, `_` and `.`, for its token's record and the log; `None`
+/// when nothing is left.
 fn platform(raw: Option<&str>) -> Option<String> {
     let platform: String = raw?
         .chars()
@@ -185,7 +189,10 @@ pub(super) async fn serve(
     };
     let platform = platform(pair.platform.as_deref());
     let device_name = pair.device_name.clone();
-    match tokens.redeem(pair.code, pair.device_name).await {
+    match tokens
+        .redeem(pair.code, pair.device_name, platform.clone())
+        .await
+    {
         Ok(paired) => {
             eprintln!(
                 "rho daemon serve: paired device {:?} ({device_name:?}, platform {platform:?}) from {peer}",

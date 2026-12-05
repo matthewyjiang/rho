@@ -218,11 +218,13 @@ impl DaemonConnector for InMemoryConnector {
 /// Hands out the shared set, and says it changed whenever a test notifies
 /// `changes`, as the production loader says every few seconds. It redeems
 /// the pairing codes in `codes` at the time the clock reads, as the
-/// production loader does those in the credential store.
+/// production loader does those in the credential store, and counts the
+/// times it records a token seen in `seen_writes`.
 struct SharedTokenLoader {
     tokens: Arc<Mutex<DaemonTokenSet>>,
     codes: Arc<Mutex<PairingCodeSet>>,
     changes: Arc<Notify>,
+    seen_writes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SharedTokenLoader {
@@ -231,6 +233,7 @@ impl SharedTokenLoader {
             tokens,
             codes: Arc::default(),
             changes: Arc::default(),
+            seen_writes: Arc::default(),
         }
     }
 }
@@ -250,13 +253,25 @@ impl TokenLoader for SharedTokenLoader {
         &self,
         code: String,
         device_name: String,
+        platform: Option<String>,
     ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
         let taken = self.codes.lock().unwrap().take(&code, unix_now());
         let paired = taken.map_err(RedeemRefused::Code).and_then(|name| {
-            pair_device(&mut self.tokens.lock().unwrap(), name, &device_name)
-                .map_err(RedeemRefused::Failed)
+            pair_device(
+                &mut self.tokens.lock().unwrap(),
+                name,
+                &device_name,
+                platform,
+            )
+            .map_err(RedeemRefused::Failed)
         });
         Box::pin(async move { paired })
+    }
+
+    fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>> {
+        self.tokens.lock().unwrap().mark_seen(presented, unix_now());
+        self.seen_writes.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -675,8 +690,17 @@ impl TokenLoader for CheckedOnceLoader {
         Box::pin(std::future::pending())
     }
 
-    fn redeem(&self, _: String, _: String) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
+    fn redeem(
+        &self,
+        _: String,
+        _: String,
+        _: Option<String>,
+    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
         Box::pin(async { Err(RedeemRefused::Failed(anyhow::anyhow!("no codes here"))) })
+    }
+
+    fn seen(&self, _: &str) -> BoxFuture<anyhow::Result<()>> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -1035,4 +1059,46 @@ async fn a_request_that_is_not_a_pairing_is_refused() {
     .0;
     assert_eq!(good, StatusCode::OK);
     harness.stop().await;
+}
+
+// Covers: an open WebSocket records its token seen on its first check, and
+// a re-check within LAST_SEEN_INTERVAL of that reads the tokens without
+// writing them, so a WebSocket open for long does not rewrite the store at
+// every re-check.
+// Owner: daemon_http::server token re-check.
+#[tokio::test(start_paused = true)]
+async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
+    let tokens = Arc::new(Mutex::new(DaemonTokenSet::default()));
+    let secret = tokens
+        .lock()
+        .unwrap()
+        .rotate("phone")
+        .unwrap()
+        .secret()
+        .to_owned();
+    let loader = SharedTokenLoader::new(Arc::clone(&tokens));
+    let writes = Arc::clone(&loader.seen_writes);
+    let changes = Arc::clone(&loader.changes);
+    let checking =
+        tokio::spawn(async move { super::until_cut_off(&loader, &secret, "phone").await });
+    let wait_for = |count: usize| {
+        let writes = Arc::clone(&writes);
+        async move {
+            while writes.load(Ordering::SeqCst) < count {
+                tokio::task::yield_now().await;
+            }
+        }
+    };
+    wait_for(1).await;
+    assert!(tokens.lock().unwrap().tokens[0].last_seen.is_some());
+    for _ in 0..5 {
+        tokio::time::advance(super::RECHECK_INTERVAL).await;
+        changes.notify_waiters();
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    tokio::time::advance(super::LAST_SEEN_INTERVAL).await;
+    changes.notify_waiters();
+    wait_for(2).await;
+    checking.abort();
 }

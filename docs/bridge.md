@@ -108,8 +108,26 @@ A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the de
 
 - **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string.
 - **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 5 seconds.
-- **`platform`** is optional, up to 32 plain characters, and only logged for now.
+- **`platform`** is optional, up to 32 plain characters, and kept on the device's record.
 - **Other refusals.** A body that is not JSON gets `415`, one over 4 KiB or missing `code` or `device_name` gets `400`. The bridge logs each refusal with the caller's address, never the code.
+
+### Seeing and revoking devices
+
+Any connected client can list the paired devices with `rho/device/list` and unpair one with `rho/device/revoke` ([protocol](/protocol#pairing-a-device)). They are the same tokens `rho daemon token list` and `rho daemon token revoke` manage. For each device the list shows:
+
+- **Its name**, the token's.
+- **Its platform**, such as `ios`, when it paired by redeeming a code.
+- **When it was paired**: when its token got its current secret. A token saved by an earlier rho has no date until it is rotated.
+- **When it was last seen**: when it last opened a connection through the bridge, refreshed about once a minute while one stays open.
+- **Whether it is connected now**, through the bridge.
+
+**Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first, then the bridge closes the device's connections within 5 seconds.
+
+#### Which device is "this device"
+
+The list also names the caller's own device, when the caller came through the bridge, so a client can mark it. The bridge tells the daemon which token opened each connection: on every `rho/hello` it relays, it sets `bridge_device` to that token's name, replacing or removing whatever the client sent. A connection over ssh, or from this machine, names no device.
+
+That marker is **asserted by whoever opened the connection to the daemon, and trusted only as far as your own user**. The daemon's socket is private to your user, and it can't tell the bridge's connection from any other process of yours, which could name any device. Such a process can already read the bridge's tokens from your credential store, so the marker grants nothing it doesn't already have. It only decides which device a call is attributed to: "this device" in the list, and, later, which device a push registration belongs to.
 
 ### Pairing strings
 

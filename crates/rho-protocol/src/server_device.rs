@@ -11,7 +11,7 @@ use crate::methods::*;
 use crate::{
     server_codec::{decode_params, unsupported},
     server_host::Caller,
-    ErrorCode, RpcError,
+    ConnectionId, ErrorCode, RpcError,
 };
 
 /// The daemon's answers to `rho/device/*`, the devices paired with its
@@ -20,6 +20,20 @@ use crate::{
 /// host calls: see [`crate::HostService`]. An implementor logs who made
 /// each call ([`Caller`]) and never logs a secret it hands out.
 pub trait DeviceService: Send + Sync {
+    /// Hears that the hello of `caller`'s connection, which names a bridge
+    /// device ([`Caller::bridge_device`]), was accepted: the device is
+    /// connected until [`Self::left`] hears of the connection. It runs in
+    /// the connection's read loop, so it must return without waiting.
+    fn bridged(&self, caller: &Caller) {
+        let _ = caller;
+    }
+
+    /// Hears that `connection`, whose hello was accepted, left, whether or
+    /// not it named a bridge device. It must return without waiting.
+    fn left(&self, connection: ConnectionId) {
+        let _ = connection;
+    }
+
     /// Answers `rho/device/pair`: mints a one-time pairing code and answers
     /// the version-2 pairing string that holds it.
     fn pair(
@@ -30,11 +44,36 @@ pub trait DeviceService: Send + Sync {
         let _ = (caller, params);
         unsupported(DEVICE_PAIR)
     }
+
+    /// Answers `rho/device/list`: every paired device, and which is the
+    /// caller's own ([`Caller::bridge_device`]).
+    fn list(
+        &self,
+        caller: Caller,
+        params: DeviceListParams,
+    ) -> impl Future<Output = Result<DeviceListResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_LIST)
+    }
+
+    /// Answers `rho/device/revoke`: deletes the device's token. Its open
+    /// connections close once the bridge reads the tokens again, after
+    /// this answer, the caller's own included.
+    fn revoke(
+        &self,
+        caller: Caller,
+        params: DeviceRevokeParams,
+    ) -> impl Future<Output = Result<DeviceRevokeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_REVOKE)
+    }
 }
 
 /// A `rho/device/*` call whose params decoded.
 pub(crate) enum DeviceCall {
     Pair(DevicePairParams),
+    List(DeviceListParams),
+    Revoke(DeviceRevokeParams),
 }
 
 impl DeviceCall {
@@ -46,6 +85,8 @@ impl DeviceCall {
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
             DEVICE_PAIR => decode_params::<DevicePair>(params).map(Self::Pair),
+            DEVICE_LIST => decode_params::<DeviceList>(params).map(Self::List),
+            DEVICE_REVOKE => decode_params::<DeviceRevoke>(params).map(Self::Revoke),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -62,6 +103,10 @@ impl DeviceCall {
         let call = caller.clone();
         match self {
             Self::Pair(params) => call.answer::<DevicePair>(devices.pair(caller, params).await),
+            Self::List(params) => call.answer::<DeviceList>(devices.list(caller, params).await),
+            Self::Revoke(params) => {
+                call.answer::<DeviceRevoke>(devices.revoke(caller, params).await)
+            }
         }
     }
 }

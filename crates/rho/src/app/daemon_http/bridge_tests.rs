@@ -17,7 +17,10 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use super::{prepare_daemon_line, relay_websocket, TooLarge, ENVIRONMENT_METHODS, IDLE_TIMEOUT};
+use super::{
+    prepare_daemon_line, relay_websocket, Relayed as Relay, TooLarge, ENVIRONMENT_METHODS,
+    IDLE_TIMEOUT,
+};
 
 fn sample_host_env() -> Map<String, Value> {
     Map::from_iter([
@@ -41,6 +44,10 @@ fn one_line(mut line: Vec<u8>) -> Vec<u8> {
 #[test]
 fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     let host_env = sample_host_env();
+    let host_env = Relay {
+        host_env: &host_env,
+        device: None,
+    };
 
     // 1. Omitted environment on rho/session/new gets host_env.
     let line = prepare_daemon_line(
@@ -111,6 +118,48 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     );
 }
 
+// Covers: the daemon hears only the bridge's word for which device opened
+// a connection: a hello's `bridge_device` is set to the WebSocket's token,
+// replacing a forged one, and stripped when the bridge names none, while
+// a request that is not a hello keeps the field as sent.
+// Owner: daemon_http::bridge.
+#[test]
+fn a_hello_carries_the_bridges_device_never_the_clients() {
+    let env = Map::new();
+    let sent = |frame: Value, device: Option<&str>| -> Value {
+        let relayed = Relay {
+            host_env: &env,
+            device,
+        };
+        let line = prepare_daemon_line(&frame.to_string(), &relayed).unwrap();
+        serde_json::from_slice(&one_line(line.bytes)).unwrap()
+    };
+    let hello =
+        |params: Value| json!({"jsonrpc": "2.0", "id": 1, "method": "rho/hello", "params": params});
+    let forged = json!({"protocol": {"major": 0, "minor": 1}, "bridge_device": "victim"});
+    let other = json!({"jsonrpc": "2.0", "id": 2, "method": "rho/daemon/status", "params": {"bridge_device": "x"}});
+    assert_eq!(
+        [
+            sent(hello(forged.clone()), Some("phone"))["params"]["bridge_device"].clone(),
+            sent(hello(forged), None)["params"]
+                .get("bridge_device")
+                .cloned()
+                .unwrap_or(Value::Null),
+            sent(hello(json!({})), Some("phone"))["params"]["bridge_device"].clone(),
+            sent(hello(json!(["not", "an", "object"])), Some("phone"))["params"]["bridge_device"]
+                .clone(),
+            sent(other.clone(), Some("phone"))["params"]["bridge_device"].clone(),
+        ],
+        [
+            json!("phone"),
+            Value::Null,
+            json!("phone"),
+            json!("phone"),
+            json!("x")
+        ]
+    );
+}
+
 // Covers: the bridge overlays the host environment on exactly the methods
 // whose params carry `environment`, so a method that gains one cannot
 // silently miss the overlay.
@@ -155,7 +204,12 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
     let (mut daemon, daemon_side) = tokio::io::duplex(64 * 1024);
     let relay = tokio::spawn(async move {
         let (draining, cut_off) = (std::future::pending(), std::future::pending());
-        relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+        let empty = Map::new();
+        let relayed = Relay {
+            host_env: &empty,
+            device: None,
+        };
+        relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
     let line = br#"{"jsonrpc":"2.0","id":1,"method":"rho/daemon/status"}"#;
 
@@ -187,7 +241,12 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
     let (mut daemon, daemon_side) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
         let (draining, cut_off) = (std::future::pending(), std::future::pending());
-        relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+        let empty = Map::new();
+        let relayed = Relay {
+            host_env: &empty,
+            device: None,
+        };
+        relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
     let message = format!(r#"{{"pad":"{}"}}"#, "x".repeat(64 * 1024));
     daemon.write_all(message.as_bytes()).await.unwrap();
@@ -305,7 +364,12 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
         let (daemon, daemon_side) = tokio::io::duplex(64 * 1024);
         let relay = tokio::spawn(async move {
             let (draining, cut_off) = (std::future::pending(), std::future::pending());
-            relay_websocket(socket, daemon_side, &Map::new(), draining, cut_off).await;
+            let empty = Map::new();
+            let relayed = Relay {
+                host_env: &empty,
+                device: None,
+            };
+            relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
         });
         let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
         for request in &case.requests {
