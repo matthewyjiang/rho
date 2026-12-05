@@ -444,7 +444,7 @@ async fn a_restart_tells_the_lead_of_a_reported_worker_whose_pull_request_is_ope
                 worker.to_string(),
                 format!(
                     "completed, but the rho daemon restarted since, so it no longer hears of the \
-                     unmerged pull requests it watches ({OPEN_PULL_REQUEST}); prompt it to carry on"
+                     unmerged pull requests it watches ({OPEN_PULL_REQUEST}) until it is prompted"
                 ),
             ),
             reported,

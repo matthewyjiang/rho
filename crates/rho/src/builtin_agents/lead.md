@@ -108,7 +108,8 @@ you remember nothing else, and the user reads and edits it too.
   when the old one is gone or has lost the thread.
 - After a daemon restart, rho tells you which of your sessions it stopped,
   and which already reported but wait on unmerged pull requests. Prompt each
-  one, once, to check its state and carry on.
+  one, once, to check its state and carry on, with the decision it waits for
+  if it asked for one.
 
 ## Questions and decisions
 

@@ -781,7 +781,7 @@ impl PeerNotice {
                 state: "completed",
                 said: format!(
                     ", but the rho daemon restarted since, so it no longer hears of the unmerged \
-                     pull requests it watches ({}); prompt it to carry on",
+                     pull requests it watches ({}) until it is prompted",
                     pull_requests.join(", ")
                 ),
                 label: "Daemon restarted",
