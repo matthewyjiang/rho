@@ -629,17 +629,22 @@ impl JobRegistry {
     }
 
     /// Records that job `id`'s turn ended as `end`, which its clients were
-    /// told as `outcome`, if they were, and returns where it left the job.
+    /// told as `outcome`, if they were, and what it still owes its starter
+    /// (see `sessions/peer_wake.rs`), and returns where it left the job.
     pub(in crate::app::daemon_host) fn end_turn(
         &self,
         id: &JobId,
         end: TurnEnd,
         outcome: Option<rho_protocol::TurnOutcome>,
+        starter: StarterNotice,
     ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::TurnEnded(end))?;
         record.outcome = outcome;
+        if let Some(turn) = record.turn.as_mut() {
+            starter.record(turn);
+        }
         persist(&self.store, record);
         self.changed.notify_waiters();
         Ok(record.moved())
@@ -838,7 +843,7 @@ fn runs_under<'a>(
 
 #[path = "registry_starter.rs"]
 mod starter;
-pub(in crate::app::daemon_host) use starter::{Owing, UntoldEnd};
+pub(in crate::app::daemon_host) use starter::{Owing, StarterNotice, UntoldEnd};
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

@@ -7,7 +7,6 @@ use rho_sdk::tool::{
     OperationKind, Tool as SdkTool, ToolContext as SdkToolContext, ToolError as SdkToolError,
     ToolErrorKind, ToolFuture, ToolInvocation, ToolMetadata, ToolOutput, ToolSecurity,
 };
-use rho_tools::sdk_support::required_string;
 
 use crate::app::starter_report::{ReportKind, StarterReport};
 
@@ -50,16 +49,14 @@ impl SdkTool for ReportToStarter {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: SdkToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let arguments = invocation.into_arguments();
-            let invalid =
-                |message: String| SdkToolError::new(ToolErrorKind::InvalidArguments, message);
+            let mut arguments = invocation.into_arguments();
             let kind =
-                required_string(&arguments, "kind").map_err(|error| invalid(error.to_string()))?;
-            let kind = ReportKind::parse(kind).ok_or_else(|| {
-                invalid(format!(
-                    "unknown kind '{kind}'; expected done, needs_decision or blocked"
-                ))
-            })?;
+                serde_json::from_value::<ReportKind>(arguments["kind"].take()).map_err(|_| {
+                    SdkToolError::new(
+                        ToolErrorKind::InvalidArguments,
+                        "kind must be done, needs_decision or blocked",
+                    )
+                })?;
             self.report.mark(kind);
             Ok(ToolOutput::text(format!(
                 "Reported {}. Write your report as your final message, then end your turn.",

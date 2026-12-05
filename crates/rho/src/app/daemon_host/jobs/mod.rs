@@ -29,7 +29,7 @@ mod store;
 
 pub(super) use registry::{
     AnswerRefused, JobRegistry, Moved, Owing, RegisterError, SessionJob, StartTurnError,
-    TransitionError, UntoldEnd,
+    StarterNotice, TransitionError, UntoldEnd,
 };
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;

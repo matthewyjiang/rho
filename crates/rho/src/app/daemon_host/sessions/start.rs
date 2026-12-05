@@ -162,8 +162,7 @@ impl Sessions {
                     }
                     let limit = params.timeout_ms.map(TurnLimit::starting_now);
                     let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
-                    if let Entered::Started(started) = &entered {
-                        self.claim_starter(session, &started.id, key.as_ref());
+                    if let Entered::Started(_) = &entered {
                         session.show_until_titled(&params.content);
                     }
                     Ok(entered)
@@ -332,10 +331,8 @@ impl Sessions {
                 // A turn takes the session's results, so whatever gave up
                 // waking it for them looks again once this turn ends.
                 session.rearm_wake();
-                // Only the prompt that started it says whether it owes a
-                // session a notice, but for a session that reports to its
-                // starter, whose every turn owes it (see `peer_wake`).
-                self.owe_starter_reports(session, &id);
+                // What the turn owes, and whom (see `peer_wake`).
+                self.owe_for_turn(session, &id, key.as_ref());
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {

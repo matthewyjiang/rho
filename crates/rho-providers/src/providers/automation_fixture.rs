@@ -77,7 +77,7 @@ enum Mode {
     /// prompt or a later prompt, follow-up or notice alike, with step n's
     /// calls, then the last result; an empty step, or an input past the
     /// script's end, gets the fixed response. A later prompt that is itself
-    /// a call still makes it.
+    /// an array of calls still makes them.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background

@@ -222,6 +222,8 @@ impl SessionBackground {
             .as_ref()
             .map(ProcessManager::started_owned);
         let subagents = sources.subagents.as_ref().map(SubagentManager::changed);
+        // A turn it started may stop owing it, which settles it.
+        let peers = sources.peers.as_ref().map(PeerInbox::arrived_owned);
         let finished = self.workflows.notified_owned();
         let launched = self.workflows.started_owned();
         async move {
@@ -233,6 +235,7 @@ impl SessionBackground {
                 () = or_pending(exited) => {}
                 () = or_pending(started) => {}
                 () = or_pending(subagents) => {}
+                () = or_pending(peers) => {}
                 () = finished => {}
                 () = launched => {}
                 () = replaced => {}

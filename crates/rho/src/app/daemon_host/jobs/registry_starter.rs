@@ -3,7 +3,9 @@
 //! ends no daemon told (see `sessions/peer_wake.rs`).
 
 use super::{persist, JobRegistry};
-use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd};
+use crate::app::daemon_host::jobs::{
+    JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
+};
 
 impl JobRegistry {
     /// Records that job `id`'s turn `turn` owes session `starter` the notice
@@ -25,47 +27,9 @@ impl JobRegistry {
         }
     }
 
-    /// Records that job `id`'s turn `turn` reported `report` to the session
-    /// that started its session. Does nothing once another turn started.
-    pub(in crate::app::daemon_host) fn report_turn(
-        &self,
-        id: &JobId,
-        turn: &rho_protocol::TurnId,
-        report: crate::app::starter_report::ReportKind,
-    ) {
-        let mut jobs = self.lock();
-        if let Some(record) = jobs.get_mut(id) {
-            let current = record.turn.as_mut();
-            if let Some(turn) = current.filter(|current| current.id == *turn) {
-                turn.report = Some(report);
-                persist(&self.store, record);
-            }
-        }
-    }
-
     /// The session job `id`'s last turn tells of its end, if one does.
     pub(in crate::app::daemon_host) fn starter_of(&self, id: &JobId) -> Option<rho_sdk::SessionId> {
         self.lock().get(id)?.turn.as_ref()?.starter.clone()
-    }
-
-    /// Records that job `id`'s turn `turn` told its starter of its end in
-    /// this daemon's memory, so no later daemon tells it again. Does
-    /// nothing once another turn started.
-    pub(in crate::app::daemon_host) fn told_starter(
-        &self,
-        id: &JobId,
-        turn: &rho_protocol::TurnId,
-    ) {
-        let mut jobs = self.lock();
-        if let Some(record) = jobs.get_mut(id) {
-            let current = record.turn.as_mut();
-            if let Some(turn) =
-                current.filter(|current| current.id == *turn && current.starter.is_some())
-            {
-                turn.starter = None;
-                persist(&self.store, record);
-            }
-        }
     }
 
     /// What job `id`'s last turn owes `starter`, whose call started it or
@@ -128,6 +92,30 @@ impl JobRegistry {
             })
             .filter_map(|record| take_untold(&self.store, record, starter))
             .collect()
+    }
+}
+
+/// What a session job's turn that ended still owes the session that
+/// started it, as [`JobRegistry::end_turn`] records with the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum StarterNotice {
+    /// Nothing more: the turn told its starter in this daemon's memory, so
+    /// no later daemon tells it again, or it tells nothing of itself.
+    Told,
+    /// The notice of its end, if the turn owes one, with what it reported,
+    /// for a starter told later.
+    Owed {
+        report: Option<crate::app::starter_report::ReportKind>,
+    },
+}
+
+impl StarterNotice {
+    /// Records what `turn`, which just ended, still owes its starter.
+    pub(super) fn record(self, turn: &mut TurnRecord) {
+        match self {
+            Self::Told => turn.starter = None,
+            Self::Owed { report } => turn.report = report,
+        }
     }
 }
 

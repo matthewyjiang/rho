@@ -54,13 +54,15 @@ use rho_protocol::{
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    jobs::{Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd},
+    jobs::{
+        Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, StarterNotice,
+        TurnEnd,
+    },
     subagents::Subagents,
     wire::state_event,
 };
 use crate::app::{
     pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
-    starter_report::StarterReport,
 };
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -540,29 +542,25 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
-        // What the turn reported, kept on its job for a starter told later.
-        let report = self.peer_wake.report().and_then(StarterReport::take);
-        if let Some(report) = report {
-            self.jobs.report_turn(&self.job, &turn, report);
-        }
-        let told = self.peer_wake.ended(&end, outcome.as_ref(), report);
+        let told = self.peer_wake.ended(&end, outcome.as_ref());
         // Told here, so no later daemon tells the starter again; but for a
         // turn the daemon's end interrupts, as nothing delivers the notice
         // while the daemon stops (see `peer_wake`). A turn that tells
-        // nothing of itself is done telling too.
-        let told_for_good = match &told {
-            TurnTells::Tell(..) => end != TurnEnd::Interrupted,
-            TurnTells::Silent => true,
-            TurnTells::Untold => false,
+        // nothing of itself is done telling too. Recorded with the end, in
+        // one write.
+        let starter = match &told {
+            TurnTells::Tell(..) if end != TurnEnd::Interrupted => StarterNotice::Told,
+            TurnTells::Silent => StarterNotice::Told,
+            TurnTells::Tell(..) => StarterNotice::Owed { report: None },
+            TurnTells::Untold { report } => StarterNotice::Owed { report: *report },
         };
-        let ended_turn = turn.clone();
         let ended = outcome
             .clone()
             .map(|outcome| rho_protocol::SessionEvent::TurnEnded { turn, outcome });
         self.feed.publish_change(|| {
             let moved = self
                 .jobs
-                .end_turn(&self.job, end, outcome)
+                .end_turn(&self.job, end, outcome, starter)
                 .inspect_err(|error| {
                     tracing::warn!(job = %self.job, %error, "could not record a turn's end");
                 })
@@ -578,9 +576,6 @@ impl LoadedSession {
         // finds the turn ended.
         if let TurnTells::Tell(owed, end) = told {
             owed.tell_ended(self.feed.name(), end);
-        }
-        if told_for_good {
-            self.jobs.told_starter(&self.job, &ended_turn);
         }
         // Whatever this turn left unanswered of the questions the sessions
         // it started told it of is the person's now.

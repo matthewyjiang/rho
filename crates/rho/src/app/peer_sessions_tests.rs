@@ -30,6 +30,7 @@ fn answered(stop: AnswerStop) -> PeerTurnEnd {
     PeerTurnEnd::Answered {
         answer: "all green".into(),
         stop,
+        report: None,
     }
 }
 
@@ -91,10 +92,11 @@ fn a_notice_reads_as_what_its_session_did() {
         ask: "Pick a database".into(),
     };
     let ended = |stop| PeerEvent::TurnEnded(answered(stop));
-    let reported = |kind| {
-        PeerEvent::TurnEnded(PeerTurnEnd::Reported {
-            kind,
-            report: "merged both".into(),
+    let reported = |stop, kind| {
+        PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+            answer: "merged both".into(),
+            stop,
+            report: Some(kind),
         })
     };
     let cases = [
@@ -123,21 +125,33 @@ fn a_notice_reads_as_what_its_session_did() {
             Urgency::NeedsYou,
         ),
         (
-            reported(ReportKind::Done),
+            reported(AnswerStop::EndTurn, ReportKind::Done),
             NotificationTone::Success,
             Outcome::Reported,
             Urgency::Notable,
         ),
         (
-            reported(ReportKind::NeedsDecision),
+            reported(AnswerStop::EndTurn, ReportKind::NeedsDecision),
             NotificationTone::Warning,
             Outcome::Reported,
             Urgency::Notable,
         ),
         (
-            reported(ReportKind::Blocked),
+            reported(AnswerStop::EndTurn, ReportKind::Blocked),
             NotificationTone::Error,
             Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            reported(AnswerStop::MaxTokens, ReportKind::Done),
+            NotificationTone::Warning,
+            Outcome::CutOff,
+            Urgency::Notable,
+        ),
+        (
+            reported(AnswerStop::Refusal, ReportKind::Done),
+            NotificationTone::Warning,
+            Outcome::Refused,
             Urgency::Notable,
         ),
         (

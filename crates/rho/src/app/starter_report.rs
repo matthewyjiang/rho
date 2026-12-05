@@ -29,18 +29,13 @@ impl ReportKind {
     /// Every kind, as the tool offers them.
     pub(crate) const ALL: [Self; 3] = [Self::Done, Self::NeedsDecision, Self::Blocked];
 
-    /// The tool's and the record's name for the kind.
+    /// The kind's name, as serde writes it.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Done => "done",
             Self::NeedsDecision => "needs_decision",
             Self::Blocked => "blocked",
         }
-    }
-
-    /// The kind `value` names, if any: the inverse of [`Self::as_str`].
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 }
 
