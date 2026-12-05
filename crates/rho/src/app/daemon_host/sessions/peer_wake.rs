@@ -48,11 +48,11 @@
 //! elicitation is, and the person's client shows it. Nor is a starter that
 //! may not answer told of any question: one that did not start the asking
 //! session, or may not act on sessions (`JobRegistry::may_answer`). It
-//! hears only of the turn's end. A question told is marked
-//! `told_starter` as it opens, so clients show it as asking the starter
-//! rather than needing the user, until a turn of the starter ends or the
-//! starter is gone: then each such question still open is the person's
-//! again (`return_told`). A question's notice stays until a turn takes it,
+//! hears only of the turn's end. A question told is held by the starter
+//! (`held_by`) as it opens, so clients show it as asking the starter rather
+//! than needing the user, until a turn of the starter ends or the starter
+//! is gone: then each such question still open moves on (see
+//! `held_questions`). A question's notice stays until a turn takes it,
 //! though the question may close first; the notice says it may have been
 //! answered.
 //!
@@ -84,9 +84,10 @@ pub(super) struct PeerWake {
     /// for a session that reports to its starter, what it owes its starter
     /// between turns, once a turn ended without a report.
     owed: Mutex<Option<Owed>>,
-    /// The sessions this one started that told it of a question since its
-    /// last turn ended.
-    told: Mutex<Vec<Weak<LoadedSession>>>,
+    /// The sessions whose questions this one was given since its last turn
+    /// ended: by sessions it started, or passed up to it (see
+    /// `held_questions`), and the session id it holds them under.
+    told: Mutex<Vec<(Weak<LoadedSession>, wire::SessionId)>>,
     /// Where the session's turns mark their reports, when it reports to the
     /// session that started it.
     report: Option<StarterReport>,
@@ -140,15 +141,17 @@ impl Owed {
         }
     }
 
-    /// Notes that `asking` told the starter of a question, which returns
-    /// to the person once a turn of the starter ends.
+    /// Notes that `asking` told the starter of a question, which moves on
+    /// once a turn of the starter ends (see `held_questions`).
     pub(super) fn note_told(&self, asking: &Arc<LoadedSession>) {
         if let Some(starter) = self.session.upgrade() {
-            let mut told = starter.peer_wake.told();
-            if !told.iter().any(|told| told.ptr_eq(&Arc::downgrade(asking))) {
-                told.push(Arc::downgrade(asking));
-            }
+            starter.peer_wake.hold_for(&starter.id, asking);
         }
+    }
+
+    /// The session the notice goes to, while it is loaded.
+    pub(super) fn starter_session(&self) -> Option<Arc<LoadedSession>> {
+        self.session.upgrade()
     }
 }
 
@@ -174,19 +177,39 @@ impl PeerWake {
         }
     }
 
-    fn told(&self) -> MutexGuard<'_, Vec<Weak<LoadedSession>>> {
+    fn told(&self) -> MutexGuard<'_, Vec<(Weak<LoadedSession>, wire::SessionId)>> {
         // Only ever pushed to or taken whole.
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Gives the person back the questions the sessions this one started
-    /// told it of and are still open: a turn of this session ended without
-    /// answering them, or this session is gone.
-    pub(super) fn return_told(&self) {
-        let told = std::mem::take(&mut *self.told());
-        for asking in told.iter().filter_map(Weak::upgrade) {
-            asking.feed.return_told_questions();
+    /// Notes that this session, `holder`, holds a question of `asking`.
+    pub(super) fn hold_for(&self, holder: &SessionId, asking: &Arc<LoadedSession>) {
+        let mut told = self.told();
+        if !told
+            .iter()
+            .any(|(told, _)| told.ptr_eq(&Arc::downgrade(asking)))
+        {
+            told.push((
+                Arc::downgrade(asking),
+                wire::SessionId::new(holder.as_str()),
+            ));
         }
+    }
+
+    /// The sessions whose questions this one holds, still loaded, and the
+    /// id it holds them under, which it holds no more of: a turn of this
+    /// session ended (see `held_questions`).
+    pub(super) fn take_told(&self) -> Vec<(Arc<LoadedSession>, wire::SessionId)> {
+        std::mem::take(&mut *self.told())
+            .into_iter()
+            .filter_map(|(asking, holder)| Some((asking.upgrade()?, holder)))
+            .collect()
+    }
+
+    /// Where the session reports, when it reports to the session that
+    /// started it.
+    pub(super) fn reports_to(&self) -> Option<&SessionId> {
+        self.report.as_ref().map(StarterReport::starter)
     }
 
     pub(super) fn inbox(&self) -> Option<&PeerInbox> {
@@ -289,9 +312,18 @@ impl PeerWake {
 }
 
 impl Drop for PeerWake {
-    /// A starter that is gone answers nothing.
+    /// A holder that is gone answers nothing: each question it holds is the
+    /// person's.
     fn drop(&mut self) {
-        self.return_told();
+        for (asking, holder) in self.take_told() {
+            let ids: Vec<_> = asking
+                .feed
+                .held_questions(&holder)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
+            asking.feed.move_questions(&ids, /*held_by*/ None);
+        }
     }
 }
 
@@ -462,22 +494,25 @@ pub(super) fn asked_questions(
         .collect()
 }
 
-/// Marks each request of `events` that `told` names as told to its starter.
+/// Marks each request of `events` that `told` names as held by `starter`,
+/// which was told of it.
 pub(super) fn mark_told(
     events: &mut [wire::SessionEvent],
     told: &[(wire::InputRequestId, String)],
+    starter: &SessionId,
 ) {
     for event in events {
         if let wire::SessionEvent::InputRequested { request } = event {
             if told.iter().any(|(id, _)| *id == request.id) {
                 request.told_starter = true;
+                request.held_by = Some(wire::SessionId::new(starter.as_str()));
             }
         }
     }
 }
 
 /// What `question` asks: its title, else its first question's prompt.
-fn ask_of(question: &wire::QuestionAsk) -> String {
+pub(super) fn ask_of(question: &wire::QuestionAsk) -> String {
     std::iter::once(&question.title)
         .chain(question.questions.iter().map(|asked| &asked.prompt))
         .find(|text| !text.trim().is_empty())

@@ -74,9 +74,9 @@ pub(super) enum Attention {
     /// The user's: the terminal is notified, and Herdr shows the wait.
     #[default]
     User,
-    /// The session that started this one was given the question and
-    /// answers it first (`told_starter`); the user still may.
-    Starter,
+    /// A session holds the question and answers it first (`held_by`);
+    /// the user still may. The opener says which in the status line.
+    Session,
 }
 
 #[derive(Debug)]

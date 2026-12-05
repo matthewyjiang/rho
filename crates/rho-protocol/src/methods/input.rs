@@ -87,26 +87,40 @@ pub struct InputRequest {
     /// `asker` is [`InputAsker::Subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<super::SubagentRef>,
-    /// Whether the daemon gave this question to the session that started
-    /// the asking one's turn, which may answer it
-    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as
-    /// asking that session ([`super::JobSummary::parent`]) rather than as
-    /// needing the user, still answerable. Once a turn of that session ends
-    /// with the question still open, or that session is deleted, the
-    /// question is the person's again: [`super::JOB_LIST`] lists it with
-    /// this cleared, though no event tells attached clients. Absent when it
-    /// was not told, and from a daemon without
-    /// [`super::DaemonFeature::ToldStarter`].
+    /// Whether the daemon gave this question to a session, which may answer
+    /// it: set exactly when [`Self::held_by`] is, for clients that predate
+    /// it. Absent from a daemon without [`super::DaemonFeature::ToldStarter`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by
+    ///
+    /// The end state is [`Self::held_by`] alone, which names the session
+    /// that holds the question; this flag only says that one does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told_starter: bool,
+    /// The session the daemon gave this question to, which may answer it
+    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as
+    /// asking that session rather than as needing the user, still
+    /// answerable. First the session that started the asking one; a
+    /// holder that reports to its own starter passes a question it leaves
+    /// unanswered up to that starter as its turn ends. Once a turn of a
+    /// holder that reports to no session ends with the question still open,
+    /// or the holder is gone, the question is the person's: absent.
+    /// [`super::SessionEvent::InputHolderChanged`] tells each move. Absent
+    /// from a daemon without [`super::DaemonFeature::HeldQuestions`], which
+    /// sets only [`Self::told_starter`]. Unrelated to holding a request's
+    /// timeout ([`super::SESSION_HOLD`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<SessionId>,
 }
 
 impl InputRequest {
     /// Whether the request is a person's to answer, so a client asks for
-    /// their attention: any but a question the daemon gave the starting
-    /// session ([`Self::told_starter`]).
+    /// their attention: any but a question the daemon gave a session
+    /// ([`Self::held_by`], or [`Self::told_starter`] from an older daemon).
     pub fn for_person(&self) -> bool {
-        !self.told_starter
+        self.held_by.is_none() && !self.told_starter
     }
 }
 

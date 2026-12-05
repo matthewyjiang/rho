@@ -346,6 +346,7 @@ impl Inputs {
                 asker: wire_asker,
                 subagent,
                 told_starter: false,
+                held_by: None,
             }),
         });
     }
@@ -593,8 +594,8 @@ impl LoadedSession {
         let told = owed.as_ref().filter(|owed| {
             !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
         });
-        if told.is_some() {
-            super::peer_wake::mark_told(&mut events, &questions);
+        if let Some(owed) = told {
+            super::peer_wake::mark_told(&mut events, &questions, owed.starter());
         }
         self.feed.publish(events);
         match (was_waiting, inputs.waiting()) {
@@ -737,8 +738,8 @@ fn control_for(
 /// ([`Inputs::answer_question`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AgentAnswerer {
-    /// The session that started the asking one
-    /// (`rho/session/answer_question`).
+    /// A session: the one that started the asking one, or the one holding
+    /// its question (`rho/session/answer_question`).
     StartingSession,
     /// An agent outside any session, as an MCP client of `rho mcp serve`
     /// is (`rho/session/answer_question_by_agent`).

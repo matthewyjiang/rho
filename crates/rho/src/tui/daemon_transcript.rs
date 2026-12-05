@@ -232,6 +232,9 @@ impl App {
                     self.close_daemon_input(id, notice).await;
                 }
                 DaemonView::InputHeld(id) => self.daemon_input_held(id),
+                DaemonView::InputHolderChanged { id, held_by } => {
+                    self.daemon_input_holder_changed(id, held_by).await;
+                }
                 DaemonView::InputTimeoutStarted { id, deadline_ms } => {
                     self.daemon_input_timeout_started(id, deadline_ms);
                 }

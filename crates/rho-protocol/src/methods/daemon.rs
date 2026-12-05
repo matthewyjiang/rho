@@ -313,6 +313,14 @@ pub enum DaemonFeature {
     /// one, which may answer it, with [`super::InputRequest::told_starter`].
     /// An earlier daemon leaves every request a person's.
     ToldStarter,
+    /// It names the session that holds a question with
+    /// [`super::InputRequest::held_by`], passes a question up from a holder
+    /// that reports to its starter to that starter, lets the holder answer
+    /// it, and tells each move with
+    /// [`super::SessionEvent::InputHolderChanged`]. An earlier daemon sets
+    /// only [`super::InputRequest::told_starter`], and tells no event when
+    /// a question returns to the person.
+    HeldQuestions,
     /// It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that
     /// declared [`ClientCapability::Answer`], also one whose hello it
     /// refused for its version, where [`crate::RefusedConnection`] says so.

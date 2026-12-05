@@ -503,6 +503,25 @@ impl JobRegistry {
         }
     }
 
+    /// Whether session `by` may act on sessions, as answering a question
+    /// passed up to it takes (see `sessions/held_questions.rs`): the grant
+    /// its latest session job runs under has write access.
+    pub(in crate::app::daemon_host) fn may_act_on_sessions(
+        &self,
+        by: &rho_sdk::SessionId,
+    ) -> Result<(), AnswerRefused> {
+        let jobs = self.lock();
+        let latest = jobs
+            .values()
+            .filter(|record| matches!(&record.subject, JobSubject::Session { session } if session == by))
+            .max_by_key(|record| (record.created_at, &record.id))
+            .ok_or(AnswerRefused::NoGrant)?;
+        match latest.grant.scope.access {
+            Access::Write => Ok(()),
+            Access::Read => Err(AnswerRefused::ReadOnly),
+        }
+    }
+
     /// The latest subagent run, a workflow node's included, that wrote
     /// `session` and has ended: the session it ran under
     /// ([`Self::runs_under`]) owns `session` once no job writes it any

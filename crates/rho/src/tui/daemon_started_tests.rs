@@ -68,6 +68,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             asker: InputAsker::Subagent,
             subagent: None,
             told_starter: false,
+            held_by: None,
         }],
         ..live(Some(9_000))
     };
@@ -80,6 +81,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             asker: InputAsker::Turn,
             subagent: None,
             told_starter: true,
+            held_by: None,
         }],
         ..live(Some(7_000))
     };

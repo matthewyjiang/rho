@@ -116,15 +116,15 @@ fn told_starter(session: &LoadedSession) -> Vec<(u64, bool)> {
         .collect()
 }
 
-/// Whether each request open on a session, as `rho/job/list` lists it, was
-/// told to its starter.
-fn listed_told(session: &LoadedSession) -> Vec<bool> {
+/// Who holds each request open on a session, as `rho/job/list` lists it,
+/// and whether it is the person's.
+fn listed_holders(session: &LoadedSession) -> Vec<(Option<wire::SessionId>, bool)> {
     session
         .feed
         .live()
         .inputs
         .iter()
-        .map(|request| request.told_starter)
+        .map(|request| (request.held_by.clone(), request.for_person()))
         .collect()
 }
 
@@ -161,6 +161,7 @@ fn asking(session: &LoadedSession, request: u64) -> PeerNotice {
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
             ask: "ask".into(),
+            passed_up: None,
         },
     }
 }
@@ -523,22 +524,27 @@ async fn only_a_starter_that_may_answer_is_told_of_a_question_and_it_is_marked()
     }
 }
 
-// Covers: a question told to the starter is the person's again once a turn
-// of the starter ends without answering it, as `rho/job/list` lists it. A
-// miss leaves a question its starter left unanswered showing as the
-// starter's for good, which nobody answers when it has no fallback.
+// Covers: a question told to the starter is held by it, and is the person's
+// again once a turn of the starter, which reports to no session, ends
+// without answering it, as `rho/job/list` lists it. A miss leaves a question
+// its starter left unanswered showing as the starter's for good, which
+// nobody answers when it has no fallback.
 // Owner: daemon wake for started sessions.
 #[tokio::test]
 async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_person() {
     let fixture = Fixture::unwatched().await;
     let (child, _answers) = asking_starter(&fixture).await;
-    let told = listed_told(&child);
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    let told = listed_holders(&child);
     prompt(&fixture.sessions, &fixture.starter, /*key*/ None)
         .await
         .expect("the prompt starts a turn");
     cancel(&fixture.sessions, &fixture.starter).await;
 
-    assert_eq!((told, listed_told(&child)), (vec![true], vec![false]));
+    assert_eq!(
+        (told, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
+    );
 }
 
 // Covers: a question told to the starter is the person's again once the
@@ -549,7 +555,8 @@ async fn a_starter_turn_that_ends_gives_its_unanswered_questions_back_to_the_per
 async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
     let fixture = Fixture::unwatched().await;
     let (child, _answers) = asking_starter(&fixture).await;
-    let told = listed_told(&child);
+    let starter_id = session_to_wire(fixture.starter.id.clone());
+    let told = listed_holders(&child);
     let Fixture {
         sessions, starter, ..
     } = fixture;
@@ -567,7 +574,10 @@ async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
     .expect("the daemon answers the delete")
     .expect("the starter is deleted");
 
-    assert_eq!((told, listed_told(&child)), (vec![true], vec![false]));
+    assert_eq!(
+        (told, listed_holders(&child)),
+        (vec![(Some(starter_id), false)], vec![(None, true)])
+    );
 }
 
 // Covers: a notice that arrives while the starter's own turn is under way

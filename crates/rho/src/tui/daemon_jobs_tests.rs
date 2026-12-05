@@ -144,6 +144,7 @@ fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
                     asker: InputAsker::Subagent,
                     subagent: None,
                     told_starter: false,
+                    held_by: None,
                 }],
             }),
             ..started("idle_asking", JobState::Idle, NOW - 60)

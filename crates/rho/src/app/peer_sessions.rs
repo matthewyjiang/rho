@@ -94,15 +94,28 @@ pub(crate) struct PeerNotice {
     pub(crate) event: PeerEvent,
 }
 
+/// A question a session held and left unanswered as its turn ended, which
+/// passed it up to the session that started it (see
+/// `daemon_host::sessions::held_questions`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PassedUp {
+    /// The session that held it.
+    pub(crate) by: String,
+    /// That session's last answer: what it makes of the question.
+    pub(crate) note: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PeerEvent {
     /// The turn ended.
     TurnEnded(PeerTurnEnd),
     /// The turn waits for an answer to question `request`, which asks
-    /// `ask`.
+    /// `ask`: told by the asking session, or `passed_up` to this inbox's
+    /// session by the session that held it.
     WaitingForInput {
         request: InputRequestId,
         ask: String,
+        passed_up: Option<PassedUp>,
     },
     /// A session that reports to its starter stopped without reporting,
     /// with nothing left to wake it; its last turn ended with `answer` (see
@@ -285,6 +298,36 @@ impl PeerInbox {
         });
     }
 
+    /// Whether a notice of session `session` waits that no turn took.
+    pub(crate) fn holds_notice_of(&self, session: &str) -> bool {
+        self.state()
+            .notices
+            .iter()
+            .any(|notice| notice.session == session)
+    }
+
+    /// Tells this inbox's session that question `request` of session
+    /// `session`, `name`d, which asks `ask`, was passed up to it as
+    /// `passed` says (see `daemon_host::sessions::held_questions`).
+    pub(crate) fn tell_passed_up(
+        &self,
+        session: &str,
+        name: Option<String>,
+        request: InputRequestId,
+        ask: String,
+        passed: PassedUp,
+    ) {
+        self.queue(PeerNotice {
+            session: session.to_owned(),
+            name,
+            event: PeerEvent::WaitingForInput {
+                request,
+                ask,
+                passed_up: Some(passed),
+            },
+        });
+    }
+
     /// Queues `notice`, replacing the one of its session that waits, but
     /// for a report, which no later notice replaces.
     fn queue(&self, notice: PeerNotice) {
@@ -335,7 +378,11 @@ impl Expectation {
         self.inbox.queue(PeerNotice {
             session: self.session.clone(),
             name,
-            event: PeerEvent::WaitingForInput { request, ask },
+            event: PeerEvent::WaitingForInput {
+                request,
+                ask,
+                passed_up: None,
+            },
         });
     }
 
@@ -384,7 +431,7 @@ impl PeerBatch {
                 let text = notice.text()?;
                 let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
                 Some(Excerpt {
-                    label: format!("\n\nsession {}:\n{fence}text\n", notice.session),
+                    label: format!("\n\nsession {}:\n{fence}text\n", notice.quoted_from()),
                     text,
                     close: format!("\n{fence}"),
                 })
@@ -436,13 +483,23 @@ impl PeerNotice {
         use NotificationTone::{Accent, Error, Success, Warning};
         use PeerEvent::{TurnEnded, Unreported, WaitingForInput};
         match &self.event {
-            WaitingForInput { request, ask } => Reading {
+            WaitingForInput {
+                request,
+                ask,
+                passed_up,
+            } => Reading {
                 state: "waiting_for_input",
                 said: format!(
-                    ", for an answer to \"{}\" (input request {request}; it may have been \
-                     answered since; if you don't answer it this turn, it goes to the \
-                     user)",
-                    detail_line(ask)
+                    ", for an answer to \"{}\" (input request {request}{}; it may have been \
+                     answered since; if you don't answer it this turn, it goes up to the \
+                     session that started you if you report to one, else to the user)",
+                    detail_line(ask),
+                    passed_up
+                        .as_ref()
+                        .map_or_else(String::new, |passed| format!(
+                            ", passed up to you by session {}, which left it unanswered",
+                            passed.by
+                        )),
                 ),
                 label: "Waiting for an answer",
                 tone: Warning,
@@ -545,7 +602,8 @@ impl PeerNotice {
         }
     }
 
-    /// The final answer, last reply or error the turn ended with, if any.
+    /// The final answer, last reply or error the turn ended with, or the
+    /// note of the session that passed a question up, if any.
     fn text(&self) -> Option<&str> {
         match &self.event {
             PeerEvent::TurnEnded(
@@ -556,10 +614,32 @@ impl PeerNotice {
             | PeerEvent::Unreported { answer: text } => {
                 Some(text.as_str()).filter(|text| !text.is_empty())
             }
+            PeerEvent::WaitingForInput {
+                passed_up: Some(passed),
+                ..
+            } => Some(passed.note.as_str()).filter(|text| !text.is_empty()),
             PeerEvent::TurnEnded(
                 PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
             )
-            | PeerEvent::WaitingForInput { .. } => None,
+            | PeerEvent::WaitingForInput {
+                passed_up: None, ..
+            } => None,
+        }
+    }
+
+    /// The session whose output [`Self::text`] quotes: the one the notice
+    /// is of, but for a question passed up, whose note is its passer's.
+    fn quoted_from(&self) -> &str {
+        match &self.event {
+            PeerEvent::WaitingForInput {
+                passed_up: Some(passed),
+                ..
+            } => &passed.by,
+            PeerEvent::TurnEnded(_)
+            | PeerEvent::WaitingForInput {
+                passed_up: None, ..
+            }
+            | PeerEvent::Unreported { .. } => &self.session,
         }
     }
 

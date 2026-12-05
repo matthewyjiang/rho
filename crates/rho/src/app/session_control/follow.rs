@@ -400,6 +400,12 @@ impl Watch {
                 }
             }
             SessionEvent::InputResolved { id, .. } => self.inputs.retain(|open| open.id != *id),
+            SessionEvent::InputHolderChanged { id, held_by } => {
+                if let Some(open) = self.inputs.iter_mut().find(|open| open.id == *id) {
+                    open.held_by.clone_from(held_by);
+                    open.told_starter = held_by.is_some();
+                }
+            }
             SessionEvent::Activity { state } => self.activity = Some(*state),
             _ => {}
         }

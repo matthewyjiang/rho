@@ -59,6 +59,7 @@ fn asking(id: u64) -> WaitResult {
             asker: InputAsker::Turn,
             subagent: None,
             told_starter: false,
+            held_by: None,
         }],
         ..now(JobState::WaitingForInput, true)
     }

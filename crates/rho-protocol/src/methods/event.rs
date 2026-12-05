@@ -271,6 +271,15 @@ pub enum SessionEvent {
     /// Input request `id`'s timeout stopped: a client held it with
     /// [`super::SESSION_HOLD`], so it waits for an answer.
     InputHeld { id: InputRequestId },
+    /// Question `id` moved to `held_by`, the session that may answer it
+    /// now, or, absent, to the person ([`super::InputRequest::held_by`],
+    /// which [`super::InputRequest::told_starter`] follows). Sent by a
+    /// daemon with [`super::DaemonFeature::HeldQuestions`].
+    InputHolderChanged {
+        id: InputRequestId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held_by: Option<super::SessionId>,
+    },
     /// Input request `id`'s [`super::InputTimeout::queued`] clock started,
     /// as the older requests before it closed: the daemon answers it at
     /// `deadline_ms`, Unix time in milliseconds, unless a client answers or

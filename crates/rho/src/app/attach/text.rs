@@ -81,6 +81,7 @@ impl<O: Write, E: Write> TextView<O, E> {
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::InputHeld { .. }
+            | SessionEvent::InputHolderChanged { .. }
             | SessionEvent::InputTimeoutStarted { .. }
             | SessionEvent::OptionsChanged { .. }
             | SessionEvent::ProviderRequest

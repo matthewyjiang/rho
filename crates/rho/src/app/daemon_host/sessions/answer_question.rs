@@ -1,10 +1,12 @@
 //! Questions answered by an agent rather than a person.
 //!
 //! `rho/session/answer_question`: the session that started the asking one
-//! through session control answers (#1714). An agent's connection may call
-//! it, so the daemon checks the answering session against its own job
-//! records before it answers (`JobRegistry::may_answer`, the one copy of
-//! the rule). The answering session is the one the caller declares, as a
+//! through session control answers (#1714), or the session that holds the
+//! question, passed up to it (see `held_questions`). An agent's connection
+//! may call it, so the daemon checks the answering session against its own
+//! job records before it answers (`JobRegistry::may_answer`, the one copy
+//! of the starter's rule, and `JobRegistry::may_act_on_sessions` for a
+//! holder). The answering session is the one the caller declares, as a
 //! new session's parent is: the daemon cannot tell who sends a request.
 //!
 //! `rho/session/answer_question_by_agent`: an agent outside any session
@@ -29,8 +31,9 @@ use crate::app::daemon_host::jobs::AnswerRefused;
 
 impl Sessions {
     /// Hands `by`'s answer to one of a session's open questions, when `by`
-    /// started the session and may act on sessions. The first answer wins,
-    /// whoever sends it: a later one finds the request gone.
+    /// started the session or holds the question, and may act on sessions.
+    /// The first answer wins, whoever sends it: a later one finds the
+    /// request gone.
     pub(in crate::app::daemon_host) async fn answer_question(
         &self,
         params: SessionAnswerQuestionParams,
@@ -45,12 +48,15 @@ impl Sessions {
             return Err(inputs::not_open(request));
         };
         let answering = reopen::parse_session(&by)?;
-        self.jobs
-            .may_answer(&asking.job, &answering)
+        let allowed = match asking.feed.holder_of(request) {
+            Some(holder) if holder == by => self.jobs.may_act_on_sessions(&answering),
+            Some(_) | None => self.jobs.may_answer(&asking.job, &answering),
+        };
+        allowed
             .map_err(|refused| {
                 inputs::invalid(match refused {
                     AnswerRefused::NotStarter => format!(
-                        "session {by} did not start session {session}; only the session that started it may answer its questions"
+                        "session {by} did not start session {session}, nor holds its question {request}; only the session that started it, or the one its question was passed up to, may answer"
                     ),
                     AnswerRefused::ReadOnly => format!(
                         "session {by} may not act on sessions; answering a question needs write access"
