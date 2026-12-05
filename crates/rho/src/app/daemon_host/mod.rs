@@ -230,6 +230,7 @@ impl DaemonHost {
         let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);
+        let sessions_push = &Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new());
         let upgrades = Arc::new(Upgrades::default());
         let daemon = Daemon {
@@ -263,7 +264,7 @@ impl DaemonHost {
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
-            machine: machine::Machine::new(rho_home, daemon),
+            machine: machine::Machine::new(rho_home, daemon).with_push(Arc::clone(sessions_push)),
         }
     }
 
@@ -519,7 +520,12 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        features()
+        let mut features = features();
+        // Named only while push is set up, so an app offers it only then.
+        if self.machine.push_on() {
+            features.insert(DaemonFeature::Push);
+        }
+        features
     }
 
     // Asked once per connection as the transport closes them, by when the

@@ -5159,6 +5159,7 @@ dependencies = [
  "rho-providers",
  "rho-sdk",
  "rho-tui-pty",
+ "ring",
  "rmcp",
  "rusqlite",
  "rustls",

@@ -57,6 +57,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &FIRECRAWL_SEARCH_URL,
     &XAI_IMAGE_GENERATION,
     &WORKTREE_FROM_REMOTE,
+    &PUSH_GRACE,
     &CREDENTIAL_STORE,
 ];
 
@@ -668,6 +669,25 @@ static WORKTREE_FROM_REMOTE: Setting<Config, bool> = Setting {
     spec: (),
     get: |config| config.worktree_from_remote,
     set: |config, enabled| config.worktree_from_remote = enabled,
+    validate: any_value,
+};
+
+static PUSH_GRACE: Setting<Config, u64> = Setting {
+    key: "push.grace_secs",
+    meta: daemon_wide(meta(
+        "notifications",
+        None,
+        "Push grace period",
+        "Seconds a request waits for an answer before its push notification goes, so one answered at the desk doesn't buzz your phone. Applies once push is set up (rho daemon push setup).",
+        Apply::Immediately,
+    )),
+    spec: IntegerSpec {
+        min: 0,
+        max: Some(3600),
+        unit: Some(IntegerUnit::Seconds),
+    },
+    get: |config| config.push_grace_secs,
+    set: |config, seconds| config.push_grace_secs = seconds,
     validate: any_value,
 };
 

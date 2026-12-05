@@ -65,8 +65,8 @@ fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 }
 
 /// This machine's host name, up to its first dot, as setup names it in a
-/// pairing string.
-fn machine_name() -> String {
+/// pairing string and a push's clear alert shows it.
+pub(crate) fn machine_name() -> String {
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     name.split('.').next().unwrap_or_default().to_owned()
 }

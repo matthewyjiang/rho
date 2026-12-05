@@ -597,6 +597,9 @@ impl LoadedSession {
         if let Some(owed) = told {
             super::peer_wake::mark_told(&mut events, &questions, owed.starter());
         }
+        // After the question is marked held (`held_by`), so one a session may
+        // answer starts no spell.
+        self.notice_inputs(&events);
         self.feed.publish(events);
         match (was_waiting, inputs.waiting()) {
             (false, true) => self.record(JobEvent::InputOpened),

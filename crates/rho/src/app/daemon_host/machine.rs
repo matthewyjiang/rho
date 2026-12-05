@@ -75,6 +75,20 @@ pub(super) struct Machine {
     devices: Devices,
 }
 
+impl Machine {
+    /// The machine, sending push notifications through `push`, which it
+    /// turns on if push is set up.
+    pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
+        self.devices = Devices::new(push, crate::app::push::sender::Endpoints::apple());
+        self
+    }
+
+    /// Whether push is set up.
+    pub(super) fn push_on(&self) -> bool {
+        self.devices.push_on()
+    }
+}
+
 /// Where the environment a machine's calls run programs with comes from.
 enum Environment {
     /// The user's login, as the passwd database names it, which sshd starts
@@ -168,7 +182,11 @@ impl Machine {
             forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
-            devices: Devices::default(),
+            // Off; the daemon's machine hands over its push.
+            devices: Devices::new(
+                std::sync::Arc::default(),
+                crate::app::push::sender::Endpoints::apple(),
+            ),
         }
     }
 

@@ -57,6 +57,9 @@ sse-stream = "0.2"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { workspace = true }
 rustls-platform-verifier = "0.7"
+# Signs the ES256 token APNs takes (`app/push/jwt.rs`); already rustls's
+# crypto provider, so no new crate.
+ring = "0.17"
 regex = "1"
 rusqlite = { version = "0.41", features = ["fallible_uint"] }
 keyring = "4.1.2"
@@ -164,6 +167,9 @@ strip = "symbols"
 
 [dev-dependencies]
 pretty_assertions = "1"
+# The fake APNs server push tests send to over HTTP/2 (`app/push`).
+hyper = { version = "1", features = ["http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "http2"] }
 termwiz = "0.23.3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 rho-tui-pty = { path = "../rho-tui-pty" }
