@@ -5,8 +5,9 @@
 //! A session is in a waiting spell while any request it has open waits on
 //! the person ([`wire::InputRequest::for_person`]): not one a session holds
 //! (`held_by`). The spell starts when the first such request opens, the
-//! moment the `input_requested` hook fires, and ends once none is left.
-//! The feed,
+//! moment the `input_requested` hook fires, or when a question a session
+//! held comes back to the person as the holder's turn ends unanswered or
+//! the holder goes, and ends once none is left. The feed,
 //! which keeps the session's open requests, decides each change under its
 //! own lock from the requests open before and after, and names the request
 //! that started the spell, so nothing here can drift from it, as while push

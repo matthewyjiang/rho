@@ -978,56 +978,6 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
     );
 }
 
-/// A sender that records what it would send, and the devices to send to.
-mod push_recording {
-    use std::{
-        future::Future,
-        pin::Pin,
-        sync::{Arc, Mutex},
-    };
-
-    use crate::app::push::{sender::Outgoing, PushContext, PushSender, Sent, Target};
-
-    #[derive(Default)]
-    pub(super) struct Recording {
-        pub(super) sent: Mutex<Vec<String>>,
-        pub(super) notify: tokio::sync::Notify,
-    }
-
-    impl PushSender for Recording {
-        fn send(&self, outgoing: Outgoing) -> Pin<Box<dyn Future<Output = Sent> + Send + '_>> {
-            self.sent.lock().unwrap().push(outgoing.body);
-            self.notify.notify_one();
-            Box::pin(std::future::ready(Sent::Delivered))
-        }
-    }
-
-    pub(super) struct OneDevice;
-
-    impl PushContext for OneDevice {
-        fn targets(&self) -> anyhow::Result<Vec<Target>> {
-            Ok(vec![Target {
-                device: "phone".to_owned(),
-                token: "aabbccdd".to_owned(),
-                environment: rho_protocol::PushEnvironment::Sandbox,
-                key: "QxDul9iMwfCIpVdsd6sM9cOseX89lROcbIS1QpxZZio".to_owned(),
-            }])
-        }
-
-        fn unregister(&self, _: &str, _: &str) -> anyhow::Result<()> {
-            Ok(())
-        }
-
-        fn machine(&self) -> String {
-            "devbox".to_owned()
-        }
-    }
-
-    pub(super) fn recording() -> Arc<Recording> {
-        Arc::default()
-    }
-}
-
 // Covers: a loaded session's input requests reach push as they change, the
 // spell decided from the requests the feed has open: a request opened while
 // push is off keeps the session waiting, so one more opened after push turns
@@ -1064,7 +1014,7 @@ async fn an_approval_a_person_must_answer_reaches_push() {
     let push = Arc::new(Push::default());
     session.link_push(
         Arc::clone(&push),
-        Arc::new(push_recording::OneDevice),
+        Arc::new(crate::app::daemon_host::sessions::test_push::OneDevice),
         Duration::ZERO,
     );
     let (control, _turn) = mpsc::unbounded_channel();
@@ -1083,7 +1033,7 @@ async fn an_approval_a_person_must_answer_reaches_push() {
             .change_inputs(|inputs| inputs.answer(InputRequestId(id), InputAnswer::AllowOnce))
             .unwrap();
     };
-    let recording = push_recording::recording();
+    let recording = crate::app::daemon_host::sessions::test_push::recording();
 
     // While 0, opened with push off, waits, a request opening later in the
     // spell starts none, as the feed decides it: asked directly, so the
