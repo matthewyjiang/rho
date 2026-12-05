@@ -130,6 +130,21 @@ pub(crate) struct RunArtifactSink {
     join: Option<JoinHandle<()>>,
 }
 
+/// Publishes `status` on `tx`, keeping a title the channel already shows. The
+/// title task writes the title into the live slot and then into the channel,
+/// beside this sink, so it can land after this sink last merged the slot; a
+/// snapshot without it would erase it, and a run's title never goes back to
+/// none (the daemon's job takes it from the channel).
+fn send_keeping_title(tx: &watch::Sender<RunStatus>, status: &RunStatus) {
+    tx.send_modify(|shown| {
+        let title = shown.title.take();
+        *shown = status.clone();
+        if shown.title.is_none() {
+            shown.title = title;
+        }
+    });
+}
+
 fn merge_title_from_slot(status: &mut RunStatus, live_title: Option<&LiveRunTitle>) {
     if status.title.is_some() {
         return;
@@ -230,7 +245,7 @@ impl RunArtifactSink {
             write_status_best_effort(&path, &status, &status_write_failed);
         }
         if let Some(tx) = &status_tx {
-            tx.send_replace(status.clone());
+            send_keeping_title(tx, &status);
         }
 
         let (tx, rx) = mpsc::sync_channel::<WriterCommand>(QUEUE_CAPACITY);
@@ -274,7 +289,7 @@ impl RunArtifactSink {
         self.merge_live_title();
         self.last_write = Instant::now();
         if let Some(tx) = &self.status_tx {
-            tx.send_replace(self.status.clone());
+            send_keeping_title(tx, &self.status);
         }
         self.enqueue(WriterCommand::Status(self.status.clone()));
     }
@@ -485,7 +500,7 @@ impl RunArtifactSink {
                     }
                     write_status_best_effort(&path, &status, &status_write_failed);
                     if let Some(tx) = status_tx {
-                        tx.send_replace(status);
+                        send_keeping_title(&tx, &status);
                     }
                 });
             }
@@ -494,7 +509,7 @@ impl RunArtifactSink {
         }
         self.sync_attachment_error();
         if let Some(tx) = &self.status_tx {
-            tx.send_replace(self.status.clone());
+            send_keeping_title(tx, &self.status);
         }
     }
 
