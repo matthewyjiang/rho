@@ -4239,7 +4239,7 @@
       "type": "object"
     },
     "DevicePairResponse": {
-      "description": "Result of [`DEVICE_PAIR`]. Protocol minors may add optional fields.",
+      "description": "Result of [`DEVICE_PAIR`]. Protocol minors may add optional fields.\n`Debug` leaves the pairing string out, as it carries the code.",
       "properties": {
         "expires_at": {
           "description": "Unix time, in seconds, after which the code is no longer good.",
@@ -5903,7 +5903,7 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression and host_info to HelloParams and remove HelloQuery and HelloQueried.\nNEXT_MAJOR(rho-protocol): move bridge_device to HelloParams with compression and host_info.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "bridge_device": {
           "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]) and grants nothing.",

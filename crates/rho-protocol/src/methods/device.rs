@@ -17,6 +17,8 @@
 //! must not mint for itself, and the daemon logs who made it. Their answers
 //! are never compressed with other messages, as they may hold a secret.
 
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +58,8 @@ impl DevicePairParams {
 }
 
 /// Result of [`DEVICE_PAIR`]. Protocol minors may add optional fields.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// `Debug` leaves the pairing string out, as it carries the code.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct DevicePairResponse {
     /// The version-2 pairing string, `rho_pair_2_…`, which
@@ -75,6 +78,16 @@ impl DevicePairResponse {
             pairing: pairing.into(),
             expires_at,
         }
+    }
+}
+
+impl fmt::Debug for DevicePairResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DevicePairResponse")
+            .field("pairing", &"..")
+            .field("expires_at", &self.expires_at)
+            .finish()
     }
 }
 
@@ -105,10 +118,32 @@ pub struct DeviceListResponse {
 impl DeviceListResponse {
     /// The `devices`, listed for a caller whose own device is
     /// `this_device`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove the deprecated Device::with_times, Device::connected, DeviceListResponse::new and DeviceRevokeResponse::new.
+    ///
+    /// Its positional `Option` does not say what it is at the call site,
+    /// and removing it is a major change. Until then, build the answer with
+    /// [`Self::listing`] and [`Self::with_this_device`].
+    #[deprecated(note = "use `DeviceListResponse::listing(devices).with_this_device(this_device)`")]
     pub fn new(devices: Vec<Device>, this_device: Option<String>) -> Self {
+        Self::listing(devices).with_this_device(this_device)
+    }
+
+    /// The `devices`, listed for a caller on no bridge device.
+    pub fn listing(devices: Vec<Device>) -> Self {
         Self {
             devices,
+            this_device: None,
+        }
+    }
+
+    /// The list, for a caller whose own device is `this_device`.
+    pub fn with_this_device(self, this_device: Option<String>) -> Self {
+        Self {
             this_device,
+            ..self
         }
     }
 }
@@ -160,17 +195,49 @@ impl Device {
     }
 
     /// The device, paired at `paired_at` and last seen at `last_seen`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove the deprecated Device::with_times, Device::connected, DeviceListResponse::new and DeviceRevokeResponse::new.
+    ///
+    /// Its two times are the same type, so swapping them compiles, and
+    /// removing it is a major change. Until then, set them with
+    /// [`Self::with_paired_at`] and [`Self::with_last_seen`].
+    #[deprecated(note = "use `Device::with_paired_at` and `Device::with_last_seen`")]
     pub fn with_times(self, paired_at: Option<u64>, last_seen: Option<u64>) -> Self {
-        Self {
-            paired_at,
-            last_seen,
-            ..self
-        }
+        self.with_paired_at(paired_at).with_last_seen(last_seen)
+    }
+
+    /// The device, which got its token's current secret at `paired_at`.
+    pub fn with_paired_at(self, paired_at: Option<u64>) -> Self {
+        Self { paired_at, ..self }
+    }
+
+    /// The device, which last reached the bridge at `last_seen`.
+    pub fn with_last_seen(self, last_seen: Option<u64>) -> Self {
+        Self { last_seen, ..self }
     }
 
     /// The device, connected now if `connected`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove the deprecated Device::with_times, Device::connected, DeviceListResponse::new and DeviceRevokeResponse::new.
+    ///
+    /// Its positional `bool` does not say what it is at the call site, and
+    /// removing it is a major change. Until then, mark a connected device
+    /// with [`Self::connected_now`]; [`Self::new`] is not connected.
+    #[deprecated(note = "use `Device::connected_now` for a connected device")]
     pub fn connected(self, connected: bool) -> Self {
         Self { connected, ..self }
+    }
+
+    /// The device, with a connection to the daemon open now.
+    pub fn connected_now(self) -> Self {
+        Self {
+            connected: true,
+            ..self
+        }
     }
 }
 
@@ -202,7 +269,32 @@ pub struct DeviceRevokeResponse {
 
 impl DeviceRevokeResponse {
     /// Whether a device was `revoked`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove the deprecated Device::with_times, Device::connected, DeviceListResponse::new and DeviceRevokeResponse::new.
+    ///
+    /// Its positional `bool` does not say what it is at the call site, and
+    /// removing it is a major change. Until then, answer with
+    /// [`Self::revoked`] or [`Self::was_not_paired`].
+    #[deprecated(
+        note = "use `DeviceRevokeResponse::revoked` or `DeviceRevokeResponse::was_not_paired`"
+    )]
     pub fn new(revoked: bool) -> Self {
         Self { revoked }
     }
+
+    /// A device of that name was paired, and is no longer.
+    pub fn revoked() -> Self {
+        Self { revoked: true }
+    }
+
+    /// No device of that name was paired.
+    pub fn was_not_paired() -> Self {
+        Self { revoked: false }
+    }
 }
+
+#[cfg(test)]
+#[path = "device_tests.rs"]
+mod tests;
