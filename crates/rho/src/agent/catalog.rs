@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
 use thiserror::Error;
@@ -68,39 +67,6 @@ const BUILTINS: &[(&str, &str)] = &[
     (
         "antigravity",
         include_str!("../builtin_agents/antigravity.md"),
-    ),
-];
-
-/// Built-in texts an earlier rho shipped for an agent it still has, each
-/// named for the commit whose text it is. A session's file keeps only its
-/// agent's id and fingerprint, and a reopen refuses a definition that changed
-/// (#1661), so a session created under one of these reopens under it, as does
-/// a fork of that session, while the agent's id still names the built-in.
-/// They are never listed, advertised, or offered to a new session (see
-/// [`AgentCatalog::find_saved`]). When a built-in's text changes, its old
-/// file moves here, byte for byte, so the sessions created under it keep
-/// reopening. Never edit one, which would change its fingerprint. One that
-/// stops parsing, say because a tool it names was removed, is skipped, so
-/// its sessions are refused as before it was retired; remove it then.
-/// `a_saved_fingerprint_finds_the_builtin_text_it_was_created_under` pins
-/// every lead text's fingerprint, current included, so forgetting to retire
-/// a text, editing one, or one that stops parsing fails it.
-const RETIRED_BUILTINS: &[(&str, &str)] = &[
-    (
-        LEAD_AGENT_ID,
-        include_str!("../builtin_agents/retired/lead-826672ac0.md"),
-    ),
-    (
-        LEAD_AGENT_ID,
-        include_str!("../builtin_agents/retired/lead-65596cb67.md"),
-    ),
-    (
-        LEAD_AGENT_ID,
-        include_str!("../builtin_agents/retired/lead-7a00817fb.md"),
-    ),
-    (
-        LEAD_AGENT_ID,
-        include_str!("../builtin_agents/retired/lead-c52a70562.md"),
     ),
 ];
 
@@ -314,25 +280,6 @@ impl AgentCatalog {
             "id",
             format!("unknown agent '{id}'"),
         ))
-    }
-
-    /// The entry a session saved as agent `id` under a definition with
-    /// `fingerprint` reopens under: the retired built-in text that fingerprint
-    /// names, while `id` names the built-in (see [`RETIRED_BUILTINS`]), else
-    /// the current entry, which the caller checks against the fingerprint as
-    /// it checks any. A user's own agent under a built-in's id, or a file of
-    /// theirs that blocks it, is another agent, whose sessions never reopen
-    /// under the built-in's texts.
-    pub fn find_saved(
-        &self,
-        id: &str,
-        fingerprint: &str,
-    ) -> Result<&AgentCatalogEntry, AgentCatalogError> {
-        let current = self.find(id)?;
-        if current.metadata.origin != AgentOrigin::BuiltIn {
-            return Ok(current);
-        }
-        Ok(retired_builtin(id, fingerprint).unwrap_or(current))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &AgentCatalogEntry> {
@@ -552,51 +499,6 @@ impl TierLoad {
         }
         self.skipped.push(error);
     }
-}
-
-/// [`RETIRED_BUILTINS`] that parse, parsed once. One that does not is
-/// skipped rather than failing a running daemon; the tests catch it.
-static RETIRED: LazyLock<Vec<AgentCatalogEntry>> = LazyLock::new(|| {
-    RETIRED_BUILTINS
-        .iter()
-        .filter_map(|(id, contents)| {
-            let path = PathBuf::from(format!("<retired:{id}>"));
-            let definition = parse_definition(&path, id, contents).ok()?;
-            Some(AgentCatalogEntry {
-                fingerprint: definition.fingerprint(),
-                definition,
-                metadata: AgentCatalogMetadata {
-                    origin: AgentOrigin::BuiltIn,
-                    path: None,
-                },
-            })
-        })
-        .collect()
-});
-
-/// The retired text of built-in `id` whose fingerprint is `fingerprint`.
-fn retired_builtin(id: &str, fingerprint: &str) -> Option<&'static AgentCatalogEntry> {
-    RETIRED.iter().find(|entry| {
-        entry.definition.id.as_str() == id
-            && entry.definition.accepts_stored_fingerprint(fingerprint)
-    })
-}
-
-/// The retired text a session saved under `fingerprint` reopens under, when
-/// a launch bound `definition` for it: `definition` must be its built-in's
-/// current text, since a user's own agent under that id is another agent
-/// (see [`AgentCatalog::find_saved`]).
-pub(crate) fn retired_text_of(
-    definition: &AgentDefinition,
-    fingerprint: &str,
-) -> Option<&'static AgentDefinition> {
-    let id = definition.id.as_str();
-    let (_, contents) = BUILTINS.iter().find(|(builtin, _)| *builtin == id)?;
-    let builtin = parse_definition(&PathBuf::from(format!("<builtin:{id}>")), id, contents).ok()?;
-    (builtin.fingerprint() == definition.fingerprint())
-        .then(|| retired_builtin(id, fingerprint))
-        .flatten()
-        .map(|entry| &entry.definition)
 }
 
 /// An id Rho owns, so catalog files and model overrides cannot take it.

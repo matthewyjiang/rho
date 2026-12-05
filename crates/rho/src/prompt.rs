@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use {crate::model_identity::PromptModel, crate::skills, rho_tools::tool::ToolSpec};
 
+pub(crate) mod agent_instructions;
 pub(crate) mod agent_session;
 pub(crate) mod agents_md;
 mod host_prompt;

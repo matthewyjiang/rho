@@ -63,7 +63,7 @@ use persistence::{
     read_entries, session_dir_in_root, summarize_session_file, SessionEntry, SESSION_VERSION,
 };
 
-pub(crate) use agent_identity::SavedAgent;
+pub(crate) use agent_identity::{SavedAgent, SavedRoot};
 pub use delete::{is_cross_project, DeleteOptions, DeleteOutcome};
 pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
@@ -771,21 +771,14 @@ impl Session {
     }
 
     /// Creates the file of session `id`, which came from `provenance` as
-    /// the agent `agent_id` with `agent_fingerprint`.
+    /// the agent `agent`.
     pub(crate) fn create_with_id(
         cwd: &Path,
         id: &str,
-        agent_id: &str,
-        agent_fingerprint: &str,
+        agent: &SavedAgent,
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
-        Self::create_with_id_in_root(
-            &session_root()?,
-            cwd,
-            id,
-            Some((agent_id, agent_fingerprint)),
-            provenance,
-        )
+        Self::create_with_id_in_root(&session_root()?, cwd, id, Some(agent), provenance)
     }
 
     #[cfg(test)]
@@ -835,7 +828,7 @@ impl Session {
             session_root,
             cwd,
             &Uuid::new_v4().to_string(),
-            Some((agent_id, agent_fingerprint)),
+            Some(&SavedAgent::named(agent_id, agent_fingerprint)),
             SessionOrigin::Interactive.into(),
         )
     }
@@ -844,7 +837,7 @@ impl Session {
         session_root: &Path,
         cwd: &Path,
         id: &str,
-        agent: Option<(&str, &str)>,
+        agent: Option<&SavedAgent>,
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
         let store = SessionStore::new(session_root, cwd);

@@ -3,7 +3,11 @@ use std::fs;
 use pretty_assertions::assert_eq;
 use rho_providers::model::{Message, ModelIdentity};
 
-use super::super::{persistence::MIN_SESSION_VERSION, tree::SessionTree, Session, SESSION_VERSION};
+use super::{
+    super::{persistence::MIN_SESSION_VERSION, tree::SessionTree, Session, SESSION_VERSION},
+    SavedAgent, SavedRoot,
+};
+use crate::agent::{AgentDefinition, PromptPolicy};
 
 // Covers: fresh delegated rebinding commits its identity, the root's it
 // replaces, and initial state together for every supported header, survives
@@ -42,15 +46,17 @@ fn fresh_agent_identity_rewrite_preserves_append_and_resume() {
             )
             .unwrap()
             .with_metadata("test-selection", "selected");
+        let child = SavedAgent {
+            id: "restricted-child".into(),
+            fingerprint: "new-fingerprint".into(),
+            prompt: Some(PromptPolicy::Extend("Restrict.".into())),
+        };
         session
-            .rebind_fresh_delegated_agent("restricted-child", "new-fingerprint", Some(&snapshot))
+            .rebind_fresh_delegated_agent(&child, Some(&snapshot))
             .unwrap();
-        let expected_identity = Some(("restricted-child".into(), "new-fingerprint".into()));
+        let expected_identity = Some(child.clone());
         // The root moves aside, so a reload can cap the child at its tools.
-        let expected_root = Some(super::SavedAgent {
-            id: "root".into(),
-            fingerprint: "old".into(),
-        });
+        let expected_root = Some(SavedRoot::LaunchedFrom(SavedAgent::named("root", "old")));
         assert_eq!(session.stored_agent_identity().unwrap(), expected_identity);
         assert_eq!(session.root_agent().unwrap(), expected_root);
         assert_eq!(
@@ -82,8 +88,9 @@ fn fresh_agent_identity_rewrite_preserves_append_and_resume() {
         let message = Message::user_text("retained task");
         session.append_message(&message).unwrap();
         let before = fs::read(&session.path).unwrap();
+        let root_again = SavedAgent::named("root", "old");
         assert!(session
-            .rebind_fresh_delegated_agent("root", "old", /*initial_snapshot*/ None)
+            .rebind_fresh_delegated_agent(&root_again, /*initial_snapshot*/ None)
             .is_err());
         assert_eq!(fs::read(&session.path).unwrap(), before);
         let (reopened, history) =
@@ -103,48 +110,97 @@ fn fresh_agent_identity_rewrite_preserves_append_and_resume() {
     }
 }
 
-// Covers: a launch that names an agent resumes a session saved as it under
-// its current or exact legacy v1 fingerprint, and, for the built-in lead, an
-// earlier lead text, which the daemon reopens under that text; it refuses a
-// fingerprint no text has, a session with no stored identity, and, for a
-// user's own `lead`, every session of the built-in's texts.
+// Covers: a launch that names an agent resumes a session saved as that
+// agent, whatever definition it was saved under, and refuses a session
+// saved as another agent or with no stored identity (#1661).
 // Owner: session agent identity (launch check).
 #[test]
-fn a_launch_naming_an_agent_resumes_its_sessions_from_retired_texts() {
+fn a_launch_naming_an_agent_resumes_only_its_sessions() {
     let root = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
-    let catalog = crate::agent::AgentCatalog::discover_with_home(cwd.path(), None).unwrap();
-    let lead = &catalog
-        .find(crate::agent::LEAD_AGENT_ID)
-        .unwrap()
-        .definition;
-    let mine = crate::agent::parse_definition(
-        std::path::Path::new("lead.md"),
-        "lead",
-        "---\ndescription: mine\n---\nLead my way.\n",
-    )
-    .unwrap();
-    // What a lead created under `lead.md` as of 826672ac0 stored.
-    let first_lead = "9abb9f30946253662549ec9ef87e25fa9fa619592b0ff88468556479c47f9123";
-    let resumes = |launch: &crate::agent::AgentDefinition, fingerprint: &str| {
+    let lead = definition("lead", "[read_file]", "Lead.");
+    let saved_as = |id: &str, fingerprint: &str| {
         let session =
-            Session::create_in_root_with_agent(root.path(), cwd.path(), "lead", fingerprint)
-                .unwrap();
-        super::validate_launch(&session.path, launch).is_ok()
+            Session::create_in_root_with_agent(root.path(), cwd.path(), id, fingerprint).unwrap();
+        super::validate_launch(&session.path, &lead).is_ok()
     };
-    let legacy = lead.legacy_v1_fingerprint().unwrap().to_string();
     let unnamed = Session::create_in_root(root.path(), cwd.path()).unwrap();
 
     assert_eq!(
         [
-            resumes(lead, &lead.fingerprint().to_string()),
-            resumes(lead, &legacy),
-            resumes(lead, first_lead),
-            resumes(lead, &"f".repeat(64)),
-            super::validate_launch(&unnamed.path, lead).is_ok(),
-            resumes(&mine, first_lead),
-            resumes(&mine, &mine.fingerprint().to_string()),
+            saved_as("lead", &lead.fingerprint().to_string()),
+            saved_as("lead", &"f".repeat(64)),
+            saved_as("worker", &lead.fingerprint().to_string()),
+            super::validate_launch(&unnamed.path, &lead).is_ok(),
         ],
-        [true, true, true, false, false, false, true]
+        [true, true, false, false]
     );
+}
+
+// Covers: a session created as an agent saves that agent's instructions on
+// its header, which a reopen runs, since a prompt that replaces Rho's
+// cannot be read back from the saved prompt. A miss reopens such a session
+// on the agent's current instructions after they change.
+// Owner: session agent identity (creation).
+#[test]
+fn a_created_session_saves_its_agents_instructions() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let agent = SavedAgent {
+        prompt: Some(PromptPolicy::Replace("Archive.".into())),
+        ..SavedAgent::named("archivist", "f")
+    };
+    let session = Session::create_with_id_in_root(
+        root.path(),
+        cwd.path(),
+        "s",
+        Some(&agent),
+        crate::session::SessionOrigin::Interactive.into(),
+    )
+    .unwrap();
+
+    assert_eq!(session.stored_agent_identity().unwrap(), Some(agent));
+}
+
+// Covers: the header keeps an agent's instructions as `{"extend": text}` or
+// `{"replace": text}`, so a renamed variant cannot silently change what
+// older files say, and a header without them still reads.
+// Owner: session agent identity (header format).
+#[test]
+fn a_header_keeps_instructions_in_its_saved_shape() {
+    let header = |prompt: &str| {
+        format!(
+            r#"{{"type":"session","version":{SESSION_VERSION},"id":"s","timestamp":"0","cwd":"/w","agent_id":"lead","agent_fingerprint":"f"{prompt}}}"#
+        )
+    };
+    let cases = [
+        (
+            r#","agent_prompt":{"extend":"Lead."}"#,
+            Some(PromptPolicy::Extend("Lead.".into())),
+        ),
+        (
+            r#","agent_prompt":{"replace":"Lead."}"#,
+            Some(PromptPolicy::Replace("Lead.".into())),
+        ),
+        ("", None),
+    ];
+    for (prompt, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        fs::write(&path, format!("{}\n", header(prompt))).unwrap();
+
+        let saved = super::read_agent_identity(&path).unwrap().unwrap();
+
+        assert_eq!(saved.prompt, expected, "{prompt}");
+    }
+}
+
+/// Agent `id`'s definition, with `tools` and instructions `text`.
+fn definition(id: &str, tools: &str, text: &str) -> AgentDefinition {
+    crate::agent::parse_definition(
+        std::path::Path::new(&format!("{id}.md")),
+        id,
+        &format!("---\ndescription: {id}\ntools: {tools}\n---\n{text}\n"),
+    )
+    .unwrap()
 }

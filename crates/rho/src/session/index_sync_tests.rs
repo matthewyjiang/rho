@@ -457,7 +457,7 @@ fn started_worker(root: &Path, cwd: &Path) -> crate::session::Session {
         root,
         cwd,
         "worker",
-        Some(("worker", "fingerprint")),
+        Some(&crate::session::SavedAgent::named("worker", "fingerprint")),
         provenance,
     )
     .unwrap()
@@ -514,7 +514,10 @@ fn listed_agent_and_starter_follow_the_header() {
             .unwrap();
     };
     session
-        .rewrite_fresh_delegated_identity("reviewer", "fingerprint", None)
+        .rewrite_fresh_delegated_identity(
+            &crate::session::SavedAgent::named("reviewer", "fingerprint"),
+            None,
+        )
         .unwrap();
 
     let mut listings = vec![("rebind", listed_agents_and_starters(root.path(), &cwd))];

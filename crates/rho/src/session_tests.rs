@@ -1025,7 +1025,10 @@ fn the_header_keeps_the_origin_the_session_was_created_with() {
             "rebound to a delegated agent",
             |session| {
                 session
-                    .rebind_fresh_delegated_agent("child", "child-fingerprint", None)
+                    .rebind_fresh_delegated_agent(
+                        &crate::session::SavedAgent::named("child", "child-fingerprint"),
+                        None,
+                    )
                     .unwrap();
             },
             SessionOrigin::Acp,
@@ -1048,7 +1051,7 @@ fn the_header_keeps_the_origin_the_session_was_created_with() {
             &root,
             &cwd,
             "acp-session",
-            Some(("rho", "fingerprint")),
+            Some(&crate::session::SavedAgent::named("rho", "fingerprint")),
             SessionOrigin::Acp.into(),
         )
         .unwrap();

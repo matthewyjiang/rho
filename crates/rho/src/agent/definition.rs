@@ -199,7 +199,11 @@ fn validate_agent_id(value: &str) -> Result<(), AgentIdError> {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How an agent's own instructions combine with Rho's prompt. Saved on a
+/// session's header as `{"extend": text}` or `{"replace": text}`, so the
+/// session keeps its instructions after the definition changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PromptPolicy {
     Extend(String),
     Replace(String),

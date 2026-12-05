@@ -12,6 +12,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// What opens the host's appended section.
+pub(super) const HOST_HEADING: &str = "\n\n# Host instructions\n\n";
+
 /// The host's instructions and how they combine with Rho's prompt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct HostPrompt {
@@ -43,7 +46,7 @@ impl HostPrompt {
     /// [`HostPromptMode::Append`].
     pub(crate) fn appended_section(&self) -> Option<String> {
         match self.mode {
-            HostPromptMode::Append => Some(format!("\n\n# Host instructions\n\n{}\n", self.text)),
+            HostPromptMode::Append => Some(format!("{HOST_HEADING}{}\n", self.text)),
             HostPromptMode::Override => None,
         }
     }
