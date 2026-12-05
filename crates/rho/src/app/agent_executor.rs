@@ -763,7 +763,6 @@ impl AgentExecutor {
             }
         });
 
-        let failure_status = status.clone();
         tokio::spawn(async move {
             let failure = match task.await {
                 Ok(Ok(())) => None,
@@ -774,14 +773,22 @@ impl AgentExecutor {
             // Completion must imply a terminal status, even if a successful
             // runtime forgot to finalize its status sink. Parent waiters rely
             // on that invariant to drain this handle rather than wake forever.
-            let mut finished = failure_status.borrow().clone();
-            if !finished.state.is_terminal() {
-                finished.state = RunState::Error;
-                finished.error = Some(failure.unwrap_or_else(|| {
+            // Edited in place, under the channel's lock, so a title the
+            // title task lands meanwhile is kept.
+            let mut finished = None;
+            status_tx.send_if_modified(|status| {
+                if status.state.is_terminal() {
+                    return false;
+                }
+                status.state = RunState::Error;
+                status.error = Some(failure.unwrap_or_else(|| {
                     "delegated agent finished without a terminal status".into()
                 }));
-                finished.mark_finished_now();
-                status_tx.send_replace(finished.clone());
+                status.mark_finished_now();
+                finished = Some(status.clone());
+                true
+            });
+            if let Some(finished) = finished {
                 let _ = subagent::write_status(&persisted_output, &finished);
             }
             // Close the live window so late parent messages fail closed.
