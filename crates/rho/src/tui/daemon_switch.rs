@@ -133,7 +133,7 @@ impl App {
         // It runs as the agent it was saved as, so a launch that named an
         // agent resumes only that agent's sessions, as at startup.
         if let Some(definition) = &self.info.session.resume_launch.definition {
-            Session::validate_agent_definition_identity_of(&target, definition)?;
+            Session::validate_launch_agent_of(&target, definition)?;
         }
         let short = super::session_picker::short_session_id(&target.id);
         self.switch_daemon_session(

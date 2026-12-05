@@ -345,11 +345,17 @@ pub(in crate::app) fn loaded_agent_with(
 ) -> anyhow::Result<(BoundAgent, Config)> {
     // The persisted role, not the id, decides: a child may share the launch
     // agent's id and must still reload with its delegated tool boundary.
-    let Some(stored_id) = stored.delegated_agent_id()? else {
+    let Some(saved) = stored.delegated_agent()? else {
         return Ok((launch_agent.clone(), config));
     };
-    let definition = catalog()?.find(&stored_id)?.definition.clone();
-    stored.validate_agent_definition_identity(&definition)?;
+    // The definition the child was bound under, current or a retired
+    // built-in text; the identity check refuses any other.
+    let definition = catalog()?
+        .find_saved(&saved.id, &saved.fingerprint)?
+        .definition
+        .clone();
+    saved.validate(&definition)?;
+    let stored_id = saved.id;
     let model_override = stored
         .session_metadata(MODEL_OVERRIDE_METADATA)?
         .map(|encoded| serde_json::from_str::<SavedModelOverride>(&encoded))

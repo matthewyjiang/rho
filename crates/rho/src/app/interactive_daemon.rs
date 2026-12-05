@@ -235,10 +235,7 @@ fn resumed(
     bound: &BoundAgent,
 ) -> anyhow::Result<rho_protocol::SessionId> {
     if agent.is_some() {
-        crate::session::Session::validate_agent_definition_identity_of(
-            &session,
-            bound.definition(),
-        )?;
+        crate::session::Session::validate_launch_agent_of(&session, bound.definition())?;
     }
     Ok(rho_protocol::SessionId::new(session.id))
 }

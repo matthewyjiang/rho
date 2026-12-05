@@ -2703,6 +2703,55 @@ async fn a_session_reopens_only_as_the_agent_it_was_saved_as() {
     );
 }
 
+// Covers: a session created as the built-in lead under an earlier `lead.md`
+// reopens under that text after the text changed, since its file keeps only
+// the fingerprint; one whose fingerprint no lead text has is still refused,
+// rather than reopened under the current text (#1661).
+// Owner: daemon session reopening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_created_under_an_earlier_builtin_text_reopens() {
+    // What a lead created under `lead.md` as of 826672ac0, the first,
+    // stored.
+    const FIRST_LEAD: &str = "9abb9f30946253662549ec9ef87e25fa9fa619592b0ff88468556479c47f9123";
+    let sandbox = Sandbox::new();
+    let saved_as_lead = |fingerprint: &str| {
+        let run = sandbox
+            .rho("fixed")
+            .args(["run", "--agent", "lead", "--output", "jsonl", "hello"])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let started = String::from_utf8(run.stdout).unwrap();
+        let started: serde_json::Value =
+            serde_json::from_str(started.lines().next().unwrap()).unwrap();
+        let session = SessionId::new(started["session"].as_str().unwrap());
+        // The header is all a session keeps of its agent's definition.
+        let file = sandbox.session_dir(&session).unwrap().join("session.jsonl");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let (header, rest) = saved.split_once('\n').unwrap();
+        let mut header: serde_json::Value = serde_json::from_str(header).unwrap();
+        assert_eq!(header["agent_id"], "lead");
+        header["agent_fingerprint"] = fingerprint.into();
+        std::fs::write(&file, format!("{header}\n{rest}")).unwrap();
+        session
+    };
+    let (earlier, unknown) = (saved_as_lead(FIRST_LEAD), saved_as_lead(&"f".repeat(64)));
+    let client = sandbox.start_daemon("fixed").await;
+
+    let reopened = (
+        sandbox.prompt(&client, &earlier).await,
+        sandbox.prompt(&client, &unknown).await,
+    );
+
+    assert_eq!(
+        reopened,
+        (Ok(()), Err(Some(ErrorCode::SessionOpenFailed))),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a session that sits idle, with no turn under way and no client
 // attached, past `--unload-idle-after` is unloaded, letting go of its file
 // so another process can take it, here `rho sessions rm`; one a client

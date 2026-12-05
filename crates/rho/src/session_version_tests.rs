@@ -1,6 +1,7 @@
 use super::tree::{SessionNode, StoredStateTransition};
 use super::*;
 use rho_providers::model::{AssistantMessage, ModelIdentity, ProviderContextBlock};
+use rho_sdk::SessionSnapshot;
 use serde_json::json;
 use std::fs::OpenOptions;
 
