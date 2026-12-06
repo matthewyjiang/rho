@@ -380,6 +380,25 @@ pub enum DaemonFeature {
     /// [`crate::ErrorCode::MethodNotFound`], though it names
     /// [`DaemonFeature::Devices`].
     Push,
+    /// It never gives an [`super::InputRequestId`] to two requests of one
+    /// session, across the session's unloads and reloads and the daemon's
+    /// restarts, so an answer to the id of a request no longer open, such
+    /// as one a push notification carried, is refused as
+    /// [`crate::ErrorCode::InputNotOpen`] rather than taken by a later
+    /// request. It does not count the ids an earlier daemon gave before an
+    /// upgrade, nor, across a restart, those of a session that a session
+    /// saving nothing started. An earlier daemon numbers a session's requests from 0 each
+    /// time it loads the session, so an id is unique only while the session
+    /// stays loaded.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): state on InputRequestId that an id is never reused within its session, and remove DaemonFeature::UniqueInputIds.
+    ///
+    /// What an [`super::InputRequestId`] promises cannot change in a minor,
+    /// so a client tells a daemon whose ids it can trust by this name until
+    /// then.
+    UniqueInputIds,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

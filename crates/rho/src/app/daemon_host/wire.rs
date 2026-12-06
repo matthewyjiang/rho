@@ -142,6 +142,8 @@ pub(super) fn job_summary(
         reports_to: _,
         // On the wire as the session's open input requests, once loaded.
         questions: _,
+        // On the wire as the ids of the session's input requests.
+        next_input_request: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

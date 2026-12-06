@@ -44,7 +44,9 @@ pub const SESSION_ANSWER_QUESTION_BY_AGENT: &str = "rho/session/answer_question_
 pub const SESSION_HOLD: &str = "rho/session/hold";
 
 /// Identifies one input request among its session's, for as long as the
-/// daemon has the session loaded.
+/// daemon has the session loaded; for good, never given to another of the
+/// session's requests, from a daemon with
+/// [`super::DaemonFeature::UniqueInputIds`].
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

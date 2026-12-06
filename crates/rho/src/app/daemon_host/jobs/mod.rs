@@ -260,6 +260,18 @@ pub(super) struct JobRecord {
     /// `sessions/self_questions.rs`). Empty for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) questions: Vec<SavedQuestion>,
+    /// The id a session job's session gives its next input request (see
+    /// `sessions/inputs.rs`): one past the last it gave, on any load, so a
+    /// reload never gives a request an id an earlier one had. Written
+    /// before clients learn of a request; a write that fails is logged, as
+    /// every record write is, and holds in memory only. 0 before the
+    /// first, for other jobs, and in a record an earlier daemon wrote,
+    /// whose ids it cannot know.
+    #[serde(
+        default = "first_input_request",
+        skip_serializing_if = "is_first_input_request"
+    )]
+    pub(super) next_input_request: rho_protocol::InputRequestId,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -457,6 +469,7 @@ impl JobRecord {
             word: None,
             reports_to: None,
             questions: Vec::new(),
+            next_input_request: first_input_request(),
             keeping: Keeping::Stored,
         }
     }
@@ -465,6 +478,15 @@ impl JobRecord {
 /// The grant of a record that names none.
 fn root_grant() -> CallerContext {
     CallerContext::ROOT
+}
+
+/// The id a session's first input request gets.
+fn first_input_request() -> rho_protocol::InputRequestId {
+    rho_protocol::InputRequestId(0)
+}
+
+fn is_first_input_request(id: &rho_protocol::InputRequestId) -> bool {
+    *id == first_input_request()
 }
 
 impl Admission {

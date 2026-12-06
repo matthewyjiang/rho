@@ -33,6 +33,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
         DaemonFeature::HeldQuestions,
+        DaemonFeature::UniqueInputIds,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);
