@@ -348,6 +348,21 @@ pub enum DaemonFeature {
     /// that does not name it answers them with
     /// [`crate::ErrorCode::MethodNotFound`].
     Devices,
+    /// Its `rho/device/*` act on the credential store the bridge reads its
+    /// tokens from, as the bridge recorded it, so a revoke answers `revoked`
+    /// only once the bridge no longer has the token. With no bridge's
+    /// record, each is refused as [`crate::ErrorCode::BridgeNotSetUp`]. An
+    /// earlier daemon acts on its own store, which may be another, as when
+    /// the bridge's service sets `RHO_CREDENTIAL_STORE`: its revoke may
+    /// answer `revoked` while the bridge still accepts the token.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold DevicesInBridgeStore into Devices, which then means the bridge's store.
+    ///
+    /// What [`Self::Devices`] means cannot change in a minor, so a client
+    /// tells a daemon whose revoke it can trust by this name until then.
+    DevicesInBridgeStore,
     /// It reads [`super::SessionPromptQuery::from`] and
     /// [`super::SessionSteerQuery::from`], and marks each user message
     /// another session sent, or rho wrote, with

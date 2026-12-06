@@ -40,7 +40,7 @@ pub(crate) struct Target {
 
 /// Where push finds its devices: those registered, a way to drop a dead
 /// one, and the machine's name. The daemon and `rho daemon push test` use
-/// [`StoreContext`] over a credential store; tests use memory. `targets`
+/// [`BridgeContext`]; tests use memory. `targets`
 /// and `unregister` may block on the store, so [`send_due`] and its caller
 /// call them off the async workers.
 pub(crate) trait PushContext: Send + Sync + 'static {
@@ -53,19 +53,31 @@ pub(crate) trait PushContext: Send + Sync + 'static {
     fn machine(&self) -> String;
 }
 
-/// [`PushContext`] over the devices registered in `store`.
-pub(crate) struct StoreContext<S>(pub(crate) S);
+/// [`PushContext`] over the devices registered in the store the bridge
+/// running on `rho_home` reads its tokens from, opened at each read, as
+/// `rho/device/*` opens it (`daemon_http::bridge_store`): the daemon's own
+/// store may be another, which holds none of them. With no bridge running,
+/// no device is registered.
+pub(crate) struct BridgeContext {
+    pub(crate) rho_home: std::path::PathBuf,
+}
 
-impl<S> PushContext for StoreContext<S>
-where
-    S: rho_providers::credentials::CredentialStore + Send + Sync + 'static,
-{
+impl PushContext for BridgeContext {
     fn targets(&self) -> anyhow::Result<Vec<Target>> {
-        crate::app::daemon_http::devices::push_targets(&self.0)
+        match crate::app::daemon_http::bridge_store::open(&self.rho_home)? {
+            Some(store) => crate::app::daemon_http::devices::push_targets(store.as_ref()),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn unregister(&self, device: &str, token: &str) -> anyhow::Result<()> {
-        crate::app::daemon_http::devices::drop_dead_push(&self.0, device, token).map(drop)
+        match crate::app::daemon_http::bridge_store::open(&self.rho_home)? {
+            Some(store) => {
+                crate::app::daemon_http::devices::drop_dead_push(store.as_ref(), device, token)
+                    .map(drop)
+            }
+            None => Ok(()),
+        }
     }
 
     fn machine(&self) -> String {

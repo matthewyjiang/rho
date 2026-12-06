@@ -262,7 +262,7 @@ fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
 /// process reads as running, which only keeps a leftover until that one
 /// exits.
 #[cfg(unix)]
-fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     // `kill(0, _)` and negative pids address process groups, not one process.
     let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return false;
@@ -280,7 +280,7 @@ fn process_runs(pid: u32) -> bool {
 /// process reads as running, which only keeps a leftover until that one
 /// exits.
 #[cfg(windows)]
-fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, WAIT_TIMEOUT},
         System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},

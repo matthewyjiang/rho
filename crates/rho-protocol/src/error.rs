@@ -93,7 +93,11 @@ error_codes! {
         /// The daemon cannot tell where a new device reaches its WebSocket
         /// bridge, so [`crate::DEVICE_PAIR`] minted no code: no bridge was
         /// set up with `rho daemon bridge setup`, or one was set up by hand
-        /// or by an earlier rho. The message says which and what to run.
+        /// or by an earlier rho. Or, from a daemon that names
+        /// [`crate::DaemonFeature::DevicesInBridgeStore`], to any
+        /// `rho/device/*`: no bridge has recorded which credential store it
+        /// reads its tokens from, so the daemon did nothing. The message
+        /// says which and what to run.
         BridgeNotSetUp = -32058,
         /// The method needs a [`crate::ClientCapability`] this connection's
         /// `rho/hello` did not declare, such as `rho/session/answer` from an

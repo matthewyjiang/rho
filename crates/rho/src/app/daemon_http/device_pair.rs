@@ -3,6 +3,7 @@
 //! one-time code it redeems there ([`PairingCodeSet`]).
 
 use rho_protocol::{BridgeUrl, CodePairing};
+use rho_providers::credentials::CredentialStore;
 
 use super::pairing_codes::{DeviceName, PairingCodeSet};
 use crate::app::mcp_server::token_store;
@@ -28,10 +29,15 @@ pub(crate) enum PairRefused {
 }
 
 /// Mints a code, good from `now`, that pairs a device named as `name` says
-/// with the bridge setup installed, in the credential store rho opened.
-pub(crate) fn pair(name: DeviceName, now: u64) -> Result<Paired, PairRefused> {
-    let url = bridge_url()?;
-    let minted = token_store::update(|codes: &mut PairingCodeSet| codes.mint(name, now))
+/// with the bridge at `url` ([`bridge_url`]), in `store`, where that bridge
+/// redeems it.
+pub(crate) fn pair(
+    store: &dyn CredentialStore,
+    url: BridgeUrl,
+    name: DeviceName,
+    now: u64,
+) -> Result<Paired, PairRefused> {
+    let minted = token_store::update_in(store, |codes: &mut PairingCodeSet| codes.mint(name, now))
         .map_err(PairRefused::Failed)?;
     Ok(Paired {
         pairing: CodePairing::new(url, minted.code, machine_name()),
@@ -42,7 +48,7 @@ pub(crate) fn pair(name: DeviceName, now: u64) -> Result<Paired, PairRefused> {
 
 /// Where clients reach the bridge setup installed, as it recorded it.
 #[cfg(unix)]
-fn bridge_url() -> Result<BridgeUrl, PairRefused> {
+pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     use super::{setup, setup_service::Installed, setup_service::Unpairable};
 
     let (service, _home) =
@@ -58,7 +64,7 @@ fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 }
 
 #[cfg(not(unix))]
-fn bridge_url() -> Result<BridgeUrl, PairRefused> {
+pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     Err(PairRefused::NoBridge(
         "`rho daemon bridge setup` does not run on this OS, so no bridge records where devices reach it".to_owned(),
     ))
