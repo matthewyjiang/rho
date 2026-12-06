@@ -1,4 +1,6 @@
-# Anthropic
+---
+title: Anthropic
+---
 
 Anthropic uses API-key auth. For shared concepts such as credential storage and model selection, see [authentication and models](/authentication-and-models).
 

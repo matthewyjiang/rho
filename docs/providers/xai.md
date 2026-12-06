@@ -1,4 +1,6 @@
-# SpaceXSI
+---
+title: SpaceXSI
+---
 
 SpaceXSI is one provider with API-key and OAuth auth modes. OAuth works with models available to a SuperGrok or X Premium+ subscription. For shared concepts such as credential storage and model selection, see [authentication and models](/authentication-and-models).
 

@@ -1,4 +1,6 @@
-# Attachment and artifacts
+---
+title: Attachment and artifacts
+---
 
 Parent: [Agents and delegation](/subagents).
 

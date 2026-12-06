@@ -1,4 +1,6 @@
-# Configuration file example
+---
+title: Configuration file example
+---
 
 Parent: [Configuration](/configuration).
 

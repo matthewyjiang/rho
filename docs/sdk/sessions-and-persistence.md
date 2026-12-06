@@ -1,4 +1,6 @@
-# SDK sessions, compaction, and persistence
+---
+title: SDK sessions, compaction, and persistence
+---
 
 ## Session identity and revisions
 

@@ -1,4 +1,6 @@
-# Codemode
+---
+title: Codemode
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

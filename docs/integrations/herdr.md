@@ -1,4 +1,6 @@
-# Herdr
+---
+title: Herdr
+---
 
 Parent: [Integrations](/integrations).
 

@@ -1,4 +1,6 @@
-# SDK tools, workspaces, and approvals
+---
+title: SDK tools, workspaces, and approvals
+---
 
 Tools are host-supplied or built-in adapters that the runtime can call. Authority stays default-deny until the host registers tools and grants structured capabilities.
 

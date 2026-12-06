@@ -1,4 +1,6 @@
-# SDK events, retries, cancellation, drop, and shutdown
+---
+title: SDK events, retries, cancellation, drop, and shutdown
+---
 
 This page defines the implemented behavioral contract hosts should rely on. It also documents a [known limitation](#known-limitations) around terminal-event delivery on non-cooperative exits. Always treat `Run::outcome` as authoritative.
 

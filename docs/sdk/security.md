@@ -1,4 +1,6 @@
-# SDK security model
+---
+title: SDK security model
+---
 
 ## Default-deny authority
 

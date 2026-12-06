@@ -1,4 +1,6 @@
-# Runtime boundary inputs
+---
+title: Runtime boundary inputs
+---
 
 Background notifications are host input, not human steering. A host can install a
 fresh `boundary_input_channel()` on an idle session with

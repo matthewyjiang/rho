@@ -1,0 +1,107 @@
+/*
+  Shared site styling: today's red accent and fonts on Starlight's defaults.
+  The theme PR replaces this with the new look.
+*/
+
+:root {
+  --sl-font: 'Public Sans', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'Source Code Pro', ui-monospace, monospace;
+
+  /* Dark mode (Starlight's :root default) */
+  --sl-color-accent-low: #3a1412;
+  --sl-color-accent: #e63228;
+  --sl-color-accent-high: #ff8a82;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #fbd9d6;
+  --sl-color-accent: #e63228;
+  --sl-color-accent-high: #8f1712;
+}
+
+/* Mermaid diagrams, rendered in the browser by MarkdownContent.astro. */
+.sl-markdown-content pre.mermaid {
+  display: flex;
+  justify-content: center;
+  padding: 1rem;
+  background: transparent;
+  border: 1px solid var(--sl-color-hairline);
+  overflow-x: auto;
+}
+
+/* Hide the diagram source until mermaid swaps in the SVG. */
+.sl-markdown-content pre.mermaid:not([data-rendered]) {
+  color: transparent;
+}
+
+.sl-markdown-content pre.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Top nav (TopNav.astro): same links and menus as the old VitePress nav. */
+.rho-top-nav {
+  display: none;
+  gap: 1.25rem;
+  align-items: center;
+  font-size: var(--sl-text-sm);
+}
+
+@media (min-width: 72rem) {
+  .rho-top-nav {
+    display: flex;
+  }
+}
+
+.rho-top-nav a,
+.rho-top-nav summary {
+  color: var(--sl-color-gray-2);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rho-top-nav a:hover,
+.rho-top-nav summary:hover,
+.rho-top-nav a[aria-current='page'] {
+  color: var(--sl-color-white);
+}
+
+.rho-top-nav details {
+  position: relative;
+}
+
+.rho-top-nav summary {
+  list-style: none;
+}
+
+.rho-top-nav summary::-webkit-details-marker {
+  display: none;
+}
+
+.rho-top-nav summary::after {
+  content: ' ▾';
+  font-size: 0.75em;
+}
+
+.rho-top-nav details ul {
+  position: absolute;
+  top: calc(100% + 0.75rem);
+  left: -0.75rem;
+  z-index: 10;
+  min-width: 14rem;
+  max-height: 70vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.5rem 0;
+  list-style: none;
+  background: var(--sl-color-bg-nav);
+  border: 1px solid var(--sl-color-hairline-shade);
+  border-radius: 0.5rem;
+  box-shadow: var(--sl-shadow-md);
+}
+
+.rho-top-nav details li a {
+  display: block;
+  padding: 0.35rem 1rem;
+}

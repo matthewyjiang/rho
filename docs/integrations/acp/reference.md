@@ -1,4 +1,6 @@
-# ACP host reference
+---
+title: ACP host reference
+---
 
 Parent: [Agent Client Protocol](/integrations/acp).
 

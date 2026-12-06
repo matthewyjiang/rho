@@ -1,4 +1,6 @@
-# Qwen Token Plan
+---
+title: Qwen Token Plan
+---
 
 Rho supports [QwenCloud Token Plan](https://docs.qwencloud.com/token-plan/overview) through its OpenAI-compatible Chat Completions API.
 

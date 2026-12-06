@@ -1,4 +1,6 @@
-# Providers
+---
+title: Providers
+---
 
 This index lists every first-party provider Rho ships. Shared concepts such as credential stores, model selection, first-run setup, and environment overrides live in [authentication and models](/authentication-and-models). Each provider page covers login, logout, auth modes, and model notes for that backend.
 

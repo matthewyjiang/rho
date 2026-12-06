@@ -1,4 +1,6 @@
-# Agents and delegation
+---
+title: Agents and delegation
+---
 
 Orchestrate agents across providers from one Rho parent session. Each agent can bind its own provider and model on the Rho runtime, or hand a delegated child to the [Claude Code runtime](/subagents/claude-cli) so it can use your Claude subscription while Rho keeps fan-out, attach, cancel, and the session tree.
 

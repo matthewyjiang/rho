@@ -1,4 +1,6 @@
-# SDK threat model
+---
+title: SDK threat model
+---
 
 ## Status and scope
 

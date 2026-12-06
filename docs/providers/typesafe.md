@@ -1,4 +1,6 @@
-# TypeSafe
+---
+title: TypeSafe
+---
 
 [TypeSafe](https://typesafe.ai/) hosts Jev, a decision model: it answers typed questions about a state with a probability for every option, rather than writing text. Rho uses TypeSafe only for decision models, such as the [permission classifier's screen](/configuration/permissions#screen-model). It is not a chat provider, so `/model` does not list it, and selecting it as the chat model is an error.
 

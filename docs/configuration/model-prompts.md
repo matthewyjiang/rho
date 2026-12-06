@@ -1,4 +1,6 @@
-# Model prompts
+---
+title: Model prompts
+---
 
 Parent: [Configuration](/configuration).
 

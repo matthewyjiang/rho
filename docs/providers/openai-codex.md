@@ -1,4 +1,6 @@
-# OpenAI (Codex OAuth)
+---
+title: OpenAI (Codex OAuth)
+---
 
 Codex OAuth uses Rho-owned OAuth and signs in with an OpenAI account subscription rather than an API key. For shared concepts such as credential storage and model selection, see [authentication and models](/authentication-and-models).
 

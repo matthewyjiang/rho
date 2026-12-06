@@ -1,4 +1,6 @@
-# Background processes
+---
+title: Background processes
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

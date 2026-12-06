@@ -1,4 +1,6 @@
-# Browser
+---
+title: Browser
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

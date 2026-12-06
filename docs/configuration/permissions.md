@@ -1,4 +1,6 @@
-# Permission modes
+---
+title: Permission modes
+---
 
 Parent: [Configuration](/configuration).
 

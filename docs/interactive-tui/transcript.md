@@ -1,4 +1,6 @@
-# Transcript display
+---
+title: Transcript display
+---
 
 Parent: [Interactive TUI](/interactive-tui).
 

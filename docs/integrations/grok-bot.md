@@ -1,4 +1,6 @@
-# Grok Bot
+---
+title: Grok Bot
+---
 
 Parent: [Integrations](/integrations).
 

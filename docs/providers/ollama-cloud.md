@@ -1,4 +1,6 @@
-# Ollama Cloud
+---
+title: Ollama Cloud
+---
 
 Rho can use [Ollama Cloud](https://docs.ollama.com/cloud) through its OpenAI-compatible API at `https://ollama.com`. This path does not need a local Ollama server for inference.
 

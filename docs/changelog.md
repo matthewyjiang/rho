@@ -1,4 +1,6 @@
-# Rho application changelog
+---
+title: Rho application changelog
+---
 
 This changelog covers the `rho-coding-agent` CLI and interactive TUI.
 

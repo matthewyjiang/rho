@@ -1,4 +1,6 @@
-# SDK providers
+---
+title: SDK providers
+---
 
 ## Current provider surface
 

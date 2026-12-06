@@ -1,4 +1,6 @@
-# Hooks
+---
+title: Hooks
+---
 
 Hooks let you run your own programs when Rho does something, and let one of
 those programs stop a tool call. They are the rails for local automation: policy

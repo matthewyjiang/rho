@@ -1,4 +1,6 @@
-# Workflow runtime
+---
+title: Workflow runtime
+---
 
 Parent: [Workflows](/workflows).
 

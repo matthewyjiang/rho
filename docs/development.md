@@ -1,4 +1,6 @@
-# Development
+---
+title: Development
+---
 
 Build and check the project with Cargo:
 
@@ -283,6 +285,18 @@ cargo run -p rho-tui-pty --bin rho-pty-scenario -- --bin target/debug/rho --timi
 `--timing` records wait latency samples. For first-frame paint, compare the named `wait_for_text:rho` sample rather than mixed p50/p95/p99 across unrelated waits. Do not treat those milliseconds as a CI budget.
 
 Failure artifacts default to a temp directory (or `--artifacts <dir>`). Successful runs do not retain artifacts.
+
+### Docs site
+
+The site at <https://matthewyjiang.github.io/rho/> is built with Astro and Starlight from `docs/`:
+
+```bash
+npm ci
+npm run docs:dev      # local server at http://localhost:4321/rho
+npm run docs:build    # writes docs/dist and checks old URLs still resolve
+```
+
+It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and each one needs a `title` in its frontmatter. Add a page to the sidebar in `docs/src/nav.ts`. `docs/url-parity.txt` lists every URL the site has served; `docs:build` fails if one stops resolving, so when you move or rename a page, leave a redirect at the old path. Never delete a line from it. Astro caches rendered pages in `docs/node_modules/.astro`; the changelog pages include `crates/*/CHANGELOG.md`, so delete that folder if they look stale after a changelog edit.
 
 ### Regenerate the docs TUI proof plate
 

@@ -1,4 +1,6 @@
-# Hook protocol
+---
+title: Hook protocol
+---
 
 Parent: [Hooks](/hooks).
 
