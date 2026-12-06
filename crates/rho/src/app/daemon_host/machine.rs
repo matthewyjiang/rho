@@ -45,20 +45,30 @@ const ENV_MARKER: &str = "--rho-login-environment--";
 
 /// The variables of the daemon's own environment a login shell starts
 /// with, as one sshd or login(1) starts would: who and where the user is,
-/// the locale, and where programs are. The rest of the daemon's
-/// environment, such as a session's depth or trust when an agent started
-/// the daemon, is the daemon's and never a login's. `HOME` and `SHELL` come
-/// from the passwd database.
+/// and the locale. The rest of the daemon's environment, such as a
+/// session's depth or trust when an agent started the daemon, is the
+/// daemon's and never a login's. `HOME` and `SHELL` come from the passwd
+/// database, and `PATH` is the system's ([`standard_path`]).
 const LOGIN_VARIABLES: &[&str] = &[
     "USER",
     "LOGNAME",
-    "PATH",
     "LANG",
     "LC_ALL",
     "TZ",
     "TMPDIR",
     "XDG_RUNTIME_DIR",
 ];
+
+/// The `PATH` a login shell starts from where `/etc/environment` sets none,
+/// on Unix but macOS: the system's own folders, which login files build on.
+/// Debian's login(1) and zsh fall back to these, plus games folders.
+#[cfg(unix)]
+const FALLBACK_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// launchd's `PATH` for a user's processes on macOS, which the system
+/// login files' `path_helper` puts `/etc/paths` and `/etc/paths.d` before.
+#[cfg(unix)]
+const MACOS_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// The daemon's machine.
 pub(super) struct Machine {
@@ -101,7 +111,7 @@ enum Environment {
 /// Where a machine's environment came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Origin {
-    /// The login shell printed it, so its `PATH` finds what a terminal's
+    /// The login shell printed it, so its `PATH` finds what a login's
     /// does.
     LoginShell,
     /// The login shell failed fast, and this is what it starts from, or
@@ -118,6 +128,8 @@ pub(super) enum Origin {
 struct Login {
     home: PathBuf,
     shell: PathBuf,
+    /// The `PATH` its shell starts from ([`standard_path`]), read once.
+    path: String,
 }
 
 /// Why the login shell printed no environment.
@@ -135,6 +147,7 @@ impl Machine {
             Ok(account) => Some(Login {
                 home: account.home,
                 shell: account.shell,
+                path: standard_path(),
             }),
             Err(error) => {
                 tracing::warn!("host info names no login shell: {error:#}");
@@ -470,7 +483,53 @@ fn starting_variables(login: &Login) -> Vec<(OsString, OsString)> {
         .collect();
     variables.push(("HOME".into(), login.home.clone().into()));
     variables.push(("SHELL".into(), login.shell.clone().into()));
+    variables.push(("PATH".into(), login.path.clone().into()));
     variables
+}
+
+/// The `PATH` a login shell starts from, as sshd and login(1) start one,
+/// for its login files to build on: never the daemon's own, which holds
+/// whatever the terminal that started the daemon had, such as a project's
+/// virtualenv. On macOS, launchd's ([`MACOS_PATH`]); elsewhere the one
+/// `/etc/environment` sets, which `pam_env` gives sshd's and login's
+/// sessions, else [`FALLBACK_PATH`].
+#[cfg(unix)]
+fn standard_path() -> String {
+    if cfg!(target_os = "macos") {
+        return MACOS_PATH.to_owned();
+    }
+    std::fs::read_to_string("/etc/environment")
+        .ok()
+        .and_then(|file| environment_file_path(&file))
+        .unwrap_or_else(|| FALLBACK_PATH.to_owned())
+}
+
+/// The `PATH` an `/etc/environment` sets, read as the plain `NAME=value`
+/// lines `pam_env` reads there: the last `PATH=value` line, `export `
+/// before it allowed, a `#` comment after it cut, and the value's enclosing
+/// quotes removed. `None` for no line, or an empty value.
+#[cfg(unix)]
+fn environment_file_path(file: &str) -> Option<String> {
+    file.lines()
+        .rev()
+        .find_map(|line| {
+            // A comment starts a line or follows a space.
+            let line = match line.find(" #").or_else(|| line.find("\t#")) {
+                Some(comment) => &line[..comment],
+                None => line,
+            };
+            let line = line.trim();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            line.strip_prefix("PATH=")
+        })
+        .map(|value| {
+            ['"', '\'']
+                .into_iter()
+                .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+                .unwrap_or(value)
+                .to_owned()
+        })
+        .filter(|path| !path.is_empty())
 }
 
 /// [`starting_variables`] as a client sends them: a variable that is not

@@ -37,8 +37,13 @@ fn fake_login(dir: &Path, body: &str) -> Login {
     Login {
         home: dir.to_path_buf(),
         shell,
+        path: STANDARD_PATH.to_owned(),
     }
 }
+
+/// The `PATH` [`fake_login`]'s shell starts from: none the test process
+/// has, and the folders `env` is in.
+const STANDARD_PATH: &str = "/rho-standard-path:/usr/bin:/bin";
 
 fn runs(dir: &Path) -> usize {
     std::fs::read_to_string(dir.join("runs"))
@@ -49,14 +54,16 @@ fn runs(dir: &Path) -> usize {
 // Covers: host info gives the environment the user's login shell prints,
 // past what its login files print first, with a value that spans lines;
 // the shell starts in the home with a login's variables, not the daemon's
-// own; it runs once and its environment is kept for later calls.
+// own, its PATH the system's rather than the one the daemon inherited
+// (such as a virtualenv's); it runs once and its environment is kept for
+// later calls.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn host_info_gives_the_login_shells_environment_once_read() {
     let dir = tempfile::tempdir().unwrap();
     let login = fake_login(
         dir.path(),
-        "echo 'Welcome!'\nexport FROM_PROFILE=yes\nexport SPANS='one\ntwo'\nexport STARTED_IN=\"$(pwd)\"",
+        "echo 'Welcome!'\nexport FROM_PROFILE=yes\nexport SPANS='one\ntwo'\nexport STARTED_IN=\"$(pwd)\"\nexport STARTED_WITH_PATH=\"$PATH\"",
     );
     let shell = login.shell.clone();
     let machine = Machine::with_login(Path::new("/home/me/.rho"), Some(login), Daemon::idle());
@@ -83,6 +90,7 @@ async fn host_info_gives_the_login_shells_environment_once_read() {
             .map(|dir| std::fs::canonicalize(dir).unwrap()),
         Some(dir.path().canonicalize().unwrap())
     );
+    assert_eq!(environment.get("STARTED_WITH_PATH"), Some(&STANDARD_PATH));
     // The test runner's own, which no login has.
     assert_eq!(environment.get("CARGO_PKG_NAME"), None);
     assert_eq!(first.rho_home, HostPath::new("/home/me/.rho"));
@@ -92,8 +100,8 @@ async fn host_info_gives_the_login_shells_environment_once_read() {
 }
 
 // Covers: a login shell that fails gives the environment it would have
-// started from, never the daemon's own, and is asked again on the next
-// call rather than the failure kept.
+// started from, the system's PATH included, never the daemon's own, and
+// is asked again on the next call rather than the failure kept.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn a_failing_login_shell_gives_what_it_starts_from_and_is_asked_again() {
@@ -115,6 +123,11 @@ async fn a_failing_login_shell_gives_what_it_starts_from_and_is_asked_again() {
         .unwrap();
 
     assert_eq!(info.login_environment, starting_environment(&login));
+    let path = info
+        .login_environment
+        .iter()
+        .find(|(name, _)| *name == "PATH");
+    assert_eq!(path, Some(("PATH", STANDARD_PATH)));
     assert_eq!(runs(dir.path()), 2);
 }
 
@@ -137,4 +150,30 @@ fn env_output_reads_as_its_variables() {
             ("_", "/usr/bin/env")
         ]
     );
+}
+
+// Covers: the PATH `/etc/environment` gives a login, as pam_env reads it:
+// the last PATH line, with `export`, a trailing comment and enclosing
+// quotes, none for a file that sets none or an empty one.
+// Owner: daemon host calls.
+#[test]
+fn environment_file_path_reads_as_pam_env_does() {
+    let cases = [
+        (
+            "PATH=\"/usr/sbin:/usr/bin\"\nLANG=C\n",
+            Some("/usr/sbin:/usr/bin"),
+        ),
+        ("export PATH='/opt/bin:/bin'", Some("/opt/bin:/bin")),
+        ("PATH=/first\n  PATH=/second\n", Some("/second")),
+        ("# PATH=/commented\nLANG=C\n", None),
+        (
+            "PATH=\"/usr/bin:/bin\" # set by the admin\n",
+            Some("/usr/bin:/bin"),
+        ),
+        ("PATH=\"\"\n", None),
+        ("", None),
+    ];
+    for (file, path) in cases {
+        assert_eq!(environment_file_path(file).as_deref(), path, "{file:?}");
+    }
 }
