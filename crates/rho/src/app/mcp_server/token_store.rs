@@ -77,8 +77,9 @@ pub(crate) fn update<S: StoredSet, T>(
     update_in(&UntrackedCredentialStore, change)
 }
 
-/// [`update`] in `store`, as a command that writes what a daemon reads
-/// does, into the daemon's store rather than this shell's.
+/// [`update`] in `store`: a command writing what the daemon reads, into
+/// the daemon's store rather than this shell's, or the daemon changing
+/// the bridge's devices in the store the bridge reads.
 pub(crate) fn update_in<S: StoredSet, T>(
     store: &dyn CredentialStore,
     change: impl FnOnce(&mut S) -> anyhow::Result<T>,

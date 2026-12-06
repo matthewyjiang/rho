@@ -20,7 +20,12 @@
 //! open they answer [`crate::ErrorCode::NotABridgeDevice`].
 //!
 //! A daemon that serves pairing, listing and revoking names
-//! [`super::DaemonFeature::Devices`].
+//! [`super::DaemonFeature::Devices`]. One that also names
+//! [`super::DaemonFeature::DevicesInBridgeStore`] acts on the credential
+//! store the bridge reads its tokens from, so its revoke answers `revoked`
+//! only once the bridge no longer has the token, and refuses each as
+//! [`crate::ErrorCode::BridgeNotSetUp`] while no bridge has said which
+//! store that is.
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], as a pairing hands out a credential
 //! with the daemon's full control, which a model driving session control

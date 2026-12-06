@@ -14,7 +14,7 @@ use super::{
     sender::Endpoints,
     setup::{self, ApnsSetup},
     trigger::{Category, Due},
-    Delivery, PushContext, Sent, StoreContext,
+    BridgeContext, Delivery, PushContext, Sent,
 };
 use crate::{
     cli::DaemonPushCommand,
@@ -93,9 +93,15 @@ async fn tell_daemon() -> anyhow::Result<()> {
 async fn test(device: Option<&str>) -> anyhow::Result<()> {
     let sender = super::sender_from(&DaemonCredentialStore, Endpoints::apple())?
         .context("push is not set up; run `rho daemon push setup` first")?;
-    let context: Arc<dyn PushContext> = Arc::new(StoreContext(DaemonCredentialStore));
+    // Where the devices registered: the bridge's store, not the daemon's.
+    let context: Arc<dyn PushContext> = Arc::new(BridgeContext {
+        rho_home: DaemonPaths::of_this_process()?.home,
+    });
     let mut targets = super::read_targets(&context).await?;
-    anyhow::ensure!(!targets.is_empty(), "no device is registered for push yet");
+    anyhow::ensure!(
+        !targets.is_empty(),
+        "no device is registered for push yet, or no bridge is running to read its devices from"
+    );
     if let Some(device) = device {
         targets.retain(|target| target.device == device);
         anyhow::ensure!(

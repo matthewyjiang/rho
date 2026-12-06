@@ -322,7 +322,8 @@ fn save_backend(
     Ok(path)
 }
 
-/// Resolve and open the backend once for this process from config + env.
+/// Resolve and open the backend once for this process from config + env,
+/// and say which it opened.
 ///
 /// Also absorbs the legacy policy file and promotes a keyless custom host
 /// whose key is stored, saving only those keys. Call at startup, not on
@@ -330,7 +331,7 @@ fn save_backend(
 pub(crate) fn initialize_from_config(
     config: &mut Config,
     config_path: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<CredentialStoreBackend> {
     remember_config_path(config_path);
     let absorbed = absorb_legacy_policy(config)?;
     let backend = resolve_backend(config.credential_store)?;
@@ -352,7 +353,7 @@ pub(crate) fn initialize_from_config(
             }
         })?;
     }
-    Ok(())
+    Ok(backend)
 }
 
 /// Opens the backend `config` selects inside a running process: for a

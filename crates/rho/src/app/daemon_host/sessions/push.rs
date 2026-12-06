@@ -5,10 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::{
-    app::push::{trigger::due_for, Push, PushContext, StoreContext},
-    credential_store::UntrackedCredentialStore,
-};
+use crate::app::push::{trigger::due_for, BridgeContext, Push, PushContext};
 
 /// Where a session's spells go to push.
 pub(super) struct SessionPush {
@@ -29,9 +26,12 @@ impl SessionPush {
 }
 
 impl super::Sessions {
-    /// The context the daemon's pushes read the devices from.
+    /// The context the daemon's pushes read the devices from: the bridge's
+    /// store, where they registered.
     pub(super) fn push_context(&self) -> Arc<dyn PushContext> {
-        Arc::new(StoreContext(UntrackedCredentialStore))
+        Arc::new(BridgeContext {
+            rho_home: self.rho_home.clone(),
+        })
     }
 }
 
@@ -106,3 +106,7 @@ impl super::LoadedSession {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "push_tests.rs"]
+mod tests;

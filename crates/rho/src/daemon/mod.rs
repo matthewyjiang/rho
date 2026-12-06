@@ -48,7 +48,7 @@ pub(crate) use lock::{
     DaemonLock, LockHolder,
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
-pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
+pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
 pub(crate) use platform::Stream as RawStream;
