@@ -1191,8 +1191,8 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32017 | `LoginBusy` | The daemon is already signing in to the auth profile; wait for that login to finish. |
 | -32018 | `LoginNotFound` | No login under way has the id: it ended, or never started. |
 | -32053 | `ModelRequired` | The daemon could not open the session, new or saved, because it would run on the conversation model and none is chosen: the agent `model` setting is unset. A session on another model, such as one its agent names, still opens. Set `model` with `rho/config/set`, signing in first if needed, then try again. |
+| -32039 | `NotABridgeDevice` | The method acts for the caller's own bridge device, such as `rho/device/push/register`, and the connection did not come through the bridge, or its device is no longer paired. Nothing was done ([push notifications](/push#registering-a-device)). |
 | -32032 | `NotDriver` | The agent drives the session's browser, so a person's `rho/browser/input`, `navigate`, `tab`, or `viewport` was refused. Take the browser over with `rho/browser/control` first. |
-| -32039 | `NotABridgeDevice` | The method acts for the caller's own bridge device, such as `rho/device/push/register`, and the connection did not come through the bridge. Nothing was done ([push notifications](/push#registering-a-device)). |
 | -32005 | `NotSteerable` | No model request is taking input. |
 | -32025 | `PluginExists` | A plugin of the same name is where an install would put it, so nothing was installed; `data` names it (`name`, `path`). Install again with `force` to replace it. |
 | -32028 | `PluginFetchFailed` | `git` is not installed on the daemon's machine, or could not fetch or check out the repository; the message carries what `git` said. Nothing was changed. |

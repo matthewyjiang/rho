@@ -360,10 +360,9 @@ pub enum DaemonFeature {
     /// devices that registered ([`super::DEVICE_PUSH_REGISTER`]): a client
     /// offers push only once the daemon names it. A daemon names it from
     /// the hello after push is set up, and no longer from the one after it
-    /// is removed; nothing tells a connection already open. A client
-    /// registers ([`super::DEVICE_PUSH_REGISTER`]) only once the daemon
-    /// names it: a daemon before this feature answers the push methods
-    /// with [`crate::ErrorCode::MethodNotFound`], though it names
+    /// is removed; nothing tells a connection already open. A daemon
+    /// before this feature answers the push methods with
+    /// [`crate::ErrorCode::MethodNotFound`], though it names
     /// [`DaemonFeature::Devices`].
     Push,
     /// A feature a newer daemon names that this crate does not know.

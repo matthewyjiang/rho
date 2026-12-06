@@ -18,7 +18,7 @@ The registration always belongs to **the caller's own device**: the one whose br
 
 - **Registering again replaces** the device's registration.
 - **One push token, one device.** If another device's registration holds the same push token, as after the app is reinstalled and paired again, it moves to the registering device.
-- **`rho/device/push/unregister`** removes the device's registration. **Revoking** the device removes it too, and so does rotating its token: a registration holds only while the device keeps the bridge token it registered with. Registrations are kept in the credential store apart from the bridge's tokens, so a bridge still running an earlier rho can't drop them.
+- **`rho/device/push/unregister`** removes the device's registration. **Revoking** the device ends it too, and so does rotating its token: a registration holds only while the device keeps the bridge token it registered with, and the daemon sends to none whose device no longer does. The next registration change deletes it from the store. Registrations are kept in the credential store apart from the bridge's tokens, so a bridge still running an earlier rho can't drop them.
 - `rho/device/list` shows each device's `push` environment once it registered.
 
 Nothing in a registration names who sends. Today the daemon sends with your own APNs key; a relay that holds the key could send instead, from the same registration.
@@ -85,7 +85,7 @@ On iOS 17 and later, CryptoKit opens it with `HPKE.Recipient(privateKey:ciphersu
 
 ### Fitting in 4 KB
 
-APNs takes at most 4096 bytes per notification. The daemon cuts the content to fit before sealing it, never cutting `session`, `request` or `choices`:
+APNs takes at most 4096 bytes per notification. The daemon cuts the content to fit before sealing it, never cutting `session`, `request`, `fingerprint` or `choices`:
 
 1. **The question first**, down to 40 characters, ending in `…`.
 2. **Then the title**, down to 20 characters.

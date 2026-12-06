@@ -58,6 +58,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[package.metadata.docs.rs]
+features = ["push-seal"]
+
 [features]
 # Seals a push notification's content to a device's key, and opens it
 # (`seal_push`, `open_push`). Off by default: it needs Rust 1.87 for

@@ -187,8 +187,9 @@ error_codes! {
         /// The method acts for the caller's own bridge device, such as
         /// [`crate::DEVICE_PUSH_REGISTER`], and the connection did not come
         /// through the bridge, so it has none
-        /// ([`crate::Caller::bridge_device`]). Nothing was done. Connect
-        /// through the bridge with the device's own token.
+        /// ([`crate::Caller::bridge_device`]), or its device is no longer
+        /// paired. Nothing was done. Connect through the bridge with a
+        /// paired device's own token.
         NotABridgeDevice = -32039,
         /// The agent drives the session's browser, so a person's input
         /// (`rho/browser/input`, `navigate`, `tab` or `viewport`) was

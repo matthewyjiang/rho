@@ -19,7 +19,8 @@
 //! ([`crate::Caller::bridge_device`]); on a connection the bridge did not
 //! open they answer [`crate::ErrorCode::NotABridgeDevice`].
 //!
-//! A daemon that serves these names [`super::DaemonFeature::Devices`].
+//! A daemon that serves pairing, listing and revoking names
+//! [`super::DaemonFeature::Devices`].
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], as a pairing hands out a credential
 //! with the daemon's full control, which a model driving session control
@@ -334,6 +335,7 @@ pub const DEVICE_PUSH_UNREGISTER: &str = "rho/device/push/unregister";
 /// development builds, production for TestFlight and the App Store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PushEnvironment {
     Sandbox,
     Production,
