@@ -83,8 +83,7 @@ Work you start with them in the background, such as a `process` task, an `agent`
 }
 
 /// What `ui` does for an agent that runs a daemon session on another
-/// runtime: a Rho session's guidance (`tool_sources_context`), without
-/// `tool_search`, which the agent does not have, and with how the person's
+/// runtime: what the tool's description tells a Rho session, and how the person's
 /// actions reach it: through a call that waits, or, for one taken after the
 /// call returned, as a background result. The Express notation follows
 /// ([`crate::tools::ui::express_notation`]): the tool's own description

@@ -291,6 +291,8 @@ async fn discovery_matches_callable_siblings() {
     })];
     tools.extend(orchestration.clone());
     surface.sync(&tools);
+    // Top-level search finds only tools that are not declared.
+    surface.set_mode(crate::config::CodemodeMode::Only);
     let host = tools
         .into_iter()
         .fold(ToolHost::builder(), |builder, tool| {
@@ -309,7 +311,7 @@ async fn discovery_matches_callable_siblings() {
         ))
         .await
         .unwrap();
-    // Discovery stays compact; only describe_tool carries schemas.
+    // Script discovery stays compact; top-level search carries schemas.
     assert_eq!(
         (listed, searched.clone()),
         (
@@ -320,7 +322,7 @@ async fn discovery_matches_callable_siblings() {
     let hits = json!([{
         "name": "mcp__github__create_issue",
         "description": "fixture sibling",
-        "parameters": ["title", "body?", "labels?"],
+        "parameters": parameters.clone(),
     }]);
     assert_eq!(discovered.structured_content(), Some(&hits));
     // A miss keeps empty data but must not read as a bare `[]` to the model,
@@ -396,6 +398,7 @@ async fn discovery_refreshes_live_definitions_without_resync() {
         output_schema_reads: AtomicUsize::new(0),
     });
     let surface = surface(vec![tool.clone()]);
+    surface.set_mode(crate::config::CodemodeMode::Only);
     let (progress, receiver) = rho_sdk::tool::tool_progress_channel(std::num::NonZeroUsize::MIN);
     drop(receiver);
     let context = ToolContext::new(
@@ -440,11 +443,11 @@ async fn discovery_refreshes_live_definitions_without_resync() {
         returns: revised.output_schema,
     };
     assert_eq!(
-        json!(surface.search_and_load(&expected.description, 1)),
+        json!(surface.search(&expected.description, 1)),
         json!([{
             "name": expected.name,
             "description": expected.description,
-            "parameters": ["priority"],
+            "parameters": expected.parameters,
         }])
     );
     assert_eq!(tool.output_schema_reads.load(Ordering::Relaxed), 1);

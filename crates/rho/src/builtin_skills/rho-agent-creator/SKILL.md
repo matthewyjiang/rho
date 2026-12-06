@@ -13,7 +13,7 @@ The field contract is `docs/subagents/definition-schema.md` and the agent parser
 
 ## 1. Scope and identity
 
-First call `rho` with `action: "agents"`. It returns absolute save directories (`dirs`) and the currently loaded agents. Write only to those paths; `write` does not expand `~`.
+First call `rho` with `action: "agents"` (through `codemode` in a Rho session, where `rho` is not declared). It returns absolute save directories (`dirs`) and the currently loaded agents. Write only to those paths; `write` does not expand `~`.
 
 Then one questionnaire:
 

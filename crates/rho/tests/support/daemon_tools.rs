@@ -19,7 +19,7 @@ use rho_protocol::{
 use serde_json::json;
 
 use super::{
-    sessions::{settled_job, Sandbox},
+    sessions::{settled_job, through_codemode, Sandbox},
     upgrade::{fifo, open_gate},
 };
 
@@ -829,7 +829,11 @@ WORKFLOW = define(inputs = {}, build = build)
         calls.push((
             "command.txt",
             "workflow-1659",
-            json!({"id": "start", "name": "workflow", "arguments": {"action": "start", "file": "wf/main.star"}}),
+            through_codemode(
+                "start",
+                "workflow",
+                json!({"action": "start", "file": "wf/main.star"}),
+            ),
             "unset",
         ));
     }

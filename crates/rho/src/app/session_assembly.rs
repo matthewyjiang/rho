@@ -448,7 +448,6 @@ where
     tool_set.bind_session_search(session.id().as_str());
     let snapshot = session.snapshot();
     tool_set.todo_state().restore(&snapshot);
-    tool_set.code_mode().restore(&snapshot);
     if let Some(advisor) = tool_set.advisor() {
         advisor.bind_session(session.clone());
     }

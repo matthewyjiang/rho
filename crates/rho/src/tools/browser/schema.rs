@@ -140,20 +140,37 @@ impl Action {
         }
     }
 
-    /// What the model is told the tool does, among the `offered` tools.
-    pub(super) fn description(self, offered: &[Self]) -> String {
-        let (min_notches, max_notches) = (SCROLL_NOTCHES.start(), SCROLL_NOTCHES.end());
+    /// The browser's "More tools" line: `navigate`, which
+    /// [`Self::offered`] always offers, then the first few tab tools by
+    /// name, since a script's `list_tools()` names them all.
+    pub(super) fn summary(offered: &[Self]) -> String {
+        const NAMED: usize = 4;
         let others: Vec<&str> = offered
             .iter()
-            .copied()
-            .filter(|action| *action != Self::Navigate)
-            .map(Self::name)
+            .filter(|action| **action != Self::Navigate)
+            .map(|action| action.name())
             .collect();
+        let named = others
+            .iter()
+            .take(NAMED)
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match others.len().saturating_sub(NAMED) {
+            0 => format!("the browser: `navigate` loads a URL, and {named} act on its tabs"),
+            more => format!(
+                "the browser: `navigate` loads a URL, and {named} and {more} more act on its tabs"
+            ),
+        }
+    }
+
+    /// What the model is told the tool does.
+    pub(super) fn description(self) -> String {
+        let (min_notches, max_notches) = (SCROLL_NOTCHES.start(), SCROLL_NOTCHES.end());
         match self {
             Self::Navigate => format!(
-                "Load an http or https URL in the browser, or move through history with \"back\", \"forward\" or \"reload\". A URL without a scheme is https. Opens a tab when none is open. Returns once the page loads or its network goes quiet, at most {} s. The other browser tools ({}) load through tool_search.",
+                "Load an http or https URL in the browser, or move through history with \"back\", \"forward\" or \"reload\". A URL without a scheme is https. Opens a tab when none is open. Returns once the page loads or its network goes quiet, at most {} s.",
                 NAVIGATION_LIMIT.as_secs(),
-                others.join(", ")
             ),
             Self::ReadPage => format!(
                 "Return the page's accessibility tree as text, each element tagged with a reference such as [ref_2]. With filter omitted, every element in the viewport; \"interactive\", only the viewport's controls; \"all\", also elements outside the viewport. depth caps the tree depth (default {DEFAULT_DEPTH}) and ref reads that element's subtree. Output is capped at {READ_LIMIT} bytes; narrow with depth, ref or filter."

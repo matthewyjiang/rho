@@ -6,6 +6,7 @@ mod engine;
 mod exposure;
 pub(crate) mod script_output;
 mod search;
+mod shown;
 mod tool;
 mod tool_search;
 

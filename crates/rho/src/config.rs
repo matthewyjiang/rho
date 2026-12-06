@@ -334,8 +334,8 @@ pub enum CodemodeMode {
     /// Direct tools stay declared next to `codemode`; the model may use either.
     #[default]
     On,
-    /// Direct tools are hidden by default and reached through `codemode`, unless
-    /// top-level `tool_search` explicitly loads them for direct calls.
+    /// Direct tools are hidden and reached through `codemode`; top-level
+    /// `tool_search` gives their schemas.
     Only,
 }
 

@@ -33,7 +33,7 @@ pub(super) fn preview_card(arguments: &Value, status: ToolCardStatus) -> ToolCar
     )
 }
 
-/// Hits arrive as JSON, optionally preceded by a one-line loading notice.
+/// Hits arrive as JSON, optionally preceded by a one-line notice.
 /// Keep older bare-JSON results readable on replay; other output stays literal.
 pub(super) fn finished_card(arguments: &Value, content: &str, ok: bool) -> ToolCard {
     let mut card = preview_card(arguments, ToolCardStatus::from_finished(ok));

@@ -418,6 +418,22 @@ fn completed_tool_call(
     )]))
 }
 
+/// A `codemode` call whose script calls `name` with `arguments` and prints
+/// its content, as a model calls a tool that is not declared. The script
+/// fails when the call does, so the result's status is the call's.
+/// `arguments` is written into the script as JSON, which Starlark reads
+/// only while it holds no `true`, `false` or `null`.
+fn completed_codemode_call(
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> Result<ModelResponse, ProviderError> {
+    let script = format!(
+        "result = call_tool({name:?}, {arguments})\nprint(result[\"content\"])\nif result[\"is_error\"]:\n    fail(result[\"content\"])"
+    );
+    completed_tool_call(id, "codemode", serde_json::json!({ "script": script }))
+}
+
 async fn stream_mid_turn_steer(
     request: ModelRequest<'_>,
     events: ProviderEventSender,

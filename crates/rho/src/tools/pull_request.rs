@@ -16,7 +16,7 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use super::sdk_registry::StaticToolBundle;
 use crate::app::pull_requests::{
     CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
     PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
@@ -164,57 +164,33 @@ impl Tool for PullRequestTool {
     }
 }
 
-/// Some of the pull request tools over one session's inbox. Exposure is per
-/// bundle, so the tools come in two: [`Self::watch`], declared directly,
-/// and [`Self::link`], which `tool_search` loads.
-pub(super) struct PullRequestBundle {
-    tools: Vec<Arc<dyn Tool>>,
-    exposure: ContextExposure,
+/// `watch_pull_request` and `unwatch_pull_request` over one session's
+/// inbox, declared directly: an agent needs them as soon as it opens or
+/// pushes to a pull request.
+pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+    StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
 }
 
-impl PullRequestBundle {
-    /// `watch_pull_request` and `unwatch_pull_request`, which an agent
-    /// needs as soon as it opens or pushes to a pull request.
-    pub(super) fn watch(inbox: &PullRequestInbox) -> Self {
-        Self::of(
-            inbox,
-            &[Action::Watch, Action::Unwatch],
-            ContextExposure::Direct,
-        )
-    }
-
-    /// `link_pull_request`, `unlink_pull_request` and
-    /// `list_session_pull_requests`, which the system prompt names.
-    pub(super) fn link(inbox: &PullRequestInbox) -> Self {
-        Self::of(
-            inbox,
-            &[Action::Link, Action::Unlink, Action::List],
-            ContextExposure::Hidden,
-        )
-    }
-
-    fn of(inbox: &PullRequestInbox, actions: &[Action], exposure: ContextExposure) -> Self {
-        let tools = actions
-            .iter()
-            .map(|&action| {
-                Arc::new(PullRequestTool {
-                    inbox: inbox.clone(),
-                    action,
-                }) as Arc<dyn Tool>
-            })
-            .collect();
-        Self { tools, exposure }
-    }
+/// `link_pull_request`, `unlink_pull_request` and
+/// `list_session_pull_requests` over one session's inbox, reached through
+/// `codemode`.
+pub(super) fn link_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+    StaticToolBundle::script_only(
+        tools(inbox, &[Action::Link, Action::Unlink, Action::List]),
+        "`link_pull_request`, `unlink_pull_request` and `list_session_pull_requests`: link this session to a pull request it works on, unlink it, or list its links",
+    )
 }
 
-impl ToolBundle for PullRequestBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
-    fn context_exposure(&self) -> ContextExposure {
-        self.exposure
-    }
+fn tools(inbox: &PullRequestInbox, actions: &[Action]) -> Vec<Arc<dyn Tool>> {
+    actions
+        .iter()
+        .map(|&action| {
+            Arc::new(PullRequestTool {
+                inbox: inbox.clone(),
+                action,
+            }) as Arc<dyn Tool>
+        })
+        .collect()
 }
 
 /// The `pull_request` argument, trimmed.

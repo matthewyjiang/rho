@@ -419,7 +419,7 @@ pub(crate) async fn assemble_tools_and_prompt(
                 advisor.as_ref(),
                 plugin_skills,
             );
-            template.replace_tool_sources(&mcp_report, &openapi_report, tools.ui_tool());
+            template.replace_tool_sources(&mcp_report, &openapi_report, &tools.script_only_tools());
             template.set_added_dirs(options.added_dirs);
             let mut retained = String::new();
             if !launch_delegation_enabled {

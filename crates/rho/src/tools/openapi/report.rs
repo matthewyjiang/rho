@@ -18,7 +18,7 @@ const PROMPT_TAG_CHARS: usize = 40;
 
 impl OpenApiReport {
     /// One prompt line per loaded source, beside the MCP server list. The
-    /// operations stay out of context until `tool_search` loads them.
+    /// operations are called through `codemode`.
     pub(crate) fn prompt_context(&self) -> String {
         let sources: Vec<&LoadedSource> = self
             .sources
@@ -29,7 +29,7 @@ impl OpenApiReport {
             return String::new();
         }
         let mut text = String::from(
-            "\n\n# OpenAPI sources\n\nRead-only REST operations, found and called like MCP tools through `tool_search` or `codemode`:\n",
+            "\n\n# OpenAPI sources\n\nRead-only REST operations, found with `tool_search` and called through `codemode` like MCP tools:\n",
         );
         for source in sources {
             text.push_str(&format!(

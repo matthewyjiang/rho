@@ -1,9 +1,12 @@
 //! Composes selected SDK tool bundles and shuts them down through one contract.
 
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
+#[path = "sdk_registry_bundle.rs"]
+mod bundle;
 #[path = "sdk_registry_inventory.rs"]
 mod inventory;
+pub(crate) use bundle::{StaticToolBundle, ToolBundle};
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -19,41 +22,6 @@ use super::{
     agent::{DelegationBundleOptions, DelegationToolSelection, SubagentManager},
     code_mode::ContextExposure,
 };
-
-/// A feature-owned group of tools and any resources they need.
-///
-/// Bundles keep lifecycle ownership in the feature that creates each tool. The
-/// boxed future is `Send` so callers can shut bundles down from async runtimes.
-pub(crate) trait ToolBundle: Send + Sync {
-    fn tools(&self) -> &[Arc<dyn Tool>];
-
-    /// How every tool in this bundle reaches model context. Owners of large
-    /// generated catalogs return [`ContextExposure::Hidden`].
-    fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Direct
-    }
-
-    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(async {})
-    }
-}
-
-/// A bundle for features which need no shutdown work.
-pub(crate) struct StaticToolBundle {
-    tools: Vec<Arc<dyn Tool>>,
-}
-
-impl StaticToolBundle {
-    pub(crate) fn new(tools: Vec<Arc<dyn Tool>>) -> Self {
-        Self { tools }
-    }
-}
-
-impl ToolBundle for StaticToolBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct DelegationConfig {
@@ -484,11 +452,11 @@ impl AppToolSet {
             // A watch's news needs a turn the daemon starts to deliver it.
             match caller {
                 ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
-                    tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
+                    tool_set.add_bundle(super::pull_request::watch_bundle(&inbox));
                 }
                 ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => {}
             }
-            tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
+            tool_set.add_bundle(super::pull_request::link_bundle(&inbox));
             tool_set.pull_requests = Some(inbox);
         }
         if let Some(browser) = browser {
@@ -498,9 +466,8 @@ impl AppToolSet {
             {
                 let tabs = super::browser::session_tabs(browser);
                 if capabilities.contains(&ToolCapability::Browser) {
-                    for bundle in tabs.agent_bundles(config.max_output_bytes, &config.browser) {
-                        tool_set.add_bundle(bundle);
-                    }
+                    tool_set
+                        .add_bundle(tabs.agent_bundle(config.max_output_bytes, &config.browser));
                 }
                 tool_set.add_bundle(tabs);
             }
@@ -611,8 +578,8 @@ impl AppToolSet {
         self.mcp_report = outcome.report;
         self.mcp_catalog = outcome.catalog;
         self.mcp.attach(outcome.bundle, self.mcp_catalog.clone());
-        // Servers can export hundreds of tools, so none cost context until
-        // `tool_search` loads them.
+        // Servers can export hundreds of tools, so none cost context: the
+        // model calls them through `codemode`.
         self.inventory
             .extend(&self.mcp.tools(), ContextExposure::Hidden);
     }
@@ -738,11 +705,16 @@ impl AppToolSet {
         self.pull_requests.as_ref()
     }
 
-    /// Whether the session offers the `ui` tool, for its system prompt.
-    pub(crate) fn ui_tool(&self) -> crate::prompt::UiTool {
-        match self.surfaces {
-            Some(_) => crate::prompt::UiTool::Offered,
-            None => crate::prompt::UiTool::Absent,
+    /// The built-in tools the session reaches only through `codemode`, for
+    /// its system prompt.
+    pub(crate) fn script_only_tools(&self) -> crate::prompt::ScriptOnlyTools {
+        crate::prompt::ScriptOnlyTools {
+            summaries: self
+                .bundles
+                .iter()
+                .filter_map(|bundle| bundle.script_only_summary())
+                .map(str::to_owned)
+                .collect(),
         }
     }
 

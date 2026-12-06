@@ -263,7 +263,6 @@ impl SessionRuntime {
             super::persist::DurableState {
                 prompt: built.prompt.clone(),
                 todo: built.tools.todo_state(),
-                code_mode: built.tools.code_mode().clone(),
                 added_dirs: self.added_dirs.clone(),
                 left_out: self.build.launch.left_out,
                 host_prompt: self.build.launch.host_prompt.clone(),

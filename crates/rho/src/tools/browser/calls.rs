@@ -57,7 +57,7 @@ impl Tool for BrowserTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.action.name().into(),
-            description: self.action.description(&self.offer.actions),
+            description: self.action.description(),
             input_schema: self.action.input_schema(),
         }
     }

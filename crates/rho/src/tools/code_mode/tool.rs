@@ -26,8 +26,8 @@ for r in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"patter
 `\"data\"` (the structured value, or None). Use bracket indexing, and check `\"is_error\"` \
 before using a result.
 - `list_tools()` and `search_tools(query)` return `[{name, description}]`; `describe_tool(name)` \
-adds the `parameters` and `returns` schemas. They cover every tool, loaded or not, and load \
-nothing: a script can call any tool it finds.
+adds the `parameters` and `returns` schemas. They cover every tool, declared or not, and a \
+script can call any tool it finds.
 - Starlark has `def`, `for`, `if`, comprehensions and f-strings, but no `while`, `try`, imports \
 or exceptions: loop with `for _ in range(N):` and `break`. At most 64 calls per script.
 - Calls keep your permissions and pause for approvals. A script gets no process exit \
@@ -109,9 +109,11 @@ impl Tool for CodeModeTool {
             } else {
                 rho_tools::Rendered::new(format_engine_output(&output, limit), output)
             };
+            let (shown, images) = bridge.take_shown().await;
             rendered
                 .failed_if(failed)
-                .into_tool_output(Default::default())
+                .into_tool_output(shown)
+                .map(|output| output.with_images(images))
         })
     }
 }

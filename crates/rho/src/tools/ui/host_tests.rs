@@ -214,3 +214,32 @@ fn a_call_waits_only_while_a_client_that_draws_surfaces_follows() {
         (true, true, true)
     );
 }
+
+// Covers: a reload shows again what a saved `ui` call showed live; a
+// notation call showed nothing, even when it also gave a block
+// Owner: surface replay
+#[test]
+fn replay_reads_a_saved_call_as_the_live_call_did() {
+    let cases = [
+        (
+            json!({"express": CONFIRM, "surface": "s"}),
+            Some(request(CONFIRM, "s")),
+        ),
+        (json!({"notation": true}), None),
+        (
+            json!({"notation": true, "express": CONFIRM, "surface": "s"}),
+            None,
+        ),
+        (
+            json!({"notation": false, "express": CONFIRM, "surface": "s"}),
+            Some(request(CONFIRM, "s")),
+        ),
+    ];
+    for (arguments, expected) in cases {
+        assert_eq!(
+            SurfaceRequest::of_arguments(&arguments),
+            expected,
+            "{arguments}"
+        );
+    }
+}

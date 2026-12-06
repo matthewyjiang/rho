@@ -70,9 +70,10 @@ impl SurfaceRequest {
     /// The request of a saved `ui` call's arguments, or `None` when they
     /// are not a request, which the live call refused too.
     pub(crate) fn of_arguments(arguments: &Value) -> Option<Self> {
-        super::Arguments::parse(arguments)
-            .ok()
-            .map(|arguments| arguments.request)
+        match super::Call::parse(arguments) {
+            Ok(super::Call::Show(arguments)) => Some(arguments.request),
+            Ok(super::Call::Notation) | Err(_) => None,
+        }
     }
 
     /// The block's default surface: the one asked for, or an id that

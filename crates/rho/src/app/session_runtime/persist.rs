@@ -362,7 +362,6 @@ impl SessionRuntime {
         DurableState {
             prompt: self.built.prompt.clone(),
             todo: self.built.tools.todo_state(),
-            code_mode: self.built.tools.code_mode().clone(),
             added_dirs: self.added_dirs.clone(),
             left_out: self.build.launch.left_out,
             host_prompt: self.build.launch.host_prompt.clone(),
@@ -395,8 +394,6 @@ impl SessionRuntime {
 pub(super) struct DurableState {
     pub(super) prompt: ActivePrompt,
     pub(super) todo: TodoState,
-    /// With the direct tool loadout.
-    pub(super) code_mode: Arc<crate::tools::code_mode::CodeModeSurface>,
     pub(super) added_dirs: AddedDirs,
     pub(super) left_out: LeftOut,
     pub(super) host_prompt: Option<crate::prompt::HostPrompt>,
@@ -414,7 +411,6 @@ impl DurableState {
         let Self {
             prompt,
             todo,
-            code_mode,
             added_dirs,
             left_out,
             host_prompt,
@@ -422,7 +418,7 @@ impl DurableState {
             settings,
             started_sessions,
         } = self;
-        let snapshot = todo.decorate(prompt.decorate(code_mode.decorate(snapshot)));
+        let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
         started_sessions.decorate(settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),

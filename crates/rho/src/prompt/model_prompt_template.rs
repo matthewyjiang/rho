@@ -33,7 +33,7 @@ pub(crate) struct ModelPromptTemplate {
     home: Option<PathBuf>,
     before_model: String,
     parts: Vec<PromptPart>,
-    /// MCP servers, OpenAPI sources and the `ui` tool; see
+    /// The tools reached only through `codemode`; see
     /// [`super::tool_sources_context`].
     tool_sources: String,
     /// The host's instructions, if it gave any.
@@ -140,9 +140,9 @@ impl ModelPromptTemplate {
         &mut self,
         mcp: &crate::tools::mcp::McpSessionReport,
         openapi: &crate::tools::openapi::report::OpenApiReport,
-        ui: super::UiTool,
+        built_ins: &super::ScriptOnlyTools,
     ) {
-        self.tool_sources = super::tool_sources_context(mcp, openapi, ui);
+        self.tool_sources = super::tool_sources_context(mcp, openapi, built_ins);
     }
 
     /// A model switch preserves instruction files cached for the current session.

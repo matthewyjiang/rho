@@ -16,9 +16,10 @@ agents, `rho run` and read-only sessions do not. A build without the default
 
 ## Tools
 
-`navigate` is in the model's context from the start, and its description
-names the rest, which load through `tool_search`. A session that never
-browses pays for one tool's schema.
+The model calls the browser tools through [`codemode`](/tools-workspace/codemode),
+and the system prompt names them in one line, so a session that never browses
+pays for that line, not twenty-two schemas. A screenshot a script takes reaches
+the model with the `codemode` result.
 
 | Tool | Role |
 | --- | --- |
