@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.8.0...rho-providers-v3.9.0) (2026-12-06)
+
+
+### Features
+
+* **daemon:** mark messages other sessions and rho send ([#2345](https://github.com/matthewyjiang/rho/issues/2345)) ([d9fe6a6](https://github.com/matthewyjiang/rho/commit/d9fe6a6cf6752073df37ee4d2a40721d3d5dd9ea))
+
 ## [3.8.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.7.0...rho-providers-v3.8.0) (2026-12-05)
 
 

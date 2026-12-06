@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.12.0...rho-protocol-v1.13.0) (2026-12-06)
+
+
+### Features
+
+* **protocol:** mark who wrote a user message the person did not ([#2344](https://github.com/matthewyjiang/rho/issues/2344)) ([2588821](https://github.com/matthewyjiang/rho/commit/25888219deb74507fa81488644f56d3fc78db0d8))
+* **protocol:** name the device API's setters and keep the pairing code out of Debug ([#2341](https://github.com/matthewyjiang/rho/issues/2341)) ([7e66966](https://github.com/matthewyjiang/rho/commit/7e66966cc4e166372789aa109ff4883091ee819a))
+
 ## [1.12.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.11.0...rho-protocol-v1.12.0) (2026-12-05)
 
 

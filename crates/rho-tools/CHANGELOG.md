@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.12.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.11.0...rho-agent-tools-v2.12.0) (2026-12-06)
+
+
+### Features
+
+* **protocol:** name the device API's setters and keep the pairing code out of Debug ([#2341](https://github.com/matthewyjiang/rho/issues/2341)) ([7e66966](https://github.com/matthewyjiang/rho/commit/7e66966cc4e166372789aa109ff4883091ee819a))
+
 ## [2.11.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.10.0...rho-agent-tools-v2.11.0) (2026-12-05)
 
 
