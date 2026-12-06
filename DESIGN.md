@@ -320,7 +320,9 @@ nudges on hover) and `SiteFooter` (link columns and a licence line).
 Sidebar links are 0.875rem `fg-2` with a soft filled pill for the current
 page; group labels use the label style. Links in content are `fg` with an
 accent underline that strengthens on hover. Tables sit in a 14px panel with a
-filled header row. Code blocks use Expressive Code with GitHub dark/light
+filled header row; a table wider than the column scrolls sideways inside its
+panel. Each site registers the theme's `table-scroll.mjs` markdown plugin,
+which adds that panel. Code blocks use Expressive Code with GitHub dark/light
 themes on the theme's code background. Mermaid diagrams render in the browser
 (`MarkdownContent.astro`), re-render on toggle, and `theme.css` repaints
 nodes, labels and edges from the tokens so both modes match. A diagram
