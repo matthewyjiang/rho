@@ -436,16 +436,24 @@ pub struct HistoryEvent {
     /// As [`super::SessionEventEnvelope::after_entry`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_entry: Option<EntryId>,
+    /// As [`super::SessionEventEnvelope::origin`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<super::MessageOrigin>,
 }
 
 impl HistoryEvent {
-    /// `event`, with no time, notification or entry.
+    /// `event`, with no time, notification, entry or origin.
     pub fn new(event: SessionEvent) -> Self {
         Self {
             event,
             at: None,
             notification: None,
             after_entry: None,
+            origin: None,
         }
     }
 }

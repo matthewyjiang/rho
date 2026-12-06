@@ -39,6 +39,8 @@ use crate::{
 /// cannot fail, so every implementor answers them.
 ///
 /// NEXT_MAJOR(rho-protocol Service): split Service into supertraits and accessors by feature group.
+/// Until then this file, the trait alone, keeps a legacy line budget
+/// (`scripts/architecture.json`).
 pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection's `rho/hello` is accepted, before its answer
     /// is written, with the client the hello names. It runs in the
@@ -228,6 +230,22 @@ pub trait Service: SettingsService + Send + Sync {
         }
     }
 
+    /// Handles `rho/session/prompt` as [`Self::answer_prompt`] does, sent by
+    /// the session the query names ([`SessionPromptQuery::from`]). By
+    /// default, [`Self::answer_prompt`] with the params alone, so the
+    /// prompt's message reads as the person's. A service that marks who
+    /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    fn answer_prompt_query(
+        &self,
+        query: SessionPromptQuery,
+    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+        self.answer_prompt(query.params)
+    }
+
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
     /// answer a prompt sent again with the key, starting nothing. A service
     /// that serves it names [`DaemonFeature::PromptRetries`] in
@@ -265,12 +283,13 @@ pub trait Service: SettingsService + Send + Sync {
     /// steer's attachments ([`SessionSteerQuery::attachments`]). By default,
     /// [`Self::steer_session`] for a steer that carries none, and
     /// [`crate::ErrorCode::InvalidParams`] for one that does, which such a
-    /// service does not take. A service that takes them names
+    /// service does not take, ignoring its sender
+    /// ([`SessionSteerQuery::from`]). A service that takes them names
     /// [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,

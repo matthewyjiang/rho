@@ -1,6 +1,8 @@
 {
   "default_production_line_budget": 1000,
-  "legacy_file_budgets": {},
+  "legacy_file_budgets": {
+    "crates/rho-protocol/src/server.rs": 1019
+  },
   "generated_files": {},
   "thin_binary_budgets": {
     "crates/rho/src/main.rs": 50

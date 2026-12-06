@@ -379,7 +379,9 @@ pub struct SessionPromptParams {
     /// to clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<IdempotencyKey>,
-    /// Who the prompt speaks for; absent, the person.
+    /// Who the prompt speaks for, which decides whether the daemon saves
+    /// and shows it as a user message; absent, the person. Which session
+    /// sent a saved one is [`super::SessionPromptQuery::from`].
     #[serde(default, skip_serializing_if = "PromptAuthor::is_person")]
     pub author: PromptAuthor,
 }
@@ -390,8 +392,9 @@ pub struct SessionPromptParams {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PromptAuthor {
-    /// The person: the daemon saves the prompt as their message and shows
-    /// it to attached clients.
+    /// The person, or a session that sends it for them
+    /// ([`super::SessionPromptQuery::from`]): the daemon saves the prompt
+    /// as a user message and shows it to attached clients.
     #[default]
     Person,
     /// The client, sending a command on the person's behalf, as a workflow
@@ -566,12 +569,12 @@ pub struct SessionSteerParams {
 
 /// What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,
 /// and what that struct cannot take in a protocol minor. A client that
-/// sends only [`SessionSteerParams`] steers with text alone; one that sends
-/// this type asks with [`super::SessionSteerQueried`].
+/// sends only [`SessionSteerParams`] steers with text alone, as the person;
+/// one that sends this type asks with [`super::SessionSteerQueried`].
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -595,14 +598,28 @@ pub struct SessionSteerQuery {
     /// [`crate::ErrorCode::InvalidParams`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ContentBlock>,
+    /// The session whose turn sends the steer, as
+    /// [`super::SessionPromptQuery::from`] names a prompt's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SessionId>,
 }
 
 impl SessionSteerQuery {
-    /// `params`, its message followed by `attachments`.
+    /// `params`, its message followed by `attachments`, from the person.
     pub fn new(params: SessionSteerParams, attachments: Vec<ContentBlock>) -> Self {
         Self {
             params,
             attachments,
+            from: None,
+        }
+    }
+
+    /// The steer, sent by session `from` ([`Self::from`]), as
+    /// [`super::SessionPromptQuery::sent_by`] sends a prompt.
+    pub fn sent_by(self, from: SessionId) -> Self {
+        Self {
+            from: Some(from),
+            ..self
         }
     }
 
@@ -857,16 +874,32 @@ pub struct SessionEventEnvelope {
     /// [`super::DaemonFeature::EntryCursors`] sends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_entry: Option<super::EntryId>,
+    /// Who wrote the [`SessionEvent::UserMessage`] beside it, when the
+    /// person did not: another session ([`super::SessionPromptQuery::from`]), or
+    /// rho itself. Live and replayed alike. Absent beside any other event,
+    /// beside the person's own message, and from a daemon that does not
+    /// name [`super::DaemonFeature::MessageOrigins`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    ///
+    /// [`SessionEvent::UserMessage`]'s fields are public and the variant is
+    /// not `#[non_exhaustive]`, so a field is a major change; until then the
+    /// origin rides beside the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<super::MessageOrigin>,
 }
 
 impl SessionEventEnvelope {
-    /// `params`, with no time, notification or entry.
+    /// `params`, with no time, notification, entry or origin.
     pub fn new(params: SessionEventParams) -> Self {
         Self {
             params,
             at: None,
             notification: None,
             after_entry: None,
+            origin: None,
         }
     }
 }

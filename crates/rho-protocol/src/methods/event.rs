@@ -178,7 +178,8 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<TurnId>,
     },
-    /// A user message, whole.
+    /// A user message, whole. Who wrote it, when the person did not, rides
+    /// beside it ([`super::SessionEventEnvelope::origin`]).
     UserMessage {
         message: MessageId,
         content: Vec<ContentBlock>,

@@ -348,6 +348,14 @@ pub enum DaemonFeature {
     /// that does not name it answers them with
     /// [`crate::ErrorCode::MethodNotFound`].
     Devices,
+    /// It reads [`super::SessionPromptQuery::from`] and
+    /// [`super::SessionSteerQuery::from`], and marks each user message
+    /// another session sent, or rho wrote, with
+    /// [`super::SessionEventEnvelope::origin`] and
+    /// [`super::HistoryEvent::origin`], live and on replay. An earlier daemon
+    /// ignores `from` and marks no message, so every user message looks like
+    /// the person's.
+    MessageOrigins,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
