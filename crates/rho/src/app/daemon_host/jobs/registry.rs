@@ -446,6 +446,25 @@ impl JobRegistry {
         }
     }
 
+    /// Records that job `id`'s session gives its next input request the id
+    /// `next` ([`JobRecord::next_input_request`]), unless the record is
+    /// already past it: the mark only goes up. Writes only when it moves.
+    /// Not a transition: `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_next_input_request(
+        &self,
+        id: &JobId,
+        next: rho_protocol::InputRequestId,
+    ) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if next > record.next_input_request {
+            record.next_input_request = next;
+            persist(&self.store, record);
+        }
+    }
+
     /// Records that the daemon's cleanup removed job `id`'s worktree with
     /// `commit` checked out, or, with `None`, that it is on disk again.
     /// Not a transition: `updated_at` keeps when the job was last used.

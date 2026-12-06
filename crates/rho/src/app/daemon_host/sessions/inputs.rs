@@ -60,9 +60,10 @@ pub(super) struct Inputs {
     /// answers it with them: the session's `[questionnaire]
     /// timeout_seconds`, unless the user turned it off.
     question_timeout: Option<Duration>,
-    /// The id of the session's next request: ids are never reused while
-    /// the daemon has the session loaded.
-    next: u64,
+    /// The id of the session's next request. Ids are never reused within
+    /// the session: each load starts where the last left off, as its job
+    /// saved it ([`LoadedSession::change_inputs`]).
+    next: InputRequestId,
     open: BTreeMap<InputRequestId, Open>,
     /// What attached clients learn of the changes since the last
     /// [`Self::take_events`].
@@ -149,12 +150,13 @@ pub(super) struct SecretSlot {
 }
 
 impl Inputs {
-    /// No requests open yet. Questions with fallback answers time out after
-    /// `question_timeout`, or never with `None`.
-    pub(super) fn new(question_timeout: Option<Duration>) -> Self {
+    /// No requests open yet; the first to open gets id `next`. Questions
+    /// with fallback answers time out after `question_timeout`, or never
+    /// with `None`.
+    pub(super) fn new(question_timeout: Option<Duration>, next: InputRequestId) -> Self {
         Self {
             question_timeout,
-            next: 0,
+            next,
             open: BTreeMap::new(),
             events: Vec::new(),
             answers: Vec::new(),
@@ -168,6 +170,11 @@ impl Inputs {
         self.open.get(&id).is_some_and(|open| {
             matches!(&open.waiting, Waiting::Question { request, .. } if request.is_user_only())
         })
+    }
+
+    /// The id the next request to open gets.
+    pub(super) fn next_id(&self) -> InputRequestId {
+        self.next
     }
 
     /// Whether the turn waits on a person.
@@ -332,8 +339,9 @@ impl Inputs {
         tool_call: Option<wire::ToolCallId>,
         now: SystemTime,
     ) -> InputRequestId {
-        let id = InputRequestId(self.next);
-        self.next += 1;
+        let id = self.next;
+        // 2^64 requests are never opened, so the ids never wrap.
+        self.next = InputRequestId(id.0 + 1);
         // Ids count up, so any request still open is older and shows first.
         let queued = !self.open.is_empty();
         // Only a question whose agent offered fallback answers times out,
@@ -612,13 +620,20 @@ impl LoadedSession {
     /// clients see requests open and close, and the job's state follow
     /// them, in the order they happened, and before anything the turn does
     /// with an answer. Starts the clock of a request the change brought to
-    /// the front, and the timeouts the change started.
+    /// the front, and the timeouts the change started. The next id is saved
+    /// on the session's job before clients learn of the requests a change
+    /// opened, so no later load, nor a later daemon, gives a request an id
+    /// a client knew.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
         // A panic mid-change leaves the requests as they were or with one
         // request moved, which the turn's end clears.
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
+        // Every change, so ids an earlier change that panicked gave out are
+        // saved too; the registry writes only when the mark moves.
+        self.jobs
+            .set_next_input_request(&self.job, inputs.next_id());
         inputs.start_front_clock(SystemTime::now());
         let mut events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);

@@ -36,8 +36,8 @@
 //! Once the daemon starts stopping, or restarting in place (#1713), it
 //! refuses new sessions and prompts and detaches every client, telling it
 //! which; then it stops the turns under way, waits for them to save, and
-//! records them interrupted. The daemon a restart re-executes continues
-//! those turns as clients attach again; see [`restart_resume`].
+//! records them interrupted; see [`stop`]. The daemon a restart re-executes
+//! continues those turns as clients attach again; see [`restart_resume`].
 
 use std::{
     collections::HashMap,
@@ -47,8 +47,8 @@ use std::{
 };
 
 use rho_protocol::{
-    DetachReason, ErrorCode, RpcError, SessionCancelParams, SessionCancelResponse,
-    SessionSurfaceActionParams, SessionSurfaceActionResponse, TurnOutcome,
+    ErrorCode, RpcError, SessionCancelParams, SessionCancelResponse, SessionSurfaceActionParams,
+    SessionSurfaceActionResponse, TurnOutcome,
 };
 use rho_sdk::{CancellationToken, SessionId};
 
@@ -146,6 +146,7 @@ mod setup;
 mod start;
 mod started_agent;
 mod steer;
+mod stop;
 mod store;
 mod t3_wake;
 #[cfg(test)]
@@ -193,18 +194,6 @@ use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
-
-/// How long the daemon's stop waits for its turns to save once it was
-/// asked to stop, before it records them interrupted and exits anyway.
-//
-// Tripwire, not measured: a cancelled turn saves in milliseconds, so this
-// fires only on a turn stuck in a tool that ignores the cancel. It runs from
-// the stop request and stays under `DAEMON_STOP_TIMEOUT` (5 s) with room for
-// the rest of the exit (44 ms max measured), so `rho daemon stop` still sees
-// the daemon go. `rho daemon restart` drains the same way; an upgrade waits
-// for the daemon to be idle first, so it has nothing to drain.
-// docs/protocol.md states it, beside `DAEMON_RESTART_TIMEOUT`.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Every session the daemon has loaded, and the job registry that records
 /// their turns.
@@ -457,6 +446,11 @@ impl LoadedSession {
             Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
             Engine::Acp(turns) => EngineParts::acp(turns, job, settings.agent_path()),
         };
+        // A reopened session's ids go on from where its last load's left off.
+        let inputs = Inputs::new(
+            config.questionnaire.expiry.duration(),
+            job.next_input_request,
+        );
         let job = job.id.clone();
         let EngineParts {
             wake,
@@ -504,7 +498,7 @@ impl LoadedSession {
             job,
             jobs,
             engine: Arc::new(tokio::sync::Mutex::new(Some(engine))),
-            inputs: Mutex::new(Inputs::new(config.questionnaire.expiry.duration())),
+            inputs: Mutex::new(inputs),
             config: next_turn::SessionConfig::new(config, global),
             settings: Arc::clone(settings),
             environment,
@@ -758,22 +752,6 @@ impl Sessions {
         &self.subagents
     }
 
-    /// Starts the daemon's stop, or its restart: from now on no session
-    /// opens, no turn starts, no client attaches, and every client attached
-    /// to a session, even by an attach that raced the stop, is detached as
-    /// `told`, `daemon_stopping` or `restarting`. Call before the transport
-    /// closes the connections, so each client learns why. Calling again
-    /// keeps what the first call told.
-    pub(super) fn begin_stop(&self, told: DetachReason) {
-        // Under the lock `add` checks `stopping` under, so no session is
-        // added after this with its feed open.
-        let loaded = self.loaded();
-        self.stopping.cancel();
-        for session in loaded.values() {
-            session.feed.close(told);
-        }
-    }
-
     /// Adds `opened`, whose turns are recorded as `job` says. Checked,
     /// recorded, and added under the lock the stop drains the sessions
     /// under, so a session opened while the daemon stops is shut down here,
@@ -896,59 +874,6 @@ impl Sessions {
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
         Ok(SessionSurfaceActionResponse {})
-    }
-
-    /// Stops every session for the daemon's exit, beginning the stop if
-    /// [`Self::begin_stop`] has not. Stops each turn, waits until
-    /// [`DRAIN_TIMEOUT`] after `stop_requested` for the turns to save and
-    /// the runtimes to tear down, the idle unload's included, and records
-    /// every job still under way as interrupted. Returns whether every turn
-    /// saved and every runtime was torn down in time.
-    pub(super) async fn stop(&self, stop_requested: tokio::time::Instant) -> bool {
-        self.begin_stop(DetachReason::DaemonStopping);
-        let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();
-        for session in &sessions {
-            // The turn stops as one its client lost, so the session keeps
-            // what a later daemon resumes (#1661).
-            session.handle.close();
-        }
-        let teardowns = sessions.iter().map(|session| async {
-            // Free once the session's turn saved and recorded its end.
-            let engine = session.engine.lock().await.take();
-            if let Some(engine) = engine {
-                engine.shutdown().await;
-            }
-        });
-        let drained = tokio::time::timeout_at(
-            stop_requested + DRAIN_TIMEOUT,
-            futures_util::future::join(
-                futures_util::future::join_all(teardowns),
-                // The unload decides under the lock `begin_stop` took, so a
-                // session it took from `loaded` is torn down under this.
-                self.unloading.write(),
-            ),
-        )
-        .await;
-        if drained.is_err() {
-            tracing::warn!(
-                timeout = ?DRAIN_TIMEOUT,
-                "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
-            );
-        }
-        // After the sessions, which close their contexts as they tear down.
-        if let Some(browsers) = &self.browsers {
-            browsers.close().await;
-        }
-        self.jobs.close();
-        drained.is_ok()
-    }
-
-    fn refuse_when_stopping(&self) -> Result<(), RpcError> {
-        if self.stopping.is_cancelled() {
-            Err(stopping())
-        } else {
-            Ok(())
-        }
     }
 
     /// Takes each session, loaded as its id, out of `loaded` and marks it

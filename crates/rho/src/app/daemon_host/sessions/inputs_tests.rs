@@ -24,6 +24,9 @@ use crate::{
     tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
 };
 
+/// The id a new session's first request gets.
+const FIRST: InputRequestId = InputRequestId(0);
+
 /// Opens the request `event` asks in `inputs`, returning its id and the
 /// channel its answer reaches.
 fn open(
@@ -197,7 +200,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
         ),
     ];
     for (index, (event, answer, expected)) in cases.into_iter().enumerate() {
-        let mut inputs = Inputs::new(/*question_timeout*/ None);
+        let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
         let (id, mut turn) = open(&mut inputs, &event);
         let refused = matches!(expected, Outcome::Refused(_));
 
@@ -328,7 +331,7 @@ fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolutio
         },
     ];
     for row in rows {
-        let mut inputs = Inputs::new(/*question_timeout*/ None);
+        let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
         let (control, mut turn) = mpsc::unbounded_channel();
         inputs.note(row.asker, &control, &row.event, UNIX_EPOCH);
         let id = opened(&mut inputs).id;
@@ -367,7 +370,7 @@ fn answer_rows(by: AgentAnswerer, source: HostInputSource, resolution: Resolutio
 // Owner: daemon input requests.
 #[test]
 fn a_subagents_question_outlives_the_turn() {
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (turns, _turn) = open(&mut inputs, &approval(0));
     let (control, _answers) = mpsc::unbounded_channel();
     inputs.note(subagent(), &control, &question("q"), UNIX_EPOCH);
@@ -411,7 +414,7 @@ fn a_subagents_question_outlives_the_turn() {
 #[test]
 fn only_the_first_answer_to_an_open_request_wins() {
     let code = |error: rho_protocol::RpcError| error.error_code();
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (approved, mut turn) = open(&mut inputs, &approval(0));
     let (asked, _asking) = open(&mut inputs, &question("q"));
     let (abandoned, ended) = open(&mut inputs, &approval(1));
@@ -549,7 +552,7 @@ fn only_a_question_with_fallback_answers_times_out() {
         ),
     ];
     for (case, question_timeout, event, expected) in cases {
-        let mut inputs = Inputs::new(question_timeout);
+        let mut inputs = Inputs::new(question_timeout, FIRST);
         let (control, _turn) = mpsc::unbounded_channel();
         inputs.note(Asker::Turn, &control, &event, UNIX_EPOCH);
         let request = opened(&mut inputs);
@@ -584,7 +587,7 @@ struct Played {
 /// Opens the question `event` asks in a session whose questions time out,
 /// plays `steps` on it, and reports what came of it.
 fn play(event: &SessionEvent, steps: &[Step]) -> Played {
-    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
     let (id, mut turn) = open(&mut inputs, event);
     let mut refused = Vec::new();
     for step in steps {
@@ -733,7 +736,7 @@ fn started(id: u64, deadline_ms: u64) -> wire::SessionEvent {
 // Owner: daemon input requests.
 #[test]
 fn a_queued_questions_clock_starts_when_it_reaches_the_front() {
-    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+    let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
     let (approval_id, _approval_turn) = open(&mut inputs, &approval(0));
     let (control, _turn) = mpsc::unbounded_channel();
     let mut queued = Vec::new();
@@ -834,7 +837,7 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
         ),
     ];
     for (case, close, expected) in cases {
-        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT));
+        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
         let (control, _turn) = mpsc::unbounded_channel();
         inputs.note(Asker::Turn, &control, &approval(0), at(0));
         inputs.note(
@@ -920,7 +923,7 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
 // Owner: daemon input requests.
 #[test]
 fn a_secret_ask_resolves_only_once_its_value_is_stored() {
-    let mut inputs = Inputs::new(/*question_timeout*/ None);
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
     let (asked, mut asked_turn) = mpsc::unbounded_channel();
     inputs.note(Asker::Turn, &asked, &secret(0), UNIX_EPOCH);
     let ask = opened(&mut inputs);

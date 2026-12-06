@@ -25,7 +25,9 @@
 //! cannot be reached is in [`unreachable`]; what a session records about
 //! what follows a compaction is in [`compaction`]; what a loaded session
 //! costs the daemon in memory is in [`memory`]; a session's pull requests,
-//! which clients list, show, link and unlink, are in [`pull_requests`].
+//! which clients list, show, link and unlink, are in [`pull_requests`]; the
+//! ids of a session's input requests across its reloads are in
+//! [`input_ids`].
 
 use std::{
     fs::File,
@@ -75,6 +77,9 @@ mod detach;
 
 #[path = "support/daemon_entries.rs"]
 mod entries;
+
+#[path = "support/daemon_input_ids.rs"]
+mod input_ids;
 
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]

@@ -467,6 +467,30 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
     );
 }
 
+// Covers: the id a session gives its next input request is saved on its
+// job's record as it moves, with no transition to carry it, so a daemon
+// that starts over the records, as after a crash while a request was
+// open, goes on from it rather than give an id out again.
+// Owner: daemon job registry, input request ids.
+#[test]
+fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let session = rho_sdk::SessionId::new();
+    let job = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
+    let id = job.id.clone();
+    registry.register(job).unwrap();
+
+    registry.set_next_input_request(&id, rho_protocol::InputRequestId(3));
+    drop(registry);
+    let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
+
+    let SessionJob::Last(record) = restarted.session_job(&session) else {
+        panic!("the restarted daemon reopens the session on its job");
+    };
+    assert_eq!(record.next_input_request, rho_protocol::InputRequestId(3));
+}
+
 // Covers: a job with a grant limit, as a session an agent started has, never records more than the limit: a turn that asks for no limit, as
 // a person's prompt does, gets the limit; one that asks for less gets less;
 // a reopen is held the same; a daemon that starts over the records still

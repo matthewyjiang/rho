@@ -3724,6 +3724,11 @@
           "type": "string"
         },
         {
+          "const": "unique_input_ids",
+          "description": "It never gives an [`super::InputRequestId`] to two requests of one\nsession, across the session's unloads and reloads and the daemon's\nrestarts, so an answer to the id of a request no longer open, such\nas one a push notification carried, is refused as\n[`crate::ErrorCode::InputNotOpen`] rather than taken by a later\nrequest. It does not count the ids an earlier daemon gave before an\nupgrade, nor, across a restart, those of a session that a session\nsaving nothing started. An earlier daemon numbers a session's requests from 0 each\ntime it loads the session, so an id is unique only while the session\nstays loaded.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): state on InputRequestId that an id is never reused within its session, and remove DaemonFeature::UniqueInputIds.\n\nWhat an [`super::InputRequestId`] promises cannot change in a minor,\nso a client tells a daemon whose ids it can trust by this name until\nthen.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -7694,7 +7699,7 @@
       "type": "object"
     },
     "InputRequestId": {
-      "description": "Identifies one input request among its session's, for as long as the\ndaemon has the session loaded.",
+      "description": "Identifies one input request among its session's, for as long as the\ndaemon has the session loaded; for good, never given to another of the\nsession's requests, from a daemon with\n[`super::DaemonFeature::UniqueInputIds`].",
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
