@@ -13,7 +13,8 @@ use crate::{
 mod daemon;
 
 pub use daemon::{
-    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonServeArgs, DaemonTokenCommand,
+    BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
+    DaemonTokenCommand,
 };
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {

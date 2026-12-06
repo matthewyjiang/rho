@@ -74,11 +74,16 @@ pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow
 pub(crate) fn update<S: StoredSet, T>(
     change: impl FnOnce(&mut S) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    update_at(
-        &UntrackedCredentialStore,
-        &account_lock_path(S::LOCK_FILE, S::GUARDED)?,
-        change,
-    )
+    update_in(&UntrackedCredentialStore, change)
+}
+
+/// [`update`] in `store`, as a command that writes what a daemon reads
+/// does, into the daemon's store rather than this shell's.
+pub(crate) fn update_in<S: StoredSet, T>(
+    store: &dyn CredentialStore,
+    change: impl FnOnce(&mut S) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    update_at(store, &account_lock_path(S::LOCK_FILE, S::GUARDED)?, change)
 }
 
 fn update_at<S: StoredSet, T>(

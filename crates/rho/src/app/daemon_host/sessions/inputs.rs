@@ -640,7 +640,9 @@ impl LoadedSession {
             let requests = questions.iter().map(|(id, _)| *id);
             self.save_holders(&inputs, requests, Some(held_by));
         }
-        self.feed.publish(events);
+        // After the question is marked held (`held_by`), so one a session may
+        // answer starts no push spell.
+        self.publish_inputs(events);
         match (was_waiting, inputs.waiting()) {
             (false, true) => self.record(JobEvent::InputOpened),
             (true, false) => self.record(JobEvent::InputSettled),

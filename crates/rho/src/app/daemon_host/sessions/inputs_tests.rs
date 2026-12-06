@@ -977,3 +977,158 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
         )
     );
 }
+
+/// A sender that records what it would send, and the devices to send to.
+mod push_recording {
+    use std::{
+        future::Future,
+        pin::Pin,
+        sync::{Arc, Mutex},
+    };
+
+    use crate::app::push::{sender::Outgoing, PushContext, PushSender, Sent, Target};
+
+    #[derive(Default)]
+    pub(super) struct Recording {
+        pub(super) sent: Mutex<Vec<String>>,
+        pub(super) notify: tokio::sync::Notify,
+    }
+
+    impl PushSender for Recording {
+        fn send(&self, outgoing: Outgoing) -> Pin<Box<dyn Future<Output = Sent> + Send + '_>> {
+            self.sent.lock().unwrap().push(outgoing.body);
+            self.notify.notify_one();
+            Box::pin(std::future::ready(Sent::Delivered))
+        }
+    }
+
+    pub(super) struct OneDevice;
+
+    impl PushContext for OneDevice {
+        fn targets(&self) -> anyhow::Result<Vec<Target>> {
+            Ok(vec![Target {
+                device: "phone".to_owned(),
+                token: "aabbccdd".to_owned(),
+                environment: rho_protocol::PushEnvironment::Sandbox,
+                key: "QxDul9iMwfCIpVdsd6sM9cOseX89lROcbIS1QpxZZio".to_owned(),
+            }])
+        }
+
+        fn unregister(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn machine(&self) -> String {
+            "devbox".to_owned()
+        }
+    }
+
+    pub(super) fn recording() -> Arc<Recording> {
+        Arc::default()
+    }
+}
+
+// Covers: a loaded session's input requests reach push as they change, the
+// spell decided from the requests the feed has open: a request opened while
+// push is off keeps the session waiting, so one more opened after push turns
+// on starts no spell; answered while push is off, the next request after
+// push is back on starts one and sends one notification of its kind, as
+// nothing about the old spell is kept to go stale.
+// Owner: daemon input requests -> push (`LoadedSession::change_inputs`).
+#[tokio::test]
+async fn an_approval_a_person_must_answer_reaches_push() {
+    use std::sync::Arc;
+
+    use crate::app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::{
+                test_sessions::{load, Load},
+                Sessions,
+            },
+        },
+        pull_requests::ScriptedForge,
+        push::Push,
+    };
+
+    let (root, home) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Busy).await;
+    let push = Arc::new(Push::default());
+    session.link_push(
+        Arc::clone(&push),
+        Arc::new(push_recording::OneDevice),
+        Duration::ZERO,
+    );
+    let (control, _turn) = mpsc::unbounded_channel();
+    let open = |id: u64| {
+        session.change_inputs(|inputs| {
+            inputs.note(
+                Asker::Turn,
+                &control,
+                &approval(id),
+                std::time::SystemTime::now(),
+            );
+        });
+    };
+    let answer = |id: u64| {
+        session
+            .change_inputs(|inputs| inputs.answer(InputRequestId(id), InputAnswer::AllowOnce))
+            .unwrap();
+    };
+    let recording = push_recording::recording();
+
+    // While 0, opened with push off, waits, a request opening later in the
+    // spell starts none, as the feed decides it: asked directly, so the
+    // check needs no clock. `Inputs` numbers 0, then 1 for the next.
+    open(0);
+    push.set(Some(Arc::clone(&recording) as _));
+    let later = wire::InputRequest {
+        id: InputRequestId(99),
+        ask: wire::Ask::Approval(wire::ApprovalAsk {
+            source: wire::ApprovalSource::Rho,
+            operation: wire::Operation::Network { url: None },
+            reason: String::new(),
+        }),
+        tool_call: None,
+        timeout: None,
+        asker: wire::InputAsker::Turn,
+        subagent: None,
+        told_starter: false,
+        held_by: None,
+    };
+    let started = session
+        .feed
+        .publish_inputs([wire::SessionEvent::InputRequested {
+            request: Box::new(later),
+        }]);
+    assert_eq!(started, None, "no spell starts while 0 waits");
+    session.feed.publish([wire::SessionEvent::InputResolved {
+        id: InputRequestId(99),
+        resolution: Resolution::Withdrawn,
+    }]);
+    answer(0);
+    // 1 opens with push on, then push turns off and 1 is answered inside its
+    // grace, so it sends nothing; back on, the next spell pushes, and only it.
+    open(1);
+    push.set(None);
+    answer(1);
+    push.set(Some(Arc::clone(&recording) as _));
+    open(2);
+    tokio::time::timeout(Duration::from_secs(10), recording.notify.notified())
+        .await
+        .expect("the new spell's push is sent");
+    let sent = recording.sent.lock().unwrap().clone();
+    let [body] = sent.as_slice() else {
+        panic!("one push, not {sent:?}");
+    };
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["aps"]["category"], "rho.approval");
+}

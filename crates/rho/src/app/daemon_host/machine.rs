@@ -75,6 +75,14 @@ pub(super) struct Machine {
     devices: Devices,
 }
 
+impl Machine {
+    /// The machine, whose `rho/device/push/reload` turns `push` on and off.
+    pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
+        self.devices = Devices::new(push);
+        self
+    }
+}
+
 /// Where the environment a machine's calls run programs with comes from.
 enum Environment {
     /// The user's login, as the passwd database names it, which sshd starts
@@ -168,7 +176,8 @@ impl Machine {
             forge_web: Web::public(),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
-            devices: Devices::default(),
+            // Off; the daemon's machine hands over its push.
+            devices: Devices::new(std::sync::Arc::default()),
         }
     }
 
