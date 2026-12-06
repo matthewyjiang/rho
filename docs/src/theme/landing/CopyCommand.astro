@@ -41,4 +41,45 @@ interface Props {
     white-space: nowrap;
     scrollbar-width: none;
   }
+  /* A command too long for the pill fades at the edge it scrolls toward. The
+     scroll timeline only runs when the text overflows, so a command that
+     fits gets no fade. */
+  @property --fade-start {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+  }
+  @property --fade-end {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+  }
+  @supports (animation-timeline: scroll()) {
+    .cmd__text {
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+      /* Longhands: the minifier folds a shorthand plus animation-timeline
+         into one `animation` value that browsers reject. */
+      animation-name: cmd-fade;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+  @keyframes cmd-fade {
+    from {
+      --fade-start: 0px;
+      --fade-end: 2rem;
+    }
+    5% {
+      --fade-start: 2rem;
+    }
+    95% {
+      --fade-end: 2rem;
+    }
+    to {
+      --fade-start: 2rem;
+      --fade-end: 0px;
+    }
+  }
 </style>

@@ -71,6 +71,9 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
 
 <style>
   .hero {
+    /* Secondary text sits on full glow here, where fg-2 drops near 3:1; one
+       step up keeps it above 4.5:1 through the whole drift. */
+    --fg-2: var(--fg-body);
     position: relative;
     isolation: isolate;
     display: grid;
@@ -176,7 +179,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     gap: 0.35rem 0;
     margin: 1.75rem 0 0;
     font-size: 0.8rem;
-    color: var(--fg-3);
+    color: var(--fg-2);
   }
   .hero__meta span + span::before {
     content: '';
@@ -198,7 +201,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     }
   }
   .hero__meta-lead {
-    color: var(--fg-2);
+    color: var(--fg);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -229,7 +232,8 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
   .notice__tag {
     padding: 0.12rem 0.55rem;
     border-radius: var(--r-pill);
-    background: var(--accent-soft);
+    /* Opaque, unlike --accent-soft: accent text stays above 4.5:1 in both modes. */
+    background: color-mix(in srgb, var(--accent) 8%, var(--bg));
     color: var(--accent-text);
     font-weight: 600;
   }
