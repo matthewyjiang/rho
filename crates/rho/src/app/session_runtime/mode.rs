@@ -323,7 +323,6 @@ impl SessionRuntime {
         if moved_to.is_some() {
             let moved = session.snapshot();
             self.built.tools.todo_state().restore(&moved);
-            self.built.tools.code_mode().restore(&moved);
         }
         let previous = std::mem::replace(&mut self.built.runtime, runtime);
         self.built.session = session;

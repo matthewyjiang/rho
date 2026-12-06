@@ -822,7 +822,7 @@ async fn child_threads_follow_the_client_that_opened_the_session() {
 // Covers: only a session the daemon starts idle turns on offers pull
 // request tools, since news could wake no other: one whose client takes
 // daemon turns offers the model the two watch tools directly (the other
-// three load through `tool_search`); one whose client takes none
+// three are called through `codemode`); one whose client takes none
 // (`idle_wake: never`, as `rho run --detach` and ACP ask) offers none, so
 // its agent waits as a headless run does; and one whose host runs its
 // children, as T3 Code does, offers none, since T3 has its own. No tool

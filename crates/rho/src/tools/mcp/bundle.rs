@@ -187,7 +187,7 @@ impl McpBundle {
     }
 
     /// Every server's tools, in identity order. Servers can export hundreds
-    /// of tools, so a registry hides them until `tool_search` loads them.
+    /// of tools, so a registry hides them behind `codemode`.
     pub(crate) fn tools(&self) -> &[Arc<dyn Tool>] {
         &self.tools
     }

@@ -5,10 +5,9 @@
 //! [`SessionBrowser`], in a browser context of the session's own. Only a
 //! daemon session gets one, so only it gets these tools. Its tabs
 //! ([`session_tabs`]) exist whether or not its agent has the tools, so a
-//! person can drive them from a client either way. `navigate` is
-//! declared to the model, and its description names the rest, which load
-//! through `tool_search`: a session that never browses pays for one tool's
-//! schema, not twenty-two.
+//! person can drive them from a client either way. The model calls them
+//! through `codemode`, and the system prompt names them: a session that
+//! never browses pays for one line, not twenty-two schemas.
 
 mod actions;
 mod calls;
@@ -25,8 +24,7 @@ mod tabs;
 mod text;
 mod view;
 
-use super::code_mode::ContextExposure;
-use super::sdk_registry::ToolBundle;
+use super::sdk_registry::{StaticToolBundle, ToolBundle};
 use crate::browser::config::BrowserConfig;
 use crate::browser::SessionBrowser;
 use futures_util::future::BoxFuture;
@@ -59,40 +57,27 @@ pub(super) struct TabsBundle {
 
 impl TabsBundle {
     /// The agent's browser tools that `[browser]` as `config` offers, on
-    /// these tabs, in two bundles since exposure is per bundle: `navigate`,
-    /// declared, and the rest, which `tool_search` loads.
-    pub(super) fn agent_bundles(
+    /// these tabs, reached through `codemode`: a session rarely browses, and
+    /// the tools' schemas would cost every request.
+    pub(super) fn agent_bundle(
         &self,
         max_output_bytes: usize,
         config: &BrowserConfig,
-    ) -> [BrowserBundle; 2] {
+    ) -> StaticToolBundle {
         let offer = Arc::new(calls::Offer::new(config));
-        let tools = |declared: bool| -> Vec<Arc<dyn Tool>> {
-            offer
-                .actions
-                .iter()
-                .copied()
-                .filter(|action| (*action == Action::Navigate) == declared)
-                .map(|action| {
-                    Arc::new(calls::BrowserTool {
-                        tabs: Arc::clone(&self.tabs),
-                        action,
-                        max_output_bytes,
-                        offer: Arc::clone(&offer),
-                    }) as Arc<dyn Tool>
-                })
-                .collect()
-        };
-        [
-            BrowserBundle {
-                tools: tools(/*declared*/ true),
-                exposure: ContextExposure::Direct,
-            },
-            BrowserBundle {
-                tools: tools(/*declared*/ false),
-                exposure: ContextExposure::Hidden,
-            },
-        ]
+        let tools = offer
+            .actions
+            .iter()
+            .map(|&action| {
+                Arc::new(calls::BrowserTool {
+                    tabs: Arc::clone(&self.tabs),
+                    action,
+                    max_output_bytes,
+                    offer: Arc::clone(&offer),
+                }) as Arc<dyn Tool>
+            })
+            .collect();
+        StaticToolBundle::script_only(tools, Action::summary(&offer.actions))
     }
 }
 
@@ -103,20 +88,5 @@ impl ToolBundle for TabsBundle {
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.tabs.release())
-    }
-}
-
-pub(super) struct BrowserBundle {
-    tools: Vec<Arc<dyn Tool>>,
-    exposure: ContextExposure,
-}
-
-impl ToolBundle for BrowserBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
-    fn context_exposure(&self) -> ContextExposure {
-        self.exposure
     }
 }

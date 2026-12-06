@@ -1,7 +1,4 @@
 //! `fixture surface` prompts: the `ui` tool shows an A2UI surface.
-//!
-//! The tool stays out of context until `tool_search` loads it, so each
-//! prompt searches first, as a model does.
 
 use rho_sdk::{
     model::{ModelRequest, ModelResponse},
@@ -11,7 +8,6 @@ use serde_json::{json, Value};
 
 use super::{completed, completed_tool_call, tool_result};
 
-const LOAD_CALL_ID: &str = "tui-fixture-surface-load";
 const CALL_ID: &str = "tui-fixture-surface";
 
 /// The words the model input opens a surface action with.
@@ -73,8 +69,8 @@ fn block(prompt: &str) -> Option<(&'static str, bool)> {
     }
 }
 
-/// The next call of a `fixture surface` prompt: the search, then the `ui`
-/// call. `None` for another prompt, or once the `ui` call returned.
+/// The `ui` call of a `fixture surface` prompt. `None` for another prompt,
+/// or once the `ui` call returned.
 pub(super) fn call(
     prompt: &str,
     request: &ModelRequest<'_>,
@@ -82,13 +78,6 @@ pub(super) fn call(
     let (express, wait) = block(prompt)?;
     if tool_result(request, CALL_ID).is_some() {
         return None;
-    }
-    if tool_result(request, LOAD_CALL_ID).is_none() {
-        return Some(completed_tool_call(
-            LOAD_CALL_ID,
-            "tool_search",
-            json!({"query": "ui show the user a form"}),
-        ));
     }
     Some(completed_tool_call(
         CALL_ID,

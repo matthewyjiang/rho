@@ -18,11 +18,9 @@ use super::{SETTLE, STARTUP, STREAM};
 /// What the person types; it must never reach the terminal.
 const SECRET: &str = "tok-pty";
 
-/// `mcp_request_secret` is deferred behind tool search, so the first turn
-/// loads it and the second calls it.
-const LOAD_TOOL: &str =
-    r#"fixture tools call {"tool":"tool_search","arguments":{"query":"mcp_request_secret"}}"#;
-const ASK_SECRET: &str = r#"fixture tools call {"tool":"mcp_request_secret","arguments":{"server":"probe","name":"TOKEN","reason":"the probe server reads TOKEN"}}"#;
+/// `mcp_request_secret` is not declared, so the agent calls it through
+/// `codemode`.
+const ASK_SECRET: &str = r#"fixture tools call {"tool":"codemode","arguments":{"script":"print(call_tool(\"mcp_request_secret\", {\"server\": \"probe\", \"name\": \"TOKEN\", \"reason\": \"the probe server reads TOKEN\"})[\"content\"])"}}"#;
 
 /// A stdio MCP server that answers only what connecting needs.
 const SERVER: &str = r#"
@@ -71,10 +69,6 @@ fn setup_probe_server(home: &IsolatedHome) -> Result<()> {
 }
 
 fn answer_secret(harness: &mut PtyHarness) -> Result<()> {
-    harness.set_phase("load_tool");
-    harness.submit_text(LOAD_TOOL)?;
-    harness.wait_for_text("tools calls complete: 1", STREAM)?;
-
     harness.set_phase("open_prompt");
     harness.submit_text(ASK_SECRET)?;
     harness.wait_for_text("Secret for probe", STREAM)?;

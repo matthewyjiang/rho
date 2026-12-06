@@ -224,17 +224,13 @@ fn workflow_background(harness: &mut PtyHarness) -> Result<()> {
     // wait fail before any gate release, not pass via accidental approval.
     harness.wait_for_text("workflow fixture dispatched", STREAM)?;
     wait_for_turn_completion_after(harness, "workflow fixture dispatched")?;
-    harness.wait_for_text("workflow.plan", STREAM)?;
-    harness.wait_for_text("workflow.run", STREAM)?;
-    let rows = harness.screen().rows_text();
-    ensure!(
-        rows.iter().any(|row| row.contains("workflow.plan")
-            && row.contains("pty-background")
-            && row.contains("planned"))
-            && rows.iter().any(|row| row.contains("workflow.run")),
-        "workflow tools must render dedicated plan/run receipts:\n{}",
-        harness.screen().debug_dump()
-    );
+    // `workflow` is not declared, so each call is a `codemode` card that
+    // shows the script, which may wrap after the tool name.
+    harness.wait_for_text(
+        r#"{"action":"plan","file":".rho/workflows/pty-background.star"}"#,
+        STREAM,
+    )?;
+    harness.wait_for_text(r#"{"action":"run","plan_id":"#, STREAM)?;
     harness.set_phase("live_workflow_survives_turn_end");
     assert_live_rail(harness)?;
     harness.wait_for_text("1 workflow running", STREAM)?;

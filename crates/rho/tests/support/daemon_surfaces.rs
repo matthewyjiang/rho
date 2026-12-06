@@ -42,25 +42,6 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Follower, SessionAtt
     Follower::attach_with_setup(sandbox, session, Vec::new(), None, drawing()).await
 }
 
-/// Searches for the `ui` tool in a turn of its own, as the model does
-/// before its first call: the tool stays out of context until
-/// `tool_search` loads it. Returns what the search found.
-async fn search_ui(
-    sandbox: &Sandbox,
-    client: &Client,
-    session: &SessionId,
-    follower: &mut Follower,
-) -> String {
-    let search = json!({
-        "id": "load",
-        "name": "tool_search",
-        "arguments": {"query": "ui show the user a form"},
-    });
-    sandbox.prompt_tool_call(client, session, &search).await;
-    follower.read_until(is_state(JobState::Completed)).await;
-    text(&shown_of("load", &follower.events).1)
-}
-
 /// What `events` say of the `ui` call.
 fn shown(events: &[(Seq, SessionEvent)]) -> (Option<ToolStatus>, Vec<ToolContent>) {
     shown_of(CALL, events)
@@ -157,20 +138,19 @@ async fn a_block_that_does_not_compile_is_the_calls_error_and_shows_nothing() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
     let call = json!({
         "id": CALL,
         "name": "ui",
         "arguments": {"express": "root = Nope(\"x\")"},
     });
-    let searched = follower.events.len();
+    let before = follower.events.len();
 
     sandbox.prompt_tool_call(&client, &session, &call).await;
     follower.read_until(is_state(JobState::Completed)).await;
 
     let (status, content) = shown(&follower.events);
     // The fixture answers with the tool result it read.
-    let answer: String = follower.events[searched..]
+    let answer: String = follower.events[before..]
         .iter()
         .filter_map(|(_, event)| match event {
             SessionEvent::AgentMessageChunk { text, .. } => Some(text.as_str()),
@@ -188,6 +168,38 @@ async fn a_block_that_does_not_compile_is_the_calls_error_and_shows_nothing() {
     );
 }
 
+// Covers: the model must be able to read the Express notation, which the
+// `ui` description leaves out to stay small: a call with `notation: true`
+// returns it to the model and shows nothing
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notation_call_returns_the_notation_and_shows_nothing() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut follower, _) = follow(&sandbox, &session).await;
+    let call = json!({"id": CALL, "name": "ui", "arguments": {"notation": true}});
+
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+
+    let (status, content) = shown(&follower.events);
+    // The fixture answers with the tool result it read.
+    let answer: String = follower
+        .events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::AgentMessageChunk { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        (status, surface(&content), answer.is_empty()),
+        (Some(ToolStatus::Completed), None, false),
+        "answer: {answer}"
+    );
+}
+
 // Covers: a surface's messages are not saved, so a client that resets, and
 // one that attaches once the daemon reloaded the session, must get them
 // again from the saved call, the same as live
@@ -200,7 +212,6 @@ async fn a_surface_reaches_clients_live_after_a_reset_and_after_a_reload() {
         .await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut live).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
@@ -244,7 +255,6 @@ async fn a_waiting_call_returns_the_users_action() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(true))
@@ -288,7 +298,6 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
         )
         .await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
         .await;
@@ -332,7 +341,6 @@ async fn a_session_whose_client_did_not_ask_for_surfaces_has_no_ui_tool() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
@@ -359,8 +367,7 @@ async fn a_waiting_call_is_refused_while_no_follower_draws_surfaces() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
-    let (mut drawer, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut drawer).await;
+    let (drawer, _) = follow(&sandbox, &session).await;
     drawer.leave().await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
 
@@ -416,7 +423,6 @@ async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
         .await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut live).await;
     sandbox
         .prompt_tool_call(&client, &session, &confirm(true))
         .await;

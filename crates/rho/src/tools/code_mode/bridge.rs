@@ -9,7 +9,8 @@ use std::{
 };
 
 use futures_util::future::join_all;
-use rho_sdk::tool::{ToolContext, ToolOutput, ToolProgress};
+use rho_sdk::model::ImageContent;
+use rho_sdk::tool::{ToolContext, ToolMetadata, ToolOutput, ToolProgress};
 use rho_sdk::{Error as SdkError, ToolHost, ToolHostCall, ToolHostEvent, ToolHostRun};
 use serde_json::Value;
 use thiserror::Error;
@@ -17,6 +18,7 @@ use thiserror::Error;
 use super::call_log::{NestedCallRecord, NestedCallStatus};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
+use super::shown::Shown;
 use crate::tools::mcp::exported_name::resolve_foreign_spelling;
 
 pub(crate) const CODEMODE_TOOL_NAME: &str = "codemode";
@@ -46,7 +48,15 @@ pub(super) struct ToolHostBridge {
     calls: AtomicUsize,
     /// Held while a rendered snapshot is sent, so concurrent calls cannot
     /// deliver an older snapshot after a newer one.
-    log: tokio::sync::Mutex<Vec<NestedCallRecord>>,
+    log: tokio::sync::Mutex<CallLog>,
+}
+
+/// The script's nested calls: one row each in codemode's progress, and
+/// what they show besides text, which codemode shows as its own.
+#[derive(Default)]
+struct CallLog {
+    records: Vec<NestedCallRecord>,
+    shown: Shown,
 }
 
 impl ToolHostBridge {
@@ -108,7 +118,14 @@ impl ToolHostBridge {
 
     /// Nested calls that started; unlike `calls`, excludes budget rejections.
     pub(super) async fn started_calls(&self) -> usize {
-        self.log.lock().await.len()
+        self.log.lock().await.records.len()
+    }
+
+    /// What the script's nested calls showed besides text, for codemode's
+    /// output: the latest presentation, and every image.
+    pub(super) async fn take_shown(&self) -> (ToolMetadata, Vec<ImageContent>) {
+        let shown = std::mem::take(&mut self.log.lock().await.shown);
+        (shown.metadata(), shown.into_images())
     }
 
     pub(super) async fn call_tool(
@@ -167,19 +184,23 @@ impl ToolHostBridge {
         let record = NestedCallRecord::running(&name, &arguments);
         let index = {
             let mut log = self.log.lock().await;
-            log.push(record);
-            log.len() - 1
+            log.records.push(record);
+            log.records.len() - 1
         };
         // Unknown (including recursive) names are rejected by the child host.
         let result = match self.host.start(ToolHostCall::new(name, arguments)) {
             Ok(run) => {
-                self.report(index, |_| {}).await;
+                self.report(index, |_, _| {}).await;
                 self.run_nested(run, index).await.map_err(BridgeError::from)
             }
             Err(error) => Err(error.into()),
         };
         let cancelled = self.parent.cancellation().is_cancelled();
-        self.report(index, |record| {
+        self.report(index, |record, shown| {
+            if let Ok(output) = &result {
+                shown.present(output.presentation());
+                shown.add_images(output.images());
+            }
             record.duration_ms = Some(started.elapsed().as_millis() as u64);
             match &result {
                 Ok(output) if !output.is_failure() => {
@@ -204,11 +225,15 @@ impl ToolHostBridge {
         result
     }
 
-    /// Updates one record, then relays every row as the parent's progress text.
-    async fn report(&self, index: usize, update: impl FnOnce(&mut NestedCallRecord)) {
+    /// Updates one call's record and what the calls show, then relays every
+    /// row as the parent's progress text, with the latest presentation: each
+    /// progress replaces the last, so a surface a waiting call showed stays
+    /// in every later one.
+    async fn report(&self, index: usize, update: impl FnOnce(&mut NestedCallRecord, &mut Shown)) {
         let mut log = self.log.lock().await;
-        update(&mut log[index]);
-        let rendered = log
+        let CallLog { records, shown } = &mut *log;
+        update(&mut records[index], shown);
+        let rendered = records
             .iter()
             .map(NestedCallRecord::row)
             .collect::<Vec<_>>()
@@ -216,7 +241,7 @@ impl ToolHostBridge {
         let _ = self
             .parent
             .progress()
-            .send(ToolProgress::new(rendered))
+            .send(ToolProgress::new(rendered).with_metadata(shown.metadata()))
             .await;
     }
 
@@ -231,7 +256,11 @@ impl ToolHostBridge {
                 }
                 event = run.next_event() => match event {
                     Some(ToolHostEvent::Progress(progress)) => {
-                        self.report(index, |record| record.set_progress(progress.message())).await;
+                        self.report(index, |record, shown| {
+                            record.set_progress(progress.message());
+                            shown.present(progress.metadata());
+                        })
+                        .await;
                     }
                     Some(ToolHostEvent::HostInputRequested(mut pending)) => {
                         if let Ok(response) = self.parent.request_host_input(pending.request().clone()).await {
@@ -245,3 +274,7 @@ impl ToolHostBridge {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bridge_shown_tests.rs"]
+mod shown_tests;

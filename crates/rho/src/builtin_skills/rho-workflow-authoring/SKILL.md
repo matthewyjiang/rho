@@ -10,7 +10,7 @@ a workflow when requested or when the task needs persisted dependency state and
 durable resume. Do not create a workflow just to formalize an ordinary task.
 
 Use this skill to write a `.star` file and operate it with `rho workflow` or the
-`workflow` tool. CLI and tool help are the source of truth. This skill helps you
+`workflow` tool, which a Rho session calls through `codemode`. CLI and tool help are the source of truth. This skill helps you
 author a workflow, but it is not a security boundary.
 
 ## Safe authoring flow

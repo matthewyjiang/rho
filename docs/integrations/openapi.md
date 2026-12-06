@@ -4,7 +4,7 @@ title: OpenAPI
 
 Rho can turn an [OpenAPI](https://www.openapis.org/) 3.0 or 3.1 spec into read-only REST tools. Each `GET` and `HEAD` operation becomes one tool. Write methods (`POST`, `PUT`, `PATCH`, `DELETE`) are never registered.
 
-The tools stay out of model context until something loads them, the same as MCP tools. The model finds them with `tool_search`, or discovers and calls them inside `codemode`. The system prompt gets one line per source:
+The tools stay out of model context, the same as MCP tools. The model finds them with `tool_search` or inside a `codemode` script, and calls them through `codemode`. The system prompt gets one line per source:
 
 ```text
 - github: 650 read operations, 43 tags (repos, actions, orgs, issues, users, activity, …)

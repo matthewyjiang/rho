@@ -89,7 +89,7 @@ base_url = "http://127.0.0.1:8787/v1"
 # request_compression = "zstd" # or "gzip"; only if the host decodes that request encoding
 
 [codemode]
-mode = "on" # "on": natives and codemode declared; "only": tools hidden unless tool_search loads them
+mode = "on" # "on": natives and codemode declared; "only": tools reached only through codemode
 
 [browser]
 # executable = "/usr/bin/google-chrome" # instead of the pinned chrome-headless-shell

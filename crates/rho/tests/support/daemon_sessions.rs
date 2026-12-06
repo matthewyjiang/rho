@@ -560,6 +560,21 @@ impl Sandbox {
     }
 }
 
+/// A `codemode` call, with provider id `id`, whose script calls tool `name`
+/// with `arguments`, as an agent calls a tool that is not declared. The
+/// script fails when the call does, so the codemode result's status is the
+/// call's.
+pub(super) fn through_codemode(
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let script = format!(
+        "result = call_tool({name:?}, {arguments})\nif result[\"is_error\"]:\n    fail(result[\"content\"])"
+    );
+    serde_json::json!({"id": id, "name": "codemode", "arguments": {"script": script}})
+}
+
 /// Polls `rho/job/list` until the job of `session`'s turns is in a state
 /// other than running or waiting for input, and returns the job then.
 pub(super) async fn settled_job(
@@ -1802,11 +1817,11 @@ async fn an_ended_external_workflow_nodes_session_replays() {
     .unwrap();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let session = sandbox.new_session(&client).await;
-    let call = serde_json::json!({
-        "id": "start",
-        "name": "workflow",
-        "arguments": {"action": "start", "file": "wf/main.star"},
-    });
+    let call = through_codemode(
+        "start",
+        "workflow",
+        serde_json::json!({"action": "start", "file": "wf/main.star"}),
+    );
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
         .await;
@@ -2205,11 +2220,11 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     std::fs::write(workflows.join("agents/fixture.md"), WORKFLOW_AGENT).unwrap();
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
-    let call = serde_json::json!({
-        "id": "start",
-        "name": "workflow",
-        "arguments": {"action": "start", "file": "wf/main.star"},
-    });
+    let call = through_codemode(
+        "start",
+        "workflow",
+        serde_json::json!({"action": "start", "file": "wf/main.star"}),
+    );
     sandbox.prompt_tool_call(&client, &session, &call).await;
 
     let parent = settled_job(&sandbox, &client, &session).await;

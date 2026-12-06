@@ -104,8 +104,8 @@ fn reloaded_text(
             .is_some_and(|server| server.status() == McpServerStatus::Connected)
     }) {
         lines.push(
-            "The started servers' tools are callable from the session's next turn; find them \
-             with tool_search then."
+            "The started servers' tools are callable through codemode from the session's next \
+             turn; find them with tool_search then."
                 .to_owned(),
         );
     }
@@ -118,7 +118,7 @@ fn reloaded_text(
             match secret_asks {
                 McpSecretAsks::Available => {
                     "A server that needs a secret starts once it is stored: ask the user for it \
-                     with mcp_request_secret (find it with tool_search), then call mcp_reload \
+                     with mcp_request_secret (call it through codemode), then call mcp_reload \
                      again."
                 }
                 McpSecretAsks::Unavailable => {
@@ -143,7 +143,7 @@ fn started_line(identity: &str, server: &super::McpServerReport) -> String {
     }
 }
 
-/// The `mcp_reload` tool, which `tool_search` loads: reloading is rare, so
+/// The `mcp_reload` tool, called through `codemode`: reloading is rare, so
 /// it costs no context until an agent configures a server.
 pub(crate) struct McpReloadBundle {
     tools: Vec<Arc<dyn Tool>>,

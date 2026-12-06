@@ -17,7 +17,7 @@ use rho_protocol::{
 };
 use serde_json::json;
 
-use super::sessions::{settled_job, Sandbox};
+use super::sessions::{settled_job, through_codemode, Sandbox};
 
 /// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
 /// it started with to the log beside it.
@@ -173,12 +173,9 @@ async fn the_mcp_reload_tool_starts_a_server_added_mid_session() {
     let session = sandbox.new_session(&client).await;
     run(&sandbox, &client, &session, bash_true()).await;
 
-    // Hidden until `tool_search` loads it, as an agent finds it.
-    let search =
-        json!({"id": "search", "name": "tool_search", "arguments": {"query": "mcp_reload"}});
-    run(&sandbox, &client, &session, search).await;
     sandbox.set_config("bypass", &probe.table(""));
-    let reload = json!({"id": "reload", "name": "mcp_reload", "arguments": {}});
+    // Not declared: an agent calls it through `codemode`.
+    let reload = through_codemode("reload", "mcp_reload", json!({}));
     run(&sandbox, &client, &session, reload).await;
     let inventory = client
         .request::<SessionMcp>(&SessionMcpParams { session })
@@ -240,10 +237,12 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     let probe = Probe::new(&sandbox);
     sandbox.set_config("bypass", &probe.table("env_from_secret = [\"TOKEN\"]"));
     let client = sandbox.start_daemon("tool-call").await;
-    let search = json!({"id": "search", "name": "tool_search", "arguments": {"query": "mcp_request_secret"}});
-    let ask = json!({"id": "ask", "name": "mcp_request_secret", "arguments": {"server": "probe", "name": "TOKEN", "reason": "the probe reads it"}});
+    let ask = through_codemode(
+        "ask",
+        "mcp_request_secret",
+        json!({"server": "probe", "name": "TOKEN", "reason": "the probe reads it"}),
+    );
     let unmasked = sandbox.new_session(&client).await;
-    run(&sandbox, &client, &unmasked, search.clone()).await;
     run(&sandbox, &client, &unmasked, ask.clone()).await;
     let unmasked_job = settled_job(&sandbox, &client, &unmasked).await;
 
@@ -256,7 +255,6 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
             },
         )
         .await;
-    run(&sandbox, &client, &session, search).await;
     sandbox.prompt_tool_call(&client, &session, &ask).await;
     let request = sandbox
         .poll_until("the turn to ask for the secret", async || {

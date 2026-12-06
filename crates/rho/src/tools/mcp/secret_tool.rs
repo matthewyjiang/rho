@@ -192,7 +192,7 @@ fn execution(message: impl Into<String>) -> ToolError {
     ToolError::new(ToolErrorKind::Execution, message.into())
 }
 
-/// The `mcp_request_secret` tool, which `tool_search` loads, for a host
+/// The `mcp_request_secret` tool, called through `codemode`, for a host
 /// that can show a masked prompt and store what the user types.
 pub(crate) struct McpSecretBundle {
     tools: Vec<Arc<dyn Tool>>,

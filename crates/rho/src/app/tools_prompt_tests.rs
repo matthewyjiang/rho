@@ -407,7 +407,7 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         ..Default::default()
     };
     let before = deferred.render(&running, None);
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
     let connecting = deferred.render(&running, None);
     assert_eq!(
         (connecting.text, connecting.sources),
@@ -428,10 +428,10 @@ fn deferred_mcp_catalog_replaces_startup_status() {
         })],
         ..Default::default()
     };
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
-    deferred.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
+    deferred.replace_tool_sources(&report, &Default::default(), &Default::default());
     let mut immediate = make_template();
-    immediate.replace_tool_sources(&report, &Default::default(), crate::prompt::UiTool::Absent);
+    immediate.replace_tool_sources(&report, &Default::default(), &Default::default());
     let deferred = deferred.render(&running, None);
     let immediate = immediate.render(&running, None);
     assert_eq!(

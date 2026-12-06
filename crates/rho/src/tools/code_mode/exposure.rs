@@ -1,9 +1,6 @@
 //! One live inventory for script execution, discovery, and model advertisement.
 
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, RwLock},
-};
+use std::sync::{Arc, RwLock};
 
 use rho_sdk::{
     tool::{Tool, ToolContext, ToolError, ToolErrorKind, ToolVisibility},
@@ -34,23 +31,30 @@ pub(crate) struct ToolCatalogEntry {
     pub returns: Option<serde_json::Value>,
 }
 
-/// Whether a tool is declared to the model before `tool_search` loads it.
-/// Owners choose this per bundle; codemode never infers it from the tool name.
+/// Whether a tool is declared to the model, or reached only through
+/// `codemode`. Owners choose this per bundle; codemode never infers it from
+/// the tool name. The tools list then changes only with the mode, so the
+/// provider's prompt cache survives a session's searches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContextExposure {
     /// Declared directly while `[codemode] mode` is `on`.
     Direct,
-    /// Kept out of model context in every mode until top-level `tool_search`
-    /// loads it. Scripts can still discover and call it. Large generated
-    /// catalogs, such as MCP tools, use this so they cost no context up front.
+    /// Declared in every mode: tools whose calls must stay top-level, such
+    /// as `ui`, whose surfaces a reload shows again from saved direct calls.
+    Kept,
+    /// Never declared: scripts discover and call it, and top-level
+    /// `tool_search` returns its schema. Large generated catalogs, such as
+    /// MCP tools, and rarely used built-ins use this so they cost no
+    /// context up front.
     Hidden,
 }
 
 impl ContextExposure {
-    /// Whether an unloaded tool with this exposure is declared in `mode`.
+    /// Whether a tool with this exposure is declared in `mode`.
     fn declared_in(self, mode: CodemodeMode) -> bool {
         match self {
             Self::Direct => mode == CodemodeMode::On,
+            Self::Kept => true,
             Self::Hidden => false,
         }
     }
@@ -93,7 +97,6 @@ impl ScriptTool {
 #[derive(Default)]
 struct SurfaceState {
     tools: Vec<ScriptTool>,
-    loaded: BTreeSet<String>,
     mode: CodemodeMode,
 }
 
@@ -148,15 +151,17 @@ impl CodeModeSurface {
         Ok((host, state.tools.clone()))
     }
 
-    /// Top-level search loads only returned hits for subsequent model requests,
-    /// including in `only` mode. Script discovery stays read-only in its bridge.
-    pub(crate) fn search_and_load(&self, query: &str, limit: usize) -> Vec<ToolSearchHit> {
-        let mut state = self.state.write().expect("codemode surface");
-        // Search needs argument summaries, not return contracts. In particular,
-        // do not generate every sibling's output schema just to load a hit.
+    /// Top-level search: the best `limit` matches for `query`, with full
+    /// schemas. It changes nothing; the model calls a hit through a script.
+    pub(crate) fn search(&self, query: &str, limit: usize) -> Vec<ToolSearchHit> {
+        let state = self.state.read().expect("codemode surface");
+        // Search needs argument schemas, not return contracts. In particular,
+        // do not generate every sibling's output schema to answer a search.
+        // A declared tool's schema is already in context.
         let entries: Vec<_> = state
             .tools
             .iter()
+            .filter(|sibling| !sibling.exposure.declared_in(state.mode))
             .map(|sibling| {
                 let spec = sibling.tool.spec();
                 ToolCatalogEntry {
@@ -167,12 +172,10 @@ impl CodeModeSurface {
                 }
             })
             .collect();
-        let hits = search_entries(&entries, query, limit);
-        state
-            .loaded
-            .extend(hits.iter().map(|entry| entry.name.clone()));
-        // Keep only compact results once this fresh catalog goes out of scope.
-        hits.into_iter().map(ToolSearchHit::from).collect()
+        search_entries(&entries, query, limit)
+            .into_iter()
+            .map(ToolSearchHit::from)
+            .collect()
     }
 
     pub(crate) fn mode(&self) -> CodemodeMode {
@@ -182,37 +185,7 @@ impl CodeModeSurface {
     pub(crate) fn set_mode(&self, mode: CodemodeMode) {
         self.state.write().expect("codemode surface").mode = mode;
     }
-
-    /// Store branch-local loading separately from history so compaction need
-    /// not retain the original search results. Absent tools may reconnect later.
-    pub(crate) fn decorate(&self, snapshot: rho_sdk::SessionSnapshot) -> rho_sdk::SessionSnapshot {
-        let (key, value) = self.checkpoint();
-        snapshot.with_metadata(key, value)
-    }
-
-    /// Freeze the loadout at a compaction boundary, before asynchronous work
-    /// can observe later searches. The SDK commits it with the replacement.
-    pub(crate) fn checkpoint(&self) -> (&'static str, String) {
-        let state = self.state.read().expect("codemode surface");
-        (
-            LOADED_TOOLS_KEY,
-            serde_json::to_string(&state.loaded).expect("serializable tool names"),
-        )
-    }
-
-    /// Conversation replacement restores its own loadout; policy-only runtime
-    /// rebuilds keep the current loadout instead of resetting it.
-    pub(crate) fn restore(&self, snapshot: &rho_sdk::SessionSnapshot) {
-        let loaded = snapshot
-            .metadata()
-            .get(LOADED_TOOLS_KEY)
-            .and_then(|value| serde_json::from_str(value).ok())
-            .unwrap_or_default();
-        self.state.write().expect("codemode surface").loaded = loaded;
-    }
 }
-
-const LOADED_TOOLS_KEY: &str = "rho.codemode.loaded_tools";
 
 fn is_orchestration_tool(name: &str) -> bool {
     matches!(name, CODEMODE_TOOL_NAME | TOOL_SEARCH_NAME)
@@ -227,8 +200,6 @@ impl ToolVisibility for CodeModeSurface {
         state
             .tools
             .binary_search_by(|sibling| sibling.name.as_str().cmp(name))
-            .is_ok_and(|index| {
-                state.loaded.contains(name) || state.tools[index].exposure.declared_in(state.mode)
-            })
+            .is_ok_and(|index| state.tools[index].exposure.declared_in(state.mode))
     }
 }

@@ -99,7 +99,6 @@ mode = "off"
         "process",
         shell_tool_name(),
         "skill",
-        "rho",
         "fetch_content",
         "get_search_content",
     ] {
