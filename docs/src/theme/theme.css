@@ -198,17 +198,17 @@ site-search dialog {
 .sl-markdown-content h2 {
   margin-top: 2.75rem;
 }
-h1#_top {
+h1#_top:not(.hero__title) {
   font-weight: 680;
   letter-spacing: -0.035em;
   color: var(--fg);
 }
-.sl-markdown-content a {
+.sl-markdown-content a:not(:where(.not-content *)) {
   color: var(--fg);
   text-decoration-color: var(--accent-line);
   text-underline-offset: 0.2em;
 }
-.sl-markdown-content a:hover {
+.sl-markdown-content a:not(:where(.not-content *)):hover {
   color: var(--accent-text);
   text-decoration-color: var(--accent);
 }

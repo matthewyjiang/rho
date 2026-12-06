@@ -275,7 +275,7 @@ Starlight Header override used on every page. Section links are pills that
 fill faintly on hover; the current section (longest matching page-id prefix
 from the site config) keeps that fill. Search is Starlight's own Pagefind
 search, restyled as a pill with its shortcut, shrinking to an icon below
-60rem (where the one-row bar runs out of room). The theme toggle is a two-state moon/sun button (`ThemeToggle.astro`,
+60rem, where the one-row bar runs out of room. The theme toggle is a two-state moon/sun button (`ThemeToggle.astro`,
 replacing Starlight's three-way select). One primary pill ends the bar.
 
 ### Theme
@@ -302,9 +302,9 @@ light capture exists it swaps in with the mode. Captions are small, `fg-3`,
 centred.
 
 ### Homepage blocks
-`Section` (title, optional `lede` slot), `Points` of `Point` (bold lead-in
-plus one or two sentences in the slot, two columns from 44rem), `Install`
-(CSS-only tabs over copyable command panels, any number of tabs), `Paths` (hairline-separated guide rows with an arrow that
+`Section` (title, optional `lede` slot), `Points` of `Point` (bold
+lead-in plus one or two sentences in the slot, two columns from 44rem),
+`Install` (CSS-only tabs over copyable command panels, any number of tabs), `Paths` (hairline-separated guide rows with an arrow that
 nudges on hover) and `SiteFooter` (link columns and a licence line).
 
 ### Doc chrome

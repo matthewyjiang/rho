@@ -16,7 +16,8 @@ import { base, currentNavItem, siteHref } from '../config'
 const route = Astro.locals.starlightRoute
 const isLanding = route.entry.data.template === 'splash'
 const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
-// Same rule as Starlight's own Header: Pagefind on, or a site-provided Search.
+// Same rule as Starlight 0.43's components/Header.astro (Pagefind on, or a
+// site-provided Search); recheck on Starlight upgrades.
 const shouldRenderSearch =
   config.pagefind || config.components.Search !== '@astrojs/starlight/components/Search.astro'
 ---
