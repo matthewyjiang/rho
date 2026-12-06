@@ -125,13 +125,18 @@ impl PairingCodeSet {
         })
     }
 
-    /// Takes the code whose secret is `presented`, at `now`: the seam
-    /// `POST /pair` redeems through. The code is gone afterwards, whether
-    /// it was good or expired, and so are the other expired ones. The
-    /// secret is compared with every code's in constant time, so the time
-    /// taken does not tell which matched.
-    pub(crate) fn take(&mut self, presented: &str, now: u64) -> Result<DeviceName, CodeRefused> {
-        let presented = sha256_hex(presented);
+    /// Takes code `presented`, at `now`: the seam `POST /pair` redeems
+    /// through. The code is gone afterwards, whether it was good or
+    /// expired, and so are the other expired ones; a code that matched
+    /// nothing, with nothing expired, leaves the set as it was, so the
+    /// store is not written. The secret is compared with every code's in
+    /// constant time, so the time taken does not tell which matched.
+    pub(crate) fn take(
+        &mut self,
+        presented: &PairingCode,
+        now: u64,
+    ) -> Result<DeviceName, CodeRefused> {
+        let presented = sha256_hex(presented.secret());
         let found = self
             .codes
             .iter()

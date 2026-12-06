@@ -18,8 +18,8 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    prepare_daemon_line, relay_websocket, Relayed as Relay, TooLarge, ENVIRONMENT_METHODS,
-    IDLE_TIMEOUT,
+    close_frame, prepare_daemon_line, relay_websocket, Relayed as Relay, TooLarge, CUT_OFF_DRAIN,
+    ENVIRONMENT_METHODS, IDLE_TIMEOUT,
 };
 
 fn sample_host_env() -> Map<String, Value> {
@@ -417,4 +417,81 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
 enum Relayed {
     Text(Vec<u8>),
     Binary(Vec<u8>),
+}
+
+// Covers: a WebSocket cut off, as when its token was revoked, stops
+// relaying the client's requests at once but still gets the daemon's
+// answers to those it sent, then the cut-off's close; a daemon that never
+// finishes answering holds the close back at most CUT_OFF_DRAIN.
+// Owner: daemon_http::bridge.
+#[tokio::test(start_paused = true)]
+async fn a_cut_off_websocket_gets_its_answers_then_the_close() {
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "rho/daemon/status"});
+    let answer = br#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_vec();
+    for daemon_finishes in [true, false] {
+        let (client, socket) = tokio::io::duplex(64 * 1024);
+        let (daemon, daemon_side) = tokio::io::duplex(64 * 1024);
+        let (cut, cut_off) = tokio::sync::oneshot::channel::<()>();
+        let relay = tokio::spawn(async move {
+            let empty = Map::new();
+            let relayed = Relay {
+                host_env: &empty,
+                device: None,
+            };
+            let cut_off = async move {
+                let _ = cut_off.await;
+                close_frame(CloseCode::Policy, "the bearer token was revoked".to_owned())
+            };
+            relay_websocket(
+                socket,
+                daemon_side,
+                &relayed,
+                std::future::pending(),
+                cut_off,
+            )
+            .await;
+        });
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        client
+            .send(WsMessage::text(request.to_string()))
+            .await
+            .unwrap();
+        let mut daemon = tokio::io::BufReader::new(daemon);
+        let mut forwarded = String::new();
+        daemon.read_line(&mut forwarded).await.unwrap();
+
+        cut.send(()).unwrap();
+        let cut_at = Instant::now();
+        // The bridge stops sending once cut off, so the daemon reads the end.
+        let mut rest = String::new();
+        assert_eq!(daemon.read_line(&mut rest).await.unwrap(), 0);
+        daemon.get_mut().write_all(&sent(&answer)).await.unwrap();
+        let _still_answering = if daemon_finishes {
+            drop(daemon);
+            None
+        } else {
+            Some(daemon)
+        };
+
+        let mut texts = Vec::new();
+        let close = loop {
+            match client.next().await {
+                Some(Ok(WsMessage::Text(text))) => texts.push(text.as_bytes().to_vec()),
+                Some(Ok(WsMessage::Close(frame))) => break frame.map(|frame| frame.code),
+                Some(Ok(_)) => {}
+                other => panic!("expected a close, got {other:?}"),
+            }
+        };
+        let held = if daemon_finishes {
+            Duration::ZERO
+        } else {
+            CUT_OFF_DRAIN
+        };
+        assert_eq!(
+            (texts, close, cut_at.elapsed()),
+            (vec![answer.clone()], Some(CloseCode::Policy), held),
+            "daemon finishes: {daemon_finishes}"
+        );
+        relay.await.unwrap();
+    }
 }

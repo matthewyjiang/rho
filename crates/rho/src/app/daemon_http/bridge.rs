@@ -106,6 +106,16 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 // gap; past that, the client should reconnect.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// The longest a WebSocket that was cut off, as when its token was revoked,
+/// goes on delivering what the daemon sends for the requests it already
+/// forwarded, before it closes anyway.
+//
+// What the daemon already has for the connection is delivered within its
+// own `CLOSE_GRACE` (1 s, measured: 16 MiB of event lines in 92 ms), which
+// it gives each write once the bridge stops sending. Waiting longer would
+// only keep a revoked device receiving the output of slow requests.
+pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
+
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
 const ENVIRONMENT_METHODS: [&str; 19] = [
@@ -143,8 +153,9 @@ fn websocket_config() -> WebSocketConfig {
 /// reading the client, delivers every answer the daemon still sends for
 /// requests it already read, then closes with `Away` so the client
 /// reconnects. `cut_off` resolves with a close, as when the connection's
-/// token was revoked: relaying stops at once and the client gets that
-/// close.
+/// token was revoked: the bridge stops reading the client at once, delivers
+/// the daemon's answers to what it already read, for at most
+/// [`CUT_OFF_DRAIN`], then the client gets that close.
 pub(super) async fn relay_websocket<S, D>(
     socket: S,
     daemon: D,
@@ -177,6 +188,18 @@ pub(super) async fn relay_websocket<S, D>(
         let close = match first {
             First::Client(Inbound::ClientGone) => None,
             First::Client(Inbound::Refused(close)) => Some(close),
+            First::Client(Inbound::CutOff(close)) => {
+                if tokio::time::timeout(CUT_OFF_DRAIN, &mut outbound)
+                    .await
+                    .is_err()
+                {
+                    eprintln!(
+                        "rho daemon serve: closing the cut-off WebSocket of daemon token {:?} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
+                        relayed.device.unwrap_or_default()
+                    );
+                }
+                Some(close)
+            }
             First::Client(Inbound::Draining) => {
                 (&mut outbound).await;
                 Some(close_frame(CloseCode::Away, "server going away".to_owned()))
@@ -201,9 +224,11 @@ enum First {
 enum Inbound {
     /// The client closed or vanished; nothing more can reach it.
     ClientGone,
-    /// Close at once with this frame: the client broke the wire contract, or
-    /// the connection was cut off, as when its token was revoked.
+    /// Close at once with this frame: the client broke the wire contract.
     Refused(CloseFrame),
+    /// The connection was cut off, as when its token was revoked: deliver
+    /// the daemon's answers to what it already read, then close with this.
+    CutOff(CloseFrame),
     /// The server is draining; deliver the daemon's remaining answers first.
     Draining,
     /// The daemon stopped accepting requests; its side decides the close.
@@ -320,7 +345,7 @@ where
     let ended = loop {
         let next = tokio::select! {
             biased;
-            close = &mut cut_off => break Inbound::Refused(close),
+            close = &mut cut_off => break Inbound::CutOff(close),
             () = &mut draining => break Inbound::Draining,
             next = stream.next() => next,
         };
