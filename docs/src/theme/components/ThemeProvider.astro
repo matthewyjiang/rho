@@ -1,0 +1,10 @@
+---
+// Starlight ThemeProvider override: dark leads. A visitor with no stored
+// choice gets dark, whatever the system prefers. Inline so the first paint
+// already has the right theme.
+---
+
+<script is:inline>
+  document.documentElement.dataset.theme =
+    typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme') === 'light' ? 'light' : 'dark'
+</script>

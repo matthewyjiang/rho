@@ -1,0 +1,73 @@
+---
+// A site homepage: renders through StarlightPage (so it keeps the shared top
+// bar and working search) with the splash template (no sidebar), and lets
+// its content run full width. Put Hero, Section and the other landing pieces
+// in the slot.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+
+interface Props {
+  title: string
+  description: string
+}
+const { title, description } = Astro.props
+---
+
+<StarlightPage
+  frontmatter={{
+    title,
+    description,
+    template: 'splash',
+    pagefind: false,
+    editUrl: false,
+    lastUpdated: false,
+    prev: false,
+    next: false,
+    tableOfContents: false,
+  }}
+>
+  <div class="landing not-content"><slot /></div>
+</StarlightPage>
+
+<style>
+  /* Escape Starlight's content column. The empty title panel Starlight draws
+     above the content goes too (PageTitle.astro renders nothing in it). */
+  :global(body:has(.landing)) :global(.main-frame) {
+    padding-top: 0;
+  }
+  :global(body:has(.landing)) :global(main),
+  :global(body:has(.landing)) :global(.content-panel) {
+    padding: 0;
+  }
+  :global(body:has(.landing)) :global(.content-panel .sl-container) {
+    max-width: none;
+  }
+  :global(body:has(.landing)) :global(.content-panel:not(:has(.landing))) {
+    display: none;
+  }
+
+  .landing {
+    overflow-x: clip;
+    color: var(--fg-body);
+  }
+  /* Inline links and code in the page's copy. Zero specificity beyond the
+     element, so components that style their own links or code win. */
+  :global(:where(.landing) a) {
+    color: var(--fg);
+    text-decoration: underline;
+    text-decoration-color: var(--accent-line);
+    text-underline-offset: 0.22em;
+    text-decoration-thickness: 1px;
+  }
+  :global(:where(.landing) a:hover) {
+    text-decoration-color: var(--accent);
+  }
+  :global(:where(.landing) code) {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    padding: 0.1em 0.35em;
+    border-radius: 0.35rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--fg);
+  }
+</style>

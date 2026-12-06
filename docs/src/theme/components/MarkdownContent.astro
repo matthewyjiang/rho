@@ -1,6 +1,6 @@
 ---
 // Starlight's page body plus the Mermaid renderer. Pages mark diagrams as
-// <pre class="mermaid"> (see src/markdown/vitepress-compat.mjs).
+// <pre class="mermaid">; theme.css restyles the SVG from the theme tokens.
 import Default from '@astrojs/starlight/components/MarkdownContent.astro'
 ---
 
@@ -16,7 +16,13 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
     // Re-render from the saved source so diagrams follow the light/dark toggle.
     const render = async () => {
       const dark = document.documentElement.dataset.theme !== 'light'
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral' })
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: dark ? 'dark' : 'neutral',
+        // Measure labels with the page font so theme.css's restyle never clips them.
+        fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-sans'),
+      })
       for (const el of diagrams) {
         el.removeAttribute('data-processed')
         el.removeAttribute('data-rendered')
@@ -26,6 +32,8 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
       for (const el of diagrams) el.dataset.rendered = ''
     }
 
+    // Measure labels in Inter, not the fallback face.
+    await document.fonts.ready
     await render()
     new MutationObserver(render).observe(document.documentElement, {
       attributes: true,

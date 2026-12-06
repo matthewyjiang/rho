@@ -1,0 +1,57 @@
+---
+// The site's mark tile: a typeset glyph or an image, from the site config.
+import { site } from '../../site'
+import { siteHref } from '../config'
+
+interface Props {
+  size: 'sm' | 'lg'
+}
+const { mark } = site
+---
+
+{
+  'image' in mark ? (
+    <img class:list={['mark', 'mark--image', `mark--${Astro.props.size}`]} src={siteHref(mark.image)} alt="" />
+  ) : (
+    <span class:list={['mark', 'mark--glyph', `mark--${Astro.props.size}`]} aria-hidden="true">
+      <span>{mark.glyph}</span>
+    </span>
+  )
+}
+
+<style>
+  .mark {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+  .mark--sm {
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: calc(var(--r-tile) * 0.45);
+  }
+  .mark--lg {
+    width: 4.25rem;
+    height: 4.25rem;
+    border-radius: var(--r-tile);
+  }
+  .mark--glyph,
+  .mark--image.mark--lg {
+    box-shadow: var(--mark-shadow);
+  }
+  .mark--glyph {
+    background: var(--mark-bg);
+    color: var(--mark-fg);
+    font-weight: 650;
+    line-height: 1;
+  }
+  .mark--glyph span {
+    transform: translateY(-0.06em);
+  }
+  .mark--glyph.mark--sm {
+    font-size: 1.05rem;
+  }
+  .mark--glyph.mark--lg {
+    font-size: 2.6rem;
+  }
+</style>

@@ -1,0 +1,65 @@
+---
+// A real product capture in a frame. With `light`, the light-mode capture
+// swaps in. `hero` places it under the homepage hero, overlapping the glow,
+// and loads it at once.
+import { siteHref } from '../config'
+
+export interface Props {
+  dark: string
+  light?: string
+  alt: string
+  width: number
+  height: number
+  caption?: string
+  hero?: boolean
+}
+const { dark, light, alt, width, height, caption, hero } = Astro.props
+const loading = hero ? 'eager' : 'lazy'
+---
+
+<figure class:list={['shot', { 'shot--hero': hero }]}>
+  <div class="shot__frame">
+    {light && <img class="shot__img shot__img--light" src={siteHref(light)} {width} {height} {alt} {loading} />}
+    <img class:list={['shot__img', { 'shot__img--dark': light }]} src={siteHref(dark)} {width} {height} {alt} {loading} />
+  </div>
+  {caption && <figcaption class="shot__cap">{caption}</figcaption>}
+</figure>
+
+<style>
+  .shot {
+    margin: 0;
+  }
+  .shot__frame {
+    overflow: hidden;
+    border-radius: var(--r-panel);
+    border: 1px solid var(--shot-line);
+    background: var(--shot-bg);
+    box-shadow: var(--shot-shadow);
+  }
+  .shot__img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .shot__img--light {
+    display: none;
+  }
+  :global(:root[data-theme='light']) .shot__img--light {
+    display: block;
+  }
+  :global(:root[data-theme='light']) .shot__img--dark {
+    display: none;
+  }
+  .shot__cap {
+    margin-top: 0.9rem;
+    font-size: 0.8rem;
+    color: var(--fg-3);
+    text-align: center;
+  }
+  .shot--hero {
+    position: relative;
+    max-width: 68rem;
+    margin: -5rem auto 0;
+    padding: 0 1.25rem;
+  }
+</style>

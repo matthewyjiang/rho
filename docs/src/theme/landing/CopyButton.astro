@@ -1,0 +1,50 @@
+---
+// Icon button that copies `text` to the clipboard.
+interface Props {
+  text: string
+}
+---
+
+<button class="copy" type="button" aria-label="Copy command" data-copy={Astro.props.text}>
+  <svg viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"></path></g></svg>
+</button>
+
+<style>
+  .copy {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.9rem;
+    height: 1.9rem;
+    border: 0;
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: var(--fg-3);
+    cursor: pointer;
+  }
+  .copy:hover {
+    background: var(--surface);
+    color: var(--fg);
+  }
+  .copy[data-copied] {
+    color: var(--accent-text);
+  }
+  .copy svg {
+    width: 0.95rem;
+    height: 0.95rem;
+  }
+</style>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '')
+      } catch {
+        return // No clipboard access (insecure context or denied): leave the text selectable.
+      }
+      button.dataset.copied = ''
+      setTimeout(() => delete button.dataset.copied, 1400)
+    })
+  }
+</script>

@@ -5,6 +5,7 @@ import { defineConfig } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import { unified } from '@astrojs/markdown-remark'
 import { sidebar } from './src/nav.ts'
+import { site } from './src/site.ts'
 import {
   remarkHeadingIds,
   remarkIncludes,
@@ -86,29 +87,47 @@ export default defineConfig({
       ],
     }),
   },
-  // Lets src/routeData.ts find page files for their git dates.
+  // Lets src/routeData.ts find page files for their git dates and the
+  // homepage read crates/rho/Cargo.toml.
   vite: { define: { 'import.meta.env.RHO_DOCS_DIR': JSON.stringify(docsDir) } },
   integrations: [
     installScriptsIntegration(),
     indexPagesIntegration(),
     starlight({
-      title: 'Rho',
-      description: 'A fast Rust agent harness with a small footprint and opinionated defaults.',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/matthewyjiang/rho' }],
-      editLink: { baseUrl: 'https://github.com/matthewyjiang/rho/edit/main/docs/' },
+      title: site.title,
+      description: site.description,
+      // The top bar draws its own GitHub link; this one shows in the mobile menu.
+      social: [{ icon: 'github', label: 'GitHub', href: site.repo }],
+      editLink: { baseUrl: `${site.repo}/edit/main/docs/` },
       lastUpdated: true,
-      // Keep a leading `# file` comment in the code, as VitePress did.
-      expressiveCode: { frames: { extractFileNameFromCode: false } },
+      expressiveCode: {
+        // Keep a leading `# file` comment in the code, as VitePress did.
+        frames: { extractFileNameFromCode: false },
+        themes: ['github-dark-default', 'github-light-default'],
+        styleOverrides: {
+          borderRadius: 'var(--r-panel)',
+          codeFontFamily: 'var(--font-mono)',
+          uiFontFamily: 'var(--font-sans)',
+        },
+      },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       // Pages live in docs/ itself, not src/content/docs, so Starlight's
       // asides and heading links must be told to process them.
       markdown: { processedDirs: ['.'] },
       sidebar,
       routeMiddleware: './src/routeData.ts',
-      customCss: ['./src/theme/fonts.css', './src/theme/theme.css'],
+      // The shared theme (docs/src/theme/, see DESIGN.md).
+      customCss: [
+        './src/theme/fonts.css',
+        './src/theme/tokens.css',
+        './src/theme/theme.css',
+      ],
       components: {
+        Header: './src/theme/components/Header.astro',
         MarkdownContent: './src/theme/components/MarkdownContent.astro',
-        SocialIcons: './src/theme/components/SocialIcons.astro',
+        PageTitle: './src/theme/components/PageTitle.astro',
+        ThemeProvider: './src/theme/components/ThemeProvider.astro',
+        ThemeSelect: './src/theme/components/ThemeToggle.astro',
       },
     }),
   ],

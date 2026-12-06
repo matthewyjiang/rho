@@ -1,0 +1,44 @@
+---
+// One shell command on a single line with a copy button.
+import CopyButton from './CopyButton.astro'
+
+interface Props {
+  cmd: string
+}
+---
+
+<div class="cmd">
+  <span class="cmd__prompt" aria-hidden="true">$</span>
+  <code class="cmd__text">{Astro.props.cmd}</code>
+  <CopyButton text={Astro.props.cmd} />
+</div>
+
+<style>
+  .cmd {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    max-width: 100%;
+    padding: 0.4rem 0.4rem 0.4rem 1rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--cmd-bg);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--fg);
+  }
+  .cmd__prompt {
+    color: var(--accent-text);
+    user-select: none;
+  }
+  .cmd__text {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+</style>

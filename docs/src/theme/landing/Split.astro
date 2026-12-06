@@ -1,0 +1,40 @@
+---
+// Text (the slot) beside a product capture. `flip` puts the capture first on
+// wide screens.
+import Shot, { type Props as ShotProps } from './Shot.astro'
+
+interface Props {
+  shot: Omit<ShotProps, 'hero' | 'caption'>
+  flip?: boolean
+}
+const { shot, flip } = Astro.props
+---
+
+<div class:list={['split', { 'split--flip': flip }]}>
+  <div class="split__text"><slot /></div>
+  <Shot {...shot} />
+</div>
+
+<style>
+  .split {
+    display: grid;
+    gap: 2rem;
+    align-items: center;
+  }
+  @media (min-width: 56rem) {
+    .split {
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
+      gap: 3.5rem;
+    }
+    .split--flip {
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr);
+    }
+    .split--flip .split__text {
+      order: 2;
+    }
+  }
+  .split__text {
+    font-size: 1.02rem;
+    color: var(--fg-2);
+  }
+</style>

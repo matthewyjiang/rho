@@ -1,0 +1,21 @@
+---
+// A grid of short claims; each child is a <Point>.
+---
+
+<ul class="points"><slot /></ul>
+
+<style>
+  .points {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2.25rem 3rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (min-width: 44rem) {
+    .points {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

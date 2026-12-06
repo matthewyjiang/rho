@@ -1,0 +1,163 @@
+---
+// Starlight Header override: one frosted top bar for the homepage and every
+// doc page. Brand, section links, Starlight's search, theme toggle, GitHub and
+// the primary pill, all from the site config.
+//
+// Wide screens show one row. Below 50rem the section links drop to a second
+// row so every one stays reachable; tokens.css raises --sl-nav-height to match.
+import config from 'virtual:starlight/user-config'
+import Search from 'virtual:starlight/components/Search'
+import ThemeToggle from './ThemeToggle.astro'
+import Mark from './Mark.astro'
+import GitHubIcon from './GitHubIcon.astro'
+import { site } from '../../site'
+import { base, currentNavItem, siteHref } from '../config'
+
+const route = Astro.locals.starlightRoute
+const isLanding = route.entry.data.template === 'splash'
+const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
+// Same rule as Starlight 0.43's components/Header.astro (Pagefind on, or a
+// site-provided Search); recheck on Starlight upgrades.
+const shouldRenderSearch =
+  config.pagefind || config.components.Search !== '@astrojs/starlight/components/Search.astro'
+---
+
+<div class="tb">
+  <a class="tb__brand" href={base}>
+    <Mark size="sm" />
+    <span>{site.title}</span>
+  </a>
+  <nav class="tb__nav" aria-label="Sections">
+    {
+      site.nav.map((item) => (
+        <a
+          href={siteHref(item.href)}
+          class="tb__link"
+          aria-current={item === current ? 'true' : undefined}
+        >
+          {item.label}
+          {item.external && (
+            <svg class="tb__ext" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          )}
+        </a>
+      ))
+    }
+  </nav>
+  <div class="tb__tools">
+    {shouldRenderSearch && <Search />}
+    <ThemeToggle />
+    <a class="tb__icon" href={site.repo} aria-label="GitHub">
+      <GitHubIcon />
+    </a>
+  </div>
+  <a class="pill pill--primary pill--sm tb__cta" href={siteHref(site.cta.href)}>{site.cta.label}</a>
+</div>
+
+<style>
+  .tb {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    grid-template-areas: 'brand nav tools cta';
+    align-items: center;
+    column-gap: 1.5rem;
+    height: 100%;
+  }
+  .tb__brand {
+    grid-area: brand;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--fg);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.975rem;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .tb__nav {
+    grid-area: nav;
+    display: flex;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+  .tb__link {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.375rem 0.625rem;
+    border-radius: var(--r-pill);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--tb-link);
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .tb__link:hover {
+    color: var(--fg);
+    background: var(--tb-hover);
+  }
+  .tb__link[aria-current] {
+    color: var(--fg);
+    background: var(--tb-active);
+  }
+  .tb__ext {
+    width: 0.7rem;
+    height: 0.7rem;
+    opacity: 0.6;
+  }
+  .tb__tools {
+    grid-area: tools;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .tb__icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--r-pill);
+    color: var(--tb-link);
+  }
+  .tb__icon:hover {
+    color: var(--fg);
+    background: var(--tb-hover);
+  }
+  .tb__icon :global(svg) {
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+  .tb__cta {
+    grid-area: cta;
+  }
+
+  @media (max-width: 49.99rem) {
+    .tb {
+      grid-template-columns: 1fr auto auto;
+      grid-template-rows: var(--tb-row) 1fr;
+      grid-template-areas:
+        'brand tools cta'
+        'nav nav nav';
+      column-gap: 0.5rem;
+    }
+    /* Leave room for Starlight's fixed sidebar menu button on doc pages. */
+    :global([data-has-sidebar]) .tb__cta {
+      margin-inline-end: calc(var(--sl-menu-button-size) + 0.5rem);
+    }
+    .tb__nav {
+      align-self: stretch;
+      align-items: center;
+      margin-inline: calc(-1 * var(--sl-nav-pad-x));
+      padding-inline: calc(var(--sl-nav-pad-x) - 0.625rem);
+      overflow-x: auto;
+      scrollbar-width: none;
+      border-top: 1px solid var(--tb-line);
+    }
+  }
+</style>

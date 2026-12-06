@@ -1,9 +1,3 @@
-/* Self-hosted faces via fontsource (OFL). */
-@import '@fontsource/public-sans/400.css';
-@import '@fontsource/public-sans/500.css';
-@import '@fontsource/public-sans/600.css';
-@import '@fontsource/public-sans/700.css';
-@import '@fontsource/source-code-pro/400.css';
-@import '@fontsource/source-code-pro/500.css';
-@import '@fontsource/source-code-pro/600.css';
-@import '@fontsource/source-code-pro/700.css';
+/* Self-hosted variable faces via fontsource (OFL): Inter for text, JetBrains Mono for code. */
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';

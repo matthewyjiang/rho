@@ -1,0 +1,152 @@
+/*
+ * Aurora tokens: the palette, radii and type scale for both modes, then the
+ * map onto Starlight's variables. Dark is the :root default; light overrides.
+ * Shared by every site that copies docs/src/theme/; nothing here names a site.
+ */
+:root {
+  --bg: #0c0b0f;
+  --bg-raised: #17161c;
+  --fg: #f5f3f0;
+  --fg-body: #d9d6d2;
+  --fg-2: #aaa6a1;
+  --fg-3: #8a8681;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --surface: rgba(255, 255, 255, 0.05);
+  --surface-2: rgba(255, 255, 255, 0.03);
+  --code-bg: rgba(255, 255, 255, 0.035);
+  --cmd-bg: rgba(255, 255, 255, 0.05);
+  --search-bg: rgba(255, 255, 255, 0.04);
+  --pill-ghost-bg: rgba(255, 255, 255, 0.04);
+
+  --accent: #ff6b5e;
+  --accent-hover: #ff8579;
+  --accent-ink: #1f0906;
+  --accent-text: #ff9086;
+  --accent-soft: rgba(255, 107, 94, 0.16);
+  --accent-line: rgba(255, 107, 94, 0.5);
+
+  --glow-a: var(--accent);
+  --glow-b: #6d5dfc;
+  --glow-c: #ffb36b;
+  --glow-alpha: 0.55;
+
+  --tb-bg: rgba(12, 11, 15, 0.55);
+  --tb-line: rgba(255, 255, 255, 0.06);
+  --tb-link: #b9b5b0;
+  --tb-hover: rgba(255, 255, 255, 0.06);
+  --tb-active: rgba(255, 255, 255, 0.08);
+
+  --mark-bg: #f5f3f0;
+  --mark-fg: #0c0b0f;
+  --mark-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.6);
+
+  --shot-bg: #0d1117;
+  --shot-line: rgba(255, 255, 255, 0.09);
+  --shot-shadow: 0 40px 100px -30px rgba(0, 0, 0, 0.85);
+
+  --side-active-bg: rgba(255, 255, 255, 0.07);
+  --side-active-fg: var(--fg);
+
+  --r-pill: 999px;
+  --r-panel: 14px;
+  --r-tile: 18px;
+
+  --hero-size: clamp(4.75rem, 14vw, 9.5rem);
+  --hero-weight: 640;
+  --hero-track: -0.04em;
+}
+:root[data-theme='light'] {
+  --bg: #faf8f5;
+  --bg-raised: #ffffff;
+  --fg: #16141a;
+  --fg-body: #2e2b33;
+  --fg-2: #5a5660;
+  --fg-3: #6d6973;
+  --line: rgba(22, 20, 30, 0.09);
+  --line-strong: rgba(22, 20, 30, 0.17);
+  --surface: rgba(22, 20, 30, 0.045);
+  --surface-2: rgba(22, 20, 30, 0.025);
+  --code-bg: rgba(255, 255, 255, 0.7);
+  --cmd-bg: rgba(255, 255, 255, 0.65);
+  --search-bg: rgba(255, 255, 255, 0.55);
+  --pill-ghost-bg: rgba(255, 255, 255, 0.55);
+
+  --accent: #e5463a;
+  --accent-hover: #cf3a2f;
+  --accent-ink: #ffffff;
+  --accent-text: #c3362b;
+  --accent-soft: rgba(229, 70, 58, 0.12);
+  --accent-line: rgba(229, 70, 58, 0.45);
+
+  --glow-b: #8c80ff;
+  --glow-c: #ffc38a;
+  --glow-alpha: 0.32;
+
+  --tb-bg: rgba(250, 248, 245, 0.62);
+  --tb-line: rgba(22, 20, 30, 0.07);
+  --tb-link: #4d4953;
+  --tb-hover: rgba(22, 20, 30, 0.05);
+  --tb-active: rgba(22, 20, 30, 0.07);
+
+  --mark-bg: #16141a;
+  --mark-fg: #faf8f5;
+  --mark-shadow: 0 10px 30px -10px rgba(22, 20, 30, 0.35);
+
+  --shot-bg: #ffffff;
+  --shot-line: rgba(22, 20, 30, 0.1);
+  --shot-shadow: 0 40px 90px -36px rgba(40, 30, 60, 0.35);
+
+  --side-active-bg: rgba(22, 20, 30, 0.06);
+}
+
+
+/* ---------- Tokens -> Starlight ---------- */
+:root,
+:root[data-theme='light'] {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+
+  --sl-color-white: var(--fg);
+  --sl-color-gray-1: var(--fg);
+  --sl-color-gray-2: var(--fg-body);
+  --sl-color-gray-3: var(--fg-2);
+  --sl-color-gray-4: var(--fg-3);
+  --sl-color-gray-5: var(--line-strong);
+  --sl-color-gray-6: var(--surface);
+  --sl-color-gray-7: var(--surface-2);
+  --sl-color-black: var(--bg);
+  --sl-color-bg: var(--bg);
+  --sl-color-text: var(--fg-body);
+  --sl-color-bg-nav: var(--tb-bg);
+  --sl-color-bg-sidebar: transparent;
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline-shade: var(--line);
+  --sl-color-accent: var(--accent);
+  --sl-color-accent-high: var(--accent-text);
+  --sl-color-accent-low: var(--accent-soft);
+  --sl-color-text-accent: var(--accent-text);
+  --sl-color-bg-inline-code: var(--surface);
+  /* Top bar: one row on wide screens, two below 50rem (see Header.astro). */
+  --tb-row: 3.5rem;
+  --sl-nav-height: 3.75rem;
+  --sl-text-h1: clamp(2rem, 3.4vw, 2.6rem);
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.2rem;
+  --sl-line-height: 1.7;
+  --sl-content-width: 46rem;
+  --sl-sidebar-width: 17.5rem;
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+@media (max-width: 49.99rem) {
+  :root,
+  :root[data-theme='light'] {
+    --sl-nav-height: calc(var(--tb-row) + 2.75rem);
+  }
+}
