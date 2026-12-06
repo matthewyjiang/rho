@@ -194,6 +194,8 @@ accent. Glow colours exist only to light the hero.
   page and dialogs.
 - **Text** in four steps: `fg` for headings and current items, `fg-body` for
   reading copy, `fg-2` for secondary text and nav, `fg-3` for labels and meta.
+  On the hero's glow, secondary text and meta step up to `fg-body` (see
+  Typography).
 - **Lines and surfaces** are white (dark) or ink (light) at low alpha, so they
   sit on the glow without muddy boxes.
 - **Proof plate** (`#0d1117` / `#ffffff`): the frame behind the terminal
@@ -223,11 +225,14 @@ and kbd keys.
 - **Doc H1** (680, up to 2.6rem, -0.035em), **H2** (640, 1.5rem, -0.02em),
   **H3** (1.2rem).
 - **Body** (400, 1rem, line-height 1.7, 46rem column).
-- **Pitch** (up to 1.15rem, `fg-2`, max 34rem, balanced wrap).
+- **Pitch** (up to 1.15rem, `fg-body`, max 34rem, balanced wrap).
 - **Label** (600, 0.75rem, `fg-3`, sentence case): sidebar groups, "On this
   page", footer column heads.
-- **Meta** (0.8rem, `fg-3`, dot separators; the version leads in 600 with
-  tabular numbers).
+- **Meta** (0.8rem, `fg-body`, dot separators; the version leads in 600 `fg`
+  with tabular numbers).
+
+Hero text sits on full glow, where `fg-2` drops to about 3:1, so the hero
+raises its secondary text one step to `fg-body`.
 
 ### Named Rules
 **The Mono Is For Code Rule.** Monospace marks things you type or read from a
@@ -264,8 +269,10 @@ Depth comes from light and translucency, not stacked shadows.
   install command, install tabs and the toggle.
 - **Panels** (14px) for code blocks, tables, Mermaid diagrams, captures,
   pagination links and the search dialog.
-- **Tiles** (18px; about 8px at top-bar size) for the site mark.
-- **Chips** (0.35rem) for inline code.
+- **Tiles** (18px; about 8px at top-bar size) for the site mark. An image
+  mark at top-bar size gets a hairline ring so a pale tile keeps its edge.
+- **Chips** (0.35rem) for inline code and `<kbd>` keys (keys add a 2px
+  bottom edge).
 - Borders are 1px hairlines at low alpha.
 
 ## Components
@@ -293,7 +300,9 @@ own pages.
 ### Hero (`landing/Hero.astro`)
 Optional notice pill (accent tag plus a short line), mark tile, wordmark,
 pitch, pill actions, meta line, then the copyable install command (mono, `$`
-prompt in accent, copy button). The glow blobs drift over 26 seconds and stop
+prompt in accent, copy button). A command too long for the pill fades at the
+edge it scrolls toward. Copy buttons show a check for a moment and announce
+"Copied" to screen readers. The glow blobs drift over 26 seconds and stop
 under `prefers-reduced-motion`.
 
 ### Captures (`landing/Shot.astro`, `landing/Split.astro`)
@@ -314,7 +323,10 @@ accent underline that strengthens on hover. Tables sit in a 14px panel with a
 filled header row. Code blocks use Expressive Code with GitHub dark/light
 themes on the theme's code background. Mermaid diagrams render in the browser
 (`MarkdownContent.astro`), re-render on toggle, and `theme.css` repaints
-nodes, labels and edges from the tokens so both modes match.
+nodes, labels and edges from the tokens so both modes match. A diagram
+shrinks to fit down to 70% of its size, then its panel scrolls sideways, so
+labels stay readable on phones. The diagram source stays out of search
+excerpts (`data-pagefind-ignore`, set by the site's markdown plugin).
 
 ## Do's and Don'ts
 

@@ -29,7 +29,14 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
         el.textContent = el.dataset.source ?? ''
       }
       await mermaid.run({ nodes: diagrams })
-      for (const el of diagrams) el.dataset.rendered = ''
+      for (const el of diagrams) {
+        // Shrink to fit no further than 70% (16px labels stay about 11px); past
+        // that the panel scrolls sideways.
+        const svg = el.querySelector('svg')
+        const width = svg?.viewBox.baseVal?.width
+        if (svg && width) svg.style.minWidth = `${Math.round(width * 0.7)}px`
+        el.dataset.rendered = ''
+      }
     }
 
     // Measure labels in Inter, not the fallback face.

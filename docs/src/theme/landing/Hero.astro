@@ -159,7 +159,9 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     max-width: 34rem;
     font-size: clamp(1.02rem, 1.6vw, 1.15rem);
     line-height: 1.55;
-    color: var(--fg-2);
+    /* Hero text sits on full glow, where fg-2 measured 3.07:1, so secondary
+       text here (pitch, meta, notice) uses fg-body (5.14:1 at worst). */
+    color: var(--fg-body);
     text-wrap: balance;
   }
   .hero__actions {
@@ -176,7 +178,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     gap: 0.35rem 0;
     margin: 1.75rem 0 0;
     font-size: 0.8rem;
-    color: var(--fg-3);
+    color: var(--fg-body);
   }
   .hero__meta span + span::before {
     content: '';
@@ -198,7 +200,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     }
   }
   .hero__meta-lead {
-    color: var(--fg-2);
+    color: var(--fg);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -219,7 +221,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     border: 1px solid var(--line);
     background: var(--pill-ghost-bg);
     font-size: 0.8rem;
-    color: var(--fg-2);
+    color: var(--fg-body);
     text-decoration: none;
   }
   .notice:hover {
@@ -229,7 +231,8 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
   .notice__tag {
     padding: 0.12rem 0.55rem;
     border-radius: var(--r-pill);
-    background: var(--accent-soft);
+    /* Opaque, unlike --accent-soft: accent text stays above 4.5:1 in both modes. */
+    background: color-mix(in srgb, var(--accent) 8%, var(--bg));
     color: var(--accent-text);
     font-weight: 600;
   }

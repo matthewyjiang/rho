@@ -84,7 +84,8 @@ export function remarkMermaid() {
         type: 'mermaid',
         data: {
           hName: 'pre',
-          hProperties: { className: ['mermaid'] },
+          // Keep diagram source out of search excerpts.
+          hProperties: { className: ['mermaid'], dataPagefindIgnore: true },
           hChildren: [{ type: 'text', value: node.value }],
         },
       }

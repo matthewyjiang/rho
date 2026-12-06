@@ -147,6 +147,11 @@ site-search dialog {
   border: 1px solid var(--line-strong);
   background: var(--bg-raised);
 }
+/* Pagefind already colours the input's border on focus; lay the ring on it
+   instead of drawing a second one outside. */
+site-search dialog input:focus-visible {
+  outline-offset: -1px;
+}
 
 /* ---------- Doc pages ---------- */
 /* Solid behind the mobile menu; clear on wide screens so the glow shows. */
@@ -220,6 +225,19 @@ h1#_top:not(.hero__title) {
   color: var(--fg);
   font-size: 0.86em;
 }
+/* Keycaps: a chip like inline code, with a stronger border, a 2px bottom
+   edge and no wrapping. Inline, so they never stretch the line box. */
+.sl-markdown-content kbd:not(:where(.not-content *, kbd kbd)) {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 0.35rem;
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  white-space: nowrap;
+}
 .sl-markdown-content table {
   display: table;
   width: 100%;
@@ -246,7 +264,6 @@ h1#_top:not(.hero__title) {
 .sl-markdown-content pre.mermaid {
   overflow-x: auto;
   display: flex;
-  justify-content: center;
   padding: 1.5rem;
   border-radius: var(--r-panel);
   border: 1px solid var(--line);
@@ -293,6 +310,9 @@ mobile-starlight-toc nav {
 .sl-markdown-content .mermaid svg {
   max-width: 100%;
   height: auto;
+  /* Centres the diagram, and unlike justify-content: center keeps the left
+     edge reachable when a wide one scrolls. */
+  margin-inline: auto;
 }
 /* Hide the diagram source until MarkdownContent.astro swaps in the SVG. */
 .sl-markdown-content pre.mermaid:not([data-rendered]) {

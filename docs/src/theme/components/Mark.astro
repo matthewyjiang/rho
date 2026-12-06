@@ -38,6 +38,10 @@ const { mark } = site
   .mark--image.mark--lg {
     box-shadow: var(--mark-shadow);
   }
+  /* A pale image tile at top-bar size needs an edge to stand off the ground. */
+  .mark--image.mark--sm {
+    box-shadow: 0 0 0 1px var(--line-strong);
+  }
   /* The box, not the SVG's own rect, sets the tile's shape at every root
      font size: it fills and clips to the CSS radius. */
   .mark--svg {
