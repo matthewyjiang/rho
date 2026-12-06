@@ -12,6 +12,7 @@ import {
   remarkMermaid,
   remarkSiteLinks,
 } from './src/markdown/vitepress-compat.mjs'
+import { rehypeTableScroll } from './src/theme/table-scroll.mjs'
 
 const docsDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(docsDir, '..')
@@ -85,6 +86,7 @@ export default defineConfig({
         remarkMermaid,
         [remarkSiteLinks, { base, contentDir: docsDir }],
       ],
+      rehypePlugins: [rehypeTableScroll],
     }),
   },
   // Lets src/routeData.ts find page files for their git dates and the
