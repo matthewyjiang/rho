@@ -36,17 +36,31 @@ use tokio_tungstenite::{
     },
 };
 
-use super::{
-    accept_until, BoxFuture, DaemonConnector, PairResponse, RedeemRefused, ServerState, TokenLoader,
-};
+use rho_protocol::PairResponse;
+use rho_providers::credentials::MemoryCredentialStore;
+use tempfile::TempDir;
+
+use super::{accept_until, BoxFuture, DaemonConnector, ServerState, TokenLoader};
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, PairingCodeSet},
-        redeem::pair_device,
-        tokens::DaemonTokenSet,
+        test_store::CodesStore,
+        tokens::{unix_now, DaemonTokenSet},
     },
     http_guard::{AllowedHost, AllowedOrigin},
+    mcp_server::token_store::Accounts,
 };
+
+/// Accounts in a credential store of the test's own, with their lock files
+/// in a directory the returned `TempDir` holds.
+fn test_accounts() -> (Accounts, TempDir) {
+    let locks = TempDir::new().unwrap();
+    let accounts = Accounts::at(
+        Arc::new(MemoryCredentialStore::default()),
+        locks.path().to_owned(),
+    );
+    (accounts, locks)
+}
 
 fn test_options() -> SessionOptions {
     let model = ModelRef {
@@ -215,23 +229,20 @@ impl DaemonConnector for InMemoryConnector {
     }
 }
 
-/// Hands out the shared set, and says it changed whenever a test notifies
-/// `changes`, as the production loader says every few seconds. It redeems
-/// the pairing codes in `codes` at the time the clock reads, as the
-/// production loader does those in the credential store, and counts the
-/// times it records a token seen in `seen_writes`.
+/// Reads the tokens in `accounts`, the store `POST /pair` redeems into,
+/// and says they changed whenever a test notifies `changes`, as the
+/// production loader says every few seconds. It counts the times it
+/// records a token seen in `seen_writes`.
 struct SharedTokenLoader {
-    tokens: Arc<Mutex<DaemonTokenSet>>,
-    codes: Arc<Mutex<PairingCodeSet>>,
+    accounts: Accounts,
     changes: Arc<Notify>,
     seen_writes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SharedTokenLoader {
-    fn new(tokens: Arc<Mutex<DaemonTokenSet>>) -> Self {
+    fn new(accounts: Accounts) -> Self {
         Self {
-            tokens,
-            codes: Arc::default(),
+            accounts,
             changes: Arc::default(),
             seen_writes: Arc::default(),
         }
@@ -240,8 +251,8 @@ impl SharedTokenLoader {
 
 impl TokenLoader for SharedTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
-        let snapshot = self.tokens.lock().unwrap().clone();
-        Box::pin(async move { Ok(snapshot) })
+        let loaded = self.accounts.load();
+        Box::pin(async move { loaded })
     }
 
     fn changed(&self) -> BoxFuture<()> {
@@ -249,68 +260,53 @@ impl TokenLoader for SharedTokenLoader {
         Box::pin(async move { changes.notified().await })
     }
 
-    fn redeem(
-        &self,
-        code: String,
-        device_name: String,
-        platform: Option<String>,
-    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
-        let taken = self.codes.lock().unwrap().take(&code, unix_now());
-        let paired = taken.map_err(RedeemRefused::Code).and_then(|name| {
-            pair_device(
-                &mut self.tokens.lock().unwrap(),
-                name,
-                &device_name,
-                platform,
-            )
-            .map_err(RedeemRefused::Failed)
-        });
-        Box::pin(async move { paired })
-    }
-
     fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>> {
-        self.tokens.lock().unwrap().mark_seen(presented, unix_now());
+        let marked = self
+            .accounts
+            .update(|tokens: &mut DaemonTokenSet| Ok(tokens.mark_seen(presented, unix_now())))
+            .map(drop);
         self.seen_writes.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
+        Box::pin(async move { marked })
     }
-}
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
 }
 
 struct TestHarness {
     addr: SocketAddr,
     secret: String,
     daemon: Arc<FakeDaemon>,
-    tokens: Arc<Mutex<DaemonTokenSet>>,
-    /// The pairing codes `POST /pair` redeems.
-    codes: Arc<Mutex<PairingCodeSet>>,
+    /// The store the server reads tokens from and `POST /pair` redeems in.
+    accounts: Accounts,
+    _locks: TempDir,
     /// Tells the server's open WebSockets the token set changed.
     token_changes: Arc<Notify>,
+    state: Arc<ServerState<InMemoryConnector, SharedTokenLoader>>,
     shutdown: oneshot::Sender<()>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 impl TestHarness {
     async fn start() -> Self {
+        let (accounts, locks) = test_accounts();
+        Self::start_in(accounts, locks).await
+    }
+
+    /// A harness whose tokens and codes are kept in `accounts`.
+    async fn start_in(accounts: Accounts, locks: TempDir) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let mut set = DaemonTokenSet::default();
-        let secret = set.rotate("test-client").unwrap().secret().to_owned();
-        let tokens = Arc::new(Mutex::new(set));
+        let secret = accounts
+            .update(|tokens: &mut DaemonTokenSet| tokens.rotate("test-client"))
+            .unwrap()
+            .secret()
+            .to_owned();
         let daemon = Arc::new(FakeDaemon::new());
         let (shutdown, stopped) = oneshot::channel::<()>();
         let host_env = ClientEnvironment::from_iter([
             ("PATH".to_owned(), "/host/bin".to_owned()),
             ("HOST_ONLY".to_owned(), "yes".to_owned()),
         ]);
-        let loader = SharedTokenLoader::new(Arc::clone(&tokens));
+        let loader = SharedTokenLoader::new(accounts.clone());
         let token_changes = Arc::clone(&loader.changes);
-        let codes = Arc::clone(&loader.codes);
         let state = ServerState::new(
             ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
                 .into_iter()
@@ -322,20 +318,25 @@ impl TestHarness {
                 service: Arc::clone(&daemon),
             },
             loader,
+            accounts.clone(),
         );
-        let server = tokio::spawn(async move {
-            accept_until(&listener, &state, async {
-                let _ = stopped.await;
-            })
-            .await
+        let server = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move {
+                accept_until(&listener, &state, async {
+                    let _ = stopped.await;
+                })
+                .await
+            }
         });
         Self {
             addr,
             secret,
             daemon,
-            tokens,
-            codes,
+            accounts,
+            _locks: locks,
             token_changes,
+            state,
             shutdown,
             server,
         }
@@ -344,6 +345,13 @@ impl TestHarness {
     async fn stop(self) {
         let _ = self.shutdown.send(());
         self.server.await.unwrap().unwrap();
+    }
+
+    /// Changes the token set the server reads, as `rho daemon token` does.
+    fn tokens<T>(&self, change: impl FnOnce(&mut DaemonTokenSet) -> T) -> T {
+        self.accounts
+            .update(|tokens: &mut DaemonTokenSet| Ok(change(tokens)))
+            .unwrap()
     }
 }
 
@@ -512,7 +520,7 @@ async fn http_guards_enforce_auth_host_origin_and_upgrade_rules() {
     assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
 
     // Revoking the token immediately rejects the next WebSocket upgrade.
-    harness.tokens.lock().unwrap().revoke("test-client");
+    harness.tokens(|tokens| tokens.revoke("test-client"));
     let mut request = format!("ws://{}/ws", harness.addr)
         .into_client_request()
         .unwrap();
@@ -626,13 +634,12 @@ async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions) {
 #[tokio::test]
 async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
     let harness = TestHarness::start().await;
-    let (rotated_secret, kept_secret) = {
-        let mut tokens = harness.tokens.lock().unwrap();
+    let (rotated_secret, kept_secret) = harness.tokens(|tokens| {
         (
             tokens.rotate("rotated").unwrap().secret().to_owned(),
             tokens.rotate("kept").unwrap().secret().to_owned(),
         )
-    };
+    });
     let plain = HandshakeOptions::default;
     let (revoked, _notifications, revoked_closed) =
         connect_client(authorized_request(harness.addr, &harness.secret), plain()).await;
@@ -648,11 +655,10 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
             .unwrap();
     }
 
-    {
-        let mut tokens = harness.tokens.lock().unwrap();
+    harness.tokens(|tokens| {
         assert!(tokens.revoke("test-client"));
         tokens.rotate("rotated").unwrap();
-    }
+    });
     harness.token_changes.notify_waiters();
 
     for closed in [revoked_closed, rotated_closed] {
@@ -690,15 +696,6 @@ impl TokenLoader for CheckedOnceLoader {
         Box::pin(std::future::pending())
     }
 
-    fn redeem(
-        &self,
-        _: String,
-        _: String,
-        _: Option<String>,
-    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
-        Box::pin(async { Err(RedeemRefused::Failed(anyhow::anyhow!("no codes here"))) })
-    }
-
     fn seen(&self, _: &str) -> BoxFuture<anyhow::Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -727,6 +724,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
             CloseCode::Error,
         ),
     ];
+    let (accounts, _locks) = test_accounts();
     for (case, after, expected) in cases {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -742,6 +740,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
                 after,
                 admitted: AtomicBool::new(false),
             },
+            accounts.clone(),
         );
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(async move {
@@ -811,8 +810,12 @@ async fn binary_websocket_frames_are_refused_with_unsupported() {
 async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut set = DaemonTokenSet::default();
-    let secret = set.rotate("upgrade-test").unwrap().secret().to_owned();
+    let (accounts, _locks) = test_accounts();
+    let secret = accounts
+        .update(|tokens: &mut DaemonTokenSet| tokens.rotate("upgrade-test"))
+        .unwrap()
+        .secret()
+        .to_owned();
     let daemon = Arc::new(FakeDaemon::new());
     let (entered_tx, entered) = oneshot::channel();
     let (release, release_rx) = oneshot::channel();
@@ -825,7 +828,8 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         Vec::new(),
         ClientEnvironment::default(),
         InMemoryConnector { service: daemon },
-        SharedTokenLoader::new(Arc::new(Mutex::new(set))),
+        SharedTokenLoader::new(accounts.clone()),
+        accounts,
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();
     let server = tokio::spawn({
@@ -899,10 +903,8 @@ async fn post_pair(
 /// `name` says.
 fn mint(harness: &TestHarness, name: DeviceName, now: u64) -> String {
     harness
-        .codes
-        .lock()
-        .unwrap()
-        .mint(name, now)
+        .accounts
+        .update(|codes: &mut PairingCodeSet| codes.mint(name, now))
         .unwrap()
         .code
         .secret()
@@ -960,12 +962,7 @@ async fn a_device_redeems_a_code_once_for_a_token_that_opens_the_websocket() {
     assert_eq!(status, StatusCode::OK);
     let second_phone: PairResponse = serde_json::from_str(&body).unwrap();
     assert_eq!(second_phone.name, "Matthews-iPhone-2");
-    assert!(harness
-        .tokens
-        .lock()
-        .unwrap()
-        .authenticate(&paired.token)
-        .is_some());
+    assert!(harness.tokens(|tokens| tokens.authenticate(&paired.token).is_some()));
     harness.stop().await;
 }
 
@@ -1008,7 +1005,7 @@ async fn a_chosen_name_replaces_its_old_device_once_redeemed() {
         old_closed.await.unwrap().close.map(|frame| frame.code),
         Some(CloseCode::Policy)
     );
-    assert_eq!(harness.tokens.lock().unwrap().tokens.len(), 1);
+    assert_eq!(harness.tokens(|tokens| tokens.tokens.len()), 1);
     harness.stop().await;
 }
 
@@ -1068,15 +1065,13 @@ async fn a_request_that_is_not_a_pairing_is_refused() {
 // Owner: daemon_http::server token re-check.
 #[tokio::test(start_paused = true)]
 async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
-    let tokens = Arc::new(Mutex::new(DaemonTokenSet::default()));
-    let secret = tokens
-        .lock()
-        .unwrap()
-        .rotate("phone")
+    let (accounts, _locks) = test_accounts();
+    let secret = accounts
+        .update(|tokens: &mut DaemonTokenSet| tokens.rotate("phone"))
         .unwrap()
         .secret()
         .to_owned();
-    let loader = SharedTokenLoader::new(Arc::clone(&tokens));
+    let loader = SharedTokenLoader::new(accounts.clone());
     let writes = Arc::clone(&loader.seen_writes);
     let changes = Arc::clone(&loader.changes);
     let checking =
@@ -1090,7 +1085,8 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
         }
     };
     wait_for(1).await;
-    assert!(tokens.lock().unwrap().tokens[0].last_seen.is_some());
+    let seen = |accounts: &Accounts| accounts.load::<DaemonTokenSet>().unwrap().tokens[0].last_seen;
+    assert!(seen(&accounts).is_some());
     for _ in 0..5 {
         tokio::time::advance(super::RECHECK_INTERVAL).await;
         changes.notify_waiters();
@@ -1101,4 +1097,88 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     changes.notify_waiters();
     wait_for(2).await;
     checking.abort();
+}
+
+// Covers: the server counts each redeem under way in its drain, so a stop
+// or an upgrade waits for it; the drain ends once the redeem does.
+// Owner: daemon_http::server pairing redeem + drain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drain_waits_for_a_redeem_under_way() {
+    let (store, accounts, locks) = CodesStore::accounts();
+    let harness = TestHarness::start_in(accounts, locks).await;
+    let code = mint(&harness, DeviceName::FromDevice, unix_now());
+    let (reads, _) = store.reads_and_writes();
+    let held = store.hold();
+    let url = format!("http://{}/pair", harness.addr);
+    let device = tokio::spawn(async move {
+        crate::reqwest_client()
+            .post(url)
+            .json(&serde_json::json!({"code": code, "device_name": "phone"}))
+            .send()
+            .await
+            .map(|response| response.status())
+    });
+    store.read_started(reads + 1).await;
+
+    let state = Arc::clone(&harness.state);
+    let settle = state.drain.settle(Duration::from_secs(30));
+    tokio::pin!(settle);
+    assert!(futures_util::poll!(&mut settle).is_pending());
+    drop(held);
+    assert_eq!(settle.await, 0);
+    assert_eq!(device.await.unwrap().unwrap(), StatusCode::OK);
+    harness.stop().await;
+}
+
+/// Reads the set as [`SharedTokenLoader`] does, and says it changed once
+/// for each `notify_one`, but never finishes recording a token seen, as
+/// when another process holds the store's lock; `1` hears it began.
+struct StuckSeenLoader(SharedTokenLoader, Arc<Notify>);
+
+impl TokenLoader for StuckSeenLoader {
+    fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
+        self.0.load()
+    }
+
+    fn changed(&self) -> BoxFuture<()> {
+        self.0.changed()
+    }
+
+    fn seen(&self, _: &str) -> BoxFuture<anyhow::Result<()>> {
+        self.1.notify_one();
+        Box::pin(std::future::pending())
+    }
+}
+
+// Covers: a revocation closes an open WebSocket at the next re-check even
+// while recording its token seen is stuck, so a `rho daemon token` command
+// holding the store's lock cannot keep a revoked device connected.
+// Owner: daemon_http::server token re-check.
+#[tokio::test]
+async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
+    let (accounts, _locks) = test_accounts();
+    let secret = accounts
+        .update(|tokens: &mut DaemonTokenSet| tokens.rotate("phone"))
+        .unwrap()
+        .secret()
+        .to_owned();
+    let seen = Arc::new(Notify::new());
+    let loader = StuckSeenLoader(SharedTokenLoader::new(accounts.clone()), Arc::clone(&seen));
+    let changes = Arc::clone(&loader.0.changes);
+    let checking =
+        tokio::spawn(async move { super::until_cut_off(&loader, &secret, "phone").await });
+    tokio::time::timeout(Duration::from_secs(30), seen.notified())
+        .await
+        .expect("the first check records the token seen");
+
+    accounts
+        .update(|tokens: &mut DaemonTokenSet| Ok(tokens.revoke("phone")))
+        .unwrap();
+    // A permit the next wait for a change takes, whenever it starts.
+    changes.notify_one();
+    let close = tokio::time::timeout(Duration::from_secs(30), checking)
+        .await
+        .expect("the revoked token's WebSocket closes")
+        .unwrap();
+    assert_eq!(close.code, CloseCode::Policy);
 }

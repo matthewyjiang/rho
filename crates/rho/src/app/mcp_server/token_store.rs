@@ -9,7 +9,7 @@
 //! `daemon::account_lock_path`). One lock guards every account: they change
 //! only at a person's command, so they never wait on each other long.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use anyhow::Context;
 use rho_providers::credentials::CredentialStore;
@@ -29,9 +29,10 @@ const LOCK_FILE: &str = ".rho-mcp-tokens.lock";
 /// targets, and the remotes.
 const GUARDED: &str = "MCP server credentials";
 
-/// A set kept as one JSON entry in the credential store, changed only
-/// through [`update`]. Implementors name the account and how errors call
-/// the set; an absent entry is the empty set.
+/// A set kept as one JSON entry in the credential store, changed only in
+/// [`update_at`]'s transaction, through [`update`], [`update_in`] or
+/// [`Accounts::update`]. Implementors name the account and how errors
+/// call the set; an absent entry is the empty set.
 pub(crate) trait StoredSet: Default + Serialize + DeserializeOwned {
     /// The credential-store account that holds the set.
     const ACCOUNT: &'static str;
@@ -56,10 +57,9 @@ pub(crate) fn load<S: StoredSet>(store: &dyn CredentialStore) -> anyhow::Result<
     serde_json::from_str(&saved).with_context(|| format!("the saved {} do not parse", S::WHAT))
 }
 
-/// [`load`] from the store rho opened, off the async workers, as a server
-/// reads a set on every request so a change another process saved applies.
+/// [`Accounts::load_fresh`] from the store rho opened.
 pub(crate) async fn load_fresh<S: StoredSet + Send + 'static>() -> anyhow::Result<S> {
-    tokio::task::spawn_blocking(|| load::<S>(&UntrackedCredentialStore)).await?
+    Accounts::rho().load_fresh().await
 }
 
 pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow::Result<()> {
@@ -69,15 +69,15 @@ pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow
         .with_context(|| format!("could not save the {} in the credential store", S::WHAT))
 }
 
-/// Reloads, changes, and saves a set under one cross-process lock. CLI
-/// formatting and printing happen only after this transaction succeeds.
+/// [`update_at`] in the store rho opened. CLI formatting and
+/// printing happen only after this transaction succeeds.
 pub(crate) fn update<S: StoredSet, T>(
     change: impl FnOnce(&mut S) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     update_in(&UntrackedCredentialStore, change)
 }
 
-/// [`update`] in `store`: a command writing what the daemon reads, into
+/// [`update_at`] in `store`, under the OS user's lock: a command writing what the daemon reads, into
 /// the daemon's store rather than this shell's, or the daemon changing
 /// the bridge's devices in the store the bridge reads.
 pub(crate) fn update_in<S: StoredSet, T>(
@@ -87,6 +87,11 @@ pub(crate) fn update_in<S: StoredSet, T>(
     update_at(store, &account_lock_path(S::LOCK_FILE, S::GUARDED)?, change)
 }
 
+/// Reloads, changes, and saves a set in `store` under the cross-process
+/// lock at `lock_path`. The set is saved only when `change` left it
+/// otherwise than it loaded, as its JSON says, so a change that changes
+/// nothing writes nothing: a set that rewrites itself on load, as a
+/// migration would, is not saved by a change that changes nothing else.
 fn update_at<S: StoredSet, T>(
     store: &dyn CredentialStore,
     lock_path: &Path,
@@ -94,9 +99,72 @@ fn update_at<S: StoredSet, T>(
 ) -> anyhow::Result<T> {
     let _lock = lock_account_file(lock_path, S::GUARDED)?;
     let mut set = load::<S>(store)?;
+    let loaded = serde_json::to_value(&set)?;
     let result = change(&mut set)?;
-    save(&set, store)?;
+    if serde_json::to_value(&set)? != loaded {
+        save(&set, store)?;
+    }
     Ok(result)
+}
+
+/// A credential store and where the cross-process locks of its accounts
+/// are: rho's own ([`Self::rho`]), or a test's.
+#[derive(Clone)]
+pub(crate) struct Accounts {
+    store: Arc<dyn CredentialStore>,
+    locks: Locks,
+}
+
+#[derive(Clone)]
+enum Locks {
+    /// The OS user's, as `daemon::account_lock_path` finds them.
+    Account,
+    /// Lock files in a directory of their own.
+    #[cfg(test)]
+    In(std::path::PathBuf),
+}
+
+impl Accounts {
+    /// The store rho opened, under the OS user's locks.
+    pub(crate) fn rho() -> Self {
+        Self {
+            store: Arc::new(UntrackedCredentialStore),
+            locks: Locks::Account,
+        }
+    }
+
+    /// `store`, with its lock files in `locks`.
+    #[cfg(test)]
+    pub(crate) fn at(store: Arc<dyn CredentialStore>, locks: std::path::PathBuf) -> Self {
+        Self {
+            store,
+            locks: Locks::In(locks),
+        }
+    }
+
+    /// [`load`] from this store.
+    pub(crate) fn load<S: StoredSet>(&self) -> anyhow::Result<S> {
+        load(&*self.store)
+    }
+
+    /// [`Self::load`] off the async workers, as a server reads a set on
+    /// every request so a change another process saved applies.
+    pub(crate) async fn load_fresh<S: StoredSet + Send + 'static>(&self) -> anyhow::Result<S> {
+        let accounts = self.clone();
+        tokio::task::spawn_blocking(move || accounts.load()).await?
+    }
+
+    /// [`update_at`] in this store, under its locks.
+    pub(crate) fn update<S: StoredSet, T>(
+        &self,
+        change: impl FnOnce(&mut S) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        match &self.locks {
+            Locks::Account => update_in(&*self.store, change),
+            #[cfg(test)]
+            Locks::In(directory) => update_at(&*self.store, &directory.join(S::LOCK_FILE), change),
+        }
+    }
 }
 
 #[cfg(test)]

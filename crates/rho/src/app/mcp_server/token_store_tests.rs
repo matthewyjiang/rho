@@ -1,4 +1,4 @@
-use std::{fs::OpenOptions, path::PathBuf};
+use std::{fs::OpenOptions, path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_providers::credentials::{CredentialResult, FileCredentialStore};
@@ -53,33 +53,34 @@ impl CredentialStore for ContendedStore {
 #[test]
 fn token_updates_exclude_other_writers_from_reload_through_save() {
     let root = TempDir::new().unwrap();
-    let lock_path = root.path().join("tokens.lock");
-    let store = ContendedStore {
+    let store = Arc::new(ContendedStore {
         store: FileCredentialStore::with_rho_home(root.path()).unwrap(),
-        lock_path,
-    };
+        lock_path: root.path().join(LOCK_FILE),
+    });
+    let accounts = Accounts::at(store.clone(), root.path().to_owned());
     // An existing lock file alone is not enough; the transaction must hold it.
     drop(lock_account_file(&store.lock_path, GUARDED).unwrap());
     let rotation = || Rotation {
         access: None,
         workspaces: vec![root.path().to_owned()],
     };
-    let old = update_at(&store, &store.lock_path, |tokens: &mut TokenSet| {
-        tokens.rotate("compromised", rotation())
-    })
-    .unwrap();
-    update_at(&store, &store.lock_path, |tokens: &mut TokenSet| {
-        store.assert_transaction_locked();
-        assert!(tokens.revoke("compromised"));
-        Ok(())
-    })
-    .unwrap();
-    let new = update_at(&store, &store.lock_path, |tokens: &mut TokenSet| {
-        store.assert_transaction_locked();
-        assert!(tokens.authenticate(&old).is_none());
-        tokens.rotate("other", rotation())
-    })
-    .unwrap();
+    let old = accounts
+        .update(|tokens: &mut TokenSet| tokens.rotate("compromised", rotation()))
+        .unwrap();
+    accounts
+        .update(|tokens: &mut TokenSet| {
+            store.assert_transaction_locked();
+            assert!(tokens.revoke("compromised"));
+            Ok(())
+        })
+        .unwrap();
+    let new = accounts
+        .update(|tokens: &mut TokenSet| {
+            store.assert_transaction_locked();
+            assert!(tokens.authenticate(&old).is_none());
+            tokens.rotate("other", rotation())
+        })
+        .unwrap();
     let saved = TokenSet::load(&store.store).unwrap();
     assert_eq!(
         (

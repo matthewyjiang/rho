@@ -8,7 +8,9 @@
 //! The code dies on that first use, whatever the answer. Other answers are
 //! a short reason as text: `400` for a request that is not one, `403` for a
 //! code the machine did not issue or that was already used, `410` for an
-//! expired one; a new pairing string is needed for either of those.
+//! expired one; a new pairing string is needed for either of those. A
+//! `503` says the bridge is busy redeeming other codes: try again after
+//! its `Retry-After`.
 
 use std::fmt;
 
