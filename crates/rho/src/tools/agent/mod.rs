@@ -225,10 +225,10 @@ enum WorktreeArgument {
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         // How the runs behave holds for every caller: the backend is rho's.
-        let runs = " Nobody is asked to approve a run's tool calls: one that needs approval is denied, unless in Auto the classifier allows it. Runs are hidden from the session list, deleted with this session, and cannot start agents.";
+        let runs = " A run's tool call that needs approval is denied unless the Auto classifier allows it. Runs can't start agents and are deleted with this session. `agents` checks, messages or stops a run.";
         let background_guidance = match self.caller {
-            ToolCaller::RhoLoop => format!(" Every call starts a background run and returns its id immediately. Completions arrive automatically at safe provider boundaries and wake an idle parent. Continue independent work, or end your turn to wait for required results. Never sleep or poll for results, and do not declare the task complete before required agents finish.{runs}"),
-            ToolCaller::ExternalAgent(idle) => format!(" Every call starts a background run and returns its id immediately. {} Continue independent work so a required result can land during this turn, or check on the run with `agents`. Never sleep, and do not declare the task complete before required agents finish.{runs}", idle.clause()),
+            ToolCaller::RhoLoop => format!(" Results arrive on their own and wake you: continue other work or end your turn, and never sleep or poll.{runs}"),
+            ToolCaller::ExternalAgent(idle) => format!(" {} Continue other work so a result can land during this turn, or check on the run with `agents`. Never sleep.{runs}", idle.clause()),
         };
         agent_spec(
             &self.advertised,
@@ -412,12 +412,12 @@ struct AgentsArgs {
 impl Tool for AgentsTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let delivery = match self.caller {
-            ToolCaller::RhoLoop => "Completions and child notices are delivered automatically at safe provider boundaries during work and before final completion. Completions and requests for parent action can wake an idle parent; informational child notices cannot. Waiting for a result means ending your turn, not polling status.".to_owned(),
-            ToolCaller::ExternalAgent(idle) => format!("Completions and requests for parent action are delivered as results. {} Informational child notices wait for one of those, or for your next turn.", idle.clause()),
+            ToolCaller::RhoLoop => "Results arrive on their own, and ending your turn is how you wait, so don't poll `status`.".to_owned(),
+            ToolCaller::ExternalAgent(idle) => format!("Results and requests for parent action arrive as messages. {}", idle.clause()),
         };
         rho_sdk::model::ToolSpec {
             name: AGENTS_TOOL.into(),
-            description: format!("Check on, stop, or message a delegated background run. {delivery} While a run is in progress, status reports progress only and never partial output - do not act on a run's result before it finishes. Once a run has finished, status or stop returns its final result with pending notices as earlier context and counts as delivery, so it will not be redelivered automatically. Use action=message to steer a running child with plain text: Rho-runtime children apply it at the next provider turn; claude-cli and antigravity children receive it as their next queued user turn. Once a Rho-runtime child has finished and you have its result, action=message follows it up instead: the child continues its own session, with everything it learned, taking the message as its next turn, and its new result is delivered like the first. Prefer this to starting a new agent when the work builds on what the child already did."),
+            description: format!("Check, message or stop a delegated run. {delivery} Until a run finishes, `status` shows progress only; after, `status` or `stop` returns the result once. `message` steers a running child, or continues a finished rho child with everything it learned: prefer that to a new agent for follow-up work."),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -432,7 +432,7 @@ impl Tool for AgentsTool {
                     },
                     "message": {
                         "type": "string",
-                        "description": "Plain-text parent message (required for message). Rho children apply it at the next provider turn; Claude-cli and Antigravity children queue it as their next user turn. A finished Rho child takes it as a follow-up turn."
+                        "description": "Plain-text message (required for message)"
                     }
                 },
                 "required": ["action"],
@@ -485,9 +485,6 @@ fn agent_spec(
         .map(|(name, description)| format!("{name}: {description}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let parallel_guidance =
-        " Independent agent calls in the same batch run together - issue them in one turn for parallel work.";
-    let session_pointer = " For work that should outlive this turn, run in another workspace, or be handed to a person, start a session with the sessions tool instead when you have it.";
     let mut input_schema = json!({
         "type": "object",
         "properties": {
@@ -520,7 +517,7 @@ fn agent_spec(
     rho_sdk::model::ToolSpec {
         name: AGENT_TOOL.into(),
         description: format!(
-            "Delegate a substantial, self-contained task to a fresh agent.{parallel_guidance}{background_guidance}{session_pointer}\n\nAgents:\n{summaries}"
+            "Delegate a substantial, self-contained task to a fresh agent that does not see this conversation. Each call starts a background run and returns its id at once; calls in one batch run in parallel. Don't call the task done while a run it needs is still going.{background_guidance}\n\nAgents:\n{summaries}"
         ),
         input_schema,
     }

@@ -6,7 +6,6 @@ use std::{
 };
 
 use rho_sdk::{
-    model::ToolSpec,
     tool::{Tool, ToolContext, ToolError, ToolErrorKind, ToolVisibility},
     ToolHost,
 };
@@ -231,20 +230,5 @@ impl ToolVisibility for CodeModeSurface {
             .is_ok_and(|index| {
                 state.loaded.contains(name) || state.tools[index].exposure.declared_in(state.mode)
             })
-    }
-
-    fn describe(&self, spec: &ToolSpec) -> Option<String> {
-        let state = self.state.read().expect("codemode surface");
-        if state.mode != CodemodeMode::On {
-            return None;
-        }
-        state
-            .tools
-            .binary_search_by(|sibling| sibling.name.cmp(&spec.name))
-            .ok()?;
-        Some(format!(
-            "{}\n\nCodemode: `call_tool(\"{}\", args)` returns `{{ is_error, content, data }}`; batch independent calls with `call_tools`.",
-            spec.description.trim_end(), spec.name,
-        ))
     }
 }

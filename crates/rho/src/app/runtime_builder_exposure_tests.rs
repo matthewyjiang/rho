@@ -145,14 +145,12 @@ async fn codemode_mode_selects_each_live_provider_request() {
                 .find(|tool| tool.spec().name == "read_file")
                 .unwrap()
                 .spec();
-            let described = tools.tool_visibility().describe(&original).unwrap();
             assert_eq!(
                 declared
                     .iter()
                     .find(|spec| spec.name == "read_file")
-                    .unwrap()
-                    .description,
-                described
+                    .unwrap(),
+                &original
             );
         }
         let original = tools
@@ -315,10 +313,7 @@ result = call_tool(hit["name"], {"threadId": "thread"})"#}),
             ],
             "mode: {mode:?}"
         );
-        let mut expected = tools.tool_named(&found).unwrap().spec();
-        if let Some(description) = tools.tool_visibility().describe(&expected) {
-            expected.description = description;
-        }
+        let expected = tools.tool_named(&found).unwrap().spec();
         for (index, request) in provider.recorded_requests().iter().enumerate() {
             let mcp_specs: Vec<_> = request
                 .tools
