@@ -13,7 +13,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::cli_runtime::{run_bounded_probe, BoundedOutput, CliExecutable, ProbeError};
-use crate::session_environment::Ambient;
+use crate::session_environment::{Ambient, PathOwner};
 
 #[cfg(all(test, unix))]
 pub(crate) use crate::cli_runtime::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};
@@ -53,12 +53,13 @@ pub(crate) struct ClaudeAuthStatus {
 /// Failures when probing the Claude Code binary or its auth state.
 #[derive(Debug, Error)]
 pub(crate) enum ClaudeAuthError {
+    /// The adapter is not on the `PATH` `searched`.
     #[error(
-        "claude code: {} not found on PATH; {}",
+        "claude code: {} not found on {searched}; {}",
         executable::ADAPTER_PROGRAM,
         executable::INSTALL_HINT
     )]
-    BinaryMissing,
+    BinaryMissing { searched: PathOwner },
     #[error("claude code: {0}")]
     Probe(ProbeError),
     #[error("claude code: `{program}` exited with {status}")]
@@ -78,7 +79,11 @@ pub(crate) enum ClaudeAuthError {
 impl From<ProbeError> for ClaudeAuthError {
     fn from(error: ProbeError) -> Self {
         match error {
-            ProbeError::BinaryMissing => Self::BinaryMissing,
+            // Probes run only adapters resolved on this process's `PATH`;
+            // one resolved on a client's would need its owner here.
+            ProbeError::BinaryMissing => Self::BinaryMissing {
+                searched: PathOwner::ThisProcess,
+            },
             other => Self::Probe(other),
         }
     }
