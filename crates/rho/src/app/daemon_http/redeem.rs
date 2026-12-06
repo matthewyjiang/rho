@@ -192,7 +192,7 @@ impl Redeemer {
     }
 
     /// Logs that a pairing from `peer` was refused for `reason`, as the
-    /// the [`RefusalLog`] allows.
+    /// [`RefusalLog`] allows.
     pub(super) fn refused(&self, peer: SocketAddr, reason: &str) {
         self.refusals
             .log(format_args!("refused a pairing from {peer}: {reason}"));

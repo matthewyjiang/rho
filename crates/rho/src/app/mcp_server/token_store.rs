@@ -30,8 +30,11 @@ const LOCK_FILE: &str = ".rho-mcp-tokens.lock";
 const GUARDED: &str = "MCP server credentials";
 
 /// A set kept as one JSON entry in the credential store, changed only
-/// through [`Accounts::update`]. Implementors name the account and how
-/// errors call the set; an absent entry is the empty set.
+/// through [`Accounts::update`], which saves it only when a change left
+/// its JSON otherwise than it loaded: a set that rewrites itself on load,
+/// as a migration would, is not saved by a change that changes nothing
+/// else. Implementors name the account and how errors call the set; an
+/// absent entry is the empty set.
 pub(crate) trait StoredSet: Default + Serialize + DeserializeOwned {
     /// The credential-store account that holds the set.
     const ACCOUNT: &'static str;
