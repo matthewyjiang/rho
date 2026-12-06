@@ -245,9 +245,12 @@ export const sidebar: SidebarItem[] = sections.flatMap((section) => section.side
  * entry per config item, so section offsets carry over.
  */
 export function sectionSidebar<T>(entries: T[], pageId: string): T[] {
-  // Docs matches every page, so some section always matches.
+  if (entries.length !== sidebar.length) {
+    throw new Error(`Starlight built ${entries.length} sidebar entries; nav.ts has ${sidebar.length}`)
+  }
   const current = currentNavItem(sections, pageId)
-  const index = Math.max(0, sections.findIndex((section) => section === current))
+  const index = sections.findIndex((section) => section === current)
+  if (index === -1) throw new Error(`no top bar section matches page "${pageId}"`)
   const start = sections
     .slice(0, index)
     .reduce((offset, { sidebar }) => offset + sidebar.length, 0)
