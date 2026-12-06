@@ -258,6 +258,34 @@ async fn foreign_mcp_spellings_reach_the_registered_tool() {
     );
 }
 
+// Covers: a name a proxy rewrote for the model fails with the registered
+// name it likely meant, and never runs that tool.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn a_renamed_tool_fails_with_the_name_it_likely_meant() {
+    let calls = Arc::new(Mutex::new(0));
+    let host = host(StubTool {
+        calls: Some(calls.clone()),
+        ..StubTool::output(ToolOutput::text("ran"))
+    });
+    let renamed = "mcp__great_regular__kind_probe";
+    let expected = super::bridge::BridgeError::UnknownTool(
+        super::unknown_tool::UnknownTool::check(renamed, ["probe"]).unwrap_err(),
+    )
+    .to_string();
+
+    let result = script(
+        &host,
+        &format!("r = call_tools([{renamed:?}])[0]\nresult = [r[\"content\"], r[\"is_error\"]]"),
+    )
+    .await;
+
+    assert_eq!(
+        (result, *calls.lock().unwrap()),
+        (Ok(json!([expected, true])), 0)
+    );
+}
+
 // Covers: tool_search hits summarize arguments (required first, optional
 // marked `?`), describe_tool keeps the complete
 // contract, and execution shares the inventory; orchestration is not a
@@ -497,9 +525,7 @@ async fn bridge_discovery_and_execution_keep_one_snapshot() {
     );
     assert!(matches!(
         bridge.call_tool("late", json!({})).await,
-        Err(super::bridge::BridgeError::Host(
-            rho_sdk::Error::InvalidConfiguration { .. }
-        ))
+        Err(super::bridge::BridgeError::UnknownTool(_))
     ));
 }
 
