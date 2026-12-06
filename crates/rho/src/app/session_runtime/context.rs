@@ -23,7 +23,7 @@ impl SessionRuntime {
         let session = self.built.session.clone();
         let before = session.history();
         session.append_message(Message::user_text(model))?;
-        let saved = self.save_prompt_rows(display, display_key, following);
+        let saved = self.save_prompt_rows(display, /*origin*/ None, display_key, following);
         if saved.is_err() {
             session.replace_history(before)?;
         }

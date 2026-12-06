@@ -76,6 +76,11 @@ mod detach;
 #[path = "support/daemon_entries.rs"]
 mod entries;
 
+// Unix: the receiver's turn blocks in a shell command for the steer.
+#[cfg(unix)]
+#[path = "support/daemon_message_origins.rs"]
+mod message_origins;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 

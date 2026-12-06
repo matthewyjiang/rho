@@ -8,8 +8,8 @@ use std::{
 };
 
 use rho_protocol::{
-    display::Presentation, CompactionId, CompactionStatus, MessageId, PlanEntry, SearchLocation,
-    SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
+    display::Presentation, CompactionId, CompactionStatus, MessageId, MessageOrigin, PlanEntry,
+    SearchLocation, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::{
     model::{self, Message, SemanticMessage, ToolResult},
@@ -26,8 +26,10 @@ use super::{
     card,
     deferred::DeferrableIndex,
     message_ids::{keyed_message_id, KeyedPart},
-    opened_call, plan_entries, result_content, status_update, tools, user_content, CallIds,
-    FeedEvent, UNNAMED_TOOL_TITLE,
+    opened_call,
+    origins::replayed_origin,
+    plan_entries, result_content, status_update, tools, user_content, CallIds, FeedEvent,
+    UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
@@ -528,6 +530,9 @@ struct Replay {
     /// The run the row being rendered, an `agent` call's result, links, as
     /// saved with it.
     subagent: Option<SubagentLink>,
+    /// Who wrote the row being rendered, a user message, when the person
+    /// did not, as saved with it.
+    message_origin: Option<MessageOrigin>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -602,6 +607,7 @@ impl Replay {
             saved_at: None,
             turn_end: None,
             subagent: None,
+            message_origin: None,
             shown: None,
             events: Vec::new(),
         }
@@ -614,6 +620,7 @@ impl Replay {
         self.saved_at = row.saved_at;
         self.turn_end = row.turn_end;
         self.subagent = row.subagent.clone();
+        self.message_origin = row.message_origin.clone();
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -665,15 +672,17 @@ impl Replay {
         }
         match message.semantic() {
             SemanticMessage::ToolResult(_) => unreachable!("matched above"),
-            SemanticMessage::User(blocks) | SemanticMessage::BoundaryInput(blocks) => {
+            semantic @ (SemanticMessage::User(blocks) | SemanticMessage::BoundaryInput(blocks)) => {
                 let content = user_content(blocks);
                 if !content.is_empty() {
                     let message = self.message_ids.next(KeyedPart::Whole);
-                    self.push(WireEvent::UserMessage {
+                    let mut event = FeedEvent::from(WireEvent::UserMessage {
                         message,
                         content,
                         steer: None,
                     });
+                    event.origin = replayed_origin(&semantic, self.message_origin.as_ref());
+                    self.push(event);
                 }
             }
             SemanticMessage::Assistant(blocks) => self.agent(blocks, calls),

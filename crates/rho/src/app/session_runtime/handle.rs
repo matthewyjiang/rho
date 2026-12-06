@@ -4,6 +4,7 @@
 
 use std::{future::Future, sync::Arc};
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::prompt_gate::PromptGate;
@@ -68,18 +69,20 @@ impl SessionHandle {
         self.0.cancel();
     }
 
-    /// Stages `input` for the running prompt's next provider turn, as a
-    /// delegated child's parent does. The receipt resolves to the id the
+    /// Stages `input`, written by `origin` when the person did not, for the
+    /// running prompt's next provider turn, as a delegated child's parent
+    /// does. The receipt resolves to the id the
     /// run accepted it under, which its `SteeringApplied` event names, or
     /// fails if the run ends first. Never waits, so a caller may hold a lock
     /// across it.
     pub(crate) fn steer(
         &self,
         input: UserInput,
+        origin: Option<MessageOrigin>,
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
         self.0
-            .steer(input)
+            .steer(input, origin)
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
     }

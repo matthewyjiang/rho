@@ -5,9 +5,9 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    CardTone, CompactionStatus, CompactionTrigger, ContentBlock, Location, MessageId, PlanEntry,
-    PlanStatus, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolKind, ToolStatus,
+    CardTone, CompactionStatus, CompactionTrigger, ContentBlock, Location, MessageId,
+    MessageOrigin, PlanEntry, PlanStatus, RetryReason, SessionEvent as WireEvent, ToolCallId,
+    ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
     tool::{ToolFileChange, ToolMetadata, ToolOutput, ToolProgress},
@@ -119,7 +119,7 @@ fn usage(tokens: u64) -> WireEvent {
 fn a_live_turn_streams_its_prompt_text_and_calls() {
     let tool_set = AppToolSet::disabled();
     let mut live = live(&tool_set);
-    live.prompt(&UserInput::text("list files"));
+    live.prompt(&UserInput::text("list files"), /*origin*/ None);
     let events = [
         SessionEvent::MessageInserted(InsertedMessage::Saved(origin(0))),
         SessionEvent::RunStarted {
@@ -532,7 +532,11 @@ fn steers_show_as_user_messages_once_applied() {
         for (index, (step, expected)) in steps.into_iter().enumerate() {
             let shown = match step {
                 Step::Steered => {
-                    live.steered(id.clone(), &UserInput::text("use tabs"));
+                    live.steered(
+                        id.clone(),
+                        &UserInput::text("use tabs"),
+                        /*origin*/ None,
+                    );
                     Vec::new()
                 }
                 Step::Withdrawn => {
@@ -544,6 +548,71 @@ fn steers_show_as_user_messages_once_applied() {
             assert_eq!(canonical_messages(shown), expected, "{name}, step {index}");
         }
     }
+}
+
+// Covers: live, the prompt and each applied steer carry who wrote them
+// beside their user message, a steer applied before the daemon recorded it
+// too, and the person's carry nothing.
+// Owner: session event live mapping
+#[test]
+fn live_user_messages_carry_who_wrote_them() {
+    let sender =
+        |name: &str| MessageOrigin::session(rho_protocol::SessionId::new(name), Some(name.into()));
+    let (prompter, steerer, late) = (sender("prompter"), sender("steerer"), sender("late"));
+    let tool_set = AppToolSet::disabled();
+    let mut live = live(&tool_set);
+    let (early, after, person) = (
+        rho_sdk::SteeringId::new(),
+        rho_sdk::SteeringId::new(),
+        rho_sdk::SteeringId::new(),
+    );
+    let applied = |id: &rho_sdk::SteeringId| {
+        SessionEvent::Run(RunEvent::SteeringApplied {
+            ids: vec![id.clone()],
+        })
+    };
+    let mut shown = Vec::new();
+    let mut take = |events: Vec<FeedEvent>| {
+        shown.extend(events.into_iter().filter_map(|event| match event.event {
+            WireEvent::UserMessage { content, .. } => Some((content, event.origin)),
+            _ => None,
+        }));
+    };
+
+    live.prompt(&UserInput::text("go"), Some(prompter.clone()));
+    take(
+        live.map(&SessionEvent::MessageInserted(InsertedMessage::Saved(
+            origin(0),
+        ))),
+    );
+    live.steered(
+        early.clone(),
+        &UserInput::text("early"),
+        Some(steerer.clone()),
+    );
+    take(live.map(&applied(&early)));
+    take(live.map(&applied(&after)));
+    live.steered(after, &UserInput::text("after"), Some(late.clone()));
+    take(live.map(&SessionEvent::Notice {
+        text: "next".into(),
+    }));
+    live.steered(
+        person.clone(),
+        &UserInput::text("person"),
+        /*origin*/ None,
+    );
+    take(live.map(&applied(&person)));
+
+    let text = |text: &str| vec![ContentBlock::Text { text: text.into() }];
+    assert_eq!(
+        shown,
+        vec![
+            (text("go"), Some(prompter)),
+            (text("early"), Some(steerer)),
+            (text("after"), Some(late)),
+            (text("person"), None),
+        ]
+    );
 }
 
 /// A call update with `status` and `content`, and nothing else.
@@ -1175,6 +1244,7 @@ fn background_cards_carry_plain_text_and_tone() {
     assert_eq!(
         live.map(&applied),
         vec![FeedEvent {
+            origin: None,
             event: WireEvent::Card {
                 title: "Background process".into(),
                 markdown: "exited 1\nfailed\n\n```text\nboom\n```".into(),

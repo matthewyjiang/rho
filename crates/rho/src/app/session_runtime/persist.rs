@@ -33,6 +33,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{
     model::{ContentBlock, Message, SemanticMessage},
     RunOutcome, SessionId, SessionSnapshot, SessionStore, SessionStoreFuture, UserInput,
@@ -150,12 +151,14 @@ impl SessionRuntime {
     }
 
     /// Saves the coming turn at every step boundary. Call while idle, with
-    /// the message as shown (`display`) and as the run sends it (`model`);
-    /// the returned checkpoint settles the turn in [`Self::persist_turn`].
+    /// the message as shown (`display`), as the run sends it (`model`), and
+    /// who wrote it when the person did not (`origin`); the returned
+    /// checkpoint settles the turn in [`Self::persist_turn`].
     pub(super) fn install_turn_checkpoint(
         &mut self,
         display: &UserInput,
         model: &UserInput,
+        origin: Option<MessageOrigin>,
     ) -> anyhow::Result<TurnCheckpoint> {
         let stored = self.stored()?.cloned();
         let rollback = match &stored {
@@ -169,6 +172,7 @@ impl SessionRuntime {
             Message::User(display.blocks().into()),
             Message::User(model.blocks().into()),
             self.built.session.history().len(),
+            origin,
         );
         self.install_checkpoint(stored, rollback, display)
     }
@@ -216,19 +220,22 @@ impl SessionRuntime {
         let Some(user) = display.unsaved_user.clone() else {
             return Ok(InsertedMessage::Unreplayed);
         };
-        let (inserted, []) = self.save_prompt_rows(user, prompt.take_user_key(), [])?;
+        let origin = display.user_origin.clone();
+        let (inserted, []) = self.save_prompt_rows(user, origin, prompt.take_user_key(), [])?;
         display.mark_user_written();
         Ok(inserted)
     }
 
-    /// Saves the prompt's `user` message, under `user_key` when the host
-    /// named one (see [`PromptScope::key_user_message`]), with the display
-    /// rows `following` it as one node, and returns the rows a reload
-    /// replays each message as, in order. An ephemeral runtime saves
-    /// nothing, so its messages are unreplayed.
+    /// Saves the prompt's `user` message, written by `origin` when the
+    /// person did not, under `user_key` when the host named one (see
+    /// [`PromptScope::key_user_message`]), with the display rows `following`
+    /// it as one node, and returns the rows a reload replays each message
+    /// as, in order. An ephemeral runtime saves nothing, so its messages are
+    /// unreplayed.
     pub(crate) fn save_prompt_rows<const N: usize>(
         &mut self,
         user: Message,
+        origin: Option<MessageOrigin>,
         user_key: Option<MessageKey>,
         following: [Message; N],
     ) -> anyhow::Result<(InsertedMessage, [InsertedMessage; N])> {
@@ -243,8 +250,12 @@ impl SessionRuntime {
         let Some(stored) = self.stored()? else {
             return Ok(unreplayed());
         };
-        let keys: Vec<_> = user_key.iter().map(|key| (0, key.clone())).collect();
-        let node = stored.save_snapshot_node(&snapshot, &rows, &keys)?;
+        let marks = DisplayMarks {
+            keys: user_key.iter().map(|key| (0, key.clone())).collect(),
+            origins: origin.into_iter().map(|origin| (0, origin)).collect(),
+            ..DisplayMarks::default()
+        };
+        let node = stored.save_snapshot_node(&snapshot, &rows, marks)?;
         let row = |row| {
             InsertedMessage::Saved(DisplayRowOrigin {
                 node: node.clone(),
@@ -452,12 +463,19 @@ impl TurnCheckpoint {
     }
 
     /// Records the row shown for a steer the run may apply as `model`, so
-    /// saves write `shown` in place of the stamped copy.
-    pub(super) fn record_steer(&self, model: &UserInput, shown: &UserInput) {
-        self.0.lock_display().steered.push((
-            Message::User(model.blocks().into()),
-            Message::User(shown.blocks().into()),
-        ));
+    /// saves write `shown` in place of the stamped copy, marked with
+    /// `origin` when the person did not write it.
+    pub(super) fn record_steer(
+        &self,
+        model: &UserInput,
+        shown: &UserInput,
+        origin: Option<MessageOrigin>,
+    ) {
+        self.0.lock_display().steered.push(Steered {
+            model: Message::User(model.blocks().into()),
+            shown: Message::User(shown.blocks().into()),
+            origin,
+        });
     }
 
     /// Records the row shown for a background result the run applied as
@@ -561,6 +579,8 @@ impl SessionStore for CheckpointStore {
 struct TurnDisplay {
     /// The user's message as sent, until a save writes it.
     unsaved_user: Option<Message>,
+    /// Who wrote the user's message, when the person did not.
+    user_origin: Option<MessageOrigin>,
     /// The model's copy of the user's message.
     input: Message,
     history_start: usize,
@@ -568,11 +588,22 @@ struct TurnDisplay {
     /// Background results applied and not yet written: the model's copy
     /// and the row shown for it, in the order the run applied them.
     applied: VecDeque<(Message, Message)>,
-    /// Steers offered to the run: the model's stamped copy and the row shown
-    /// for it. A withdrawn steer never matches a history row.
-    steered: Vec<(Message, Message)>,
+    /// Steers offered to the run. A withdrawn steer never matches a
+    /// history row.
+    steered: Vec<Steered>,
     /// What saves key the rows of model replies and steers with.
     turn_keys: TurnKeys,
+}
+
+/// A steer offered to the run.
+#[derive(Debug)]
+struct Steered {
+    /// The model's stamped copy, which the run appends to history.
+    model: Message,
+    /// The row shown for it.
+    shown: Message,
+    /// Who wrote it, when the person did not.
+    origin: Option<MessageOrigin>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -607,9 +638,15 @@ struct PendingRows {
 }
 
 impl TurnDisplay {
-    fn new(user: Message, input: Message, history_start: usize) -> Self {
+    fn new(
+        user: Message,
+        input: Message,
+        history_start: usize,
+        user_origin: Option<MessageOrigin>,
+    ) -> Self {
         Self {
             unsaved_user: Some(user),
+            user_origin,
             input,
             history_start,
             followed: Followed::Tracking {
@@ -625,6 +662,14 @@ impl TurnDisplay {
     /// Rows a save of `history` must add to the display transcript.
     fn pending_rows(&self, history: &[Message], scope: SaveScope) -> PendingRows {
         let mut rows: Vec<Message> = self.unsaved_user.iter().cloned().collect();
+        // The user's message, while unsaved, is the save's first row.
+        let mut marks = DisplayMarks {
+            origins: match (&self.unsaved_user, &self.user_origin) {
+                (Some(_), Some(origin)) => vec![(0, origin.clone())],
+                _ => Vec::new(),
+            },
+            ..DisplayMarks::default()
+        };
         let mut applied = self.applied.iter().peekable();
         let Some((appended, written, mut counted)) = self.appended(history) else {
             let applied_written = match scope {
@@ -637,12 +682,11 @@ impl TurnDisplay {
             return PendingRows {
                 rows,
                 // History no longer shows which reply is which.
-                marks: DisplayMarks::default(),
+                marks,
                 applied_written,
                 followed: Followed::Lost,
             };
         };
-        let mut marks = DisplayMarks::default();
         let mut taken = 0;
         for row in appended {
             if let Some((_, shown)) = applied.next_if(|(model, _)| model == row) {
@@ -657,10 +701,11 @@ impl TurnDisplay {
                 // writes it.
                 break;
             } else {
-                let shown = self
-                    .steered
-                    .iter()
-                    .find_map(|(model, shown)| (model == row).then_some(shown));
+                let steered = self.steered.iter().find(|steered| steered.model == *row);
+                let shown = steered.map(|steered| &steered.shown);
+                if let Some(origin) = steered.and_then(|steered| steered.origin.clone()) {
+                    marks.origins.push((rows.len(), origin));
+                }
                 let key = match (shown, is_reply(row)) {
                     (Some(_), _) => {
                         counted.steers += 1;
@@ -694,6 +739,7 @@ impl TurnDisplay {
     fn continuing(input: Message, history_start: usize) -> Self {
         Self {
             unsaved_user: None,
+            user_origin: None,
             input,
             history_start,
             followed: Followed::Tracking {

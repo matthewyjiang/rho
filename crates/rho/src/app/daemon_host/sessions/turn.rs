@@ -150,6 +150,8 @@ enum TurnInput {
         input: Prompt,
         author: wire::PromptAuthor,
         sender: marks::Sender,
+        /// Who wrote the prompt, when the person did not.
+        written_by: Option<wire::MessageOrigin>,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -200,14 +202,22 @@ pub(super) struct TurnTask {
 }
 
 impl TurnTask {
-    /// Runs the turn of `input`, which `author` sent as `sender`, in a
-    /// daemon task, which tells [`StartedTurn::start`] how the turn began.
-    pub(super) fn spawn(self, input: Prompt, author: wire::PromptAuthor, sender: marks::Sender) {
+    /// Runs the turn of `input`, which `author` sent as `sender`, written
+    /// by `written_by` when the person did not, in a daemon task, which
+    /// tells [`StartedTurn::start`] how the turn began.
+    pub(super) fn spawn(
+        self,
+        input: Prompt,
+        author: wire::PromptAuthor,
+        sender: marks::Sender,
+        written_by: Option<wire::MessageOrigin>,
+    ) {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             input,
             author,
             sender,
+            written_by,
             user_key,
         }));
     }
@@ -265,8 +275,19 @@ impl TurnTask {
                             TurnInput::Prompt {
                                 input,
                                 author: wire::PromptAuthor::Person,
+                                written_by,
                                 ..
-                            } => turns.run_turn(&mut view, input, environment, &cancel).await,
+                            } => {
+                                turns
+                                    .run_turn(
+                                        &mut view,
+                                        input,
+                                        written_by.as_ref(),
+                                        environment,
+                                        &cancel,
+                                    )
+                                    .await
+                            }
                             TurnInput::Prompt { .. } => Err(wire::TurnError {
                                 kind: wire::TurnErrorKind::Other,
                                 message: client_rejected().0,
@@ -333,11 +354,13 @@ impl TurnTask {
                                     input,
                                     author,
                                     user_key,
+                                    written_by,
                                     sender: _,
                                 } => {
                                     let prompt = PromptTurn {
                                         input,
                                         author,
+                                        written_by,
                                         user_key,
                                     };
                                     run_turn(runtime, &mut view, prompt, &config, &cancel).await
@@ -554,6 +577,8 @@ async fn report_title(
 struct PromptTurn {
     input: Prompt,
     author: wire::PromptAuthor,
+    /// Who wrote it, when the person did not.
+    written_by: Option<wire::MessageOrigin>,
     /// The key its user message is saved under, if any.
     user_key: Option<MessageKey>,
 }
@@ -572,6 +597,7 @@ async fn run_turn(
     PromptTurn {
         input: prompt,
         author,
+        written_by,
         user_key,
     }: PromptTurn,
     config: &Config,
@@ -633,6 +659,7 @@ async fn run_turn(
             display: input,
             model: context.send().before(wake::model_input(&origin, model)),
             calls,
+            origin: written_by,
         },
         PromptCommand::RunAsAgent(task) => {
             runtime.rebind_agent(&scope, &task, config).await?;
@@ -648,6 +675,7 @@ async fn run_turn(
                 display: input,
                 model: context.send().before(task.input),
                 calls: Vec::new(),
+                origin: written_by,
             }
         }
         PromptCommand::Compact { instructions } => {
@@ -658,7 +686,9 @@ async fn run_turn(
         }
     };
     // The command stays the shown message; the model gets its expansion.
-    view.session.live().prompt(&turn.display);
+    view.session
+        .live()
+        .prompt(&turn.display, turn.origin.clone());
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {

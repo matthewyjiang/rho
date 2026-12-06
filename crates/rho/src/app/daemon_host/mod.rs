@@ -192,6 +192,7 @@ fn features() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostStreamQueuedReads,
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
+        DaemonFeature::MessageOrigins,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
         DaemonFeature::SetupModels,
@@ -517,6 +518,13 @@ impl Service for DaemonHost {
         params: SessionPromptParams,
     ) -> Result<SessionPromptAnswer, RpcError> {
         self.sessions.prompt(params).await
+    }
+
+    async fn answer_prompt_query(
+        &self,
+        query: rho_protocol::SessionPromptQuery,
+    ) -> Result<SessionPromptAnswer, RpcError> {
+        self.sessions.prompt(query).await
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {

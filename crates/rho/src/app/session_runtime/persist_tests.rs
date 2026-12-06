@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{MessageOrigin, SessionId};
 use rho_sdk::{
     model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ModelIdentity, ToolCall},
     provider::{ModelProvider, ScriptedProvider},
     SessionOptions,
 };
 
-use super::{SaveScope, SessionStorage, TurnDisplay};
+use super::{SaveScope, SessionStorage, Steered, TurnDisplay};
 use crate::{
     app::{session_assembly::BuiltSession, session_runtime::SessionRuntime},
     config::Config,
@@ -83,7 +84,9 @@ async fn saves_retain_the_loaded_tool_schemas() {
         tools.add_bundle(bundle());
         let mut host = runtime(&id, SessionStorage::saved(stored), provider.clone(), tools).await;
         let input = UserInput::text("load docs");
-        let checkpoint = host.install_turn_checkpoint(&input, &input).unwrap();
+        let checkpoint = host
+            .install_turn_checkpoint(&input, &input, /*origin*/ None)
+            .unwrap();
         host.built
             .session
             .append_message(Message::user_text("load docs"))
@@ -140,7 +143,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let shown = Message::user_text("shown");
 
     // Compacted mid-turn, after a save wrote the reply.
-    let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1);
+    let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1, /*user_origin*/ None);
     let extended = vec![earlier.clone(), input.clone(), reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
@@ -153,7 +156,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     );
 
     // Compacted before the first save, then grown past the turn's position.
-    let mut display = TurnDisplay::new(shown.clone(), input, 1);
+    let mut display = TurnDisplay::new(shown.clone(), input, 1, /*user_origin*/ None);
     for (history, written) in [
         (vec![summary.clone()], vec![shown]),
         (vec![summary, reply, later.clone(), later], Vec::new()),
@@ -185,8 +188,12 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         content: vec![ContentBlock::Text("partial".into())],
         ..Default::default()
     }));
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0);
-    display.steered.push((steer.clone(), steer_shown.clone()));
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer_shown.clone(),
+        origin: None,
+    });
     let names = display.turn_keys.clone();
 
     let mut history = vec![input.clone()];
@@ -226,6 +233,54 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
     }
 }
 
+// Covers: a turn's saves mark who wrote its message and each steer on the
+// row that save writes for it, once, at its place in that save; a person's
+// rows carry no mark.
+// Owner: session runtime turn persistence
+#[test]
+fn turn_saves_mark_message_origins_on_their_rows() {
+    let sender = |name: &str| MessageOrigin::session(SessionId::new(name), Some(name.into()));
+    let (prompter, steerer) = (sender("prompter"), sender("steerer"));
+    let input = Message::user_text("input");
+    let reply = Message::assistant_text("reply");
+    let steer = Message::user_text("[from session] use tabs");
+    let steer_shown = Message::user_text("use tabs");
+    let person_steer = Message::user_text("also lint");
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, Some(prompter.clone()));
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer_shown.clone(),
+        origin: Some(steerer.clone()),
+    });
+    display.steered.push(Steered {
+        model: person_steer.clone(),
+        shown: person_steer.clone(),
+        origin: None,
+    });
+
+    let mut history = vec![input.clone()];
+    for (added, rows, origins) in [
+        (
+            vec![reply.clone()],
+            vec![input, reply.clone()],
+            vec![(0, prompter)],
+        ),
+        (
+            vec![person_steer.clone(), reply.clone(), steer, reply.clone()],
+            vec![person_steer, reply.clone(), steer_shown, reply],
+            vec![(2, steerer)],
+        ),
+    ] {
+        history.extend(added);
+        let pending = display.pending_rows(&history, SaveScope::Settle);
+        assert_eq!(
+            (pending.rows.clone(), pending.marks.origins.clone()),
+            (rows, origins)
+        );
+        display.mark_written(pending);
+    }
+}
+
 // Covers: a refusal rolls back only a turn that produced nothing but model
 // replies; a turn that ran tools or took other input keeps its history, and a
 // compacted turn cannot be cut at its old position.
@@ -245,7 +300,7 @@ fn only_a_prompt_answered_by_replies_alone_rolls_back() {
     );
     let result = Message::ToolResult(rho_sdk::model::ToolResult::succeeded("call", "file").into());
     let steer = Message::user_text("steer");
-    let display = TurnDisplay::new(input.clone(), input.clone(), 1);
+    let display = TurnDisplay::new(input.clone(), input.clone(), 1, /*user_origin*/ None);
 
     for (history, expected) in [
         (vec![earlier.clone(), input.clone(), reply.clone()], Some(1)),
@@ -274,7 +329,7 @@ fn turn_display_shows_recorded_rows_for_background_results() {
     let card = Message::System("card".into());
     let reply = Message::assistant_text("reply");
     let history = vec![input.clone(), result.clone(), reply.clone()];
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0);
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
 
     let pending = display.pending_rows(&history, SaveScope::Step);
     assert_eq!(pending.rows, vec![input]);

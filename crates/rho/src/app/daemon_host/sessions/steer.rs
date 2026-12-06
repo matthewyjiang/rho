@@ -23,7 +23,9 @@ use super::{
 use crate::{
     agent::AgentRuntime,
     app::{
-        prompt_content::steer_input, session_events::steer_to_wire, session_runtime::SteerError,
+        prompt_content::steer_input,
+        session_events::steer_to_wire,
+        session_runtime::{stamp_origin, SteerError},
     },
     cli_runtime::CliPrompt,
 };
@@ -58,23 +60,33 @@ impl Sessions {
         if attaches {
             session.require(SessionCapability::Attachments)?;
         }
+        let written_by = query.from.and_then(|from| self.sent_by(from));
         match session.runtime {
             AgentRuntime::Rho => {}
+            // Its agent reads who wrote the steer; its clients see it as
+            // sent, and are not told who wrote it.
             AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
-                let content = CliPrompt::from_user_input(&input)
-                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
-                let id = session.acp_steers.steer(content).map_err(acp_refused)?;
+                let prompt = |input: &rho_sdk::UserInput| {
+                    CliPrompt::from_user_input(input)
+                        .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
+                };
+                let shown = prompt(&input)?.to_wire_blocks();
+                let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
+                let id = session
+                    .acp_steers
+                    .steer(content, shown)
+                    .map_err(acp_refused)?;
                 return Ok(SessionSteerResponse { id });
             }
         }
         let receipt = session
             .handle
-            .steer(input.clone())
+            .steer(input.clone(), written_by.clone())
             .map_err(|error| refused(error, "steer session"))?;
         let id = receipt
             .await
             .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
-        session.live().steered(id.clone(), &input);
+        session.live().steered(id.clone(), &input, written_by);
         Ok(SessionSteerResponse {
             id: steer_to_wire(&id),
         })

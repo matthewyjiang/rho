@@ -385,6 +385,7 @@ impl Session {
                     display_messages: Vec::new(),
                     display_keys: Default::default(),
                     display_subagents: Default::default(),
+                    display_origins: Default::default(),
                     turn_end: None,
                 },
             };

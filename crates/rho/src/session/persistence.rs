@@ -248,6 +248,10 @@ pub(crate) struct StoredDisplayMessage {
     /// (`SessionNode::display_subagents`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) subagent: Option<SubagentLink>,
+    /// Who wrote the row, a user message, when the person did not
+    /// (`SessionNode::display_origins`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -584,6 +588,7 @@ pub(super) fn active_display_from_tree(
             message: row.message,
             key: row.key,
             subagent: row.subagent,
+            message_origin: row.message_origin,
         })
         .collect();
     normalize_loaded_history_by(
@@ -596,6 +601,7 @@ pub(super) fn active_display_from_tree(
             key: None,
             turn_end: None,
             subagent: None,
+            message_origin: None,
         },
     );
     Ok(messages)
@@ -737,6 +743,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_messages: (0..prompts.len()).map(StoredDisplayRow::Model).collect(),
                 display_keys: Default::default(),
                 display_subagents: Default::default(),
+                display_origins: Default::default(),
                 turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
@@ -820,6 +827,7 @@ pub(crate) fn insert_interrupted_display_placeholders(
             message: Message::ToolResult(result.into()),
             key: None,
             subagent: None,
+            message_origin: None,
         },
     );
     messages

@@ -7,8 +7,8 @@ use std::{
 
 use rho_protocol::{
     display::Presentation, CompactionId, CompactionTrigger, ContentBlock, Location, MessageId,
-    PlanEntry, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolKind, ToolStatus,
+    MessageOrigin, PlanEntry, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate,
+    ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
     model, tool::ToolMetadata, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason,
@@ -99,7 +99,7 @@ pub(crate) struct LiveEvents {
     /// The plan clients last got.
     sent_plan: Vec<PlanEntry>,
     /// The prompt the next [`SessionEvent::MessageInserted`] saved.
-    prompt: Option<Vec<ContentBlock>>,
+    prompt: Option<Noted>,
     proposed: HashMap<String, model::ToolCall>,
     /// Draws the run's calls as the TUI does, for `ToolCallUpdate::display`.
     presenter: InteractiveToolPresenter,
@@ -137,9 +137,9 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
-    /// The content of each steer the daemon recorded that has not applied,
-    /// by the id the run accepted it under. The run's end clears it.
-    steers: HashMap<SteeringId, Vec<ContentBlock>>,
+    /// Each steer the daemon recorded that has not applied, by the id the
+    /// run accepted it under. The run's end clears it.
+    steers: HashMap<SteeringId, Noted>,
     /// Steers that applied before the daemon recorded them, with the id
     /// each applied under: the run's receipt and its events reach the
     /// daemon apart. The run's end clears it, so steers the daemon never
@@ -147,7 +147,23 @@ pub(crate) struct LiveEvents {
     applied_unseen: HashMap<SteeringId, MessageId>,
     /// User messages of steers recorded after they applied, which the next
     /// [`Self::map`] sends first, so they keep the mapper's order.
-    late_steers: Vec<WireEvent>,
+    late_steers: Vec<FeedEvent>,
+}
+
+/// A user message the daemon noted before the run saved or applied it.
+struct Noted {
+    content: Vec<ContentBlock>,
+    /// Who wrote it, when the person did not.
+    origin: Option<MessageOrigin>,
+}
+
+impl Noted {
+    fn of(input: &UserInput, origin: Option<MessageOrigin>) -> Self {
+        Self {
+            content: user_content(input.blocks()),
+            origin,
+        }
+    }
 }
 
 /// Whether clients may still be waiting for a call's final status.
@@ -237,15 +253,22 @@ impl LiveEvents {
         }
     }
 
-    /// Notes `input`, steer `id`, which the run accepted, so its
+    /// Notes `input`, steer `id`, which the run accepted, written by
+    /// `origin` when the person did not, so its
     /// [`RunEvent::SteeringApplied`] shows it as a user message. When that
     /// already arrived, the next [`Self::map`] sends the message first.
-    pub(crate) fn steered(&mut self, id: SteeringId, input: &UserInput) {
-        let content = user_content(input.blocks());
+    pub(crate) fn steered(
+        &mut self,
+        id: SteeringId,
+        input: &UserInput,
+        origin: Option<MessageOrigin>,
+    ) {
+        let noted = Noted::of(input, origin);
         if let Some(message) = self.applied_unseen.remove(&id) {
-            self.late_steers.push(steer_message(&id, message, content));
+            let steer = Self::steer_message(&id, message, noted);
+            self.late_steers.push(steer);
         } else {
-            self.steers.insert(id, content);
+            self.steers.insert(id, noted);
         }
     }
 
@@ -255,11 +278,11 @@ impl LiveEvents {
     }
 
     /// Notes `input`, the display input of the turn about to start
-    /// (`Turn::display`). Runtime events name the user message a turn saved
-    /// but do not carry it, so its [`SessionEvent::MessageInserted`] maps to
-    /// this input.
-    pub(crate) fn prompt(&mut self, input: &UserInput) {
-        self.prompt = Some(user_content(input.blocks()));
+    /// (`Turn::display`), written by `origin` when the person did not.
+    /// Runtime events name the user message a turn saved but do not carry
+    /// it, so its [`SessionEvent::MessageInserted`] maps to this input.
+    pub(crate) fn prompt(&mut self, input: &UserInput, origin: Option<MessageOrigin>) {
+        self.prompt = Some(Noted::of(input, origin));
         self.call_ids.cover(&self.replayed_ids);
     }
 
@@ -374,10 +397,14 @@ impl LiveEvents {
             ) => self.held_previews(),
             _ => Vec::new(),
         };
-        // A boundary's cards carry their notifications; no other event
-        // has anything beside it.
+        // A boundary's cards carry their notifications, and user messages
+        // who wrote them; no other event has anything beside it.
         let events: Vec<FeedEvent> = match event {
             SessionEvent::BoundaryApplied { transcript } => cards(transcript).collect(),
+            SessionEvent::MessageInserted(inserted) => {
+                self.user_message(inserted).into_iter().collect()
+            }
+            SessionEvent::Run(RunEvent::SteeringApplied { ids }) => self.steering_applied(ids),
             event => self
                 .wire_events(event)
                 .into_iter()
@@ -396,8 +423,7 @@ impl LiveEvents {
         }
         late_steers
             .into_iter()
-            .chain(held)
-            .map(FeedEvent::from)
+            .chain(held.into_iter().map(FeedEvent::from))
             .chain(events)
             .collect()
     }
@@ -405,12 +431,9 @@ impl LiveEvents {
     /// The wire events of `event`, any but a boundary's.
     fn wire_events(&mut self, event: &SessionEvent) -> Vec<WireEvent> {
         match event {
-            SessionEvent::MessageInserted(inserted) => {
-                self.user_message(inserted).into_iter().collect()
-            }
             SessionEvent::Run(event) => self.run_event(event),
-            // Mapped with their notifications by `Self::map`.
-            SessionEvent::BoundaryApplied { .. } => Vec::new(),
+            // Mapped with what goes beside them by `Self::map`.
+            SessionEvent::BoundaryApplied { .. } | SessionEvent::MessageInserted(_) => Vec::new(),
             SessionEvent::Notice { text } => vec![WireEvent::Notice { text: text.clone() }],
             SessionEvent::RunClosed => self.close_unfinished(),
             // The committed turn is the settled context; in-run updates
@@ -440,24 +463,41 @@ impl LiveEvents {
 
     /// The prompt as the user message the turn saved. Nothing when no
     /// prompt was noted, since the event does not carry the message.
-    fn user_message(&mut self, inserted: &InsertedMessage) -> Option<WireEvent> {
-        let content = self.prompt.take()?;
-        Some(WireEvent::UserMessage {
-            message: inserted_message_id(inserted),
-            content,
-            steer: None,
+    fn user_message(&mut self, inserted: &InsertedMessage) -> Option<FeedEvent> {
+        let Noted { content, origin } = self.prompt.take()?;
+        Some(FeedEvent {
+            origin,
+            ..FeedEvent::from(WireEvent::UserMessage {
+                message: inserted_message_id(inserted),
+                content,
+                steer: None,
+            })
         })
+    }
+
+    /// Applied steer `id`, `noted`, as user message `message`, with who
+    /// wrote it beside it.
+    fn steer_message(id: &SteeringId, message: MessageId, noted: Noted) -> FeedEvent {
+        let Noted { content, origin } = noted;
+        FeedEvent {
+            origin,
+            ..FeedEvent::from(WireEvent::UserMessage {
+                message,
+                content,
+                steer: Some(steer_to_wire(id)),
+            })
+        }
     }
 
     /// The user messages of the steers `ids` names, in order. One the
     /// daemon has not recorded yet waits for [`Self::steered`].
-    fn steering_applied(&mut self, ids: &[SteeringId]) -> Vec<WireEvent> {
+    fn steering_applied(&mut self, ids: &[SteeringId]) -> Vec<FeedEvent> {
         ids.iter()
             .filter_map(|id| {
                 // Numbered as they apply, as the turn's saves number them.
                 let message = self.messages.steer();
                 match self.steers.remove(id) {
-                    Some(content) => Some(steer_message(id, message, content)),
+                    Some(noted) => Some(Self::steer_message(id, message, noted)),
                     None => {
                         self.applied_unseen.insert(id.clone(), message);
                         None
@@ -624,7 +664,8 @@ impl LiveEvents {
             }
             // [`SessionEvent::BoundaryApplied`] carried the rows it shows.
             RunEvent::BoundaryInputApplied { .. } => Vec::new(),
-            RunEvent::SteeringApplied { ids } => self.steering_applied(ids),
+            // Mapped with who wrote them by `Self::map`.
+            RunEvent::SteeringApplied { .. } => Vec::new(),
             RunEvent::SteeringDelivered { id } => vec![WireEvent::SteeringDelivered {
                 id: steer_to_wire(id),
             }],
@@ -906,15 +947,6 @@ fn inserted_message_id(inserted: &InsertedMessage) -> MessageId {
         InsertedMessage::Saved(origin) => saved_message_id(origin),
         InsertedMessage::Keyed(key) => user_message_id(key),
         InsertedMessage::Unreplayed => fresh_message_id(),
-    }
-}
-
-/// Applied steer `id`, `content`, as user message `message`.
-fn steer_message(id: &SteeringId, message: MessageId, content: Vec<ContentBlock>) -> WireEvent {
-    WireEvent::UserMessage {
-        message,
-        content,
-        steer: Some(steer_to_wire(id)),
     }
 }
 

@@ -194,6 +194,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
         };
         let input = UserInput::text("write it");
         let turn = Turn {
+            origin: None,
             display: input.clone(),
             model: input,
             calls: Vec::new(),

@@ -63,12 +63,12 @@ use std::{
 use rho_protocol::{
     methods::{
         JobList, ModelListMethod, SessionCancel, SessionConfigure, SessionNewQueried,
-        SessionPrompt, SessionSteer,
+        SessionPromptQueried, SessionSteerQueried,
     },
     ClientEnvironment, ClientError, ContentBlock, JobId, JobKind, JobListParams, JobState,
     JobSummary, ModelListParams, ModelRef, SessionCancelParams, SessionChange,
     SessionConfigureParams, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams,
-    SessionSetup, SessionSteerParams, SetupModel,
+    SessionPromptQuery, SessionSetup, SessionSteerParams, SessionSteerQuery, SetupModel,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -222,7 +222,7 @@ impl SessionControl {
             }
             CheckedCall::Steer(params) => {
                 let session = params.session.clone();
-                let steered = self.steer(params).await?;
+                let steered = self.steer(caller, params).await?;
                 self.titled(caller, &session, steered).await
             }
             CheckedCall::Cancel(params) => {
@@ -458,17 +458,23 @@ impl SessionControl {
         })
     }
 
-    /// Stages text for the running turn's next model request. The daemon
-    /// answers as soon as the turn staged it, and refuses at once a session
-    /// with no turn taking input.
-    async fn steer(&self, params: SteerParams) -> Result<SteerResult, ControlError> {
+    /// Stages text for the running turn's next model request, as sent by
+    /// the calling session. The daemon answers as soon as the turn staged
+    /// it, and refuses at once a session with no turn taking input.
+    async fn steer(
+        &self,
+        caller: &Caller,
+        params: SteerParams,
+    ) -> Result<SteerResult, ControlError> {
         let SteerParams { session, prompt } = params;
+        let mut query = SessionSteerQuery::from(SessionSteerParams {
+            session: session.clone(),
+            text: prompt,
+        });
+        query.from = caller.session.clone();
         let steered = self
             .daemon
-            .request::<SessionSteer>(&SessionSteerParams {
-                session: session.clone(),
-                text: prompt,
-            })
+            .request::<SessionSteerQueried>(&query)
             .await
             .map_err(|error| match &error {
                 DaemonError::Request(ClientError::Rpc { error: rpc, .. })
@@ -560,7 +566,8 @@ impl SessionControl {
         self.reach
     }
 
-    /// Prompts `session` and counts it toward the holder's session cap. A
+    /// Prompts `session`, as sent by the calling session, and counts it
+    /// toward the holder's session cap. A
     /// caller the daemon tells of its turns registers the prompt first, so
     /// the turn it starts, and only that turn, tells the caller; the
     /// registration goes once the daemon answered, so a refused prompt
@@ -575,17 +582,17 @@ impl SessionControl {
             .told
             .as_ref()
             .map(|inbox| inbox.register(session.as_str()));
-        self.daemon
-            .request::<SessionPrompt>(&SessionPromptParams {
-                author: rho_protocol::PromptAuthor::Person,
-                session: session.clone(),
-                content,
-                timeout_ms: None,
-                environment: Self::child_environment(caller),
-                grant: Some(caller.child_context().into()),
-                idempotency_key: registration.as_ref().map(Registration::key),
-            })
-            .await?;
+        let mut query = SessionPromptQuery::from(SessionPromptParams {
+            author: rho_protocol::PromptAuthor::Person,
+            session: session.clone(),
+            content,
+            timeout_ms: None,
+            environment: Self::child_environment(caller),
+            grant: Some(caller.child_context().into()),
+            idempotency_key: registration.as_ref().map(Registration::key),
+        });
+        query.from = caller.session.clone();
+        self.daemon.request::<SessionPromptQueried>(&query).await?;
         drop(registration);
         self.driven
             .lock()

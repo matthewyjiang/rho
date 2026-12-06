@@ -2,12 +2,13 @@
 
 use std::{future::Future, sync::Mutex};
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{
     model::MessageTime, CancellationToken, SteeringHandle, SteeringId, SteeringRetraction,
     UserInput,
 };
 
-use super::persist::TurnCheckpoint;
+use super::{origin_stamp::stamp_origin, persist::TurnCheckpoint};
 
 /// Carries cancellation for the session's current prompt, and steering for
 /// its model run. A runtime runs one prompt at a time, since its host holds
@@ -181,11 +182,13 @@ impl PromptGate {
     /// runs, it is still starting, it runs a command, or it was cancelled:
     /// a cancelling run could accept a steer it never applies.
     ///
-    /// The run gets `input` stamped with the time it arrived; the saved
-    /// transcript shows it as sent.
+    /// The run gets `input` stamped with the time it arrived, and with the
+    /// session that sent it when `origin` names one; the saved transcript
+    /// shows it as sent, marked with `origin`.
     pub(super) fn steer(
         &self,
         input: UserInput,
+        origin: Option<MessageOrigin>,
     ) -> Option<
         Result<
             impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static,
@@ -195,8 +198,9 @@ impl PromptGate {
         match &self.slot().state {
             PromptGateState::Active(work) if !work.token.is_cancelled() => {
                 work.steering.as_ref().map(|steering| {
-                    let model = input.clone().stamped(MessageTime::now());
-                    steering.checkpoint.record_steer(&model, &input);
+                    let model =
+                        stamp_origin(input.clone(), origin.as_ref()).stamped(MessageTime::now());
+                    steering.checkpoint.record_steer(&model, &input, origin);
                     steering.handle.request_steer_retractable(model)
                 })
             }

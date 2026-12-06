@@ -102,7 +102,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let saved = |revision: u64, history: Vec<Message>, shown: usize| {
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[snapshot.history().len() - shown..];
-        session.save_snapshot_node(&snapshot, rows, /*keys*/ &[])
+        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default())
     };
     let user = Message::user_text;
     let reply = Message::assistant_text;
@@ -435,12 +435,23 @@ fn a_turns_final_save_records_how_it_ended() {
 fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
     let (_root, _cwd, session) = create_session();
     let system = || Message::System("prompt".into());
-    let start = session.save_snapshot_node(&snapshot(&session, 1, vec![system()]), &[], &[])?;
+    let start = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![system()]),
+        &[],
+        DisplayMarks::default(),
+    )?;
     let keyed = |revision: u64, text: &str, key: &str| {
         let history = vec![system(), Message::user_text(text)];
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[1..];
-        session.save_snapshot_node(&snapshot, rows, &[(0, MessageKey::new(key))])
+        session.save_snapshot_node(
+            &snapshot,
+            rows,
+            DisplayMarks {
+                keys: vec![(0, MessageKey::new(key))],
+                ..DisplayMarks::default()
+            },
+        )
     };
     keyed(2, "first", "prompt-a")?;
     session.set_leaf(&start)?;

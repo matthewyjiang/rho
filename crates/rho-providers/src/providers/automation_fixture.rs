@@ -136,7 +136,7 @@ impl AutomationFixtureProvider {
     /// The response to request `turn`.
     fn respond<'a>(&'a self, request: ModelRequest<'a>, turn: usize) -> ProviderFuture<'a> {
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
             let request = ModelRequest {
                 messages: &messages,
                 ..request

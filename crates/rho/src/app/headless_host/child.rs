@@ -318,6 +318,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
                         display: input.clone(),
                         model: input,
                         calls: Vec::new(),
+                        origin: None,
                     })
                 }
             };

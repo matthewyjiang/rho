@@ -387,6 +387,7 @@ async fn run_text(
                 display: input,
                 model,
                 calls,
+                origin: None,
             };
             runtime
                 .run_prompt_turn(view, prompt, turn, process_config)
@@ -407,6 +408,7 @@ async fn run_text(
                 display: input,
                 model: task.input,
                 calls: Vec::new(),
+                origin: None,
             };
             runtime
                 .run_prompt_turn(view, prompt, turn, process_config)

@@ -49,6 +49,7 @@ mod deferred;
 mod external;
 mod live;
 mod message_ids;
+mod origins;
 pub(crate) mod outcome;
 mod replay;
 #[cfg(test)]
@@ -61,6 +62,7 @@ pub(crate) use deferred::{defer, Deferrables, Wanted};
 pub(crate) use external::{external_options, runtime_model, ExternalEvents};
 pub(crate) use live::{CompactionEnd, LiveEvents};
 pub(crate) use message_ids::user_message_id;
+pub(crate) use origins::{RESUME_NOTE, RESUME_NOTICE};
 pub(crate) use replay::{
     newest_fitting, row_locations, row_user_message_id, Boundary, NewestTurns, SavedTranscript,
     SavedTurn,
@@ -69,8 +71,9 @@ pub(crate) use tools::{Link, LinkSources};
 
 /// A wire event, with what a client is sent beside it
 /// ([`rho_protocol::SessionEventEnvelope`]): when it happened, in unix
-/// milliseconds, the typed notification of a card that shows one, and the
-/// saved entry the events before it show the conversation through. A
+/// milliseconds, the typed notification of a card that shows one, the
+/// saved entry the events before it show the conversation through, and who
+/// wrote a user message the person did not. A
 /// replayed event carries when its row was saved; the daemon's feed times a
 /// live one as it sends it.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +82,7 @@ pub(crate) struct FeedEvent {
     pub(crate) at: Option<u64>,
     pub(crate) notification: Option<Box<NotificationInfo>>,
     pub(crate) after_entry: Option<rho_protocol::EntryId>,
+    pub(crate) origin: Option<rho_protocol::MessageOrigin>,
 }
 
 impl From<WireEvent> for FeedEvent {
@@ -88,6 +92,7 @@ impl From<WireEvent> for FeedEvent {
             at: None,
             notification: None,
             after_entry: None,
+            origin: None,
         }
     }
 }
@@ -95,21 +100,33 @@ impl From<WireEvent> for FeedEvent {
 impl FeedEvent {
     /// The event as a subscription carries it, under `seq`.
     pub(crate) fn into_stream(self, seq: rho_protocol::Seq) -> rho_protocol::StreamEvent {
-        let mut sent = rho_protocol::StreamEvent::new(seq, self.event);
-        sent.at = self.at;
-        sent.notification = self.notification;
-        sent.after_entry = self.after_entry;
+        let Self {
+            event,
+            at,
+            notification,
+            after_entry,
+            origin,
+        } = self;
+        let mut sent = rho_protocol::StreamEvent::new(seq, event);
+        sent.at = at;
+        sent.notification = notification;
+        sent.after_entry = after_entry;
+        sent.origin = origin;
         sent
     }
 
-    /// How many bytes it takes as JSON, event and notification, or `None`
-    /// when JSON cannot hold it ([`encoded_len`]).
+    /// How many bytes it takes as JSON, event, notification and origin, or
+    /// `None` when JSON cannot hold it ([`encoded_len`]).
     pub(crate) fn encoded_len(&self) -> Option<usize> {
         let notification = match &self.notification {
             Some(notification) => encoded_len(notification)?,
             None => 0,
         };
-        Some(encoded_len(&self.event)? + notification)
+        let origin = match &self.origin {
+            Some(origin) => encoded_len(origin)?,
+            None => 0,
+        };
+        Some(encoded_len(&self.event)? + notification + origin)
     }
 }
 
@@ -390,6 +407,7 @@ fn card(row: &DisplayRow) -> FeedEvent {
             tone: card_tone(row),
             display,
         },
+        origin: None,
         at: None,
         notification,
         after_entry: None,

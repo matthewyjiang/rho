@@ -2,9 +2,9 @@ use std::{path::Path, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, MessageId, PlanEntry,
-    PlanStatus, SessionEvent as WireEvent, SubagentRef, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolKind, ToolStatus,
+    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, MessageId,
+    MessageOrigin, PlanEntry, PlanStatus, RhoNotice, SessionEvent as WireEvent, SubagentRef,
+    ToolCallId, ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
     model::{self, AbortedAssistant, AssistantMessage, Message, ToolResult},
@@ -23,7 +23,7 @@ use crate::{
                 canonical_messages, closed, finished, opened, origin, rendered, shell_call, text,
                 updated, without_display, Placement,
             },
-            CallIds, FeedEvent, LiveEvents,
+            CallIds, FeedEvent, LiveEvents, RESUME_NOTE,
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
@@ -43,6 +43,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .iter()
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
+            message_origin: None,
             origin: Some(origin(row)),
             message: message.clone(),
             saved_at: None,
@@ -303,7 +304,7 @@ fn live_and_replayed_turns_agree() {
         SessionTools::of_tool_set_for_tests(&tool_set),
         /*configured_window*/ None,
     );
-    live.prompt(&UserInput::text("list files"));
+    live.prompt(&UserInput::text("list files"), /*origin*/ None);
     let step = || {
         SessionEvent::Run(RunEvent::StepStarted {
             step: 0,
@@ -569,18 +570,26 @@ fn a_message_keeps_its_live_id_when_replayed() {
     ] {
         let mut live =
             LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
-        live.prompt(&UserInput::text("list files"));
+        live.prompt(&UserInput::text("list files"), /*origin*/ None);
         let mut events: Vec<_> = first_step(call_arguments)
             .iter()
             .flat_map(|event| live.map(event))
             .map(|event| event.event)
             .collect();
         if recorded_first {
-            live.steered(steer.clone(), &UserInput::text("use tabs"));
+            live.steered(
+                steer.clone(),
+                &UserInput::text("use tabs"),
+                /*origin*/ None,
+            );
             events.extend(live.map(&applied).into_iter().map(|event| event.event));
         } else {
             events.extend(live.map(&applied).into_iter().map(|event| event.event));
-            live.steered(steer.clone(), &UserInput::text("use tabs"));
+            live.steered(
+                steer.clone(),
+                &UserInput::text("use tabs"),
+                /*origin*/ None,
+            );
         }
         events.extend(
             next_step
@@ -795,6 +804,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .into_iter()
     .enumerate()
     .map(|(row, (saved_at, message))| ProjectedMessage {
+        message_origin: None,
         origin: Some(origin(row)),
         message,
         saved_at: Some(saved_at),
@@ -1099,7 +1109,7 @@ fn live_calls_continue_the_numbering_of_the_saved_transcript() {
     ];
     let mut live = LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
     live.replay(&saved_rows(&saved), Path::new("/work"), tools());
-    live.prompt(&UserInput::text("again"));
+    live.prompt(&UserInput::text("again"), /*origin*/ None);
     let call_id = rho_sdk::ToolCallId::from_string("reused").unwrap();
     let live_calls: Vec<_> = [
         SessionEvent::Run(RunEvent::ToolProposed {
@@ -1316,4 +1326,59 @@ fn a_saved_subagent_survives_calls_reusing_its_id() {
             vec![text("file")],
         ]
     );
+}
+
+// Covers: a replayed user row is marked with the origin saved with it, and,
+// saved before origins were, a background input as rho's notification and
+// the exact restart note as rho's restart; any other row, a hand-labelled
+// one too, stays the person's.
+// Owner: session event replay
+#[test]
+fn replayed_user_rows_carry_who_wrote_them() {
+    let sender = MessageOrigin::session(
+        rho_protocol::SessionId::new("loader"),
+        Some("loader".into()),
+    );
+    let rho = MessageOrigin::rho;
+    let background = Message::BoundaryInput(Arc::from([model::ContentBlock::Text(
+        "[session notification] done".into(),
+    )]));
+    let cases = [
+        (
+            Message::user_text("ship it"),
+            Some(sender.clone()),
+            Some(sender),
+        ),
+        (
+            Message::user_text(RESUME_NOTE),
+            None,
+            Some(rho(RhoNotice::Restart)),
+        ),
+        (background, None, Some(rho(RhoNotice::Notification))),
+        (
+            Message::user_text("[ARCTIC worker 1f64ce0c] PR 1 is ready"),
+            None,
+            None,
+        ),
+        (
+            Message::user_text(format!("{RESUME_NOTE} Also lint.")),
+            None,
+            None,
+        ),
+    ];
+    for (message, saved, expected) in cases {
+        let rows = vec![ProjectedMessage {
+            message_origin: saved,
+            ..saved_rows(std::slice::from_ref(&message)).remove(0)
+        }];
+        let mut transcript = SavedTranscript::default();
+        transcript.push(SavedTurn::capture(
+            &rows,
+            Path::new("/work"),
+            SessionTools::of_tool_set_for_tests(&AppToolSet::disabled()),
+            &mut CallIds::default(),
+        ));
+        let origins: Vec<_> = transcript.events().map(|event| event.origin).collect();
+        assert_eq!(origins, vec![expected], "{message:?}");
+    }
 }

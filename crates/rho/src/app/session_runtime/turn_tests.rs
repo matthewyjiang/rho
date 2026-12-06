@@ -99,6 +99,7 @@ async fn a_run_that_crosses_its_compaction_threshold_compacts_and_finishes() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -194,6 +195,7 @@ async fn run_prompt(runtime: &mut SessionRuntime, config: &Config, text: &str) {
     let prompt = runtime.begin_prompt(config).await.unwrap();
     let input = UserInput::text(text);
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -390,6 +392,7 @@ async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("hello");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -490,6 +493,7 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
