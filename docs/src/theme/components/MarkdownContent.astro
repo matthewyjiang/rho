@@ -30,7 +30,7 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
       }
       await mermaid.run({ nodes: diagrams })
       for (const el of diagrams) {
-        // Shrink to fit no further than 70% (labels stay about 10px); past
+        // Shrink to fit no further than 70% (16px labels stay about 11px); past
         // that the panel scrolls sideways.
         const svg = el.querySelector('svg')
         const width = svg?.viewBox.baseVal?.width

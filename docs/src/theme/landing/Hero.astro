@@ -71,9 +71,6 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
 
 <style>
   .hero {
-    /* Secondary text sits on full glow here, where fg-2 drops near 3:1; one
-       step up keeps it above 4.5:1 through the whole drift. */
-    --fg-2: var(--fg-body);
     position: relative;
     isolation: isolate;
     display: grid;
@@ -162,7 +159,9 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     max-width: 34rem;
     font-size: clamp(1.02rem, 1.6vw, 1.15rem);
     line-height: 1.55;
-    color: var(--fg-2);
+    /* Hero text sits on full glow, where fg-2 measured 3.07:1, so secondary
+       text here (pitch, meta, notice) uses fg-body (5.14:1 at worst). */
+    color: var(--fg-body);
     text-wrap: balance;
   }
   .hero__actions {
@@ -179,7 +178,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     gap: 0.35rem 0;
     margin: 1.75rem 0 0;
     font-size: 0.8rem;
-    color: var(--fg-2);
+    color: var(--fg-body);
   }
   .hero__meta span + span::before {
     content: '';
@@ -222,7 +221,7 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     border: 1px solid var(--line);
     background: var(--pill-ghost-bg);
     font-size: 0.8rem;
-    color: var(--fg-2);
+    color: var(--fg-body);
     text-decoration: none;
   }
   .notice:hover {

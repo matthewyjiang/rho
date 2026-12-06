@@ -194,6 +194,8 @@ accent. Glow colours exist only to light the hero.
   page and dialogs.
 - **Text** in four steps: `fg` for headings and current items, `fg-body` for
   reading copy, `fg-2` for secondary text and nav, `fg-3` for labels and meta.
+  On the hero's glow, secondary text and meta step up to `fg-body` (see
+  Typography).
 - **Lines and surfaces** are white (dark) or ink (light) at low alpha, so they
   sit on the glow without muddy boxes.
 - **Proof plate** (`#0d1117` / `#ffffff`): the frame behind the terminal
