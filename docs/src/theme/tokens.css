@@ -72,13 +72,16 @@
   --search-bg: rgba(255, 255, 255, 0.55);
   --pill-ghost-bg: rgba(255, 255, 255, 0.55);
 
-  --accent: #e5463a;
-  --accent-hover: #cf3a2f;
+  /* Deeper than dark mode's coral so white button text passes AA (4.88:1). */
+  --accent: #cf3a2f;
+  --accent-hover: #b8322a;
   --accent-ink: #ffffff;
   --accent-text: #c3362b;
   --accent-soft: rgba(229, 70, 58, 0.12);
   --accent-line: rgba(229, 70, 58, 0.45);
 
+  /* The glow keeps the lighter coral; only the accent deepened for contrast. */
+  --glow-a: #e5463a;
   --glow-b: #8c80ff;
   --glow-c: #ffc38a;
   --glow-alpha: 0.32;

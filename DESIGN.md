@@ -26,10 +26,11 @@ colors:
   light-fg-body: "#2e2b33"
   light-fg-2: "#5a5660"
   light-fg-3: "#6d6973"
-  light-accent: "#e5463a"
-  light-accent-hover: "#cf3a2f"
+  light-accent: "#cf3a2f"
+  light-accent-hover: "#b8322a"
   light-accent-ink: "#ffffff"
   light-accent-text: "#c3362b"
+  light-glow-coral: "#e5463a"
   light-glow-violet: "#8c80ff"
   light-glow-amber: "#ffc38a"
   light-topbar: "rgba(250, 248, 245, 0.62)"
@@ -179,15 +180,17 @@ Warm near-black and warm off-white grounds, soft text greys, and one coral
 accent. Glow colours exist only to light the hero.
 
 ### Primary
-- **Coral** (`#ff6b5e` dark / `#e5463a` light): primary pill, focus rings, the
-  `$` prompt, current table-of-contents entry, link underlines (at 50%). Its
-  text variant (`#ff9086` / `#c3362b`) is for accent text on the ground, where
-  the fill colour would fail contrast.
+- **Coral** (`#ff6b5e` dark / `#cf3a2f` light): primary pill, focus rings, the
+  `$` prompt, current table-of-contents entry, link underlines (at 50%). Light
+  mode runs deeper so white pill text passes AA (4.88:1, hover `#b8322a`
+  5.95:1). Its text variant (`#ff9086` / `#c3362b`) is for accent text on the
+  ground, where the fill colour would fail contrast.
 
 ### Glow
-- **Coral, Violet** (`#6d5dfc` / `#8c80ff`) and **Amber** (`#ffb36b` /
-  `#ffc38a`): the three hero blobs. Opacity 0.55 in dark, 0.32 in light; amber
-  runs at a little over half that.
+- **Coral** (`#ff6b5e` / `#e5463a`), **Violet** (`#6d5dfc` / `#8c80ff`) and
+  **Amber** (`#ffb36b` / `#ffc38a`): the three hero blobs. Opacity 0.55 in
+  dark, 0.32 in light; amber runs at a little over half that. Light mode keeps
+  the lighter coral here; only its accent deepened.
 
 ### Neutral
 - **Ground** (`#0c0b0f` / `#faf8f5`) and **Raised** (`#17161c` / `#ffffff`):
