@@ -128,6 +128,9 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
+    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
+    /// push can tell its spell is still the one under way.
+    spells: u64,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -315,6 +318,7 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
+                spells: 0,
                 title,
                 first_message: None,
                 options,
@@ -656,37 +660,6 @@ impl Feed {
         self.state().inputs.get(&id)?.held_by.clone()
     }
 
-    /// Moves each of the questions `ids` that is still open and held by
-    /// `from`, a session, or the person, to `to`, either, telling attached
-    /// clients (see `held_questions`). Returns the questions it moved.
-    pub(super) fn move_held(
-        &self,
-        ids: &[wire::InputRequestId],
-        from: Option<&wire::SessionId>,
-        to: Option<&wire::SessionId>,
-    ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
-        let mut state = self.state();
-        let moved: Vec<_> = ids
-            .iter()
-            .filter_map(|id| {
-                let request = state.inputs.get(id)?;
-                match &request.ask {
-                    wire::Ask::Question(question) if request.held_by.as_ref() == from => {
-                        Some((*id, question.clone()))
-                    }
-                    _ => None,
-                }
-            })
-            .collect();
-        for (id, _) in &moved {
-            state.push(wire::SessionEvent::InputHolderChanged {
-                id: *id,
-                held_by: to.cloned(),
-            });
-        }
-        moved
-    }
-
     /// What `rho/job/list` reports of the session's job from its stream.
     pub(super) fn live(&self) -> wire::JobLive {
         let state = self.state();
@@ -949,6 +922,7 @@ mod history;
 mod replay;
 #[path = "feed_spells.rs"]
 mod spells;
+pub(super) use spells::Spell;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 
