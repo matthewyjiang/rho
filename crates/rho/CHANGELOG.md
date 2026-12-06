@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.12.0...rho-coding-agent-v3.13.0) (2026-12-06)
+
+
+### Features
+
+* **daemon:** mark messages other sessions and rho send ([#2345](https://github.com/matthewyjiang/rho/issues/2345)) ([d9fe6a6](https://github.com/matthewyjiang/rho/commit/d9fe6a6cf6752073df37ee4d2a40721d3d5dd9ea))
+* **protocol:** name the device API's setters and keep the pairing code out of Debug ([#2341](https://github.com/matthewyjiang/rho/issues/2341)) ([7e66966](https://github.com/matthewyjiang/rho/commit/7e66966cc4e166372789aa109ff4883091ee819a))
+* **tui:** show who sent a message from another session, or from rho ([#2346](https://github.com/matthewyjiang/rho/issues/2346)) ([bc5c14f](https://github.com/matthewyjiang/rho/commit/bc5c14f2d10e12753a26b5da775592efe3a36c74))
+
+
+### Bug Fixes
+
+* **daemon:** mark a reporting session done when it reports done ([#2340](https://github.com/matthewyjiang/rho/issues/2340)) ([4aef895](https://github.com/matthewyjiang/rho/commit/4aef8957bf70a74c4544685d5f9b62c3ef203e84))
+* **daemon:** tell a lead about a daemon restart even when it stopped none of its sessions ([#2343](https://github.com/matthewyjiang/rho/issues/2343)) ([2ef2e14](https://github.com/matthewyjiang/rho/commit/2ef2e1431f555206c21b6858abfc6f2c87a817bd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.8.0 to 3.9.0
+
 ## [3.12.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.11.0...rho-coding-agent-v3.12.0) (2026-12-05)
 
 
