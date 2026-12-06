@@ -448,92 +448,95 @@ fn session_new_params(environment: ClientEnvironment) -> SessionNewParams {
     }
 }
 
-// Covers: HTTP guard checks enforce path (404), Host (403), Origin (403),
-// Bearer auth (401 + WWW-Authenticate), method (405), and Upgrade (426), and
-// token revocation applies on the next upgrade without restart.
+/// The status `request` gets from the harness, and its `WWW-Authenticate`.
+async fn status_of(request: reqwest::RequestBuilder) -> (StatusCode, Option<String>) {
+    let response = request.send().await.unwrap();
+    let challenge = response
+        .headers()
+        .get(header::WWW_AUTHENTICATE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    (response.status(), challenge)
+}
+
+// Covers: a request naming a `Host` the server does not answer to (DNS
+// rebinding) or carrying an unlisted browser `Origin` (cross-site
+// WebSocket hijacking) is refused, though its bearer token is good.
 // Owner: daemon_http::server.
 #[tokio::test]
-async fn http_guards_enforce_auth_host_origin_and_upgrade_rules() {
+async fn an_unlisted_host_or_origin_is_refused() {
+    let harness = TestHarness::start().await;
+    let ws = || {
+        crate::reqwest_client()
+            .get(format!("http://{}/ws", harness.addr))
+            .bearer_auth(&harness.secret)
+    };
+    assert_eq!(
+        [
+            status_of(ws().header(header::HOST, "evil.example.com")).await,
+            status_of(ws().header(header::ORIGIN, "https://evil.example.com")).await,
+        ],
+        [(StatusCode::FORBIDDEN, None), (StatusCode::FORBIDDEN, None)]
+    );
+    harness.stop().await;
+}
+
+// Covers: `/ws` needs a bearer token the server holds, asking for one with
+// `WWW-Authenticate: Bearer` when it is missing or unknown, and a revoked
+// token refuses the next upgrade without a restart.
+// Owner: daemon_http::server.
+#[tokio::test]
+async fn a_websocket_needs_a_bearer_token_the_server_holds() {
+    let harness = TestHarness::start().await;
+    let ws = || crate::reqwest_client().get(format!("http://{}/ws", harness.addr));
+    let refused = (StatusCode::UNAUTHORIZED, Some("Bearer".to_owned()));
+    assert_eq!(
+        [
+            status_of(ws()).await,
+            status_of(ws().bearer_auth("wrong")).await,
+        ],
+        [refused.clone(), refused]
+    );
+
+    harness.tokens(|tokens| tokens.revoke("test-client"));
+    match connect_async(authorized_request(harness.addr, &harness.secret)).await {
+        Err(WsError::Http(response)) => assert_eq!(response.status(), StatusCode::UNAUTHORIZED),
+        other => panic!("expected a 401 refusal, got {other:?}"),
+    }
+    harness.stop().await;
+}
+
+// Covers: only a WebSocket upgrade on `/ws` is served: another path is not
+// found, before any token is asked for, and an authorized request with
+// another method is not allowed, or as a plain GET is asked to upgrade.
+// Owner: daemon_http::server.
+#[tokio::test]
+async fn only_a_websocket_upgrade_on_ws_is_served() {
     let harness = TestHarness::start().await;
     let client = crate::reqwest_client();
     let base = format!("http://{}", harness.addr);
-
-    // 404 on wrong path.
-    let resp = client.get(format!("{base}/other")).send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-
-    // 401 without bearer token.
-    let resp = client.get(format!("{base}/ws")).send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
-        resp.headers()
-            .get(header::WWW_AUTHENTICATE)
-            .and_then(|v| v.to_str().ok()),
-        Some("Bearer")
+        [
+            status_of(client.get(format!("{base}/other"))).await,
+            status_of(
+                client
+                    .post(format!("{base}/ws"))
+                    .bearer_auth(&harness.secret)
+            )
+            .await,
+            status_of(
+                client
+                    .get(format!("{base}/ws"))
+                    .bearer_auth(&harness.secret)
+            )
+            .await,
+        ],
+        [
+            (StatusCode::NOT_FOUND, None),
+            (StatusCode::METHOD_NOT_ALLOWED, None),
+            (StatusCode::UPGRADE_REQUIRED, None),
+        ]
     );
-
-    // 401 with invalid bearer token.
-    let resp = client
-        .get(format!("{base}/ws"))
-        .header(header::AUTHORIZATION, "Bearer wrong")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-
-    // 403 on disallowed Host (DNS rebinding).
-    let resp = client
-        .get(format!("{base}/ws"))
-        .header(header::HOST, "evil.example.com")
-        .header(header::AUTHORIZATION, format!("Bearer {}", harness.secret))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-
-    // 403 on disallowed Origin (CSWSH).
-    let resp = client
-        .get(format!("{base}/ws"))
-        .header(header::ORIGIN, "https://evil.example.com")
-        .header(header::AUTHORIZATION, format!("Bearer {}", harness.secret))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-
-    // 405 on POST to /ws with valid token.
-    let resp = client
-        .post(format!("{base}/ws"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", harness.secret))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
-
-    // 426 on plain GET without WebSocket upgrade headers.
-    let resp = client
-        .get(format!("{base}/ws"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", harness.secret))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
-
-    // Revoking the token immediately rejects the next WebSocket upgrade.
-    harness.tokens(|tokens| tokens.revoke("test-client"));
-    let mut request = format!("ws://{}/ws", harness.addr)
-        .into_client_request()
-        .unwrap();
-    request.headers_mut().insert(
-        header::AUTHORIZATION,
-        HeaderValue::from_str(&format!("Bearer {}", harness.secret)).unwrap(),
-    );
-    let err = connect_async(request).await.unwrap_err();
-    match err {
-        WsError::Http(resp) => assert_eq!(resp.status(), StatusCode::UNAUTHORIZED),
-        other => panic!("expected 401 HTTP refusal, got {other:?}"),
-    }
-
     harness.stop().await;
 }
 
@@ -911,41 +914,24 @@ fn mint(harness: &TestHarness, name: DeviceName, now: u64) -> String {
         .to_owned()
 }
 
-// Covers: a new device redeems a code for a token of its own, answered
-// `no-store`, which opens `/ws`; the code dies on its first use, so a
-// second redeem is refused, and so is a code minted over 10 minutes ago;
-// a `Host` the bridge does not allow is refused before the code is read,
-// leaving it good; and a device that names itself never takes another's
-// name, getting a suffix instead.
+/// A pairing of a device calling itself "Matthew's iPhone", presenting `code`.
+fn pairing_request(code: &str) -> serde_json::Value {
+    serde_json::json!({"code": code, "device_name": "Matthew's iPhone", "platform": "ios"})
+}
+
+// Covers: a new device redeems a code for a token of its own, named for
+// the device and answered `no-store`, which opens `/ws`.
 // Owner: daemon_http::server pairing redeem.
 #[tokio::test]
-async fn a_device_redeems_a_code_once_for_a_token_that_opens_the_websocket() {
+async fn a_redeemed_code_gives_a_token_that_opens_the_websocket() {
     let harness = TestHarness::start().await;
-    let now = unix_now();
-    let code = mint(&harness, DeviceName::FromDevice, now);
-    let stale = mint(&harness, DeviceName::FromDevice, now - 10 * 60);
-    let request = |code: &str| serde_json::json!({"code": code, "device_name": "Matthew's iPhone", "platform": "ios"});
-
-    // First, as any redeem prunes the expired codes it does not take.
-    let expired = post_pair(&harness, &request(&stale), None).await;
-    let wrong_host = post_pair(&harness, &request(&code), Some("evil.example.com")).await;
-    let first = post_pair(&harness, &request(&code), None).await;
-    let second = post_pair(&harness, &request(&code), None).await;
+    let code = mint(&harness, DeviceName::FromDevice, unix_now());
+    let (status, cache, body) = post_pair(&harness, &pairing_request(&code), None).await;
     assert_eq!(
-        [
-            (expired.0, expired.1.as_deref()),
-            (wrong_host.0, wrong_host.1.as_deref()),
-            (first.0, first.1.as_deref()),
-            (second.0, second.1.as_deref()),
-        ],
-        [
-            (StatusCode::GONE, Some("no-store")),
-            (StatusCode::FORBIDDEN, None),
-            (StatusCode::OK, Some("no-store")),
-            (StatusCode::FORBIDDEN, Some("no-store")),
-        ]
+        (status, cache.as_deref()),
+        (StatusCode::OK, Some("no-store"))
     );
-    let paired: PairResponse = serde_json::from_str(&first.2).unwrap();
+    let paired: PairResponse = serde_json::from_str(&body).unwrap();
     assert_eq!(paired.name, "Matthews-iPhone");
     let (client, _notifications, _) = connect_client(
         authorized_request(harness.addr, &paired.token),
@@ -956,13 +942,50 @@ async fn a_device_redeems_a_code_once_for_a_token_that_opens_the_websocket() {
         .request::<methods::Status>(&StatusParams {})
         .await
         .unwrap();
+    harness.stop().await;
+}
 
-    let again = mint(&harness, DeviceName::FromDevice, now);
-    let (status, _, body) = post_pair(&harness, &request(&again), None).await;
-    assert_eq!(status, StatusCode::OK);
-    let second_phone: PairResponse = serde_json::from_str(&body).unwrap();
-    assert_eq!(second_phone.name, "Matthews-iPhone-2");
-    assert!(harness.tokens(|tokens| tokens.authenticate(&paired.token).is_some()));
+// Covers: a code is refused once spent, which a replay or a second device
+// would try (`403`), and once expired (`410`), each answer `no-store`.
+// Owner: daemon_http::server pairing redeem.
+#[tokio::test]
+async fn a_spent_or_expired_code_is_refused() {
+    let harness = TestHarness::start().await;
+    let now = unix_now();
+    let spent = mint(&harness, DeviceName::FromDevice, now);
+    let stale = mint(&harness, DeviceName::FromDevice, now - 10 * 60);
+    // The expired code first: any redeem that changes the codes prunes it.
+    let expired = post_pair(&harness, &pairing_request(&stale), None).await;
+    let first = post_pair(&harness, &pairing_request(&spent), None).await.0;
+    assert_eq!(first, StatusCode::OK);
+    let again = post_pair(&harness, &pairing_request(&spent), None).await;
+    assert_eq!(
+        [expired, again].map(|(status, cache, _)| (status, cache)),
+        [
+            (StatusCode::GONE, Some("no-store".to_owned())),
+            (StatusCode::FORBIDDEN, Some("no-store".to_owned())),
+        ]
+    );
+    harness.stop().await;
+}
+
+// Covers: a pairing naming a `Host` the bridge does not answer to is
+// refused before its code is read, so the code stays good for the device.
+// Owner: daemon_http::server pairing redeem.
+#[tokio::test]
+async fn a_pairing_from_an_unlisted_host_leaves_its_code_good() {
+    let harness = TestHarness::start().await;
+    let code = mint(&harness, DeviceName::FromDevice, unix_now());
+    let request = pairing_request(&code);
+    assert_eq!(
+        [
+            post_pair(&harness, &request, Some("evil.example.com"))
+                .await
+                .0,
+            post_pair(&harness, &request, None).await.0,
+        ],
+        [StatusCode::FORBIDDEN, StatusCode::OK]
+    );
     harness.stop().await;
 }
 

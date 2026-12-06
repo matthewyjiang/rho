@@ -49,17 +49,17 @@ pub(crate) fn pair(
 /// Where clients reach the bridge setup installed, as it recorded it.
 #[cfg(unix)]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
-    use super::{setup, setup_service::Installed, setup_service::Unpairable};
+    use super::{setup, setup_service::Installed, setup_service::NoPairWith};
 
     let (service, _home) =
         setup::bridge_service().map_err(|error| PairRefused::NoBridge(format!("{error:#}")))?;
     let installed = Installed::of(&service).map_err(PairRefused::Failed)?;
     match installed.pair_with() {
         Ok(target) => Ok(target.url),
-        Err(error) => match error.downcast::<Unpairable>() {
-            Ok(unpairable) => Err(PairRefused::NoBridge(unpairable.to_string())),
-            Err(error) => Err(PairRefused::Failed(error)),
-        },
+        Err(NoPairWith::Unpairable(unpairable)) => {
+            Err(PairRefused::NoBridge(unpairable.to_string()))
+        }
+        Err(NoPairWith::Unreadable(error)) => Err(PairRefused::Failed(error)),
     }
 }
 
@@ -70,8 +70,10 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     ))
 }
 
-/// This machine's host name, up to its first dot, as setup names it in a
-/// pairing string and a push's clear alert shows it.
+/// This machine's host name, up to its first dot, as every pairing string
+/// names it and a push's clear alert shows it. Here rather than in
+/// `setup`, which `rho daemon bridge pair` also takes it from, because
+/// `setup` builds only on Unix.
 pub(crate) fn machine_name() -> String {
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     name.split('.').next().unwrap_or_default().to_owned()

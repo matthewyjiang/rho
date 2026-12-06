@@ -27,7 +27,7 @@ use super::{
     server::{refusal, Body},
     tokens::{unix_now, DaemonTokenSet},
 };
-use crate::app::{http_upgrade::InFlight, mcp_server::token_store::Accounts};
+use crate::app::{http_guard::NAME_MAX, http_upgrade::InFlight, mcp_server::token_store::Accounts};
 
 /// The path a device redeems its code at, beside [`super::server::ENDPOINT`].
 pub(super) const PAIR_ENDPOINT: &str = "/pair";
@@ -47,9 +47,6 @@ const MAX_BODY_BYTES: usize = 4 * 1024;
 // a limit slowed the token check from 0.46 ms to 38 ms (p90); at 8, the
 // check stayed at 0.46 ms and the 1953 refused were answered in 133 ms.
 const MAX_REDEEMS: usize = 8;
-
-/// The longest token name, as `rho daemon token` takes one.
-const NAME_MAX: usize = 64;
 
 /// The longest platform kept, such as `ios`.
 const PLATFORM_MAX: usize = 32;
