@@ -3,21 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
+    "docs:dev": "astro dev --root docs",
+    "docs:build": "astro build --root docs && node docs/scripts/check-url-parity.mjs",
+    "docs:preview": "astro preview --root docs"
   },
   "devDependencies": {
+    "@astrojs/markdown-remark": "^7.3.10",
+    "@astrojs/starlight": "^0.43.2",
     "@fontsource/public-sans": "^5.3.0",
     "@fontsource/source-code-pro": "^5.3.1",
+    "astro": "^7.4.14",
+    "mdast-util-to-string": "^4.0.0",
     "mermaid": "^11.17.2",
-    "vitepress": "^1.6.4",
-    "vitepress-plugin-mermaid": "^2.0.17"
-  },
-  "allowScripts": {
-    "esbuild@0.25.12": true
-  },
-  "overrides": {
-    "vite": "^6.4.5"
+    "unist-util-visit": "^5.2.0"
   }
 }

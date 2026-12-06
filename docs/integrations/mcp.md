@@ -1,4 +1,6 @@
-# Model Context Protocol
+---
+title: Model Context Protocol
+---
 
 Rho can connect native agents to ordinary [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) servers. MCP support does not require an Agent Plugin package.
 

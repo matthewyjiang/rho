@@ -1,4 +1,6 @@
-# Usage ledger
+---
+title: Usage ledger
+---
 
 Rho's usage ledger is a durable, provider-neutral SQLite interface for accounting tools. It is separate from session persistence and is not rebuildable from transcripts. Rho writes one row for each provider request across interactive, automation, delegated-agent, compaction, and title-generation paths.
 

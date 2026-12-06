@@ -1,4 +1,6 @@
-# Edit formats
+---
+title: Edit formats
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

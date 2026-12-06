@@ -1,4 +1,6 @@
-# Automation and CLI
+---
+title: Automation and CLI
+---
 
 Use `rho run` for non-interactive automation. It sends one prompt and exits. By default, it prints the final answer to stdout. Add `--output jsonl` for a versioned event stream.
 

@@ -1,4 +1,6 @@
-# Interactive TUI
+---
+title: Interactive TUI
+---
 
 Run `rho` in a terminal to start an interactive coding session in the current directory.
 

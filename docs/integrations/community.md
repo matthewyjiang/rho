@@ -1,4 +1,6 @@
-# Community integrations
+---
+title: Community integrations
+---
 
 Parent: [Integrations](/integrations).
 

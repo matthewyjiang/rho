@@ -1,4 +1,6 @@
-# Tools and workspace
+---
+title: Tools and workspace
+---
 
 Rho uses the current working directory as the workspace and as the base for relative file paths and shell commands. Start the [interactive TUI](/interactive-tui) or [automation command](/automation-cli) from the repository or directory you want Rho to use as its main work context.
 

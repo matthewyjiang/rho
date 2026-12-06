@@ -1,4 +1,6 @@
-# Upgrading to Rho 3
+---
+title: Upgrading to Rho 3
+---
 
 In Rho 3, your sessions keep running after you quit. If you quit the TUI or close your editor while the agent works, the turn finishes in the background. `rho --resume <id>` picks it up later from any terminal.
 

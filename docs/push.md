@@ -1,4 +1,6 @@
-# Push notifications
+---
+title: Push notifications
+---
 
 A device paired with a machine's [bridge](/bridge) can register for push notifications, so it hears when a session needs you while the app isn't open. The daemon sends nothing until push is set up on the machine and a device registers. Its hello names the `push` feature exactly while push is set up, so an app offers push, and registers, only then: a daemon from before push names `devices` but answers the push methods with `MethodNotFound`. This page is the contract between the daemon, which seals and sends, and the app, which opens and shows: the registration, the notification, and how its content is sealed.
 

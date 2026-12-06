@@ -1,4 +1,6 @@
-# Documents and images
+---
+title: Documents and images
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 

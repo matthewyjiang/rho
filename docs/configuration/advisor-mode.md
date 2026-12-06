@@ -1,4 +1,6 @@
-# Advisor mode
+---
+title: Advisor mode
+---
 
 Parent: [Configuration](/configuration).
 

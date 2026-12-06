@@ -1,4 +1,6 @@
-# Binding and security
+---
+title: Binding and security
+---
 
 Parent: [Agents and delegation](/subagents).
 

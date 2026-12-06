@@ -1,4 +1,6 @@
-# SDK installation and support
+---
+title: SDK installation and support
+---
 
 ## Add the dependency
 

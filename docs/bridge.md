@@ -1,4 +1,6 @@
-# Bridge setup
+---
+title: Bridge setup
+---
 
 rho-ui reaches a machine over ssh or over that machine's [WebSocket bridge](/daemon#over-http), `rho daemon serve --http`. You set up a bridge once, on the machine, with one command:
 

@@ -1,4 +1,6 @@
-# OpenCode Zen
+---
+title: OpenCode Zen
+---
 
 Rho supports [OpenCode Zen](https://opencode.ai/docs/zen/) as a first-party provider. Zen is OpenCode's pay-as-you-go gateway: you add credits in the OpenCode console and pay per request for curated coding models from `https://opencode.ai/zen/v1`. For the subscription plan, see [OpenCode Go](/providers/opencode-go).
 

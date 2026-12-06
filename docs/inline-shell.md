@@ -1,4 +1,6 @@
-# Inline shell
+---
+title: Inline shell
+---
 
 Run a local shell command from the interactive TUI without leaving your Rho session. Inline shell commands use the current workspace as their working directory and display their output in the transcript.
 

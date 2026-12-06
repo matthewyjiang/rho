@@ -1,0 +1,35 @@
+---
+// Starlight's page body plus the Mermaid renderer. Pages mark diagrams as
+// <pre class="mermaid"> (see src/markdown/vitepress-compat.mjs).
+import Default from '@astrojs/starlight/components/MarkdownContent.astro'
+---
+
+<Default {...Astro.props}><slot /></Default>
+
+<script>
+  const diagrams = [...document.querySelectorAll<HTMLElement>('pre.mermaid')]
+
+  if (diagrams.length > 0) {
+    const { default: mermaid } = await import('mermaid')
+    for (const el of diagrams) el.dataset.source = el.textContent ?? ''
+
+    // Re-render from the saved source so diagrams follow the light/dark toggle.
+    const render = async () => {
+      const dark = document.documentElement.dataset.theme !== 'light'
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral' })
+      for (const el of diagrams) {
+        el.removeAttribute('data-processed')
+        el.removeAttribute('data-rendered')
+        el.textContent = el.dataset.source ?? ''
+      }
+      await mermaid.run({ nodes: diagrams })
+      for (const el of diagrams) el.dataset.rendered = ''
+    }
+
+    await render()
+    new MutationObserver(render).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+  }
+</script>
