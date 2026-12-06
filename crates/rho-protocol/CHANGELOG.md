@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.13.0...rho-protocol-v1.14.0) (2026-12-06)
+
+
+### Features
+
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
 ## [1.13.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.12.0...rho-protocol-v1.13.0) (2026-12-06)
 
 

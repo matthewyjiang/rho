@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.13.0...rho-coding-agent-v3.14.0) (2026-12-06)
+
+
+### Features
+
+* **agents:** trim the lead, orchestrator and pr-worker texts to what drives behavior ([#2350](https://github.com/matthewyjiang/rho/issues/2350)) ([72153fb](https://github.com/matthewyjiang/rho/commit/72153fbd65111ab58a4ab0b5a91dd0791a64ece3))
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
 ## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.12.0...rho-coding-agent-v3.13.0) (2026-12-06)
 
 
