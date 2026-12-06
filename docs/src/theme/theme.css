@@ -245,6 +245,13 @@ h1#_top:not(.hero__title) {
   border: 1px solid var(--line);
   border-radius: var(--r-panel);
 }
+/* A table the plugin can't reach (raw HTML, or a site that hasn't registered
+   it) keeps the same panel, without the scrolling. */
+.sl-markdown-content table:not(.table-scroll > table) {
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  overflow: hidden;
+}
 .sl-markdown-content table {
   display: table;
   width: 100%;

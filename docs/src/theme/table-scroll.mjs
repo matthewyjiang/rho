@@ -4,7 +4,7 @@
 // a table wider than the column never pushes the page sideways.
 //
 // Every site that uses the theme must register one of these in the markdown
-// processor in its `astro.config.mjs`, or its tables lose their panel:
+// processor in its `astro.config.mjs`, or its wide tables don't scroll:
 // `rehypeTableScroll` for `unified()` (`rehypePlugins`), `tableScroll` for
 // `satteri()` (`hastPlugins`). The file imports nothing, so it works with
 // either site's dependencies.
@@ -21,9 +21,8 @@ export function rehypeTableScroll() {
   const wrapTables = (node) => {
     if (!node.children) return
     node.children = node.children.map((child) => {
-      if (child.type === 'element' && child.tagName === 'table') return wrapper([child])
       wrapTables(child)
-      return child
+      return child.type === 'element' && child.tagName === 'table' ? wrapper([child]) : child
     })
   }
   return wrapTables
