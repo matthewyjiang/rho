@@ -111,6 +111,7 @@ async fn a_stopped_prompt_ends_its_session_once_as_failed() {
             |runtime, view, scope, process_config| {
                 let input = UserInput::text("go");
                 let turn = Turn {
+                    origin: None,
                     display: input.clone(),
                     model: input,
                     calls: Vec::new(),

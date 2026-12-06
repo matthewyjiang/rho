@@ -40,27 +40,17 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::SessionSetup;
+use rho_protocol::{MessageOrigin, RhoNotice, SessionSetup};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot,
 };
-use crate::app::session_runtime::{Turn, TurnStart};
-
-/// What the model reads as the turn that continues an interrupted one
-/// begins, as an approved plan's implementation turn begins with the
-/// host's message. The session saves it as the turn's user message, which
-/// a later replay of the saved conversation shows as one; live, clients
-/// see [`RESUME_NOTICE`] instead.
-const RESUME_NOTE: &str = "The rho daemon restarted and interrupted your previous turn. \
-                           Continue where you left off. A tool call the restart interrupted \
-                           may have partly run; check its effects before repeating it.";
-
-/// What clients following the session are told as the continuing turn
-/// begins.
-const RESUME_NOTICE: &str = "rho daemon restarted mid-turn; continuing the interrupted turn";
+use crate::app::{
+    session_events::{RESUME_NOTE, RESUME_NOTICE},
+    session_runtime::{Turn, TurnStart},
+};
 
 /// The sessions whose turn the restart that ran this daemon interrupted, and
 /// that wait for a client to attach to continue it.
@@ -206,7 +196,8 @@ impl Sessions {
 }
 
 /// The daemon turn that continues an interrupted one: [`RESUME_NOTE`] for
-/// the model, [`RESUME_NOTICE`] for clients.
+/// the model, saved as rho's ([`RhoNotice::Restart`]), and
+/// [`RESUME_NOTICE`] for clients.
 pub(super) fn resume_turn() -> DaemonTurn {
     let note = UserInput::text(RESUME_NOTE);
     DaemonTurn {
@@ -214,6 +205,7 @@ pub(super) fn resume_turn() -> DaemonTurn {
             display: note.clone(),
             model: note,
             calls: Vec::new(),
+            origin: Some(MessageOrigin::rho(RhoNotice::Restart)),
         }),
         notice: Some(RESUME_NOTICE.to_owned()),
     }

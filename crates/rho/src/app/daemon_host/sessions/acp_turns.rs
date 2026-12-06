@@ -61,7 +61,8 @@ use crate::{
         prompt_content::Prompt,
         session_events::{external_options, runtime_model, ExternalEvents},
         session_runtime::{
-            first_user_message, StartedSessionDefaults, StartedSessions, TitleJob, TitleState,
+            first_user_message, stamp_origin, StartedSessionDefaults, StartedSessions, TitleJob,
+            TitleState,
         },
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
@@ -420,17 +421,20 @@ impl AcpTurns {
     }
 
     /// Runs `prompt`'s turn, which `view` shows, as one run of the agent,
-    /// in `environment`, until it ends or `cancel` stops it.
+    /// in `environment`, until it ends or `cancel` stops it. The agent reads
+    /// who wrote the prompt, `origin`, when the person did not; the session
+    /// saves and shows it as sent.
     pub(super) async fn run_turn(
         &mut self,
         view: &mut DaemonView,
         prompt: Prompt,
+        origin: Option<&wire::MessageOrigin>,
         environment: Ambient,
         cancel: &CancellationToken,
     ) -> Result<Ran, wire::TurnError> {
         let Prompt { person, context } = prompt;
         let saved = Message::User(person.blocks().to_vec().into());
-        let sent = prompt_of(&context.before(person))?;
+        let sent = prompt_of(&context.before(stamp_origin(person, origin)))?;
         if cancel.is_cancelled() {
             return Ok(Ran::Cancelled);
         }

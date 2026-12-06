@@ -170,6 +170,7 @@ fn v4_tree_session_summary_matches_active_display() {
             },
             SessionEntry::Node {
                 node: SessionNode {
+                    display_origins: Default::default(),
                     id: node_id,
                     parent_id: None,
                     timestamp: "501".into(),

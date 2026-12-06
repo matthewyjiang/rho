@@ -16,19 +16,21 @@ use super::{
 };
 
 // Covers: a Claude Code session's first turn on an ACP v2 adapter offers
-// steers as soon as its run met the adapter, and a person steers that turn
-// with text and an image: the agent takes it mid-turn as a prompt carrying
-// both, a client attached across the turn sees it as a user message under
-// the steer's id, the session's file saves it between the prompt and the
-// reply, and once the turn ended the steer cannot be withdrawn.
+// steers as soon as its run met the adapter, and another session steers
+// that turn with text and an image: the agent takes it mid-turn as a prompt
+// carrying both, under a line naming the sender, a client attached across
+// the turn sees it as sent, as a user message under the steer's id, the
+// session's file saves it as sent between the prompt and the reply, and
+// once the turn ended the steer cannot be withdrawn.
 // Owner: daemon ACP steers (acp_steer.rs, acp_turns.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
+async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
     let sandbox = Sandbox::new();
     let environment = fake_claude_playing(&sandbox, "session_v2_steer.json");
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let sender = sandbox.new_session(&client).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     prompt(&client, &session, "Start.", &environment).await;
     // The turn waits for the steer, so it offers steers mid-turn.
@@ -45,13 +47,16 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
     };
     let text = "Look at this.".to_owned();
     let steer = client
-        .request::<SessionSteerQueried>(&SessionSteerQuery::new(
-            SessionSteerParams {
-                session: session.clone(),
-                text: text.clone(),
-            },
-            vec![image.clone()],
-        ))
+        .request::<SessionSteerQueried>(
+            &SessionSteerQuery::new(
+                SessionSteerParams {
+                    session: session.clone(),
+                    text: text.clone(),
+                },
+                vec![image.clone()],
+            )
+            .sent_by(sender.clone()),
+        )
         .await
         .expect("the running turn takes the steer")
         .id;
@@ -101,7 +106,7 @@ async fn a_person_steers_a_claude_turn_with_an_image_over_acp_v2() {
             vec![
                 serde_json::json!([{ "type": "text", "text": "Start." }]),
                 serde_json::json!([
-                    { "type": "text", "text": text },
+                    { "type": "text", "text": format!("[from session {sender}]\n{text}") },
                     { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
                 ]),
             ],

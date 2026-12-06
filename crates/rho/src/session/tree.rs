@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -78,6 +79,10 @@ pub(crate) struct SubagentLink {
 /// call, by the row's place among those a save adds, in row order.
 pub(crate) type DisplaySubagents = Vec<(usize, SubagentLink)>;
 
+/// Who wrote each display row that is a user message the person did not,
+/// by the row's place among those a save adds, in row order.
+pub(crate) type DisplayOrigins = Vec<(usize, MessageOrigin)>;
+
 /// What a save marks some of the display rows it adds with, by their place
 /// among them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,6 +91,8 @@ pub(crate) struct DisplayMarks {
     pub(crate) keys: DisplayKeys,
     /// The run each `agent` call result links.
     pub(crate) subagents: DisplaySubagents,
+    /// Who wrote each user message the person did not.
+    pub(crate) origins: DisplayOrigins,
 }
 
 /// A display message a load replays, with where and when it was saved;
@@ -108,6 +115,10 @@ pub(crate) struct ProjectedMessage {
     /// saved with the row; `None` for any other row, and for one saved
     /// before subagents were.
     pub(crate) subagent: Option<SubagentLink>,
+    /// Who wrote the row, a user message, when the person did not, as
+    /// saved with it; `None` for any other row, and for one saved before
+    /// origins were.
+    pub(crate) message_origin: Option<MessageOrigin>,
 }
 
 /// Stable identity for one durable state in a session tree.
@@ -243,6 +254,12 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// Read into [`StoredDisplayMessage::subagent`] when the node loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) display_subagents: DisplaySubagents,
+    /// Who wrote each display row that is a user message the person did
+    /// not, by row. Rho before them ignores the field.
+    /// Read into [`StoredDisplayMessage::message_origin`] when the node
+    /// loads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) display_origins: DisplayOrigins,
     /// How the turn ended when this node is its final save; `None` for
     /// every other save, and in files written before turn ends were
     /// recorded. Rho before them ignores the field.
@@ -280,6 +297,14 @@ impl SessionNode {
                 None => tracing::warn!(row, "display subagent names no saved row"),
             }
         }
+        for (row, origin) in self.display_origins {
+            match display_messages.get_mut(row) {
+                Some(message) => message.message_origin = Some(origin),
+                // Written by something other than a save; the row replays
+                // without it.
+                None => tracing::warn!(row, "display origin names no saved row"),
+            }
+        }
         Ok(SessionNode {
             id: self.id,
             parent_id: self.parent_id,
@@ -290,6 +315,7 @@ impl SessionNode {
             display_messages,
             display_keys: DisplayKeys::new(),
             display_subagents: DisplaySubagents::new(),
+            display_origins: DisplayOrigins::new(),
             turn_end: self.turn_end,
         })
     }
@@ -571,6 +597,7 @@ impl SessionTree {
                         message: DisplayTranscript(vec![row]).display_message(),
                         key: None,
                         subagent: None,
+                        message_origin: None,
                     },
                 ));
             }

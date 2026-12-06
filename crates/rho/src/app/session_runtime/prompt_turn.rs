@@ -196,6 +196,7 @@ impl SessionRuntime {
             display: input.clone(),
             model: input,
             calls: Vec::new(),
+            origin: None,
         })
     }
 }

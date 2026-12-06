@@ -80,20 +80,17 @@ impl Session {
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], with the [`MessageKey`] a live turn showed
-    /// some of `display_tail` under, by their place in it, returning the
-    /// saved node, whose display rows are `display_tail` in order.
+    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
+    /// `display_tail`, by their place in it, returning the saved node, whose
+    /// display rows are `display_tail` in order.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
     ) -> anyhow::Result<NodeId> {
         let marks = NodeMarks {
-            display: DisplayMarks {
-                keys: keys.to_vec(),
-                ..DisplayMarks::default()
-            },
+            display,
             ..NodeMarks::default()
         };
         let (node, _) = self.save_node(snapshot, display_tail, marks)?;
@@ -204,6 +201,7 @@ impl Session {
             display_messages,
             display_keys: marks.display.keys,
             display_subagents: marks.display.subagents,
+            display_origins: marks.display.origins,
             turn_end: marks.turn_end,
         };
 

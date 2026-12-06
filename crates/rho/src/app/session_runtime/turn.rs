@@ -7,6 +7,7 @@
 //! shows the events and answers the requests among them; see
 //! [`super::events`].
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{
     model::{MessageTime, ToolCall},
     RunOutcome, UserInput,
@@ -16,6 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::{
     delegation::{Delegation, OfferedDisplays},
     events::{SessionEvent, TurnControl},
+    origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
     pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
@@ -32,6 +34,9 @@ pub(crate) struct Turn {
     pub(crate) display: UserInput,
     pub(crate) model: UserInput,
     pub(crate) calls: Vec<ToolCall>,
+    /// Who wrote the prompt, when the person did not: saved with it, and
+    /// named to the model when another session sent it.
+    pub(crate) origin: Option<MessageOrigin>,
 }
 
 /// What a turn starts its run from: a prompt, or the history the session
@@ -191,12 +196,13 @@ impl SessionRuntime {
                 display,
                 model,
                 calls,
+                origin,
             }) => {
                 // Stamp before the checkpoint copies it, so the saved turn
                 // finds the exact message the run appends.
-                let model = model.stamped(MessageTime::now());
+                let model = stamp_origin(model, origin.as_ref()).stamped(MessageTime::now());
                 (
-                    self.install_turn_checkpoint(&display, &model),
+                    self.install_turn_checkpoint(&display, &model, origin),
                     RunInput::Prompt { model, calls },
                     Some(display),
                 )

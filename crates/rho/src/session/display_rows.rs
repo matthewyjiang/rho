@@ -122,6 +122,7 @@ impl StoredDisplayRow {
                     message,
                     key: None,
                     subagent: None,
+                    message_origin: None,
                 }),
                 (
                     Self::Inline {
@@ -134,6 +135,7 @@ impl StoredDisplayRow {
                     message,
                     key: None,
                     subagent: None,
+                    message_origin: None,
                 }),
                 (Self::Model(index), DisplayRowFormat::ModelRefs) => {
                     let message = model.get(index).ok_or_else(|| {
@@ -148,6 +150,7 @@ impl StoredDisplayRow {
                         message: message.clone(),
                         key: None,
                         subagent: None,
+                        message_origin: None,
                     })
                 }
                 (

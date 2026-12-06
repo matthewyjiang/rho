@@ -10,7 +10,7 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    RpcError, SessionCapability, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
+    RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
     SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
@@ -113,8 +113,11 @@ impl Sessions {
     /// nothing and returns once the turn it started the first time began.
     pub(in crate::app::daemon_host) async fn prompt(
         &self,
-        params: SessionPromptParams,
+        query: impl Into<SessionPromptQuery>,
     ) -> Result<SessionPromptAnswer, RpcError> {
+        let query = query.into();
+        let from = query.from;
+        let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
         if key.as_ref().is_some_and(|key| key.as_str().is_empty()) {
@@ -148,6 +151,12 @@ impl Sessions {
             marks::Sender::Person
         } else {
             marks::Sender::SessionControl
+        };
+        // Only session control names a sender: a person's prompt is theirs,
+        // whatever it says.
+        let mut written_by = match sender {
+            marks::Sender::SessionControl => from.and_then(|from| self.sent_by(from)),
+            marks::Sender::Person => None,
         };
         // Refused before a turn starts, rather than failing it.
         let attaches = params
@@ -190,7 +199,7 @@ impl Sessions {
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.service().clone(),
                     }
-                    .spawn(prompt, params.author, sender);
+                    .spawn(prompt, params.author, sender, written_by.take());
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {

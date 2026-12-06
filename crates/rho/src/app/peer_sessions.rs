@@ -897,7 +897,7 @@ struct Reading {
 
 /// `text`'s first line, trimmed and cut to [`DETAIL_CHARS`], so a title or
 /// an ask can neither add a line of its own nor crowd out the rest.
-fn detail_line(text: &str) -> String {
+pub(crate) fn detail_line(text: &str) -> String {
     truncate(text.lines().next().unwrap_or_default().trim(), DETAIL_CHARS)
 }
 

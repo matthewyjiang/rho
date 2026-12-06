@@ -15,7 +15,7 @@ mod context_overflow;
 pub mod factory;
 pub mod fast_mode;
 #[cfg(debug_assertions)]
-mod fixture_message_times;
+mod fixture_message_stamps;
 pub mod github_copilot;
 pub mod google;
 #[doc(hidden)]

@@ -101,7 +101,7 @@ impl ModelProvider for TuiFixtureProvider {
 
     fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
             fixture_response(&ModelRequest {
                 messages: &messages,
                 ..request
@@ -118,7 +118,7 @@ impl ModelProvider for TuiFixtureProvider {
             events, steering, ..
         } = context;
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
             let request = ModelRequest {
                 messages: &messages,
                 ..request

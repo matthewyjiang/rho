@@ -12,7 +12,7 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
-use rho_protocol::{SteerId, UnsteerOutcome};
+use rho_protocol::{self as wire, SteerId, UnsteerOutcome};
 
 use crate::{
     cli_runtime::{
@@ -71,9 +71,14 @@ impl AcpSteers {
         *self.lock() = None;
     }
 
-    /// Sends a person's steer, `content`, into the running turn, and
-    /// returns its id; clients see `content` once the agent took it.
-    pub(super) fn steer(&self, content: CliPrompt) -> Result<SteerId, AcpSteerError> {
+    /// Sends a steer, `content`, into the running turn, and returns its id;
+    /// clients see `shown`, the steer as sent before rho named its sender
+    /// in `content`, once the agent took it.
+    pub(super) fn steer(
+        &self,
+        content: CliPrompt,
+        shown: Vec<wire::ContentBlock>,
+    ) -> Result<SteerId, AcpSteerError> {
         let mut port = self.lock();
         let port = port.as_mut().ok_or(AcpSteerError::NoTurn)?;
         if port
@@ -88,7 +93,7 @@ impl AcpSteers {
         let id = SteerId::new(format!("acp-steer-{}", uuid::Uuid::new_v4()));
         let shown = AttachmentEvent::Steered {
             steer: id.clone(),
-            content: content.to_wire_blocks(),
+            content: shown,
         };
         let (message, ticket) =
             ParentMessage::steer(content.into_blocks(), vec![shown], UNDELIVERED.to_owned());

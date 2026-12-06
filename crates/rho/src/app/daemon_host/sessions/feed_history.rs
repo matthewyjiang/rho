@@ -80,10 +80,7 @@ impl HistoryPage {
             self.stamps,
         )
         .map(|event| {
-            let mut page = HistoryEvent::new(event.event);
-            page.at = event.at;
-            page.notification = event.notification;
-            page.after_entry = event.after_entry;
+            let page = HistoryEvent::from(event);
             let bytes = encoded_len(&page).unwrap_or_default();
             (page, bytes)
         })

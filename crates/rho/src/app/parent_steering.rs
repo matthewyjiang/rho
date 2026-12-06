@@ -62,7 +62,11 @@ impl SteeringSlot {
             let mut state = self.state.lock().expect("parent steering state");
             // Queue and register without yielding or releasing the slot lock.
             // A full/closed SDK command queue fails without retaining a body.
-            let receipt = match state.session.as_ref().map(|session| session.steer(input)) {
+            let receipt = match state
+                .session
+                .as_ref()
+                .map(|session| session.steer(input, /*origin*/ None))
+            {
                 Some(Ok(receipt)) => receipt,
                 None | Some(Err(SteerError::NotRunning)) => {
                     anyhow::bail!("delegated run is not accepting messages: it is not running yet, or is finishing; check its status before messaging again");

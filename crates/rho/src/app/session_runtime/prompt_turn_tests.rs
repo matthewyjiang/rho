@@ -213,6 +213,7 @@ async fn the_plan_handoff_follows_the_decision_and_the_turn() {
         let prompt = runtime.begin_prompt(&config).await.unwrap();
         let input = UserInput::text("plan it");
         let turn = Turn {
+            origin: None,
             display: input.clone(),
             model: input,
             calls: Vec::new(),
